@@ -27,6 +27,7 @@ from pathlib import Path
 
 import polars as pl
 
+from app.services import shock_rules
 from app.services.daily_panel import load_panel
 
 logger = logging.getLogger(__name__)
@@ -505,9 +506,10 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
         (pl.col("above_ma20_pct") - pl.col("above_ma20_pct").shift(1)).alias("d_above"),
         (pl.col("total_amount") / pl.col("total_amount").shift(1).rolling_mean(20)).alias("amt_ratio"),
     ]).with_columns(
-        ((((pl.col("median_pct") >= 0.04))
-          | ((pl.col("d_above") >= 0.15) & (pl.col("up_share") >= 0.85)))
-         & (pl.col("amt_ratio") >= 1.05)).alias("shock")
+        (((pl.col("median_pct") >= shock_rules.MED_RET))
+         | ((pl.col("d_above") >= shock_rules.THRUST_PP)
+            & (pl.col("up_share") >= shock_rules.UP_SHARE)))
+        .and_(pl.col("amt_ratio") >= shock_rules.AMT_RATIO).alias("shock")
     )
 
     dates = df["date"].to_list()
@@ -528,7 +530,7 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
     # 最近 130 个交易日里的最后一次冲击。窗口必须覆盖最长持有 120 日：
     # 只找 10 日会让「确认后第 15 日」掉回无结构，页面就会假装没这笔持仓。
     shock = df["shock"].to_list()
-    j = next((k for k in range(i, max(-1, i - 130), -1) if bool(shock[k])), None)
+    j = next((k for k in range(i, max(-1, i - shock_rules.LOOKBACK), -1) if bool(shock[k])), None)
 
     metrics = {
         "above20_pct": round(float(df["above_ma20_pct"][i]) * 100, 1),
@@ -558,7 +560,7 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
 
     days_since = i - j
     above_prev = float(df["above_ma20_pct"][j - 1]) if j > 0 else float(df["above_ma20_pct"][j])
-    regime = "washout" if above_prev < 0.15 else ("repair" if above_prev < 0.35 else "trend")
+    regime = shock_rules.regime_of(above_prev)
     # 高潮看的是冲击日的位置，不是今天的位置：一笔 20 天前的冲击不会因为今天涨了
     # 就变成高潮。位置只在冲击日算一次。
     pos250_j = None
@@ -577,8 +579,11 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
         ret3 = close_map[d3] / close_map[d0] - 1 if d0 in close_map and d3 in close_map else None
         above3 = float(df["above_ma20_pct"][j3])
         amt_keep = float(df["total_amount"][j + 1:j + 4].mean() / df["total_amount"][j])
-        need = max(0.30, float(df["above_ma20_pct"][j]) + 0.05)
-        confirmed = bool(ret3 is not None and ret3 > 0 and above3 >= need and amt_keep >= 0.8)
+        need = shock_rules.confirm_need(float(df["above_ma20_pct"][j]))
+        confirmed = bool(
+            ret3 is not None and ret3 > 0
+            and above3 >= need and amt_keep >= shock_rules.CONFIRM_AMT_KEEP
+        )
         detail = {
             "ret3_pct": round(ret3 * 100, 2) if ret3 is not None else None,
             "above20_t3_pct": round(above3 * 100, 1),
@@ -610,13 +615,13 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
             if c < event_low:
                 active, exit_reason, exit_i = False, "跌破冲击日低点", k
                 break
-            if float(df["above_ma20_pct"][k]) < 0.35:
+            if float(df["above_ma20_pct"][k]) < shock_rules.EXIT_ABOVE20:
                 active, exit_reason, exit_i = False, "MA20 上方占比 <35%", k
                 break
-            if c < peak * 0.88:
+            if c < peak * (1 - shock_rules.TRAIL):
                 active, exit_reason, exit_i = False, "自峰值回撤 12%", k
                 break
-            if k - j > 120:
+            if k - j > shock_rules.MAX_HOLD:
                 active, exit_reason, exit_i = False, "持有超过 120 个交易日", k
                 break
         if not active:
@@ -626,13 +631,13 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
             state = "none"
             active, exit_reason, exit_i = None, None, None
 
-    cap = {"washout": 25, "repair": 40, "trend": 40}[regime]
+    cap = shock_rules.CAP[regime]
     if state == "confirmed":
-        cap = 70
+        cap = shock_rules.CAP_CONFIRMED
     elif state in ("failed", "none", "exited"):
         cap = 0
     if climax and state in ("ignition", "confirmed"):
-        cap = min(cap, 40)
+        cap = min(cap, shock_rules.CAP_CLIMAX)
 
     ev: list[dict] = [
         {
@@ -687,16 +692,23 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
         confirm_plan = {
             "trade_no": 3, "date_approx": _iso(d3),
             "price_above": round(close_map[d0], 2),
-            "above20_min_pct": round(max(0.30, float(df["above_ma20_pct"][j]) + 0.05) * 100, 1),
+            "above20_min_pct": round(shock_rules.confirm_need(float(df["above_ma20_pct"][j])) * 100, 1),
             "amt_min_yi": round(float(df["total_amount"][j]) * 0.8 / 1e8, 0),
             "stop_below": round(low_map.get(d0, close_map[d0]), 2),
             "stop_pct": round((low_map.get(d0, close_map[d0]) / close_map[d0] - 1) * 100, 2),
         }
 
+    # 现价与「相对冲击日收盘」：页面的第一道门槛要能读到「现在离门槛多远」，
+    # 否则读者只知道门槛是 4063，不知道自己站在哪。
+    shock_close = close_map.get(dates[j])
+    price_now = round(last_close, 2)
+    price_vs_shock = round((last_close / shock_close - 1) * 100, 2) if shock_close else None
+
     return {
         "ok": True, "as_of": _iso(today), "state": state, "regime": regime,
         "days_since": days_since, "shock_date": _iso(dates[j]),
         "position_cap_pct": cap, "climax": climax, "metrics": metrics,
+        "price_now": price_now, "price_vs_shock_pct": price_vs_shock,
         "evidence": ev, "confirm": confirm_plan, "confirmed": confirmed,
         "confirm_detail": detail, "active": active, "exit_reason": exit_reason,
         "exit_date": _iso(dates[exit_i]) if exit_i is not None else None,
@@ -834,9 +846,18 @@ def build(repo) -> dict:
     块内异常只降级自己：一个源没更新不该让整页白屏。
     """
     data_dir = Path(repo.store.data_dir)
+
+    def _shocks() -> dict:
+        # 延迟导入：shock_ledger 反向依赖本模块的 _index_px / _recent_amount，
+        # 模块级 import 会成环。这里只借一次，不改变两边的职责边界。
+        from app.services import shock_ledger
+
+        return shock_ledger.build(data_dir)
+
     tasks = {
         "temp": lambda: _temp(data_dir),
         "structure": lambda: _structure(data_dir),
+        "shocks": _shocks,
         "mainline": lambda: _mainline(repo, data_dir),
         "flows": lambda: _flows(data_dir),
         "index": lambda: _index(data_dir),

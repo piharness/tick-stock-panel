@@ -950,6 +950,22 @@ def run_now(
             stage_errors.append(f"compute_mainline: {e}")
             skipped.append("mainline")
 
+    # Step 2.75: 冲击账本结算 — 每一次 S1 点火按 T+1/T+3/T+5/T+20 补算并留存。
+    # 必须在 compute_regime 之后（读 regime_history 当天那行）；幂等，只追加。
+    # 软失败不阻断主管道：账本落后一天，页面会标 stale，但不会白屏。
+    shock_summary: dict = {}
+    try:
+        emit("shock_ledger", 94, "冲击账本结算…")
+        from app.services import shock_ledger as _shock_ledger
+        shock_summary = _shock_ledger.sync(repo.store.data_dir)
+        logger.info("shock_ledger: %s", shock_summary)
+        if shock_summary.get("ok"):
+            emit("shock_ledger", 94, f"冲击账本 {shock_summary.get('events', 0)} 条")
+    except Exception as e:
+        logger.warning("shock_ledger failed (soft): %s", e)
+        stage_errors.append(f"shock_ledger: {e}")
+        skipped.append("shock_ledger")
+
     # Step 2.8: 模拟盘结算: 顺延单按当日开盘/收盘撮合 → 除权调整 → 定版净值。
     # 幂等: 重跑同日不会重复成交/二次除权 (订单状态与 corp_action 台账守卫)。
     # 必须在日K/除权同步之后, 才能读到当日 raw OHLC 与因子。核心账务不受
@@ -1031,6 +1047,7 @@ def run_now(
         "minute_audit": minute_audit_summary,
         "regime_days": regime_days,
         "mainline_rows": mainline_rows,
+        "shock_ledger": shock_summary,
         "paper_settle": paper_summary,
         "decision_ledger": decision_summary,
         "lagging_symbols": len(lagging_symbols),

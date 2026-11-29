@@ -1301,6 +1301,8 @@ export interface NarrativeStructure extends NarrativeBlock {
   shock_date?: string | null
   position_cap_pct?: number
   climax?: boolean
+  price_now?: number | null
+  price_vs_shock_pct?: number | null
   metrics?: {
     above20_pct?: number
     above20_prev_pct?: number | null
@@ -1338,11 +1340,83 @@ export interface NarrativeStructure extends NarrativeBlock {
   disclaimer?: string
 }
 
+export type NarrativeShockVerdict = 'open' | 'confirmed' | 'failed'
+
+export interface NarrativeShockEvent {
+  date: string
+  rules_version: number
+  regime: NarrativeStructureRegime
+  cap_pct: number
+  frozen: {
+    date: string
+    med_ret_pct: number
+    limit_up: number
+    first_board: number
+    first_board_share_pct: number | null
+    max_consec: number
+    above20_prev_pct: number | null
+    above20_pct: number
+    d_above_pp: number | null
+    up_share_pct: number | null
+    amount_yi: number
+    amt_ratio: number | null
+    phase?: string | null
+    state?: string | null
+  }
+  thresholds: {
+    price_above: number | null
+    above20_min_pct: number
+    amt_min_yi: number
+    stop_below: number | null
+    stop_pct: number | null
+  }
+  settle: {
+    t1?: { date: string; ret_pct: number; low_pct: number | null }
+    t3?: {
+      date: string
+      ret_pct: number
+      above20_pct: number
+      above20_need_pct: number
+      amt_keep: number | null
+      confirmed: boolean
+    }
+    t5?: { date: string; ret_pct: number }
+    t20?: { date: string; ret_pct: number; mdd_pct?: number }
+    latest?: { date: string; ret_pct: number; days: number }
+  }
+  verdict: NarrativeShockVerdict
+  verdict_at: string | null
+  settled_through: string | null
+}
+
+export interface NarrativeShocks extends NarrativeBlock {
+  rules_version?: number
+  coverage?: { start: string; end: string; days: number } | null
+  stale?: boolean
+  events?: NarrativeShockEvent[]
+  scoreboard?: {
+    n_events: number
+    n_settled: number
+    n_confirmed: number
+    confirm_rate_pct: number | null
+    prior_confirm_rate_pct: number
+    confirmed_f20_median_pct: number | null
+    failed_f20_median_pct: number | null
+    prior_confirmed_f20_pct: number
+    prior_failed_f20_pct: number
+    min_n_for_read: number
+    status: 'accumulating' | 'readable'
+  }
+  prior?: Record<string, number | string>
+  note?: string
+}
+
 export interface NarrativeLedger {
   as_of: string | null
   blocks: {
     temp: NarrativeTemp
     structure: NarrativeStructure
+    shocks: NarrativeShocks
     mainline: NarrativeMainline
     flows: NarrativeFlows
     index: NarrativeIndex

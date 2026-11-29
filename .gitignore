@@ -52,6 +52,12 @@ data/**
 data/.scratch/*
 !data/.scratch/pwin_variance.json
 !data/.scratch/hac_size.json
+# 冲击账本：`docs/shock-ledger.md` 的三条不变量里，第一条是「预登记后不可改」。
+# 账本留在运行时目录就等于没有预登记——换机/重装即清空，事后谁都能改阈值再跑一遍。
+# 只放行这一个文件（每日 sync 覆盖写，diff 就是结算流水，可审计）。
+!data/shock_ledger/
+data/shock_ledger/*
+!data/shock_ledger/ledger.json
 #: 2026-11-11（D13d）：bar0 额度的**实测**证据。`_diag_l1_open_depth_result.json` 的
 #: 主口径（2,752 只-日的首根 bar 成交额）来自这份 67KB 缓存，由
 #: `scripts/fetch_l1_open_depth.py` 逐日可重拉（tdx，有频控）。不进版本控制就只剩

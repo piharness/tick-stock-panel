@@ -30,6 +30,7 @@ import {
   type EventBucketRow, type EventMomentumRow, type EventKindRow,
 } from './data'
 import { Structure } from './Structure'
+import { ShockLedger } from './ShockLedger'
 
 const sgn = (v: number, d = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`
 const tone = (v: number) => (v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground')
@@ -188,18 +189,17 @@ export function Narrative() {
       <header className="flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            研究结论 · 结构 + 叙事 · 收据簿（{META.asOf}）
+            研究结论 · 冲击账本 · 每日结算（{b?.shocks?.as_of ?? META.asOf}）
           </div>
           <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
-            叙事<span className="mx-2.5 font-light text-muted/40">/</span>一张收据，不是一个理由
+            冲击<span className="mx-2.5 font-light text-muted/40">/</span>点火只要一天，交代要二十天
           </h1>
           <p className="mt-3 max-w-[46em] text-[14px] leading-[1.8] text-secondary">
-            主流叙事的常见读法是「谁在涨、为什么涨」。那是资产端：按市价计价，每天定完，没有余额。
-            换成 /chip 的读法——一笔约束要产生漂移，需要「未结算的余额」和「结算周期 &gt; 0」——
-            叙事的结算周期是 0：涨停在收盘那一刻撮合完，溢价提前支付在隔夜。
-            于是热度只剩两件事可读：<span className="text-foreground">谁站在最后一棒</span>，
-            以及<span className="text-foreground">钱从哪条腿来</span>。
-            卷零先给出「现在在什么位置、该配多少」，卷一到五仍是叙事收据。
+            这一页只做两件事：把今天的位置换算成仓位上限，把每一次点火在 T+1 / T+3 / T+5 / T+20 各结算一次。
+            规则是冻结的——冲击 = 中位涨幅 ≥4%，或广度单日 +15pp 且上涨占比 ≥85%，再乘 1.05 倍量能；
+            三日确认 = 价格不破、广度再扩 5pp 且不低于 30%、量能守住 80%。
+            <span className="text-foreground">它不预测下周，只保证每一次判断都留下不可事后修改的记录。</span>
+            旧的叙事检验已归档在页尾。
           </p>
         </div>
         <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
@@ -211,6 +211,17 @@ export function Narrative() {
           </div>
         </div>
       </header>
+
+      <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} />
+
+      <details className="mt-16 border-t border-border pt-6">
+        <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">
+          归档 · 叙事收据与结构五卷（2026-11-28 冻结，展开查看）
+        </summary>
+        <p className="mt-3 max-w-[46em] text-[12px] leading-[1.8] text-muted">
+          三条腿（叙事 / 日结算 / 事件）全部为零或不可识别；唯一活口是解禁前 20 日的负漂移（−276bp），
+          只够做排除。下面保留完整论证与数字，方便复核，但不再是每日要读的部分。
+        </p>
 
       <Structure block={b?.structure} loading={q.isLoading} />
 
@@ -1014,6 +1025,7 @@ export function Narrative() {
           </div>
         </div>
       </Section>
+      </details>
     </div>
   )
 }

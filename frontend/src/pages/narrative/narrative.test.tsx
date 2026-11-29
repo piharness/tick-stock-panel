@@ -48,6 +48,49 @@ const ledger = vi.hoisted(() => ({
       confirmed: null, confirm_detail: null,
       disclaimer: '状态是规则输出，不是预测。',
     },
+    shocks: {
+      ok: true, as_of: '2026-11-27', rules_version: 1, stale: false,
+      coverage: { start: '2025-05-07', end: '2026-11-27', days: 382 },
+      events: [
+        {
+          date: '2026-11-27', rules_version: 1, regime: 'washout', cap_pct: 25,
+          frozen: {
+            date: '2026-11-27', med_ret_pct: 7.01, limit_up: 428, first_board: 399,
+            first_board_share_pct: 93.2, max_consec: 6, above20_prev_pct: 7.1,
+            above20_pct: 18.4, d_above_pp: 11.3, up_share_pct: 96.9,
+            amount_yi: 20065, amt_ratio: 1.25,
+          },
+          thresholds: { price_above: 4063.06, above20_min_pct: 30, amt_min_yi: 16138, stop_below: 3883.8, stop_pct: -4.41 },
+          settle: {},
+          verdict: 'open', verdict_at: null, settled_through: '2026-11-27',
+        },
+        {
+          date: '2026-04-08', rules_version: 1, regime: 'repair', cap_pct: 40,
+          frozen: {
+            date: '2026-04-08', med_ret_pct: 3.76, limit_up: 119, first_board: 108,
+            first_board_share_pct: 90.8, max_consec: 4, above20_prev_pct: 18.9,
+            above20_pct: 48.1, d_above_pp: 29.2, up_share_pct: 88.0,
+            amount_yi: 23150, amt_ratio: 1.15,
+          },
+          thresholds: { price_above: 4595.56, above20_min_pct: 53.1, amt_min_yi: 19314, stop_below: 4513.77, stop_pct: -1.78 },
+          settle: {
+            t1: { date: '2026-04-09', ret_pct: -0.64, low_pct: -0.94 },
+            t3: { date: '2026-04-13', ret_pct: 1.1, above20_pct: 50.3, above20_need_pct: 53.1, amt_keep: 0.9, confirmed: false },
+            t5: { date: '2026-04-15', ret_pct: 1.95 },
+            t20: { date: '2026-05-11', ret_pct: 7.75, mdd_pct: -7.79 },
+          },
+          verdict: 'failed', verdict_at: '2026-04-13', settled_through: '2026-11-27',
+        },
+      ],
+      scoreboard: {
+        n_events: 2, n_settled: 1, n_confirmed: 0, confirm_rate_pct: 0,
+        prior_confirm_rate_pct: 49, confirmed_f20_median_pct: null, failed_f20_median_pct: 7.75,
+        prior_confirmed_f20_pct: 6.6, prior_failed_f20_pct: -0.49,
+        min_n_for_read: 10, status: 'accumulating',
+      },
+      prior: { shock_n: 116, confirm_rate_pct: 49 },
+      note: '台账自 2025-05-07 起累积。',
+    },
     mainline: {
       ok: true, as_of: '2026-11-27',
       rows: [
@@ -134,7 +177,11 @@ afterEach(() => {
 
 it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
-  expect(text).toContain('一张收据，不是一个理由')
+  expect(text).toContain('点火只要一天，交代要二十天')
+  expect(text).toContain('冲击账本')
+  expect(text).toContain('假设记分板')
+  expect(text).toContain('2026-04-08')
+  expect(text).toContain('待结算')
   expect(text).toContain('仓位 25% · 叙事 1 条排除')
   expect(text).toContain('低位急涨')
   expect(text).toContain('冲击在 11-27')
