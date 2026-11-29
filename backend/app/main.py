@@ -984,7 +984,9 @@ def _register_static_routes(target: FastAPI, static_dir: Path) -> None:
             name="assets",
         )
 
-    @target.get("/{full_path:path}", include_in_schema=False)
+    # HEAD 也要接: 探活/预览工具普遍先发 HEAD, 只注册 GET 会得到 405,
+    # 上游据此判定页面不可用。FileResponse 对 HEAD 自动只发头, 不读文件体。
+    @target.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa_fallback(full_path: str):
         # `/api/*` 绝不能落进 SPA 兜底。回退成 index.html 会让**任何**未注册的
         # API 路径都返回 200 + text/html：`curl -o /dev/null -w '%{http_code}'`
@@ -1017,3 +1019,34 @@ def _register_static_routes(target: FastAPI, static_dir: Path) -> None:
 _static = Path(settings.static_dir)
 if _static.exists():
     _register_static_routes(app, _static)
+
+
+# ── 日志降噪: SSE 客户端断开不是服务端故障 ──────────────────────────────
+# `auth_middleware` 是 BaseHTTPMiddleware, 会在响应外再套一层 task group。
+# SSE (`/api/intraday/stream`) 的客户端关闭页面/刷新时, 内层已把响应写出,
+# 中间件拿不到可返回对象, task group 抛 RuntimeError("No response returned."),
+# uvicorn 记一条 ERROR + 完整 traceback。它每次刷新页面都会出现, 会掩盖真正的 5xx。
+#
+# 只过滤这一种: 异常本身或其所有子异常都是该 RuntimeError 才丢弃;
+# 混合异常组 (含真正的服务端错误) 仍然完整记录。
+def _is_client_gone(exc: BaseException | None) -> bool:
+    if exc is None:
+        return False
+    if isinstance(exc, RuntimeError) and "No response returned" in str(exc):
+        return True
+    subs = getattr(exc, "exceptions", None)
+    if subs:
+        return len(subs) > 0 and all(_is_client_gone(e) for e in subs)
+    return False
+
+
+class _ClientGoneFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        info = getattr(record, "exc_info", None)
+        if info and len(info) > 1 and _is_client_gone(info[1]):
+            return False
+        return True
+
+
+for _name in ("uvicorn.error", "uvicorn"):
+    logging.getLogger(_name).addFilter(_ClientGoneFilter())
