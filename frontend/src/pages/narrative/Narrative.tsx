@@ -28,6 +28,7 @@ import {
   type LawRow, type LegRow, type DoseRow, type PairRow, type TierRow, type KillRow,
   type EventBucketRow, type EventMomentumRow, type EventKindRow,
 } from './data'
+import { Structure } from './Structure'
 
 const sgn = (v: number, d = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`
 const tone = (v: number) => (v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground')
@@ -186,7 +187,7 @@ export function Narrative() {
       <header className="flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            研究结论 · 叙事 · 收据簿（{META.asOf}）
+            研究结论 · 结构 + 叙事 · 收据簿（{META.asOf}）
           </div>
           <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
             叙事<span className="mx-2.5 font-light text-muted/40">/</span>一张收据，不是一个理由
@@ -197,15 +198,20 @@ export function Narrative() {
             叙事的结算周期是 0：涨停在收盘那一刻撮合完，溢价提前支付在隔夜。
             于是热度只剩两件事可读：<span className="text-foreground">谁站在最后一棒</span>，
             以及<span className="text-foreground">钱从哪条腿来</span>。
+            卷零先把「这是不是一次结构反转」判掉，卷一到五仍是叙事收据。
           </p>
         </div>
         <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
           <div className="font-mono tabular-nums">冻结读数 {META.asOf}</div>
           <div>{META.sample}</div>
           <div>{META.universe}</div>
-          <div className="text-warning">三条腿 · 零个信号 · 0 可执行</div>
+          <div className="text-warning">
+            结构 {b?.structure?.ok ? `${b.structure.position_cap_pct ?? 0}%` : '—'} · 叙事 1 条排除
+          </div>
         </div>
       </header>
+
+      <Structure block={b?.structure} loading={q.isLoading} />
 
       {/* 结论带：左结论、右动作。整页只有这两件事需要先看到。 */}
       <div className="mt-6 border-y border-border py-5">
@@ -218,11 +224,13 @@ export function Narrative() {
             <p className="mt-2 max-w-[48em] text-[13px] leading-[1.75] text-secondary">{VERDICT.body}</p>
           </div>
           <div className="shrink-0 border-l border-border pl-4 lg:pl-6">
-            <div className="text-[11px] tracking-[0.12em] text-muted">当前可执行动作</div>
+            <div className="text-[11px] tracking-[0.12em] text-muted">叙事腿可执行动作</div>
             <div className="mt-1 font-mono text-[32px] font-medium leading-none tabular-nums text-foreground">
               {VERDICT.actionValue}
             </div>
-            <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">{VERDICT.actionNote}</p>
+            <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">
+              结构试仓见卷零；这里的「1」只算叙事腿的排除规则。
+            </p>
           </div>
         </div>
       </div>
@@ -242,6 +250,7 @@ export function Narrative() {
       {/* 目录：13 节的长页，没有它读者只能滚。 */}
       <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-muted">
         {[
+          ['structure', '零 · 结构'],
           ['reframe', '一 · 换表'],
           ['law', '一 · 定律'],
           ['legs', '一 · 三条腿'],

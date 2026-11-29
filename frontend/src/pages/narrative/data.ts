@@ -351,9 +351,190 @@ export const SCOPE = {
 
 /** 今日账本的分块标题 —— 与后端 blocks 的 key 一一对应，测试读它。 */
 export const LIVE_BLOCKS = [
+  { key: 'structure', title: '结构', hint: '点火/三日确认/失败；只给试仓上限，不命名牛市' },
   { key: 'temp', title: '温度', hint: '涨停梯队与赚钱效应，各项 250 日分位' },
   { key: 'mainline', title: '主线榜', hint: '当日涨停梯队聚合前 10，附 5/20 日涨幅与成交额占比' },
   { key: 'flows', title: '资金四路', hint: '两融 / 龙虎榜 / 大宗 / ETF 占成交额比，四源时滞不同' },
   { key: 'index', title: '指数波动', hint: '主要宽基的 20 日已实现波动分位与隔夜/日内分解' },
   { key: 'words', title: '词频', hint: '龙虎榜上榜理由的高频词与对应净买额' },
+] as const
+
+// ===== 结构状态（卷零）=====
+// 冻结读数来自 analysis/_regime_facts.json（2026-11-29 跑）。
+// 口径：全 A 等权广度（above20 = MA20 上方占比）、沪深300 价格、单边 10bp。
+// 这不是「牛市探测器」：第 1 天判不了结构，第 3 天只对 20 日交易有显著区分。
+
+export const STRUCT_META = {
+  asOf: '2026-11-29',
+  sample: '5,319 个交易日 · 2005-01 ~ 2026-11 · 117 次冲击 · 105 笔事件',
+  source: 'analysis/_regime_breadth_build.py → _regime_reversal_eval.py → _regime_facts.py',
+  convention: '全 A 等权 · 冲击前广度分档 · 三日确认 · 单边成本 10bp',
+} as const
+
+export const STRUCT_STATE_LABELS: Record<string, string> = {
+  none: '无结构',
+  ignition: '点火未确认',
+  confirmed: '三日确认',
+  failed: '确认失败',
+  exited: '确认后已退出',
+}
+
+export const STRUCT_REGIME_LABELS: Record<string, string> = {
+  washout: '洗盘档',
+  repair: '修复档',
+  trend: '趋势档',
+}
+
+export interface StructRateRow {
+  group: string
+  n: number
+  f20: number
+  f60: number
+  hit60: number
+  mdd20?: number
+  tone: Verdict
+  note: string
+}
+
+/** 历史基准率：同一「冲击」在不同前期广度下的后续，不是同一件事。 */
+export const STRUCT_RATES: StructRateRow[] = [
+  {
+    group: '单日 ≥300 家涨停', n: 28, f20: 2.6, f60: -1.2, hit60: 42.9, mdd20: -16.8,
+    tone: 'danger',
+    note: '28 次已完成（另 1 次是 2026-11-27，无后续）。60 日中位数 −1.7%，20 日最大回撤中位 −16.8%。',
+  },
+  {
+    group: '冲击 · 修复档', n: 39, f20: 7.6, f60: 11.7, hit60: 74.4, mdd20: -4.6,
+    tone: 'ok',
+    note: '冲击前 MA20 上方 15–35%。2024-09-19 在这一档，这是最好的一档。',
+  },
+  {
+    group: '冲击 · 趋势档', n: 64, f20: 0.8, f60: 5.2, hit60: 67.2, mdd20: -6.9,
+    tone: 'muted',
+    note: '冲击前 ≥35%。多数是趋势延续，不是反转；强，但赔率不高。',
+  },
+  {
+    group: '冲击 · 洗盘档', n: 13, f20: 0.3, f60: -1.0, hit60: 53.8, mdd20: -7.7,
+    tone: 'warn',
+    note: '13 次已完成（不含 2026-11-27）。60 日没有正优势，左尾很厚。',
+  },
+  {
+    group: '三日确认', n: 57, f20: 6.6, f60: 8.4, hit60: 73.7,
+    tone: 'ok',
+    note: '20 日相对失败组 +7.1pp，置换 p=0.001；60 日差异不显著（p=0.36）。',
+  },
+  {
+    group: '三日失败', n: 59, f20: -0.5, f60: 5.0, hit60: 62.7,
+    tone: 'danger',
+    note: '第 3 天不跟，20 日没有正期望；但 60 日仍可能被后面的行情救回来。',
+  },
+]
+
+export const STRUCT_TESTS = {
+  confirmP20: 0.001,
+  confirmP60: 0.36,
+  structural20: { n: 47, g60: 6.35, p: 0.68 },
+  placebo: { runs: 200, real: 0.57, mean: 0.16, p: 0.06 },
+  grid: '3×3×3 参数网格 Sharpe 0.48–0.58，全部高于买入持有 0.39',
+} as const
+
+export interface StructCase {
+  key: string
+  date: string
+  title: string
+  regime: string
+  before: number
+  above: number
+  delta: number
+  med: number
+  limitUp: number
+  amt: number
+  cap: string
+  confirm: string
+  stop: string
+  result: string
+  tone: Verdict
+}
+
+export const STRUCT_CASES: StructCase[] = [
+  {
+    key: '2024',
+    date: '2024-09-19',
+    title: '九二四：先点火，第三天确认',
+    regime: '修复档',
+    before: 22.0, above: 42.2, delta: 20.2, med: 2.17, limitUp: 67, amt: 1.12,
+    cap: '首仓 40% → 确认后 70%',
+    confirm: '09-24 收盘：+3.3%、广度 77.3%、量能 1.12× → 通过',
+    stop: '09-19 低点 3149.8（−1.4%）',
+    result: '09-20 开盘 3192.4 入场，11-19 退出 3954.6：+23.9%',
+    tone: 'ok',
+  },
+  {
+    key: '2026',
+    date: '2026-11-27',
+    title: '2026-11-27：同样的强度，不同的位置',
+    regime: '洗盘档',
+    before: 7.1, above: 18.4, delta: 11.3, med: 7.01, limitUp: 428, amt: 1.25,
+    cap: '首仓上限 25%',
+    confirm: '12-02 收盘：价格 > 4063.1、广度 ≥30%、量能 ≥0.8× → 才加',
+    stop: '11-27 低点 3883.8（−4.4%）',
+    result: '未确认：不叫牛市，也不清仓——用 25% 试，三天内给答案',
+    tone: 'warn',
+  },
+]
+
+export interface StructStrategyRow {
+  name: string
+  cagr: number
+  vol: number
+  dd: number
+  sharpe: number
+  note: string
+  tone: Verdict
+}
+
+export const STRUCT_STRATEGY: StructStrategyRow[] = [
+  {
+    name: '纯择时 0/25/40/70', cagr: 4.81, vol: 9.18, dd: -26.5, sharpe: 0.57,
+    note: '平均仓位 18%；105 笔，胜率 41.9%，均值 +2.25%、中位 −0.40%',
+    tone: 'ok',
+  },
+  {
+    name: '买入持有沪深300', cagr: 6.70, vol: 24.88, dd: -72.3, sharpe: 0.39,
+    note: '同一区间 2005-01 ~ 2026-11；收益更高，但回撤与波动也更高',
+    tone: 'muted',
+  },
+  {
+    name: '60% 底仓', cagr: 4.72, vol: 14.93, dd: -52.5, sharpe: 0.39,
+    note: '恒定 60%，每日再平衡；作为叠加的对照',
+    tone: 'muted',
+  },
+  {
+    name: '60% 底仓 + 40% 卫星', cagr: 7.73, vol: 18.38, dd: -57.5, sharpe: 0.51,
+    note: '卫星按结构状态 0–100%；比 60% 底仓多 +3.0pp CAGR，回撤几乎不变',
+    tone: 'ok',
+  },
+]
+
+export const STRUCT_KILL = [
+  {
+    id: 'S1',
+    claim: '第 3 天确认 = 可以加仓',
+    kill: '12-02 收盘未同时满足价格、广度、量能三条 → 清仓，不等下一根阳线。',
+  },
+  {
+    id: 'S2',
+    claim: '确认后可以一直拿',
+    kill: '持仓期 MA20 上方占比 <35%，或收盘跌破冲击日最低点 → 次日开盘清仓。',
+  },
+  {
+    id: 'S3',
+    claim: '涨得越猛越是牛市',
+    kill: '250 日位置 >90% 且量比 >2 → 记「高潮」，不加仓，只收紧退出。',
+  },
+  {
+    id: 'S4',
+    claim: '第 20 天结构就成立了',
+    kill: '20 日结构确认组与失败组的后续 60 日差异 p=0.68 → 不把「结构成立」当加仓理由。',
+  },
 ] as const

@@ -49,6 +49,7 @@ def test_pct_rank_极值():
 def test_build_单块失败不影响其余块(monkeypatch, tmp_path):
     """把四块里三块打瘸，`build` 仍要返回结构完整、失败块 ok=False 的 payload。"""
     monkeypatch.setattr(nl, "_temp", lambda _d: {"ok": True, "as_of": "2026-11-27"})
+    monkeypatch.setattr(nl, "_structure", lambda _d: {"ok": True, "as_of": "2026-11-27", "state": "none"})
     monkeypatch.setattr(nl, "_mainline", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError('boom')))
     monkeypatch.setattr(nl, "_flows", lambda _d: {"ok": True, "as_of": "2026-11-25"})
     monkeypatch.setattr(nl, "_index", lambda _d: {"ok": False, "error": 'no data'})
@@ -60,9 +61,103 @@ def test_build_单块失败不影响其余块(monkeypatch, tmp_path):
 
     assert out['as_of'] == '2026-11-27'
     assert out['blocks']['temp']['ok'] is True
+    assert out['blocks']['structure']['ok'] is True
     assert out['blocks']['mainline']['ok'] is False
     assert 'boom' in out['blocks']['mainline']['error']
     assert out['blocks']['index']['ok'] is False
     assert out['blocks']['words']['ok'] is True
     assert out['blocks']['events']['ok'] is True
     assert 'disclaimer' in out
+
+
+# ---------------------------------------------------------------- 结构状态
+
+def _structure_fixture(*, shock_at: int = 79, rows: int = 80, px_after: float = 1.03,
+                       above_after: float = 0.35, median_shock: float = 0.07):
+    """合成 60+ 日 regime_history 与沪深300 序列，只测规则不测真实数据。"""
+    import datetime as dt
+
+    start = dt.date(2026, 1, 1)
+    dates = [start + dt.timedelta(days=k) for k in range(rows)]
+    above = [0.10] * rows
+    median = [0.0] * rows
+    amount = [100.0] * rows
+    up = [2500] * rows
+    down = [2500] * rows
+    limit_up = [30] * rows
+    above[shock_at] = 0.18
+    median[shock_at] = median_shock
+    amount[shock_at] = 130.0
+    for k in range(shock_at + 1, min(shock_at + 4, rows)):
+        amount[k] = 120.0
+    up[shock_at] = 4000
+    down[shock_at] = 500
+    if shock_at + 3 < rows:
+        above[shock_at + 3] = above_after
+    hist = pl.DataFrame({
+        "date": dates, "above_ma20_pct": above, "median_pct": median,
+        "total_amount": amount, "up_count": up, "down_count": down,
+        "limit_up": limit_up, "phase": ["repair"] * rows, "state": ["range"] * rows,
+    })
+    closes = [1.0 + 0.001 * k for k in range(rows)]
+    if shock_at + 3 < rows:
+        closes[shock_at + 3] = closes[shock_at] * px_after
+    px = pl.DataFrame({
+        "symbol": ["000300.SH"] * rows,
+        "date": dates,
+        "open": closes,
+        "close": closes,
+        "low": [c * 0.99 for c in closes],
+    })
+    return hist, px
+
+
+def test_structure_点火未确认_洗盘档上限25():
+    hist, px = _structure_fixture()
+    out = nl._classify_structure(hist, px, {})
+    assert out["ok"] is True
+    assert out["state"] == "ignition"
+    assert out["regime"] == "washout"
+    assert out["position_cap_pct"] == 25
+    assert out["confirm"]["trade_no"] == 3
+    assert out["confirm"]["stop_pct"] < 0
+    # 冲击腿 A 通过、B 不通过（+8pp < 15pp），量能与上涨占比通过
+    tones = {e["key"]: e["tone"] for e in out["evidence"]}
+    assert tones["shock_a"] == "ok"
+    assert tones["shock_b"] == "muted"
+    assert tones["amount"] == "ok"
+
+
+def test_structure_三日确认_加至70():
+    hist, px = _structure_fixture(shock_at=76, px_after=1.03, above_after=0.40)
+    out = nl._classify_structure(hist, px, {})
+    assert out["state"] == "confirmed"
+    assert out["confirmed"] is True
+    assert out["position_cap_pct"] == 70
+    assert out["confirm_detail"]["ret3_pct"] > 0
+
+
+def test_structure_三日失败_清仓():
+    hist, px = _structure_fixture(shock_at=76, px_after=0.97, above_after=0.20)
+    out = nl._classify_structure(hist, px, {})
+    assert out["state"] == "failed"
+    assert out["confirmed"] is False
+    assert out["position_cap_pct"] == 0
+
+
+def test_structure_无冲击_不硬造状态():
+    hist, px = _structure_fixture(median_shock=0.01)
+    out = nl._classify_structure(hist, px, {})
+    assert out["state"] == "none"
+    assert out["position_cap_pct"] == 0
+
+
+def test_structure_确认后跌破广度_退出而不是继续70():
+    """确认后第 4 日广度掉回 10% —— 页面必须归零，不能还挂 70% 上限。"""
+    hist, px = _structure_fixture(shock_at=76, rows=85, px_after=1.03, above_after=0.40)
+    out = nl._classify_structure(hist, px, {})
+    assert out["state"] == "exited"
+    assert out["confirmed"] is True
+    assert out["active"] is False
+    assert out["position_cap_pct"] == 0
+    assert "35%" in (out["exit_reason"] or "")

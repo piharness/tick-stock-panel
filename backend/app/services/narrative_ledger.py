@@ -286,24 +286,42 @@ def _flows(data_dir: Path) -> dict:
 
 # ---------------------------------------------------------------- 指数波动
 
-def _index(data_dir: Path) -> dict:
+def _index_px(data_dir: Path) -> pl.DataFrame | None:
+    """指数收盘序列：全历史回填 + 近端实盘分区，拼完去重。
+
+    单独抽出来是因为结构块也要用沪深300的位置/趋势；两处各读一遍分区
+    会多花约 0.5s，但共用同一个拼接口径比省这点时间重要。
+    """
     live = sorted((data_dir / "kline_index_daily").glob("date=*/part.parquet"))
     if not live:
-        return {"ok": False, "error": "kline_index_daily 为空"}
+        return None
     # 分区列集不一致（部分日分区多一列 quote_ts）⇒ 用 scan + extra_columns=ignore，
-    # 只投影需要的四列；直接 read_parquet 会在 concat 时报 schema lengths differ。
+    # 只投影需要的五列；直接 read_parquet 会在 concat 时报 schema lengths differ。
     tail = pl.scan_parquet([str(f) for f in live[-40:]], extra_columns="ignore").select(
-        ["symbol", "date", "open", "close"]
+        ["symbol", "date", "open", "close", "low"]
     ).collect()
     if tail.is_empty():
-        return {"ok": False, "error": "近端指数分区为空"}
+        return None
 
     full_p = data_dir / FULL_INDEX
     frames = [tail]
     if full_p.exists():
-        full = pl.read_parquet(full_p, columns=["symbol", "date", "open", "close"])
+        full = pl.read_parquet(full_p, columns=["symbol", "date", "open", "close", "low"])
         frames.append(full.filter(pl.col("date") < tail["date"].min()))
-    px = pl.concat(frames, how="vertical_relaxed").unique(subset=["symbol", "date"], keep="last").sort(["symbol", "date"])
+    return (
+        pl.concat(frames, how="vertical_relaxed")
+        .unique(subset=["symbol", "date"], keep="last")
+        .sort(["symbol", "date"])
+    )
+
+
+def _index(data_dir: Path) -> dict:
+    px = _index_px(data_dir)
+    if px is None:
+        return {"ok": False, "error": "kline_index_daily 为空"}
+    as_of = px["date"].max()
+    if as_of is None:
+        return {"ok": False, "error": "近端指数分区为空"}
 
     rows = []
     for sym, name in INDEX_SPECS:
@@ -331,7 +349,7 @@ def _index(data_dir: Path) -> dict:
             "on5_pct": round(on5, 2), "id5_pct": round(id5, 2),
             "window_days": s.height,
         })
-    return {"ok": True, "as_of": _iso(tail["date"].max()), "rows": rows, "etf_rows": _broad_etf(px, data_dir)}
+    return {"ok": True, "as_of": _iso(as_of), "rows": rows, "etf_rows": _broad_etf(px, data_dir)}
 
 
 # 宽基 ETF → 标的指数。宽基 ETF 是叙事的逐日结算工具：份额申赎在收盘完成，
@@ -398,7 +416,275 @@ def _broad_etf(px: pl.DataFrame, data_dir: Path) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------- 词频
+# ---------------------------------------------------------------- 结构状态
+
+def _recent_amount(data_dir: Path, end: object, n: int = 45) -> dict:
+    """最近 n 个交易日的全市场成交额（按分区求和）。
+
+    为什么不直接用 regime_history.total_amount：2026-11-05/06/11/12 四天被
+    重复计入（1.3–1.5×，分区本身无重复行，是当年写入链路留下的）。那四天会
+    把 20 日均额抬高约 9%，让 2026-11-27 的量比从 1.25 掉到 1.13。结构块的
+    量比是判据的一部分，不能带这个偏差；regime_history 本身不改（它只影响展示，
+    改它要重算 score，超出本块范围）。
+    """
+    files = sorted((data_dir / "kline_daily_enriched").glob("date=*/part.parquet"))
+    sel = [f for f in files if f.parent.name.split("=", 1)[1] <= _iso(end)][-n:]
+    out: dict = {}
+    for f in sel:
+        d = f.parent.name.split("=", 1)[1]
+        try:
+            out[d] = float(pl.read_parquet(f, columns=["amount"])["amount"].sum())
+        except Exception:  # noqa: BLE001 — 单日分区坏了就跳过，量比会少一天
+            continue
+    return out
+
+
+def _structure(data_dir: Path) -> dict:
+    """结构性反转的当日状态：点火 / 三日确认 / 失败 / 无结构。
+
+    这是本页唯一带仓位含义的块，但它**不预测牛市**：
+      - 第 1 天只能判「是不是一次冲击」，判不了结构；
+      - 第 3 天确认对「未来 20 日」有区分力（历史 57 vs 59，+6.6% vs −0.5%，
+        置换 p=0.001），对「未来 60 日」没有（+8.4% vs +5.0%，p=0.36）；
+      - 所以它只给试仓上限，结构是否成立交给后面 20–60 日，不在第一天命名。
+    """
+    p = data_dir / "regime_history" / "part.parquet"
+    if not p.exists():
+        return {"ok": False, "error": "regime_history 不存在"}
+    hist = pl.read_parquet(p).sort("date")
+    if hist.height < 25:
+        return {"ok": False, "error": "regime_history 不足 25 行"}
+    px = _index_px(data_dir)
+    if px is None:
+        return {"ok": False, "error": "指数分区为空，无法确认三日跟随"}
+    amount = _recent_amount(data_dir, hist["date"][-1], 45)
+    return _classify_structure(hist, px, amount)
+
+
+def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | None = None) -> dict:
+    """纯函数：给定 regime_history 与指数序列，输出结构状态。
+
+    口径与 `analysis/_regime_reversal_eval.py` 一致；唯一差别是数据源：
+    这里用 regime_history 的 `above_ma20_pct` / `median_pct`，研究脚本用全市场
+    重算的同一组量（两者重叠 364 日，均值差 −0.04pp、相关 0.992）。
+    """
+    df = hist.tail(170)
+    if amount:
+        amt_df = pl.DataFrame({
+            "date": [date_cls.fromisoformat(k) for k in amount],
+            "amount_fix": list(amount.values()),
+        })
+        df = (
+            df.join(amt_df, on="date", how="left")
+            .with_columns(pl.coalesce(["amount_fix", "total_amount"]).alias("total_amount"))
+            .drop("amount_fix")
+        )
+    df = df.with_columns([
+        (pl.col("up_count") / (pl.col("up_count") + pl.col("down_count"))).alias("up_share"),
+        (pl.col("above_ma20_pct") - pl.col("above_ma20_pct").shift(1)).alias("d_above"),
+        (pl.col("total_amount") / pl.col("total_amount").shift(1).rolling_mean(20)).alias("amt_ratio"),
+    ]).with_columns(
+        ((((pl.col("median_pct") >= 0.04))
+          | ((pl.col("d_above") >= 0.15) & (pl.col("up_share") >= 0.85)))
+         & (pl.col("amt_ratio") >= 1.05)).alias("shock")
+    )
+
+    dates = df["date"].to_list()
+    i = df.height - 1
+    today = dates[i]
+    hs = px.filter(pl.col("symbol") == "000300.SH").sort("date")
+    if hs.height < 61:
+        return {"ok": False, "error": "沪深300 历史不足 61 日"}
+    hs_dates = hs["date"].to_list()
+    close_map = dict(zip(hs_dates, hs["close"].to_list()))
+    low_map = dict(zip(hs_dates, hs["low"].to_list()))
+    closes = hs["close"].to_list()
+    last_close = closes[-1]
+    hi250, lo250 = max(closes[-250:]), min(closes[-250:])
+    pos250 = (last_close - lo250) / (hi250 - lo250) if hi250 > lo250 else None
+    r60 = last_close / closes[-61] - 1
+
+    # 最近 130 个交易日里的最后一次冲击。窗口必须覆盖最长持有 120 日：
+    # 只找 10 日会让「确认后第 15 日」掉回无结构，页面就会假装没这笔持仓。
+    shock = df["shock"].to_list()
+    j = next((k for k in range(i, max(-1, i - 130), -1) if bool(shock[k])), None)
+
+    metrics = {
+        "above20_pct": round(float(df["above_ma20_pct"][i]) * 100, 1),
+        "above20_prev_pct": round(float(df["above_ma20_pct"][i - 1]) * 100, 1) if i > 0 else None,
+        "d_above_pp": round(float(df["d_above"][i]) * 100, 1) if df["d_above"][i] is not None else None,
+        "med_ret_pct": round(float(df["median_pct"][i]) * 100, 2),
+        "limit_up": int(df["limit_up"][i] or 0),
+        "amt_ratio": round(float(df["amt_ratio"][i]), 2) if df["amt_ratio"][i] is not None else None,
+        "up_share_pct": round(float(df["up_share"][i]) * 100, 1),
+        "pos250_pct": round(pos250 * 100, 1) if pos250 is not None else None,
+        "r60_pct": round(r60 * 100, 1),
+        "phase": df["phase"][i] if "phase" in df.columns else None,
+        "state": df["state"][i] if "state" in df.columns else None,
+    }
+
+    if j is None:
+        return {
+            "ok": True, "as_of": _iso(today), "state": "none", "regime": None,
+            "days_since": None, "shock_date": None, "position_cap_pct": 0,
+            "climax": False, "metrics": metrics, "evidence": [], "confirm": None,
+            "confirmed": None, "confirm_detail": None,
+            "disclaimer": "无结构：最近 130 个交易日没有满足条件的冲击。",
+            "active": None, "exit_reason": None, "exit_date": None,
+        }
+
+    days_since = i - j
+    above_prev = float(df["above_ma20_pct"][j - 1]) if j > 0 else float(df["above_ma20_pct"][j])
+    regime = "washout" if above_prev < 0.15 else ("repair" if above_prev < 0.35 else "trend")
+    # 高潮看的是冲击日的位置，不是今天的位置：一笔 20 天前的冲击不会因为今天涨了
+    # 就变成高潮。位置只在冲击日算一次。
+    pos250_j = None
+    if dates[j] in close_map:
+        k = hs_dates.index(dates[j])
+        seg = closes[max(0, k - 249):k + 1]
+        hi, lo = max(seg), min(seg)
+        pos250_j = (seg[-1] - lo) / (hi - lo) if hi > lo else None
+    climax = bool((pos250_j or 0) > 0.90 and (df["amt_ratio"][j] or 0) > 2.0)
+
+    confirmed: bool | None = None
+    detail: dict | None = None
+    if days_since >= 3:
+        j3 = j + 3
+        d0, d3 = dates[j], dates[j3]
+        ret3 = close_map[d3] / close_map[d0] - 1 if d0 in close_map and d3 in close_map else None
+        above3 = float(df["above_ma20_pct"][j3])
+        amt_keep = float(df["total_amount"][j + 1:j + 4].mean() / df["total_amount"][j])
+        need = max(0.30, float(df["above_ma20_pct"][j]) + 0.05)
+        confirmed = bool(ret3 is not None and ret3 > 0 and above3 >= need and amt_keep >= 0.8)
+        detail = {
+            "ret3_pct": round(ret3 * 100, 2) if ret3 is not None else None,
+            "above20_t3_pct": round(above3 * 100, 1),
+            "above20_need_pct": round(need * 100, 1),
+            "amt_keep": round(amt_keep, 2),
+        }
+
+    if days_since < 3:
+        state = "ignition"
+    elif confirmed:
+        state = "confirmed"
+    else:
+        state = "failed" if days_since <= 20 else "none"
+
+    # 确认后的退出跟踪：跌破冲击日低点 / 广度 <35% / 自峰值回撤 12% / 超过 120 日。
+    # 不做这一步，页面会在止损早就触发后仍显示 70% 上限 —— 那是把状态读成了持仓。
+    active: bool | None = None
+    exit_reason: str | None = None
+    exit_i: int | None = None
+    if confirmed:
+        active = True
+        event_low = low_map.get(dates[j], close_map[dates[j]])
+        peak = close_map.get(dates[min(j + 3, i)], close_map[dates[j]])
+        for k in range(j + 4, i + 1):
+            c = close_map.get(dates[k])
+            if c is None:
+                continue
+            peak = max(peak, c)
+            if c < event_low:
+                active, exit_reason, exit_i = False, "跌破冲击日低点", k
+                break
+            if float(df["above_ma20_pct"][k]) < 0.35:
+                active, exit_reason, exit_i = False, "MA20 上方占比 <35%", k
+                break
+            if c < peak * 0.88:
+                active, exit_reason, exit_i = False, "自峰值回撤 12%", k
+                break
+            if k - j > 120:
+                active, exit_reason, exit_i = False, "持有超过 120 个交易日", k
+                break
+        if not active:
+            state = "exited"
+        # 退出后只显示 5 个交易日；再往后回到「无结构」，不把旧仓当现仓。
+        if exit_i is not None and i - exit_i > 5:
+            state = "none"
+            active, exit_reason, exit_i = None, None, None
+
+    cap = {"washout": 25, "repair": 40, "trend": 40}[regime]
+    if state == "confirmed":
+        cap = 70
+    elif state in ("failed", "none", "exited"):
+        cap = 0
+    if climax and state in ("ignition", "confirmed"):
+        cap = min(cap, 40)
+
+    ev: list[dict] = [
+        {
+            "key": "shock_a", "label": "冲击腿 A · 全市场中位涨幅",
+            "value": round(float(df["median_pct"][j]) * 100, 2), "unit": "%",
+            "threshold": "≥ 4.00%", "tone": "ok" if float(df["median_pct"][j]) >= 0.04 else "muted",
+        },
+        {
+            "key": "shock_b", "label": "冲击腿 B · MA20 上方单日变化",
+            "value": round(float(df["d_above"][j]) * 100, 1) if df["d_above"][j] is not None else None,
+            "unit": "pp", "threshold": "≥ 15pp（与 A 二选一）",
+            "tone": "ok" if (df["d_above"][j] or 0) >= 0.15 else "muted",
+        },
+        {
+            "key": "amount", "label": "量能 · 成交额 / 20 日均额",
+            "value": round(float(df["amt_ratio"][j]), 2), "unit": "×",
+            "threshold": "≥ 1.05×", "tone": "ok" if (df["amt_ratio"][j] or 0) >= 1.05 else "danger",
+        },
+        {
+            "key": "up_share", "label": "上涨占比（B 腿需要）",
+            "value": round(float(df["up_share"][j]) * 100, 1), "unit": "%",
+            "threshold": "≥ 85%", "tone": "ok" if (df["up_share"][j] or 0) >= 0.85 else "muted",
+        },
+        {
+            "key": "regime", "label": "冲击前一日 MA20 上方占比",
+            "value": round(above_prev * 100, 1), "unit": "%",
+            "threshold": "<15 洗盘 / 15–35 修复 / ≥35 趋势",
+            "tone": "warn" if regime == "washout" else "ok",
+        },
+        {
+            "key": "pos250", "label": "沪深300 250 日位置",
+            "value": round(pos250 * 100, 1) if pos250 is not None else None, "unit": "%",
+            "threshold": "<35% 为低位", "tone": "ok" if (pos250 or 0) < 0.35 else "muted",
+        },
+        {
+            "key": "r60", "label": "沪深300 近 60 日",
+            "value": round(r60 * 100, 1), "unit": "%",
+            "threshold": "<0 为下跌末端", "tone": "ok" if r60 < 0 else "muted",
+        },
+    ]
+
+    confirm_plan = None
+    if state == "ignition":
+        d0 = dates[j]
+        # 第 3 个交易日：用工作日近似（节假日顺延）；页面文案写「约」，不假装是权威日历。
+        d3 = d0
+        added = 0
+        while added < 3:
+            d3 = d3 + timedelta(days=1)
+            if d3.weekday() < 5:
+                added += 1
+        confirm_plan = {
+            "trade_no": 3, "date_approx": _iso(d3),
+            "price_above": round(close_map[d0], 2),
+            "above20_min_pct": round(max(0.30, float(df["above_ma20_pct"][j]) + 0.05) * 100, 1),
+            "amt_min_yi": round(float(df["total_amount"][j]) * 0.8 / 1e8, 0),
+            "stop_below": round(low_map.get(d0, close_map[d0]), 2),
+            "stop_pct": round((low_map.get(d0, close_map[d0]) / close_map[d0] - 1) * 100, 2),
+        }
+
+    return {
+        "ok": True, "as_of": _iso(today), "state": state, "regime": regime,
+        "days_since": days_since, "shock_date": _iso(dates[j]),
+        "position_cap_pct": cap, "climax": climax, "metrics": metrics,
+        "evidence": ev, "confirm": confirm_plan, "confirmed": confirmed,
+        "confirm_detail": detail, "active": active, "exit_reason": exit_reason,
+        "exit_date": _iso(dates[exit_i]) if exit_i is not None else None,
+        "disclaimer": (
+            "状态是规则输出，不是预测：第 1 天只能判冲击，判不了结构；"
+            "第 3 天确认只对 20 日交易有显著区分（p=0.001），对 60 日不显著（p=0.36）。"
+        ),
+    }
+
+
+
 
 def _words(data_dir: Path, days: int = 5, top: int = 12) -> dict:
     """龙虎榜上榜理由的高频词 —— 市场在用哪些词讲今天的事。
@@ -527,6 +813,7 @@ def build(repo) -> dict:
     data_dir = Path(repo.store.data_dir)
     tasks = {
         "temp": lambda: _temp(data_dir),
+        "structure": lambda: _structure(data_dir),
         "mainline": lambda: _mainline(repo, data_dir),
         "flows": lambda: _flows(data_dir),
         "index": lambda: _index(data_dir),

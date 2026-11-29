@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Narrative } from './Narrative'
 import { QK } from '@/lib/queryKeys'
-import { DOSE, EVENT_BUCKETS, EVENT_KIND, EVENT_MOMENTUM, KILL, LAW, LEGS, PAIR, TIERS } from './data'
+import { DOSE, EVENT_BUCKETS, EVENT_KIND, EVENT_MOMENTUM, KILL, LAW, LEGS, PAIR, STRUCT_RATES, TIERS } from './data'
 
 const state = vi.hoisted(() => ({ payload: null as unknown }))
 const ledger = vi.hoisted(() => ({
@@ -23,6 +23,30 @@ const ledger = vi.hoisted(() => ({
       first_board: 302, ge2_count: 126, promo_rate: 0.41,
       pct: { limit_up: 100, seal_rate: 98.4, total_amount: 36, score: 94.4, max_consecutive: 80.8 },
       sample_days: 250,
+    },
+    structure: {
+      ok: true, as_of: '2026-11-27', state: 'ignition', regime: 'washout',
+      days_since: 0, shock_date: '2026-11-27', position_cap_pct: 25, climax: false,
+      metrics: {
+        above20_pct: 18.4, above20_prev_pct: 7.1, d_above_pp: 11.3,
+        med_ret_pct: 7.01, limit_up: 428, amt_ratio: 1.25, up_share_pct: 96.9,
+        pos250_pct: 14.2, r60_pct: -12.3, phase: 'repair', state: 'strong',
+      },
+      evidence: [
+        { key: 'shock_a', label: '冲击腿 A · 全市场中位涨幅', value: 7.01, unit: '%', threshold: '≥ 4.00%', tone: 'ok' },
+        { key: 'shock_b', label: '冲击腿 B · MA20 上方单日变化', value: 11.3, unit: 'pp', threshold: '≥ 15pp（与 A 二选一）', tone: 'muted' },
+        { key: 'amount', label: '量能 · 成交额 / 20 日均额', value: 1.25, unit: '×', threshold: '≥ 1.05×', tone: 'ok' },
+        { key: 'up_share', label: '上涨占比（B 腿需要）', value: 96.9, unit: '%', threshold: '≥ 85%', tone: 'ok' },
+        { key: 'regime', label: '冲击前一日 MA20 上方占比', value: 7.1, unit: '%', threshold: '<15 洗盘 / 15–35 修复 / ≥35 趋势', tone: 'warn' },
+        { key: 'pos250', label: '沪深300 250 日位置', value: 14.2, unit: '%', threshold: '<35% 为低位', tone: 'ok' },
+        { key: 'r60', label: '沪深300 近 60 日', value: -12.3, unit: '%', threshold: '<0 为下跌末端', tone: 'ok' },
+      ],
+      confirm: {
+        trade_no: 3, date_approx: '2026-12-02', price_above: 4063.06,
+        above20_min_pct: 30, amt_min_yi: 16138, stop_below: 3883.8, stop_pct: -4.41,
+      },
+      confirmed: null, confirm_detail: null,
+      disclaimer: '状态是规则输出，不是预测。',
     },
     mainline: {
       ok: true, as_of: '2026-11-27',
@@ -108,19 +132,23 @@ afterEach(() => {
   client.clear()
 })
 
-it('首屏：结论带 + 四个摘要 + 可执行动作 0', () => {
+it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
   expect(text).toContain('一张收据，不是一个理由')
-  expect(text).toContain('三条腿 · 零个信号')
+  expect(text).toContain('结构 25% · 叙事 1 条排除')
+  expect(text).toContain('点火未确认 · 洗盘档')
+  expect(text).toContain('这是洗盘档的一次冲击，不是牛市确认')
+  expect(text).toContain('约 12-02')
+  expect(text).toContain('3883.8')
   expect(text).toContain('叙事是收据，解禁是账单')
-  expect(text).toContain('当前可执行动作')
+  expect(text).toContain('叙事腿可执行动作')
   expect(text).toContain('−17bp')
   expect(text).toContain('解禁前 20 日')
   expect(text).toContain('B · 单市场')
 })
 
 it('五卷锚点齐全（删一卷要红）', () => {
-  for (const id of ['reframe', 'law', 'legs', 'dose', 'pair', 'event', 'bounds', 'live', 'mainline', 'flows', 'index', 'words', 'events', 'judge', 'kill', 'scope']) {
+  for (const id of ['structure', 'reframe', 'law', 'legs', 'dose', 'pair', 'event', 'bounds', 'live', 'mainline', 'flows', 'index', 'words', 'events', 'judge', 'kill', 'scope']) {
     expect(host.querySelectorAll(`#${id}`).length).toBe(1)
   }
 })
@@ -151,6 +179,18 @@ it('关键读数在页面上：剂量跨度 / 配对差 / 活口不在本页', (
   expect(ev).toContain('49.1%')
   const legs = host.querySelector('#legs')?.textContent ?? ''
   expect(legs).toContain('+291bp')
+})
+
+it('结构块：证据链 / 基准率 / 杀死条件都在', () => {
+  const s = host.querySelector('#structure')?.textContent ?? ''
+  expect(s).toContain('今天的证据链')
+  expect(s).toContain('冲击腿 A')
+  expect(s).toContain('96.9%')
+  expect(s).toContain('历史基准率')
+  expect(s).toContain('冲击 · 洗盘档')
+  expect(s).toContain('结构反转不是一个可以在早期被“确认”的对象')
+  expect(s).toContain('杀死条件')
+  expect(host.querySelectorAll('#structure tbody tr').length).toBeGreaterThanOrEqual(STRUCT_RATES.length)
 })
 
 it('实时块：温度 / 主线 / 资金 / 指数 / 词频都按 as_of 显示', () => {
@@ -190,6 +230,7 @@ it('分块降级：某块失败时写「不可用」，不静默顶替', async (
     ...ledger,
     blocks: {
       ...ledger.blocks,
+      structure: { ok: false, error: 'regime_history 不存在' },
       flows: { ok: false, error: 'margin 缺列' },
       words: { ok: false, error: '无龙虎榜缓存' },
     },
@@ -199,6 +240,7 @@ it('分块降级：某块失败时写「不可用」，不静默顶替', async (
     ...ledger,
     blocks: {
       ...ledger.blocks,
+      structure: { ok: false, error: 'regime_history 不存在' },
       flows: { ok: false, error: 'margin 缺列' },
       words: { ok: false, error: '无龙虎榜缓存' },
     },
@@ -215,6 +257,7 @@ it('分块降级：某块失败时写「不可用」，不静默顶替', async (
     for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0))
   })
   const text = host2.textContent ?? ''
+  expect(text).toContain('结构块不可用')
   expect(text).toContain('资金块不可用')
   expect(text).toContain('词频块不可用')
   // 失败块不能拿别的块顶替：页脚仍写「缺」

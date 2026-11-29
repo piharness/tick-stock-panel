@@ -1281,10 +1281,67 @@ export interface NarrativeEvents extends NarrativeBlock {
   seo90?: { n: number; raise_yi: number }
 }
 
+// 结构状态：本页唯一带仓位含义的块。它只给「试仓上限」，不命名牛市。
+export type NarrativeStructureState = 'none' | 'ignition' | 'confirmed' | 'failed' | 'exited'
+export type NarrativeStructureRegime = 'washout' | 'repair' | 'trend'
+
+export interface NarrativeStructureEvidence {
+  key: string
+  label: string
+  value: number | null
+  unit: string
+  threshold: string
+  tone: 'ok' | 'warn' | 'danger' | 'muted'
+}
+
+export interface NarrativeStructure extends NarrativeBlock {
+  state?: NarrativeStructureState
+  regime?: NarrativeStructureRegime | null
+  days_since?: number | null
+  shock_date?: string | null
+  position_cap_pct?: number
+  climax?: boolean
+  metrics?: {
+    above20_pct?: number
+    above20_prev_pct?: number | null
+    d_above_pp?: number | null
+    med_ret_pct?: number
+    limit_up?: number
+    amt_ratio?: number | null
+    up_share_pct?: number
+    pos250_pct?: number | null
+    r60_pct?: number
+    phase?: string | null
+    state?: string | null
+  }
+  evidence?: NarrativeStructureEvidence[]
+  confirm?: {
+    trade_no: number
+    date_approx: string
+    price_above: number
+    above20_min_pct: number
+    amt_min_yi: number
+    stop_below: number
+    stop_pct: number
+  } | null
+  confirmed?: boolean | null
+  active?: boolean | null
+  exit_reason?: string | null
+  exit_date?: string | null
+  confirm_detail?: {
+    ret3_pct: number | null
+    above20_t3_pct: number
+    above20_need_pct: number
+    amt_keep: number
+  } | null
+  disclaimer?: string
+}
+
 export interface NarrativeLedger {
   as_of: string | null
   blocks: {
     temp: NarrativeTemp
+    structure: NarrativeStructure
     mainline: NarrativeMainline
     flows: NarrativeFlows
     index: NarrativeIndex
