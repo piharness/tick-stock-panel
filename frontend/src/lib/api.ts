@@ -1406,6 +1406,59 @@ export interface NarrativeReview extends NarrativeBlock {
 
 export type NarrativeShockVerdict = 'open' | 'confirmed' | 'failed'
 
+export interface NarrativeAuditNarrative {
+  id: string
+  title: string
+  /** hold=成立 partial=部分成立 refuted=被证伪 unknown=无法判定 */
+  verdict: 'hold' | 'partial' | 'refuted' | 'unknown'
+  line: string
+}
+
+export interface NarrativeAuditHypothesis {
+  id: string
+  claim: string
+  rule: string
+  at: string
+  /** hit=成立 miss=否决 pending=待数据 manual=需人工 */
+  status: 'hit' | 'miss' | 'pending' | 'manual'
+  reading: string
+}
+
+/** 事件解剖：一次冲击的横截面分解 + 二手叙事审计 + 假设结算。 */
+export interface NarrativeAudit {
+  ok: boolean
+  date: string
+  frozen_at: string
+  corpus?: {
+    n: number
+    tiers: { key: string; label: string; n: number }[]
+    note?: string
+  } | null
+  time_split?: {
+    sse_am_pct: number
+    sse_pm_pp: number
+    chinext_am_pct: number
+    chinext_pm_pp: number
+    source?: string
+    note?: string
+  } | null
+  narratives: NarrativeAuditNarrative[]
+  hypotheses: NarrativeAuditHypothesis[]
+  crosssec?: {
+    n: number
+    spearman: number
+    ret_median_pct: number
+    up_share: number
+    limit_up_n: number
+    share_positive_20d_ret: number
+    regression: { x: string[]; coef_std: number[]; t: number[]; r2: number }
+    quintiles: { bucket: string; n: number; ret20_med_pct: number; ret_med_pct: number; limit_up_share: number }[]
+    resid_by_board: { board: string; n: number; resid_med_pp: number; ret_med_pct: number }[]
+    limit_up_profile?: { n: number; ret20_med_pct: number; ret20_all_med_pct: number } | null
+  } | null
+  metrics?: Record<string, number | string | null>
+}
+
 export interface NarrativeShockEvent {
   date: string
   rules_version: number
@@ -1451,6 +1504,8 @@ export interface NarrativeShockEvent {
   verdict: NarrativeShockVerdict
   verdict_at: string | null
   settled_through: string | null
+  /** 事件解剖；没有审计文件时为 null，页面不渲染。 */
+  audit?: NarrativeAudit | null
 }
 
 export interface NarrativeShocks extends NarrativeBlock {

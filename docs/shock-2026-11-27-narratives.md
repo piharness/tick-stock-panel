@@ -1,7 +1,8 @@
 # 2026-11-27 冲击：二手消息的筛选、加工与可结算假设
 
 > 2026-11-29。语料 = 24 条公开二手消息（11-22 ~ 11-28），加工 = 本仓日线横截面
-> （`analysis/_shock_1127_crosssec.py` → `_shock_1127_crosssec.json`）。
+> （生产口径 `backend/app/services/narrative_audit.py`，研究产物 `analysis/_shock_1127_crosssec.py`）。
+> 页面：`/narrative` 账本表下方的「事件解剖」卡，假设状态每日重算。
 > 结算 = `data/shock_ledger/ledger.json` 的 2026-11-27 事件（T+1 11-30 / T+3 12-02）。
 > **本文写于 T+1 之前**，所有预测都是预登记，不是事后解释。
 

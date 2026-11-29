@@ -26,7 +26,7 @@ from pathlib import Path
 
 import polars as pl
 
-from app.services import narrative_ledger, shock_rules
+from app.services import narrative_audit, narrative_ledger, shock_rules
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +255,12 @@ def sync(data_dir: Path) -> dict:
         led["events"].append(ev)
         known[d0] = ev
         added += 1
+        # 事件解剖：把当天的横截面冻结下来（R²/残差/五分位）。
+        # 日线还没落盘时 ensure 返回 None，下次 sync 再试；不影响账本本身。
+        try:
+            narrative_audit.ensure(data_dir, d0)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("audit 冻结失败 %s: %s", d0, e)
 
     settled = 0
     for ev in led["events"]:
@@ -334,6 +340,12 @@ def build(data_dir: Path) -> dict:
         # 把「三天前已判失败」看成「至今 +7.8%」。已结算的事件只留四格。
         if e.get("verdict") != "open":
             e.get("settle", {}).pop("latest", None)
+        # 解剖块随事件走：没有审计文件时给 None，前端不渲染。
+        try:
+            e["audit"] = narrative_audit.build(data_dir, e)
+        except Exception as exc:  # noqa: BLE001 — 解剖失败不该让账本消失
+            logger.warning("audit 装配失败 %s: %s", e.get("date"), exc)
+            e["audit"] = None
     stale = led.get("updated_at") != dates[-1]
     return {
         "ok": True,

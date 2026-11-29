@@ -102,6 +102,32 @@
 落盘 `data/narrative/reviews/YYYY-MM-DD.json`，保留 120 天；命中当天存档直接返回（首屏 0.08s，冷启动 6–9s）。
 复盘是派生内容，不入版本控制；账本才入。
 
+## 4.6 事件解剖：把「涨了多少」拆成「机械」与「消息」
+
+账本回答「后来怎么样了」，解剖回答「这一天到底发生了什么」。两者挂在同一条事件上：
+`data/narrative/audits/<date>.json`，页面渲染为账本表下方的「事件解剖」卡。
+
+**三段，各由不同的人负责**
+
+| 段 | 谁写 | 会不会变 |
+|---|---|---|
+| `crosssec` 横截面（R²、系数、五分位、板块残差） | `narrative_audit.crosssec()` | **冻结一次**，之后不重算 |
+| `narratives` 二手叙事判定（成立/部分/证伪/无法判定） | 人写，代码不生成 | 不改，改了就是改写历史 |
+| `hypotheses` 假设与判据 | 人写 `check`，代码每日判 | 状态随数据变，规则不变 |
+
+口径：`当日收益 ~ 前 20 日收益 + 前 20 日波动 + ln(前一日成交额)`，标准化 OLS + HC0。
+`ret20_pre` 的窗口**不含冲击日**——否则「涨了所以前期收益高」是同义反复。
+规模用成交额对数代理（`instruments` 无流通市值列）；涨停按 10/20/30cm 推断，ST 会漏。
+
+**为什么冻结**：日线会因复权、补数据而变。若页面每天重算，昨天写的 R² 今天变成另一个数，
+「不可事后修改」就没了。冻结后，页面上的 0.44 与三个月后的 0.44 是同一个 0.44。
+
+**假设怎么结算**：`check` 只允许 `{metric, op, threshold}` 的合取，指标缺失一律 `pending`——
+尤其是两融（T−6 披露）：冲击日当天两融首次出现时 `latest − base` 恒为 0，
+不设「必须晚于冲击日」的守卫，就会把「还没披露」读成「零变化」，正好落进「杠杆没来」的 hit 区间。
+
+2026-11-27 是第一条：5 条叙事、6 条假设（3 条可自动结算、3 条需人工）。
+
 ## 5. 每天怎么跑
 
 `daily_pipeline` Step 2.75 / 2.76（在 `compute_regime` 之后、`paper_settle` 之前）：
@@ -111,7 +137,8 @@ from app.services import shock_ledger as _shock_ledger
 shock_summary = _shock_ledger.sync(repo.store.data_dir)
 ```
 
-- Step 2.75 `shock_ledger.sync` 结算台账；Step 2.76 `narrative_review.sync` 生成当日复盘。
+- Step 2.75 `shock_ledger.sync` 结算台账，并为新事件冻结 crosssec（`narrative_audit.ensure`）；
+  Step 2.76 `narrative_review.sync` 生成当日复盘。
 - 两步都幂等、软失败（不阻断主管道）；失败时页面标 `stale`，不白屏。
 - 页面首次访问发现账本落后时会在锁内同步一次（新部署不会是空表）。
 

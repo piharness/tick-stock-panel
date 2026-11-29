@@ -58,6 +58,14 @@ data/.scratch/*
 !data/shock_ledger/
 data/shock_ledger/*
 !data/shock_ledger/ledger.json
+#: 事件解剖（2026-11-29）：`narratives` 与 `hypotheses` 是人写的判断，数据重算不出来；
+#: crosssec 虽可重算，但只有冻结之后才算「预登记」。与账本同一条理由——留在运行时
+#: 目录就等于没有判断。逐个文件放行、不写通配：每多一次冲击，这里必须多一行。
+!data/narrative/
+data/narrative/*
+!data/narrative/audits/
+data/narrative/audits/*
+!data/narrative/audits/2026-11-27.json
 #: 2026-11-11（D13d）：bar0 额度的**实测**证据。`_diag_l1_open_depth_result.json` 的
 #: 主口径（2,752 只-日的首根 bar 成交额）来自这份 67KB 缓存，由
 #: `scripts/fetch_l1_open_depth.py` 逐日可重拉（tdx，有频控）。不进版本控制就只剩

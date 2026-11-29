@@ -10,9 +10,10 @@
  * 作为冻结先验并列，不混进实测。样本不足 10 条时明说「累积中」——
  * 拿 3 条当验证，比没有账本更糟。
  */
-import type { NarrativeShockEvent, NarrativeShocks, NarrativeStructure } from '@/lib/api'
+import type { ReactNode } from 'react'
+import type { NarrativeAudit, NarrativeShockEvent, NarrativeShocks, NarrativeStructure } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { Callout, Tag } from '../structural-edge/ui'
+import { Callout, Tag, type Tone } from '../structural-edge/ui'
 
 const REGIME_LABEL: Record<string, string> = {
   washout: '洗盘档',
@@ -181,6 +182,183 @@ function TodayCard({ s }: { s?: NarrativeStructure }) {
   )
 }
 
+const NARR: Record<string, { label: string; tone: Tone }> = {
+  hold: { label: '成立', tone: 'ok' },
+  partial: { label: '部分成立', tone: 'warn' },
+  refuted: { label: '被证伪', tone: 'danger' },
+  unknown: { label: '无法判定', tone: 'muted' },
+}
+
+const HYP: Record<string, { label: string; tone: Tone }> = {
+  hit: { label: '成立', tone: 'ok' },
+  miss: { label: '否决', tone: 'danger' },
+  pending: { label: '待数据', tone: 'muted' },
+  manual: { label: '人工', tone: 'muted' },
+}
+
+function Decomp({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[64px_1fr] items-baseline gap-3 border-b border-border/60 py-[7px] last:border-0">
+      <div className="whitespace-nowrap text-[11px] text-muted">{label}</div>
+      <div className="text-[12px] leading-[1.75] text-secondary">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * 事件解剖：把冲击日拆成「机械回补」与「消息」，再把二手叙事与假设并排放。
+ *
+ * 数字全部来自 `narrative_audit`（冻结的 crosssec + 每日重算的假设状态）；
+ * 语料与叙事判定是人写的，代码不生成——页面只负责让两者对质。
+ */
+export function AuditCard({ a }: { a: NarrativeAudit }) {
+  const cs = a.crosssec
+  const reg = cs?.regression
+  const boards = cs?.resid_by_board ?? []
+  const growth = boards.find(b => b.board === '科创板')
+  const main = boards.find(b => b.board === '主板')
+  const gap = growth && main ? growth.resid_med_pp - main.resid_med_pp : null
+  const ts = a.time_split
+  const lu = cs?.limit_up_profile
+  const judged = a.hypotheses.filter(h => h.status === 'hit' || h.status === 'miss').length
+
+  return (
+    <div className="mt-10 border border-border">
+      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-[11px] font-medium tracking-[0.12em] text-muted">事件解剖</span>
+          <span className="font-mono text-[12px] tabular-nums text-foreground">{a.date}</span>
+          {a.corpus ? (
+            <span
+              className="cursor-help text-[11px] text-muted underline decoration-dotted decoration-muted/40 underline-offset-4"
+              title={[
+                a.corpus.tiers.map(t => `${t.key} ${t.label} ${t.n}`).join(' · '),
+                a.corpus.note,
+              ].filter(Boolean).join('\n')}
+            >
+              二手语料 {a.corpus.n} 条
+            </span>
+          ) : null}
+          {a.hypotheses.length ? (
+            <span className="text-[11px] text-muted">假设已结算 {judged}/{a.hypotheses.length}</span>
+          ) : null}
+        </div>
+        <div className="font-mono text-[11px] tabular-nums text-muted">冻结 {a.frozen_at}</div>
+      </div>
+
+      {reg ? (
+        <p className="border-b border-border/60 px-4 py-3 text-[12.5px] leading-[1.8] text-secondary">
+          「前期跌多少 + 波动多大」解释了当日个股差异的
+          <span className="font-mono text-foreground"> {Math.round(reg.r2 * 100)}%</span>
+          {gap != null ? (
+            <>
+              ；剔除后成长板仍比主板多
+              <span className="font-mono text-foreground"> {gap.toFixed(1)}pp</span>
+              —— 那才是消息的钱。
+            </>
+          ) : '。'}
+        </p>
+      ) : null}
+
+      <div className="grid gap-x-8 px-4 py-2 lg:grid-cols-2">
+        <div>
+          {ts ? (
+            <Decomp label="按时间拆">
+              上午 上证 {sgn(ts.sse_am_pct)}% / 创业板 {sgn(ts.chinext_am_pct)}% → 午后边际
+              <span className="font-mono text-foreground"> +{ts.sse_pm_pp.toFixed(2)}pp / +{ts.chinext_pm_pp.toFixed(2)}pp</span>
+            </Decomp>
+          ) : null}
+          {reg ? (
+            <Decomp label="按横截面拆">
+              R² <span className="font-mono text-foreground">{reg.r2.toFixed(2)}</span> · 前期跌幅
+              <span className="font-mono text-foreground"> {reg.coef_std[0].toFixed(2)}</span>
+              <span className="text-muted">（t {reg.t[0]}）</span> · 波动
+              <span className="font-mono text-foreground"> +{reg.coef_std[1].toFixed(2)}</span>
+              <span className="text-muted">（t {reg.t[1]}）</span> · n {cs?.n ?? '—'}
+            </Decomp>
+          ) : null}
+        </div>
+        <div>
+          {boards.length ? (
+            <Decomp label="按残差拆">
+              {boards.map((b, i) => (
+                <span key={b.board}>
+                  {i > 0 ? <span className="text-muted"> · </span> : null}
+                  {b.board} <span className="font-mono text-foreground">{sgn(b.resid_med_pp, 1)}</span>
+                </span>
+              ))}
+              <span className="text-muted">（pp，残差中位）</span>
+            </Decomp>
+          ) : null}
+          {lu ? (
+            <Decomp label="涨停画像">
+              涨停 {lu.n} 家，前期 20 日跌幅中位
+              <span className="font-mono text-foreground"> {sgn(lu.ret20_med_pct)}%</span>
+              <span className="text-muted">（全市场 {sgn(lu.ret20_all_med_pct)}%）</span>—— 涨停不是超跌的奖赏。
+            </Decomp>
+          ) : null}
+        </div>
+      </div>
+
+      {a.narratives.length ? (
+        <div className="border-t border-border px-4 py-3">
+          <div className="text-[11px] tracking-[0.12em] text-muted">叙事，逐条判定</div>
+          <div className="mt-2 grid gap-x-8 gap-y-1.5 sm:grid-cols-2">
+            {a.narratives.map(n => {
+              const v = NARR[n.verdict] ?? NARR.unknown
+              return (
+                <div key={n.id} className="flex items-baseline gap-2">
+                  <span className="shrink-0 font-mono text-[10px] text-muted">{n.id}</span>
+                  <span className="min-w-0 flex-1 text-[12px] leading-[1.7] text-secondary">
+                    <span className="text-foreground">{n.title}</span>
+                    <span className="text-muted"> · {n.line}</span>
+                  </span>
+                  <Tag tone={v.tone}>{v.label}</Tag>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {a.hypotheses.length ? (
+        <div className="border-t border-border px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="text-[11px] tracking-[0.12em] text-muted">假设与结算</div>
+            <div className="text-[11px] text-muted">每日按最新数据重算；待数据 = 指标尚未披露</div>
+          </div>
+          <div className="mt-1">
+            {a.hypotheses.map(h => {
+              const st = HYP[h.status] ?? HYP.manual
+              return (
+                <div
+                  key={h.id}
+                  className="grid grid-cols-[26px_1fr_auto] items-baseline gap-3 border-b border-border/60 py-[7px] last:border-0"
+                >
+                  <span className="font-mono text-[10px] text-muted">{h.id}</span>
+                  <div className="min-w-0">
+                    <div className="text-[12px] leading-[1.7] text-foreground">{h.claim}</div>
+                    <div className="text-[11px] leading-[1.6] text-muted">{h.reading || h.rule}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] text-muted">{h.at}</span>
+                    <Tag tone={st.tone}>{st.label}</Tag>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="border-t border-border/60 px-4 py-2.5 text-[11px] leading-[1.7] text-muted">
+        机械项 = 前期 20 日收益、20 日波动、前一日成交额；残差 = 剔除三项后按板块的中位数。
+        横截面在事件首次出现时冻结，之后不随补数据重算。
+      </div>
+    </div>
+  )
+}
+
 function EventRow({ e }: { e: NarrativeShockEvent }) {
   const f = e.frozen
   const s = e.settle
@@ -270,6 +448,7 @@ export function ShockLedger({
   compact?: boolean
 }) {
   const events = block?.events ?? []
+  const audit = events.find(e => e.audit)?.audit
   const sb = block?.scoreboard
   const read = sb?.status === 'readable'
 
@@ -334,6 +513,8 @@ export function ShockLedger({
           </tbody>
         </table>
       </div>
+
+      {audit ? <AuditCard a={audit} /> : null}
 
       <div className="mt-10 grid gap-8 lg:grid-cols-[1.1fr_1fr]">
         <div>

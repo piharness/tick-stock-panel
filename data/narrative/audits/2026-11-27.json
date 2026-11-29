@@ -1,0 +1,355 @@
+{
+ "version": 1,
+ "engine_version": "audit-v1",
+ "date": "2026-11-27",
+ "frozen_at": "2026-11-29",
+ "corpus": {
+  "n": 24,
+  "tiers": [
+   {
+    "key": "T1",
+    "label": "一手公文",
+    "n": 2
+   },
+   {
+    "key": "T2",
+    "label": "事实报道",
+    "n": 12
+   },
+   {
+    "key": "T3",
+    "label": "机构解读",
+    "n": 5
+   },
+   {
+    "key": "T4",
+    "label": "社区复盘",
+    "n": 5
+   }
+  ],
+  "note": "机构口径的 5 篇聚合了 20 余家券商与公募，全部转述同一份 285 字通稿；唯一有增量的数字（两融 11-19 起六连降、累计 −871 亿）只出现在社区复盘里。"
+ },
+ "time_split": {
+  "sse_am_pct": 0.28,
+  "sse_pm_pp": 3.44,
+  "chinext_am_pct": 3.79,
+  "chinext_pm_pp": 7.54,
+  "source": "manual",
+  "note": "上午收盘为华夏时报口径；午后是 1.0373/1.0028−1 与 1.1161/1.0379−1 的复利残差。"
+ },
+ "narratives": [
+  {
+   "id": "N1",
+   "title": "政策托底（国常会）",
+   "verdict": "partial",
+   "line": "解释午后 3.4 / 7.5pp，不解释上午"
+  },
+  {
+   "id": "N2",
+   "title": "海外半导体尾部风险缓释",
+   "verdict": "hold",
+   "line": "早盘创业板 +3.79%，科创板残差 +2.0pp"
+  },
+  {
+   "id": "N3",
+   "title": "超跌与筹码出清",
+   "verdict": "hold",
+   "line": "R² 0.44、五分位单调，是当日主项"
+  },
+  {
+   "id": "N4",
+   "title": "杠杆资金回流",
+   "verdict": "refuted",
+   "line": "两融六连降 −871 亿；新规 11-30 才生效"
+  },
+  {
+   "id": "N5",
+   "title": "ETF 与回购托底",
+   "verdict": "unknown",
+   "line": "申赎 T+1 披露，当日只有成交 6380 亿（含换手）"
+  }
+ ],
+ "hypotheses": [
+  {
+   "id": "H1",
+   "claim": "政策只决定哪一天，不决定多高",
+   "rule": "融资余额较 11-27 变化 < +100 亿，且沪深300 收涨",
+   "at": "T+1",
+   "check": {
+    "all": [
+     {
+      "metric": "margin_chg_yi",
+      "op": "lt",
+      "threshold": 100,
+      "unit": " 亿",
+      "label": "两融余额变化"
+     },
+     {
+      "metric": "t1_ret_pct",
+      "op": "gt",
+      "threshold": 0,
+      "unit": "%",
+      "label": "T+1 沪深300"
+     }
+    ]
+   }
+  },
+  {
+   "id": "H2",
+   "claim": "11-27 是空头回补与衍生品挤压，不是配置盘建仓",
+   "rule": "11-30 高开回吐（实体为负）且涨停 < 200 家",
+   "at": "T+1",
+   "check": {
+    "all": [
+     {
+      "metric": "t1_body_pct",
+      "op": "lt",
+      "threshold": 0,
+      "unit": "%",
+      "label": "T+1 实体"
+     },
+     {
+      "metric": "t1_limit_up",
+      "op": "lt",
+      "threshold": 200,
+      "unit": " 家",
+      "label": "T+1 涨停"
+     }
+    ]
+   }
+  },
+  {
+   "id": "H3",
+   "claim": "11-27 的领涨股在 T+5 跑输全市场",
+   "rule": "涨停组 T+5 中位收益 − 全市场中位 < 0",
+   "at": "T+5",
+   "check": {
+    "all": [
+     {
+      "metric": "t5_limitup_spread_pct",
+      "op": "lt",
+      "threshold": 0,
+      "unit": "pp",
+      "label": "涨停组超额"
+     }
+    ]
+   }
+  },
+  {
+   "id": "H4",
+   "claim": "这是一次从红利到成长的存量搬家，不是增量入市",
+   "rule": "5 日内红利相对成长继续走弱，且两市成交回落至 1.5 万亿下",
+   "at": "T+5",
+   "check": null
+  },
+  {
+   "id": "H5",
+   "claim": "外部约束（加息预期、全球 AI 降估值）未解除，政策只能对冲 5–10 个交易日",
+   "rule": "A 股半导体与费城半导体指数（SOX）背离是否收敛",
+   "at": "T+5",
+   "check": null
+  },
+  {
+   "id": "H6",
+   "claim": "叙事半衰期：可核对性越强，定价越快、衰减越早",
+   "rule": "T+3 后政策相关表述是否仍是券商周报主标题",
+   "at": "T+3",
+   "check": null
+  }
+ ],
+ "crosssec": {
+  "n": 5571,
+  "spearman": -0.486,
+  "limit_up_profile": {
+   "n": 439,
+   "ret20_med_pct": -16.0,
+   "ret20_all_med_pct": -14.35
+  },
+  "ret_median_pct": 6.9,
+  "up_share": 0.965,
+  "limit_up_n": 439,
+  "share_positive_20d_ret": 0.1095,
+  "regression": {
+   "x": [
+    "ret20_pre",
+    "vol20_pre",
+    "ln_amt"
+   ],
+   "coef_std": [
+    -1.449,
+    2.577,
+    -0.136
+   ],
+   "t": [
+    -18.07,
+    32.99,
+    -2.4
+   ],
+   "r2": 0.4401
+  },
+  "quintiles": [
+   {
+    "bucket": "Q1",
+    "n": 1115,
+    "ret20_med_pct": -23.69,
+    "ret_med_pct": 9.84,
+    "limit_up_share": 0.1229
+   },
+   {
+    "bucket": "Q2",
+    "n": 1114,
+    "ret20_med_pct": -18.3,
+    "ret_med_pct": 8.05,
+    "limit_up_share": 0.0691
+   },
+   {
+    "bucket": "Q3",
+    "n": 1114,
+    "ret20_med_pct": -14.34,
+    "ret_med_pct": 6.57,
+    "limit_up_share": 0.0601
+   },
+   {
+    "bucket": "Q4",
+    "n": 1114,
+    "ret20_med_pct": -9.48,
+    "ret_med_pct": 5.14,
+    "limit_up_share": 0.0575
+   },
+   {
+    "bucket": "Q5",
+    "n": 1114,
+    "ret20_med_pct": 0.97,
+    "ret_med_pct": 3.17,
+    "limit_up_share": 0.0844
+   }
+  ],
+  "resid_by_board": [
+   {
+    "board": "科创板",
+    "n": 616,
+    "resid_med_pp": 2.03,
+    "ret_med_pct": 11.7
+   },
+   {
+    "board": "创业板",
+    "n": 1410,
+    "resid_med_pp": 1.03,
+    "ret_med_pct": 9.07
+   },
+   {
+    "board": "北交所",
+    "n": 354,
+    "resid_med_pp": 0.88,
+    "ret_med_pct": 8.18
+   },
+   {
+    "board": "主板",
+    "n": 3191,
+    "resid_med_pp": -0.87,
+    "ret_med_pct": 5.2
+   }
+  ],
+  "resid_std_pp": 3.4,
+  "top_resid": [
+   {
+    "symbol": "920799.BJ",
+    "name": "艾融软件",
+    "ret_pct": 30.0,
+    "resid_pp": 21.63
+   },
+   {
+    "symbol": "920592.BJ",
+    "name": "华信永道",
+    "ret_pct": 29.96,
+    "resid_pp": 19.82
+   },
+   {
+    "symbol": "920092.BJ",
+    "name": "汉鑫科技",
+    "ret_pct": 29.97,
+    "resid_pp": 17.43
+   },
+   {
+    "symbol": "920493.BJ",
+    "name": "并行科技",
+    "ret_pct": 27.78,
+    "resid_pp": 16.53
+   },
+   {
+    "symbol": "920298.BJ",
+    "name": "腾信精密",
+    "ret_pct": 30.0,
+    "resid_pp": 16.43
+   },
+   {
+    "symbol": "920186.BJ",
+    "name": "中科仪",
+    "ret_pct": 26.0,
+    "resid_pp": 16.21
+   },
+   {
+    "symbol": "920438.BJ",
+    "name": "戈碧迦",
+    "ret_pct": 25.67,
+    "resid_pp": 14.72
+   },
+   {
+    "symbol": "300324.SZ",
+    "name": "旋极信息",
+    "ret_pct": 20.04,
+    "resid_pp": 13.43
+   }
+  ],
+  "bottom_resid": [
+   {
+    "symbol": "688066.SH",
+    "name": "*ST航图",
+    "ret_pct": -6.59,
+    "resid_pp": -26.25
+   },
+   {
+    "symbol": "300044.SZ",
+    "name": "*ST赛为",
+    "ret_pct": -8.77,
+    "resid_pp": -21.71
+   },
+   {
+    "symbol": "001219.SZ",
+    "name": "青岛食品",
+    "ret_pct": -9.99,
+    "resid_pp": -20.26
+   },
+   {
+    "symbol": "002696.SZ",
+    "name": "百洋股份",
+    "ret_pct": -3.18,
+    "resid_pp": -20.25
+   },
+   {
+    "symbol": "000826.SZ",
+    "name": "*ST启环",
+    "ret_pct": -5.45,
+    "resid_pp": -19.4
+   },
+   {
+    "symbol": "600838.SH",
+    "name": "上海九百",
+    "ret_pct": -3.06,
+    "resid_pp": -18.42
+   },
+   {
+    "symbol": "000820.SZ",
+    "name": "ST节能",
+    "ret_pct": -7.5,
+    "resid_pp": -17.6
+   },
+   {
+    "symbol": "601086.SH",
+    "name": "国芳集团",
+    "ret_pct": -4.07,
+    "resid_pp": -16.56
+   }
+  ]
+ }
+}
