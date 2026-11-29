@@ -233,5 +233,6 @@ backend/.venv/Scripts/python.exe analysis/_confirm_price.py --boot 20000
 ```
 
 输出 `analysis/_confirm_price.json`（完整结果）与 `analysis/_confirm_events.csv`（116 行事件表）。
-页面数字在 `frontend/src/pages/narrative/data.ts` 的 `STRUCT_TESTS.confirmP20Net`，
-文案在 `Structure.tsx`；两处都已改为净窗口口径。
+冻结数字在 `frontend/src/pages/narrative/data.ts` 的 `STRUCT_TESTS`（`confirmP20Net` /
+`confirmNetDiffPp` / `confirmWindowDriftPct`）——注意该常量目前**无组件引用**，是审计记录；
+页面实际显示的是 `Structure.tsx` 里的文案，两处已同步为净窗口口径。
