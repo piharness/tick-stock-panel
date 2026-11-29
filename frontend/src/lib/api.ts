@@ -5667,7 +5667,9 @@ export const api = {
     request<{ ok: boolean; rows: number }>('/api/regime/mainline/recompute', { method: 'POST' }),
 
   /** 叙事账本：温度 / 主线 / 资金四路 / 指数波动 / 词频（每块自带 as_of）。 */
-  narrativeLedger: () => request<NarrativeLedger>('/api/narrative/ledger'),
+  // 冷启动在 9p 挂载上要读 25 个分区 + 指数全历史，实测 10–19s（热后 3ms）。
+  // 默认 30s 会在容器刚起来时误报超时，这里给 60s。
+  narrativeLedger: () => request<NarrativeLedger>('/api/narrative/ledger', { timeoutMs: 60_000 }),
   mainlineFilterUpdate: (payload: { min_members?: number; max_members?: number; blacklist?: string[]; exclude_st?: boolean }) =>
     request<MainlineFilter>('/api/settings/preferences/mainline-filter', {
       method: 'PUT',

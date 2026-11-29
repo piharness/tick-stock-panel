@@ -286,6 +286,14 @@ def _flows(data_dir: Path) -> dict:
 
 # ---------------------------------------------------------------- 指数波动
 
+#: 进程内缓存: (最新分区目录名, 结果)。9p 挂载上每次 read_parquet 的 open 成本
+#: 比本地高一个量级, 结构块单次 9.5s 里大半花在重复打开同样的文件。
+#: 键用「最新 date= 目录名」而不是 mtime: 9p 上 stat 也不便宜, 且同一天数据
+#: 被修正的场景对日内读数无影响(收盘后流水线会换日期)。
+_PX_CACHE: dict[str, tuple[str, "pl.DataFrame"]] = {}
+_AMT_CACHE: dict[str, tuple[str, dict]] = {}
+
+
 def _index_px(data_dir: Path) -> pl.DataFrame | None:
     """指数收盘序列：全历史回填 + 近端实盘分区，拼完去重。
 
@@ -295,6 +303,10 @@ def _index_px(data_dir: Path) -> pl.DataFrame | None:
     live = sorted((data_dir / "kline_index_daily").glob("date=*/part.parquet"))
     if not live:
         return None
+    stamp = live[-1].parent.name
+    hit = _PX_CACHE.get(str(data_dir))
+    if hit and hit[0] == stamp:
+        return hit[1]
     # 分区列集不一致（部分日分区多一列 quote_ts）⇒ 用 scan + extra_columns=ignore，
     # 只投影需要的五列；直接 read_parquet 会在 concat 时报 schema lengths differ。
     tail = pl.scan_parquet([str(f) for f in live[-40:]], extra_columns="ignore").select(
@@ -308,11 +320,13 @@ def _index_px(data_dir: Path) -> pl.DataFrame | None:
     if full_p.exists():
         full = pl.read_parquet(full_p, columns=["symbol", "date", "open", "close", "low"])
         frames.append(full.filter(pl.col("date") < tail["date"].min()))
-    return (
+    out = (
         pl.concat(frames, how="vertical_relaxed")
         .unique(subset=["symbol", "date"], keep="last")
         .sort(["symbol", "date"])
     )
+    _PX_CACHE[str(data_dir)] = (stamp, out)
+    return out
 
 
 def _index(data_dir: Path) -> dict:
@@ -418,7 +432,7 @@ def _broad_etf(px: pl.DataFrame, data_dir: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- 结构状态
 
-def _recent_amount(data_dir: Path, end: object, n: int = 45) -> dict:
+def _recent_amount(data_dir: Path, end: object, n: int = 25) -> dict:
     """最近 n 个交易日的全市场成交额（按分区求和）。
 
     为什么不直接用 regime_history.total_amount：2026-11-05/06/11/12 四天被
@@ -429,6 +443,12 @@ def _recent_amount(data_dir: Path, end: object, n: int = 45) -> dict:
     """
     files = sorted((data_dir / "kline_daily_enriched").glob("date=*/part.parquet"))
     sel = [f for f in files if f.parent.name.split("=", 1)[1] <= _iso(end)][-n:]
+    if not sel:
+        return {}
+    stamp = sel[-1].parent.name
+    hit = _AMT_CACHE.get(str(data_dir))
+    if hit and hit[0] == stamp and len(hit[1]) >= n - 1:
+        return hit[1]
     out: dict = {}
     for f in sel:
         d = f.parent.name.split("=", 1)[1]
@@ -436,6 +456,7 @@ def _recent_amount(data_dir: Path, end: object, n: int = 45) -> dict:
             out[d] = float(pl.read_parquet(f, columns=["amount"])["amount"].sum())
         except Exception:  # noqa: BLE001 — 单日分区坏了就跳过，量比会少一天
             continue
+    _AMT_CACHE[str(data_dir)] = (stamp, out)
     return out
 
 
@@ -457,7 +478,7 @@ def _structure(data_dir: Path) -> dict:
     px = _index_px(data_dir)
     if px is None:
         return {"ok": False, "error": "指数分区为空，无法确认三日跟随"}
-    amount = _recent_amount(data_dir, hist["date"][-1], 45)
+    amount = _recent_amount(data_dir, hist["date"][-1], 25)
     return _classify_structure(hist, px, amount)
 
 
