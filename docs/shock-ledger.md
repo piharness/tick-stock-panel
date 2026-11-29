@@ -80,16 +80,38 @@
 `latest` 只对 `verdict = open` 的事件输出（「还在不在」）；
 已结算事件只留四格结算——同一个字段表两种东西，读者会把「三天前判失败」看成「至今 +7.8%」。
 
+## 4.5 页面主内容是「每日复盘」，账本是它的底层
+
+台账是审计工具：一条事件二十天才结算一次，每天打开看到同一张表。
+人每天收盘后要读的是另外三件事——今天和昨天比什么变了、为什么、明天涨/平/跌分别做什么。
+所以页面第一屏是**生成的复盘文章**（`backend/app/services/narrative_review.py`），账本退到第二屏。
+
+复盘固定六节，缺一节就是残篇：
+
+| 节 | 回答什么 | 数据来源 |
+|---|---|---|
+| 今天是什么日子 | 定性：点火 / 确认窗口 / 确认 / 失败 / 低位 / 无事件 | `regime_history` 判定列 |
+| 和昨天比，什么变了 | 广度、涨停、成交额、风格差、涨停集中的板块 | 前两项 + 指数分区 + `mainline_history` |
+| 为什么 | 点火日拆位置 / 触发 / 反证；无事件日给档位历史期望 | `shock_rules` + `ZONES` |
+| 昨天的判断对了吗 | 昨日 playbook 的逐条兑现 | 昨日复盘存档 |
+| 明天怎么办 | 涨 / 平 / 跌三态 + 失败线 | 冻结次日分布 `NEXT` |
+| 长期假设 | 台账确认率 vs 先验、两融背景 | `shock_ledger` + `margin` |
+
+**文字由数据决定，不调用模型**：同一份数据必须得到同一篇文字，否则「昨天说过的」无法被今天检验。
+落盘 `data/narrative/reviews/YYYY-MM-DD.json`，保留 120 天；命中当天存档直接返回（首屏 0.08s，冷启动 6–9s）。
+复盘是派生内容，不入版本控制；账本才入。
+
 ## 5. 每天怎么跑
 
-`daily_pipeline` Step 2.75（在 `compute_regime` 之后、`paper_settle` 之前）：
+`daily_pipeline` Step 2.75 / 2.76（在 `compute_regime` 之后、`paper_settle` 之前）：
 
 ```python
 from app.services import shock_ledger as _shock_ledger
 shock_summary = _shock_ledger.sync(repo.store.data_dir)
 ```
 
-- 幂等，软失败（不阻断主管道）；失败时页面标 `stale`，不白屏。
+- Step 2.75 `shock_ledger.sync` 结算台账；Step 2.76 `narrative_review.sync` 生成当日复盘。
+- 两步都幂等、软失败（不阻断主管道）；失败时页面标 `stale`，不白屏。
 - 页面首次访问发现账本落后时会在锁内同步一次（新部署不会是空表）。
 
 ## 6. 当前台账（2026-11-29）

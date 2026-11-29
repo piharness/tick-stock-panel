@@ -854,9 +854,18 @@ def build(repo) -> dict:
 
         return shock_ledger.build(data_dir)
 
+    def _review() -> dict:
+        # 每日复盘是页面主内容；与台账分开装配，复盘失败不该让台账也消失。
+        from app.services import narrative_review
+
+        out = narrative_review.build(data_dir)
+        out["history"] = narrative_review.history(data_dir, 20)
+        return out
+
     tasks = {
         "temp": lambda: _temp(data_dir),
         "structure": lambda: _structure(data_dir),
+        "review": _review,
         "shocks": _shocks,
         "mainline": lambda: _mainline(repo, data_dir),
         "flows": lambda: _flows(data_dir),

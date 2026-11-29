@@ -48,6 +48,37 @@ const ledger = vi.hoisted(() => ({
       confirmed: null, confirm_detail: null,
       disclaimer: '状态是规则输出，不是预测。',
     },
+    review: {
+      ok: true, date: '2026-11-27', prev_date: '2026-11-26', kind: 'shock',
+      headline: '点火：428 家涨停，18.4% 站在 MA20 上方',
+      facts: {
+        date: '2026-11-27', prev_date: '2026-11-26', median_pct: 7.01, prev_median_pct: -0.79,
+        above20: 18.4, prev_above20: 7.1, d_above_pp: 11.3, limit_up: 428, prev_limit_up: 67,
+        limit_down: 1, first_board: 399, ge2: 29, max_consec: 6, broken: 31, seal_rate: 86.6,
+        up_share: 96.9, amount_yi: 20173, prev_amount_yi: 13260, amt_ratio: 1.25,
+        shock: true, regime: 'washout', pos250: 14.2, r60: -12.3, hs300_ret: 4.17,
+        cyb_ret: 11.61, kc50_ret: 15.07, sz50_ret: 2.94, bank_ret: -1.72, div_ret: 0.07,
+        hs300_close: 4063.06, hs300_low: 3883.8, hs300_open: 3909.0,
+        tops: [{ name: '存储芯片', lu: 72, boards: 3 }],
+        margin: { as_of: '2026-11-19', balance_yi: 21927, chg5_yi: -811, pct_float: 2.52 },
+      },
+      sections: [
+        { h: '今天是什么日子', ps: ['今天是 S1 点火：全市场中位涨幅 +7.01%，428 家涨停。'] },
+        { h: '和昨天比，什么变了', ps: ['广度从 7.1% 到 18.4%（+11.3pp）。'] },
+        { h: '为什么发生', ps: ['**位置是必要条件。** 沪深300 在 250 日区间 14.2%。'] },
+        { h: '昨天的判断对了吗', ps: ['这是复盘的第一天，没有昨天的判断可以检验。'] },
+        { h: '明天怎么办', ps: ['先说明统计能给什么：「洗盘档 + 涨停 428 家」没有第二个样本。'] },
+        { h: '长期假设', ps: ['台账里有 3 次点火，已结算 2 次。'] },
+      ],
+      playbook: {
+        if_up: '高开 >0.8% 且 10:30 不破开盘：不追第一波。',
+        if_flat: '开在 ±0.8%、盘中回踩后收平：不动。',
+        if_down: '平开后跌破 −1.5% 且 14:00 未收回：减到 25% 以下。',
+        stop: 3883.8,
+        checks: [{ claim: '次日盘中会跌破前收', result: 'pending', detail: '历史 92%' }],
+      },
+      history: [{ date: '2026-11-27', kind: 'shock', headline: '点火：428 家涨停' }],
+    },
     shocks: {
       ok: true, as_of: '2026-11-27', rules_version: 1, stale: false,
       coverage: { start: '2025-05-07', end: '2026-11-27', days: 382 },
@@ -177,8 +208,11 @@ afterEach(() => {
 
 it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
-  expect(text).toContain('点火只要一天，交代要二十天')
-  expect(text).toContain('冲击账本')
+  expect(text).toContain('今天发生了什么，明天做什么')
+  expect(text).toContain('点火：428 家涨停')
+  expect(text).toContain('今天是什么日子')
+  expect(text).toContain('明天怎么办')
+  expect(text).toContain('不追第一波')
   expect(text).toContain('假设记分板')
   expect(text).toContain('2026-04-08')
   expect(text).toContain('待结算')

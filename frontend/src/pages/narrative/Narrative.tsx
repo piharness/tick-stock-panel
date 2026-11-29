@@ -31,6 +31,7 @@ import {
 } from './data'
 import { Structure } from './Structure'
 import { ShockLedger } from './ShockLedger'
+import { DailyReview } from './DailyReview'
 
 const sgn = (v: number, d = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`
 const tone = (v: number) => (v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground')
@@ -189,17 +190,16 @@ export function Narrative() {
       <header className="flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            研究结论 · 冲击账本 · 每日结算（{b?.shocks?.as_of ?? META.asOf}）
+            每日复盘 · 收盘后更新（{b?.review?.date ?? b?.shocks?.as_of ?? META.asOf}）
           </div>
           <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
-            冲击<span className="mx-2.5 font-light text-muted/40">/</span>点火只要一天，交代要二十天
+            复盘<span className="mx-2.5 font-light text-muted/40">/</span>今天发生了什么，明天做什么
           </h1>
           <p className="mt-3 max-w-[46em] text-[14px] leading-[1.8] text-secondary">
-            这一页只做两件事：把今天的位置换算成仓位上限，把每一次点火在 T+1 / T+3 / T+5 / T+20 各结算一次。
-            规则是冻结的——冲击 = 中位涨幅 ≥4%，或广度单日 +15pp 且上涨占比 ≥85%，再乘 1.05 倍量能；
-            三日确认 = 价格不破、广度再扩 5pp 且不低于 30%、量能守住 80%。
-            <span className="text-foreground">它不预测下周，只保证每一次判断都留下不可事后修改的记录。</span>
-            旧的叙事检验已归档在页尾。
+            每天收盘后自动生成：今天的定性、和昨天比什么变了、为什么、昨天的判断兑现没有、
+            明天涨平跌三态分别怎么做。判断写下来才有资格被检验，
+            <span className="text-foreground">所以每一篇都留档，不回头改</span>。
+            下面的账本记的是同一件事的另一面——每次点火在 T+1 / T+3 / T+5 / T+20 的结算。
           </p>
         </div>
         <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
@@ -212,7 +212,11 @@ export function Narrative() {
         </div>
       </header>
 
-      <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} />
+      <DailyReview data={b?.review} loading={q.isLoading} />
+
+      <div className="mt-16 border-t border-border pt-6">
+        <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} compact />
+      </div>
 
       <details className="mt-16 border-t border-border pt-6">
         <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">

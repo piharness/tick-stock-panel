@@ -1340,6 +1340,68 @@ export interface NarrativeStructure extends NarrativeBlock {
   disclaimer?: string
 }
 
+export type NarrativeReviewKind = 'shock' | 'confirming' | 'confirmed' | 'failed' | 'washout' | 'quiet'
+
+export interface NarrativeReviewFacts {
+  date: string
+  prev_date: string
+  median_pct: number | null
+  prev_median_pct: number | null
+  above20: number | null
+  prev_above20: number | null
+  d_above_pp: number | null
+  limit_up: number
+  prev_limit_up: number
+  limit_down: number
+  first_board: number
+  ge2: number
+  max_consec: number
+  broken: number
+  seal_rate: number | null
+  up_share: number | null
+  amount_yi: number
+  prev_amount_yi: number
+  amt_ratio: number | null
+  shock: boolean
+  regime: NarrativeStructureRegime
+  pos250: number | null
+  r60: number | null
+  hs300_ret: number | null
+  cyb_ret: number | null
+  kc50_ret: number | null
+  sz50_ret: number | null
+  bank_ret: number | null
+  div_ret: number | null
+  hs300_close: number | null
+  hs300_low: number | null
+  hs300_open: number | null
+  tops?: Array<{ name: string; lu: number; boards: number }>
+  margin?: { as_of: string; balance_yi: number; chg5_yi: number; pct_float: number } | null
+}
+
+export interface NarrativeReviewSection {
+  h: string
+  ps: string[]
+  table?: Array<{ claim: string; result: string; detail: string }> | null
+}
+
+export interface NarrativeReview extends NarrativeBlock {
+  date?: string
+  prev_date?: string
+  kind?: NarrativeReviewKind
+  headline?: string
+  facts?: NarrativeReviewFacts
+  sections?: NarrativeReviewSection[]
+  playbook?: {
+    if_up: string
+    if_flat: string
+    if_down: string
+    stop: number | null
+    checks: Array<{ claim: string; result: string; detail: string }>
+  } | null
+  history?: Array<{ date: string; kind: string; headline: string }>
+}
+
 export type NarrativeShockVerdict = 'open' | 'confirmed' | 'failed'
 
 export interface NarrativeShockEvent {
@@ -1416,6 +1478,7 @@ export interface NarrativeLedger {
   blocks: {
     temp: NarrativeTemp
     structure: NarrativeStructure
+    review: NarrativeReview
     shocks: NarrativeShocks
     mainline: NarrativeMainline
     flows: NarrativeFlows

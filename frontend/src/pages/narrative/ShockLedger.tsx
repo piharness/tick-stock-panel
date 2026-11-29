@@ -261,20 +261,24 @@ function ScoreRow({
 }
 
 export function ShockLedger({
-  block, structure, loading,
+  block, structure, loading, compact = false,
 }: {
   block?: NarrativeShocks
   structure?: NarrativeStructure
   loading?: boolean
+  /** compact：作为「底层账本」嵌在复盘下面，不再重复今日卡与说明。 */
+  compact?: boolean
 }) {
   const events = block?.events ?? []
   const sb = block?.scoreboard
   const read = sb?.status === 'readable'
 
   return (
-    <div className="mt-8">
+    <div className={compact ? 'mt-3' : 'mt-8'}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷零 · 冲击账本</div>
+        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
+        {compact ? '账本 · 每次点火的结算' : '卷零 · 冲击账本'}
+      </div>
         <div className="font-mono text-[11px] tabular-nums text-muted">
           {block?.coverage
             ? `${block.coverage.start} ~ ${block.coverage.end} · ${block.coverage.days} 个交易日 · 规则 v${block.rules_version}`
@@ -283,16 +287,19 @@ export function ShockLedger({
         </div>
       </div>
 
-      <h2 className="mt-3 text-[22px] font-medium leading-[1.3] tracking-[-0.01em] text-foreground">
-        每一次点火，都要在三日之后给一个交代
-      </h2>
-      <p className="mt-2 max-w-[52em] text-[13px] leading-[1.8] text-secondary">
-        这一页不预测下周。它只做一件事：把每一次满足条件的冲击日记下来，
-        在 T+1 / T+3 / T+5 / T+20 各结算一次，然后把「规则说的」和「实际发生的」并排放。
-        先验是 2014 年以来 116 次冲击的冻结统计；实测从 {block?.coverage?.start ?? '2025-05'} 起累积。
-      </p>
-
-      <TodayCard s={structure} />
+      {!compact ? (
+        <>
+          <h2 className="mt-3 text-[22px] font-medium leading-[1.3] tracking-[-0.01em] text-foreground">
+            每一次点火，都要在三日之后给一个交代
+          </h2>
+          <p className="mt-2 max-w-[52em] text-[13px] leading-[1.8] text-secondary">
+            这一页不预测下周。它只做一件事：把每一次满足条件的冲击日记下来，
+            在 T+1 / T+3 / T+5 / T+20 各结算一次，然后把「规则说的」和「实际发生的」并排放。
+            先验是 2014 年以来 116 次冲击的冻结统计；实测从 {block?.coverage?.start ?? '2025-05'} 起累积。
+          </p>
+          <TodayCard s={structure} />
+        </>
+      ) : null}
 
       {block && block.ok === false ? (
         <div className="mt-6 border-l-2 border-warning pl-4 text-[13px] text-secondary">
