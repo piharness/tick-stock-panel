@@ -99,11 +99,14 @@ export function DailyReview({ data, loading }: { data?: NarrativeReview; loading
         {data.headline}
       </h2>
 
-      <div className="mt-2 max-w-[46em] border-b border-border pb-2" />
+      <div className="mt-3 max-w-[46em] border-b border-border pb-1" />
 
       {(data.sections ?? []).map((sec, idx) => (
         <section key={sec.h} className={cn('max-w-[46em]', idx === 0 ? 'mt-6' : 'mt-9')}>
-          <h3 className="text-[13px] font-medium tracking-[0.06em] text-muted">{sec.h}</h3>
+          <h3 className="flex items-center gap-2.5 text-[14px] font-medium tracking-[0.02em] text-foreground">
+            <span aria-hidden className="h-[2px] w-[16px] shrink-0 bg-foreground/35" />
+            {sec.h}
+          </h3>
           {sec.ps.map((p, i) => <Para key={i} text={p} />)}
           {sec.h === '明天怎么办' && data.playbook ? <Playbook pb={data.playbook} /> : null}
           {sec.table && sec.table.length > 0 ? (
