@@ -30,7 +30,8 @@ REGISTRY 的四列是**从代码读出来的声明**（cron 时点、判据名�
     python scripts/data_maintenance_audit.py --json     # 机器读
     python scripts/data_maintenance_audit.py --only 行情
     python scripts/data_maintenance_audit.py --coverage # 未登记项明细
-    python scripts/data_maintenance_audit.py --strict   # 红项/未分类 ⇒ 退出码 1
+    python scripts/data_maintenance_audit.py --strict   # 违约(红/未分类/容量越界) ⇒ 退出码 1
+    python scripts/data_maintenance_audit.py --strict --alert out.json   # 违约清单落盘，供心跳消费
 """
 from __future__ import annotations
 
@@ -634,6 +635,24 @@ def crosscheck_api(base: str, observed: dict[str, Observed]) -> list[str]:
     return out
 
 
+def breaches(scored: list[tuple[tuple[str, str], Observed]],
+             unknown: list[tuple[str, int, float]]) -> dict[str, list[str]]:
+    """把「合同违约」收敛成一个定义，别让退出码的判据散在 main 里。
+
+    违约（退 1）：红（声称自动却落后）、未分类（盘上有表里没有）、容量越界。
+    警示（不退 1，只进告警）：自动链路「落后=0 但有洞」——判据没拦住那天的失败。
+    其余（手动链路落后、无判据、按需）不算违约：它们本来就没有 SLA，缺的是 as_of。
+    """
+    red = [o.asset.label for (lvl, _r), o in scored if lvl == "红"]
+    cap = [o.asset.label for (lvl, _r), o in scored
+           if o.asset.cap_mb and o.size_mb > o.asset.cap_mb * 1.05]
+    unreg = [n for n, _f, _s in unknown]
+    holed = [o.asset.label for (lvl, _r), o in scored
+             if o.holes and o.asset.update_kind in (CRON, PIPELINE)
+             and (o.behind or 0) == 0]
+    return {"red": red, "cap": cap, "unregistered": unreg, "holed": holed}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="数据资产维护体检")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
@@ -643,7 +662,9 @@ def main() -> int:
     ap.add_argument("--coverage", action="store_true",
                     help="列出未登记的顶层条目（默认只给汇总）")
     ap.add_argument("--strict", action="store_true",
-                    help="有红项或未分类条目时退出码 1（供定时任务当门禁用）")
+                    help="红项/未分类/容量越界时退出码 1（供定时任务当门禁用）")
+    ap.add_argument("--alert", default=None, metavar="PATH",
+                    help="把违约清单写成 JSON（供外部心跳/通知消费），与 --strict 正交")
     args = ap.parse_args()
 
     today = date.today()
@@ -753,8 +774,19 @@ def main() -> int:
         if cov["missing"]:
             print("    登记了但盘上没有：" + "、".join(cov["missing"]))
 
-    reds = sum(1 for (lvl, _r), _o in scored if lvl == "红")
-    failed = reds + len(unknown)
+    b = breaches(scored, unknown)
+    failed = len(b["red"]) + len(b["cap"]) + len(b["unregistered"])
+
+    if args.alert:
+        alert = {
+            "as_of": today.isoformat(),
+            "prev_session": _prev_session(today).isoformat(),
+            "exit_code": 1 if failed else 0,
+            "breaches": b,
+            "tally": {k: v for k, v in tally.items()},
+        }
+        Path(args.alert).write_text(
+            json.dumps(alert, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if args.api:
         diffs = crosscheck_api(args.api, {o.asset.key: o for o in rows})
@@ -767,8 +799,10 @@ def main() -> int:
                 print("  " + line)
 
     if args.strict and failed:
-        print(f"STRICT：{failed} 项不通过（红 {reds} + "
-              f"未分类 {len(unknown)}）")
+        print(f"STRICT：{failed} 项违约（红 {len(b['red'])} + 容量越界 {len(b['cap'])} + "
+              f"未分类 {len(b['unregistered'])}）")
+        if b["holed"]:
+            print(f"  警示（不退出）：自动链路有洞——{'、'.join(b['holed'])}")
         return 1
     return 0
 

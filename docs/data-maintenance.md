@@ -157,25 +157,28 @@
 - **缺口 + stale 双检测**（`regime_builder`）：不是只看「有没有新行」，还看「旧行有没有被覆写」。
 - **指纹缓存 + ETag**（`shortline`）：缓存失效由数据/代码指纹决定，不用人工清。
 
-## 5. 建议的下一步（按 ROI）
+## 5. 收敛后的行动（只剩三件事）
 
-1. **一个对账作业，而不是四十个**：把本文 REGISTRY 搬进
-   `backend/app/services/data_contract.py`（唯一声明点），在管道末尾加
-   `Step 2.95 维护对账`：`expected(last_session)` vs `actual(latest)`，红项写
-   `alert_store` + job result，数据页顶部一条「维护状态」。这样 44 类一次性获得 SLA，
-   而不是给每类各写一份判据（那会造出第五个「数据新鲜度」定义点）。
-2. **龙虎榜失败升级**：`state != ok` 时写 `alert_store`（现在只有 WARNING），
-   消息里带可直接执行的 backfill 命令。
-3. **手工面先「标 as_of」，再谈自动化**：席位 / 财务 / 多周期归档，页面显式显示
-   「数据止于 X」比改成 cron 便宜，也更诚实。
-4. **回收**：先做零风险的那一刀 —— 启动时扫 `.<name>.*.tmp` 且 mtime > 1 天
-   （G8，629 MB 立刻回来，不碰任何在用数据）；再谈 `logs` 90 天、
-   `_diag_*`/`_probe_*`/`backfill_*` 30 天，或迁出 `data/`。
-5. **外部心跳**：独立于 web 进程的每日一次探针（跑本脚本 `--api`），失败发通知 ——
-   这是唯一能发现「进程根本没起来」的机制。
+审计器已经能吐出**合同违约清单**（`--strict --alert` 写入结构化 JSON，违约=红/未分类/容量越界，
+警示=自动链路有洞），告警出口不再是一句口号。剩下三件事按依赖顺序排：
 
+1. **补龙虎榜**（解锁 G1，红归零）：`python backend/scripts/backfill_dragon_tiger.py --dry-run`
+   先看缺 11-10/11-26/11-27，去掉 `--dry-run` 重跑。**别加 `--force`**。
+   这是唯一一条「必须人做」的，因为它要对外部接口发真实请求。
+2. **龙虎榜失败升级**（封住 G1 复发）：`state != ok` 时写 `alert_store`（现在只有 WARNING），
+   消息里带可直接执行的 backfill 命令 —— 让「这次失败」下次会响。
+3. **外部心跳接线**：独立于 web 进程的每日一次探针，跑
+   `data_maintenance_audit.py --strict --alert <告警文件>`，退出码非 0 或警示非空就发通知。
+   这是唯一能发现「进程根本没起来」的机制（G7）。
+
+其余都降级为「可选，不阻塞」：`.tmp` 孤儿 629MB 清掉（G8，零风险，等确认）；
+手工面（席位/财务/多周期）先标 as_of 再谈自动化；`logs`/`_diag_*` 的保留期。
 **不做什么**：不要给 15/30/60 分钟补增量链路（上游只保 N 根，等于用带宽换不存在的
 历史）；不要为「按需」类数据编 SLA（它们本来就是研究产物，缺的是 as_of 不是定时）。
+
+验收（可证伪）：① 龙虎榜补完后 `--strict` 红归零（当前红 1 = 龙虎榜）；
+② 补完连续 5 个交易日，人工删一天分区，`--strict` 须在 10 分钟内退出非 0；
+③ 假红为 0（月分区不误判，已有护栏）；④ `--api` 与 `/api/data/status` 零分叉（本会话已实测一致）。
 
 ## 6. 复跑
 
@@ -183,7 +186,8 @@
 # 表；带 --api 时与 /api/data/status 交叉核对（两处不一致 = 页面显示了盘上没有的日期）
 backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --api http://localhost:3018
 backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --coverage   # 未登记项明细
-backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --strict     # 红项/未分类 ⇒ 退出 1
+backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --strict     # 违约 ⇒ 退出 1
+backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --strict --alert data/.scratch/dma-alert.json
 backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --json > data/.scratch/dma.json
 ```
 

@@ -100,3 +100,31 @@ def test_coverage_comes_from_disk_not_from_registry(tmp_path, monkeypatch):
     assert [t[0] for t in cov["unknown"]] == ["mystery_asset"]
     assert cov["scratch_n"] == 1
     assert cov["empty"] == ["empty_dir"]
+
+
+def _obs(key, level, cap_mb=None, holes=(), update=dma.PIPELINE, behind=0):
+    asset = dma.Asset(key, key, key, "session", "x", update,
+                      "无", "none", "无", "none", "x", "none", "", cap_mb=cap_mb)
+    size = (cap_mb * 2) if cap_mb else 1.0
+    return (level, f"reason-{key}"), dma.Observed(
+        asset=asset, exists=True, files=1, size_mb=size,
+        behind=behind, holes=list(holes))
+
+
+def test_breaches_separate_contract_from_warning():
+    scored = [
+        _obs("red", "红"),
+        _obs("cap", "橙", cap_mb=512),
+        _obs("holed_auto", "黄", holes=[date(2026, 11, 24)]),
+        _obs("holed_manual", "黄", holes=[date(2026, 11, 24)],
+             update=dma.MANUAL),
+        _obs("holed_behind", "红", holes=[date(2026, 11, 24)], behind=2),
+        _obs("green", "绿"),
+    ]
+    b = dma.breaches(scored, [("mystery", 1, 2.0)])
+    assert b["red"] == ["red", "holed_behind"]
+    assert b["cap"] == ["cap"]
+    assert b["unregistered"] == ["mystery"]
+    # 只有「自动链路 + 落后=0 + 有洞」才进警示：手动的不算，已落后(红)的不重复算
+    assert b["holed"] == ["holed_auto"]
+
