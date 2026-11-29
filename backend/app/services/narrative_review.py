@@ -18,11 +18,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import date as _date
+from datetime import date as _date, time as _time
 from pathlib import Path
 
 import polars as pl
 
+from app.market_time import cn_now
 from app.services import narrative_ledger, shock_ledger, shock_rules
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,32 @@ STYLE_NAMES = {
     "399986.SZ": "中证银行",
     "000922.SH": "中证红利",
 }
+
+
+def _clock() -> dict:
+    """当前处在交易日的哪一段。只用来决定「页面该说哪句话」，不参与判断。
+
+    节假日不单独识别（本仓没有交易日历表）：工作日按交易日处理，
+    文案不断言「今天一定开市」，只说「今天还没收盘 / 已收盘」。
+    """
+    now = cn_now()
+    t = now.time()
+    dow = now.weekday()
+    if dow >= 5:
+        phase = "weekend"
+    elif t < _time(9, 15):
+        phase = "pre_open"
+    elif t < _time(11, 30):
+        phase = "trading"
+    elif t < _time(13, 0):
+        phase = "break"
+    elif t < _time(15, 0):
+        phase = "trading"
+    elif t < _time(15, 40):
+        phase = "settling"
+    else:
+        phase = "after"
+    return {"now": now.strftime("%H:%M"), "phase": phase, "today": now.date().isoformat()}
 
 
 def _dir(data_dir: Path) -> Path:
@@ -563,6 +590,7 @@ def build(data_dir: Path) -> dict:
             # today 必须每次现算：周末/节假日打开时，文章还是上一交易日的，
             # 但「今天是几号」不能冻结在生成那天。
             cached["today"] = _date.today().isoformat()
+            cached["clock"] = _clock()
             return cached
 
     f = _facts(data_dir)
@@ -600,6 +628,7 @@ def build(data_dir: Path) -> dict:
     obj = {
         "ok": True,
         "today": _date.today().isoformat(),
+        "clock": _clock(),
         "date": f["date"],
         "prev_date": f["prev_date"],
         "engine_version": ENGINE_VERSION,

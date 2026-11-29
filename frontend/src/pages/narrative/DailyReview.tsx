@@ -66,21 +66,65 @@ function Playbook({
   )
 }
 
-/** 今天与数据日不一致时的说明。周末不是异常，是休市。 */
-function staleNote(date?: string, today?: string) {
+/**
+ * 今天与数据日不一致时的说明。
+ *
+ * 分时段说人话：周末是休市、盘前是等开盘、盘中是还没收盘、收盘后是结算中、
+ * 15:40 之后还没有就是待更新。不用同一句「数据未更新」糊过去——
+ * 那会让人在早盘十点以为程序坏了。
+ */
+export function staleNote(
+  date?: string,
+  today?: string,
+  clock?: { now: string; phase: string },
+): { tag: string; text: string } | null {
   if (!date || !today || date === today) return null
   const d = new Date(`${today}T00:00:00`)
   const dow = d.getDay()
-  const weekend = dow === 0 || dow === 6
-  if (weekend) {
+  const gap = (d.getTime() - new Date(`${date}T00:00:00`).getTime()) / 86400000
+  const now = clock?.now
+  let phase = clock?.phase
+  if (!phase) phase = dow === 0 || dow === 6 ? 'weekend' : 'after'
+
+  // 长假：工作日但数据落后 4 天以上，大概率是国庆/春节，不按「结算中」催。
+  if (phase !== 'weekend' && gap > 4) {
     return {
-      tag: '休市',
-      text: `今天是周${dow === 0 ? '日' : '六'}，没有行情。以下是 ${date}（最近交易日）的复盘，下一交易日开盘前仍然有效。`,
+      tag: '假期',
+      text: `今天没有新的收盘数据。以下是 ${date}（最近交易日）的复盘，开市后照常更新。`,
     }
   }
-  return {
-    tag: '待更新',
-    text: `${date} 的复盘已生成；今天是 ${today}，收盘数据还没到，下一篇要等收盘后。`,
+
+  switch (phase) {
+    case 'weekend':
+      return {
+        tag: '休市',
+        text: `今天是周${dow === 0 ? '日' : '六'}，没有行情。以下是 ${date}（最近交易日）的复盘，下一交易日开盘前仍然有效。`,
+      }
+    case 'pre_open':
+      return {
+        tag: '盘前',
+        text: `现在${now ? ` ${now}，` : ''}今天 09:30 开盘。以下是 ${date} 的复盘，今日这篇在收盘后生成。`,
+      }
+    case 'trading':
+      return {
+        tag: '盘中',
+        text: `现在${now ? ` ${now}，` : ''}今天还没收盘。以下是 ${date} 的复盘，今日这篇在收盘后生成。`,
+      }
+    case 'break':
+      return {
+        tag: '午间休市',
+        text: `11:30–13:00 休市。以下是 ${date} 的复盘，今日这篇在收盘后生成。`,
+      }
+    case 'settling':
+      return {
+        tag: '收盘结算中',
+        text: `今天已收盘，复盘通常 15:40 前生成。先看 ${date} 这篇。`,
+      }
+    default:
+      return {
+        tag: '待更新',
+        text: `今天已收盘，${date} 的复盘仍在生效；今日这篇还没生成，稍后刷新。`,
+      }
   }
 }
 
@@ -114,7 +158,7 @@ export function DailyReview({ data, loading }: { data?: NarrativeReview; loading
       </div>
 
       {(() => {
-        const n = staleNote(data.date, data.today)
+        const n = staleNote(data.date, data.today, data.clock)
         if (!n) return null
         return (
           <div className="mt-4 flex items-start gap-3 border-l-2 border-border pl-3">

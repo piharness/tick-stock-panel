@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Narrative } from './Narrative'
+import { staleNote } from './DailyReview'
 import { QK } from '@/lib/queryKeys'
 import { DOSE, EVENT_BUCKETS, EVENT_KIND, EVENT_MOMENTUM, KILL, LAW, LEGS, PAIR, STATE_ZONES, TIERS } from './data'
 
@@ -49,7 +50,8 @@ const ledger = vi.hoisted(() => ({
       disclaimer: '状态是规则输出，不是预测。',
     },
     review: {
-      ok: true, date: '2026-11-27', today: '2026-11-29', prev_date: '2026-11-26', kind: 'shock',
+      ok: true, date: '2026-11-27', today: '2026-11-29', clock: { now: '21:01', phase: 'weekend', today: '2026-11-29' },
+      prev_date: '2026-11-26', kind: 'shock',
       headline: '点火：428 家涨停，18.4% 站在 MA20 上方',
       facts: {
         date: '2026-11-27', prev_date: '2026-11-26', median_pct: 7.01, prev_median_pct: -0.79,
@@ -349,4 +351,29 @@ it('分块降级：某块失败时写「不可用」，不静默顶替', async (
   expect(text).toContain('缺')
   act(() => root2.unmount())
   host2.remove()
+})
+
+it('非交易日的提示按时段分开，不糊成一句「数据未更新」', () => {
+  const trading = staleNote('2026-11-27', '2026-11-30', { now: '10:23', phase: 'trading' })
+  expect(trading?.tag).toBe('盘中')
+  expect(trading?.text).toContain('还没收盘')
+  expect(trading?.text).toContain('10:23')
+
+  const pre = staleNote('2026-11-27', '2026-11-30', { now: '08:40', phase: 'pre_open' })
+  expect(pre?.tag).toBe('盘前')
+  expect(pre?.text).toContain('09:30 开盘')
+
+  const settling = staleNote('2026-11-27', '2026-11-30', { now: '15:20', phase: 'settling' })
+  expect(settling?.tag).toBe('收盘结算中')
+
+  const after = staleNote('2026-11-27', '2026-11-30', { now: '16:10', phase: 'after' })
+  expect(after?.tag).toBe('待更新')
+
+  const weekend = staleNote('2026-11-27', '2026-11-29', { now: '21:00', phase: 'weekend' })
+  expect(weekend?.tag).toBe('休市')
+
+  const holiday = staleNote('2026-09-30', '2026-10-08', { now: '10:00', phase: 'trading' })
+  expect(holiday?.tag).toBe('假期')
+
+  expect(staleNote('2026-11-27', '2026-11-27', { now: '16:00', phase: 'after' })).toBeNull()
 })
