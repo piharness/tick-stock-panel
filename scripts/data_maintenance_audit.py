@@ -578,6 +578,10 @@ def verdict(obs: Observed) -> tuple[str, str]:
         return ("红" if level == "红" else "橙",
                 f"实际 {obs.size_mb:.0f} MB 超过声明上限 {cap:.0f} MB"
                 f"（{obs.size_mb / cap:.1f}×）")
+    if level == "绿" and obs.holes:
+        # 最新分区到了，不代表每一天都到了。「按时且有判据」却缺中间某天，
+        # 说明判据根本没拦住那次失败 —— 不能让它绿着。
+        return ("黄", f"按时更新且有判据，但近 30 个交易日缺 {len(obs.holes)} 天")
     return level, reason
 
 
@@ -711,16 +715,16 @@ def main() -> int:
               f"{a.repair_kind:7} {a.retention_kind:9} "
               f"{o.behind if o.behind is not None else '-':>4} "
               f"{cell:12} {o.size_mb:8.1f}")
-        if level in ("红", "橙") or o.holes:
+        if level in ("红", "橙"):
             extra = ""
             if o.holes:
                 shown = "、".join(d.isoformat()[5:] for d in o.holes[:6])
                 extra = (f"；近 30 个交易日缺 {len(o.holes)} 天"
                          f"（{shown}{'…' if len(o.holes) > 6 else ''}）")
-            if level in ("红", "橙"):
-                print(f"   └ {reason}{extra}")
-            else:
-                print(f"   └ {reason}，但{extra.lstrip('；')}")
+            print(f"   └ {reason}{extra}")
+        elif o.holes:
+            shown = "、".join(d.isoformat()[5:] for d in o.holes[:6])
+            print(f"   └ {reason}：{shown}{'…' if len(o.holes) > 6 else ''}")
     print("-" * 118)
     tally: dict[str, int] = {}
     for (level, _), _o in scored:
