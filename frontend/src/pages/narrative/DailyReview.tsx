@@ -86,11 +86,19 @@ export function staleNote(
   let phase = clock?.phase
   if (!phase) phase = dow === 0 || dow === 6 ? 'weekend' : 'after'
 
-  // 长假：工作日但数据落后 4 天以上，大概率是国庆/春节，不按「结算中」催。
-  if (phase !== 'weekend' && gap > 4) {
+  // 长假：后端用交易日探针直接判（phase = holiday），不靠「落后几天」去猜。
+  // gap 只用来分「节前最后一天」与「节中第 N 天」，决定说哪句话。
+  if (phase === 'holiday' || (phase !== 'weekend' && gap >= 4)) {
+    const off = Math.round(gap) - 1 // 中间被跳过的自然日数
+    if (off <= 3) {
+      return {
+        tag: '假期休市',
+        text: `今天不开市。${date} 是节前最后一个交易日，这份复盘在开市前一直有效；开市后自动恢复每日更新。`,
+      }
+    }
     return {
-      tag: '假期',
-      text: `今天没有新的收盘数据。以下是 ${date}（最近交易日）的复盘，开市后照常更新。`,
+      tag: '假期休市',
+      text: `已连续 ${off} 天没有新的收盘数据。${date} 的复盘仍是最近一份，开市当天收盘后恢复更新。`,
     }
   }
 

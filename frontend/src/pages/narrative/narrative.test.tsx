@@ -372,8 +372,16 @@ it('非交易日的提示按时段分开，不糊成一句「数据未更新」'
   const weekend = staleNote('2026-11-27', '2026-11-29', { now: '21:00', phase: 'weekend' })
   expect(weekend?.tag).toBe('休市')
 
-  const holiday = staleNote('2026-09-30', '2026-10-08', { now: '10:00', phase: 'trading' })
-  expect(holiday?.tag).toBe('假期')
+  const holiday = staleNote('2026-09-30', '2026-10-08', { now: '10:00', phase: 'holiday' })
+  expect(holiday?.tag).toBe('假期休市')
+  expect(holiday?.text).toContain('已连续 7 天')
+
+  const holidayEarly = staleNote('2026-10-01', '2026-10-05', { now: '10:00', phase: 'holiday' })
+  expect(holidayEarly?.tag).toBe('假期休市')
+  expect(holidayEarly?.text).toContain('节前最后一个交易日')
+
+  const normalMonday = staleNote('2026-11-27', '2026-11-30', { now: '10:00', phase: 'trading' })
+  expect(normalMonday?.tag).toBe('盘中')
 
   expect(staleNote('2026-11-27', '2026-11-27', { now: '16:00', phase: 'after' })).toBeNull()
 })

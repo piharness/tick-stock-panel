@@ -25,6 +25,7 @@ import polars as pl
 
 from app.market_time import cn_now
 from app.services import narrative_ledger, shock_ledger, shock_rules
+from app.services.trading_day import is_trading_day
 
 logger = logging.getLogger(__name__)
 
@@ -63,14 +64,20 @@ STYLE_NAMES = {
 def _clock() -> dict:
     """当前处在交易日的哪一段。只用来决定「页面该说哪句话」，不参与判断。
 
-    节假日不单独识别（本仓没有交易日历表）：工作日按交易日处理，
-    文案不断言「今天一定开市」，只说「今天还没收盘 / 已收盘」。
+    节假日走 `trading_day.is_trading_day()`（fuyao 日历 → tickflow 时间戳三态探针）：
+    返回 False 时直接判 holiday，不靠「数据落后几天」去猜；返回 None 才退回周几近似。
     """
     now = cn_now()
     t = now.time()
     dow = now.weekday()
+    try:
+        td = is_trading_day(now)
+    except Exception:  # noqa: BLE001 — 探针失败就退回周几近似，不影响复盘本身
+        td = None
     if dow >= 5:
         phase = "weekend"
+    elif td is False:
+        phase = "holiday"      # 工作日但确定休市（国庆/春节等）
     elif t < _time(9, 15):
         phase = "pre_open"
     elif t < _time(11, 30):
@@ -83,7 +90,12 @@ def _clock() -> dict:
         phase = "settling"
     else:
         phase = "after"
-    return {"now": now.strftime("%H:%M"), "phase": phase, "today": now.date().isoformat()}
+    return {
+        "now": now.strftime("%H:%M"),
+        "phase": phase,
+        "today": now.date().isoformat(),
+        "trading_day": td,
+    }
 
 
 def _dir(data_dir: Path) -> Path:
