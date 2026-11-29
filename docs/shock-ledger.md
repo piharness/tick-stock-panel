@@ -4,6 +4,7 @@
 > 代码：`backend/app/services/shock_rules.py`（阈值唯一产点）、`shock_ledger.py`（台账与结算）、
 > `frontend/src/pages/narrative/ShockLedger.tsx`、每日 `daily_pipeline` Step 2.75。
 > 2026-11-27 那条事件的二手叙事审计与横截面解剖见 `docs/shock-2026-11-27-narratives.md`。
+> 「政策贝塔是否随外部状态变化」的预注册见 `docs/prereg-policy-beta.md`（对下一个事件起有效）。
 
 ## 0. 一句话
 
