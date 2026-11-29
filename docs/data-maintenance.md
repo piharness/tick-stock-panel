@@ -144,7 +144,7 @@
 1. **一个对账作业，而不是四十个**：把本文 REGISTRY 搬进
    `backend/app/services/data_contract.py`（唯一声明点），在管道末尾加
    `Step 2.95 维护对账`：`expected(last_session)` vs `actual(latest)`，红项写
-   `alert_store` + job result，数据页顶部一条「维护状态」。这样 40 类一次性获得 SLA，
+   `alert_store` + job result，数据页顶部一条「维护状态」。这样 44 类一次性获得 SLA，
    而不是给每类各写一份判据（那会造出第五个「数据新鲜度」定义点）。
 2. **龙虎榜失败升级**：`state != ok` 时写 `alert_store`（现在只有 WARNING），
    消息里带可直接执行的 backfill 命令。
