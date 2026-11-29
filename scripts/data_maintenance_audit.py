@@ -192,12 +192,12 @@ REGISTRY: tuple[Asset, ...] = (
           "backend/app/api/etf_watch.py:3/94"),
 
     # ---------------- C. 外部数据：半自动 ----------------
-    Asset("dragon_tiger", "dragon_tiger", "龙虎榜", "session_lag1",
-          "cron 19:10 主跑 + 20:40 幂等补跑（工作日）", CRON,
+    Asset("dragon_tiger", "dragon_tiger", "龙虎榜", "session",
+          "cron 19:10 主跑 + 20:40 幂等补跑（工作日），目标日=当天", CRON,
           "is_expected_day 判「服务端是否已发布目标日」", "audit",
           "无：失败只 WARNING，一年窗口外永久缺失", "none",
           "一日一文件，只追加", "none",
-          "daily_pipeline.py:1776；2026-11-27 两次均 5003 失败"),
+          "daily_pipeline.py:1776；2026-11-10、11-26、11-27 三天缺失"),
     Asset("dragon_tiger_seats", "dragon_tiger_seats", "龙虎榜席位", "session",
           "analysis/_fetch_dragon_tiger_seats.py（东财免费接口，手工）", MANUAL,
           "无", "none", "无", "none", "一日一 parquet，只追加", "none",
@@ -339,6 +339,10 @@ class Observed:
     behind: int | None = None      # 落后几个交易日（仅 session 类）
     age_days: int | None = None
     empty: list[str] = field(default_factory=list)
+    #: 近 30 个交易日内「该有却没有」的日分区。
+    #: `behind` 量的是最新分区与预期之间的**距离**，不是缺失的**个数**：
+    #: 11-10 缺一天、11-26/27 缺两天，behind 都可能只报 1。洞要靠这个列。
+    holes: list[date] = field(default_factory=list)
 
 
 def _walk(path: Path) -> tuple[int, float, date | None]:
@@ -427,6 +431,44 @@ def _partition_day(path: Path) -> date | None:
     return best
 
 
+def _partition_days(path: Path) -> set[date]:
+    """日粒度分区（`date=YYYY-MM-DD` 或 `date=YYYY-MM-DD.json`）的数据日集合。
+
+    月分区（`date=YYYY-MM`）不进来 —— 它一天都没法回答「哪天缺了」，
+    硬塞进来会让每个月的第 1 天都变成洞。
+    """
+    out: set[date] = set()
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                name = e.name
+                if not name.startswith("date="):
+                    continue
+                tail = name[5:]
+                if len(tail) < 10 or tail[4] != "-" or tail[7] != "-":
+                    continue
+                try:
+                    out.add(date.fromisoformat(tail[:10]))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+def _has_monthly(path: Path) -> bool:
+    """目录里有没有月分区。有就说明「一目录一天」不成立，缺日问题无法回答。"""
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                tail = e.name[5:] if e.name.startswith("date=") else ""
+                if len(tail) == 7 and tail[4] == "-":
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def _sessions_between(earlier: date, later: date) -> int:
     n = 0
     d = earlier
@@ -464,6 +506,19 @@ def observe(asset: Asset, today: date) -> Observed:
             obs.behind = _sessions_between(anchor, expected)
         else:
             obs.behind = 0
+        have = _partition_days(path)
+        # 两个前提才谈得上「哪天缺了」：① 布局真是一目录一天（有月分区就不是，
+        # kline_daily 现在正是「旧日分区 + 新整月」混存）；② 只算它自己的存续期
+        # （depth5 从 11-12 才开始有数据，拿 30 日窗去比会把出生前算成缺口）。
+        if have and not _has_monthly(path):
+            first = min(have)
+            window = []
+            cur = expected
+            for _ in range(30):
+                window.append(cur)
+                cur = _prev_session(cur)
+            obs.holes = sorted(d for d in window
+                               if d >= first and d not in have)
     return obs
 
 
@@ -612,6 +667,8 @@ def main() -> int:
                 "latest_data_day": o.latest_data_day.isoformat() if o.latest_data_day else None,
                 "latest_mtime": o.latest_mtime.isoformat() if o.latest_mtime else None,
                 "behind_sessions": o.behind, "age_days": o.age_days,
+                "holes": [d.isoformat() for d in o.holes],
+                "holes_count": len(o.holes),
                 "update_kind": o.asset.update_kind, "gate_kind": o.asset.gate_kind,
                 "repair_kind": o.asset.repair_kind,
                 "retention_kind": o.asset.retention_kind,
@@ -654,8 +711,16 @@ def main() -> int:
               f"{a.repair_kind:7} {a.retention_kind:9} "
               f"{o.behind if o.behind is not None else '-':>4} "
               f"{cell:12} {o.size_mb:8.1f}")
-        if level in ("红", "橙"):
-            print(f"   └ {reason}")
+        if level in ("红", "橙") or o.holes:
+            extra = ""
+            if o.holes:
+                shown = "、".join(d.isoformat()[5:] for d in o.holes[:6])
+                extra = (f"；近 30 个交易日缺 {len(o.holes)} 天"
+                         f"（{shown}{'…' if len(o.holes) > 6 else ''}）")
+            if level in ("红", "橙"):
+                print(f"   └ {reason}{extra}")
+            else:
+                print(f"   └ {reason}，但{extra.lstrip('；')}")
     print("-" * 118)
     tally: dict[str, int] = {}
     for (level, _), _o in scored:
