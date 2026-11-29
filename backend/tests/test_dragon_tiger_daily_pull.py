@@ -196,6 +196,71 @@ def test_job_skips_on_holiday(data_dir, monkeypatch):
     assert provider.calls == []
 
 
+# ---- 告警升级: 没拿到「今天」就得留痕 ----
+
+def _capture_alerts(monkeypatch) -> list:
+    """替换 alert_store.append 捕获留痕, 隔离真实落盘。"""
+    captured: list = []
+    monkeypatch.setattr("app.services.alert_store.append",
+                        lambda data_dir, ev: captured.append((data_dir, ev)))
+    return captured
+
+
+def test_job_escalates_when_unpublished(data_dir, trading, monkeypatch):
+    """未发布(state=ok 但 is_expected_day=False)必须留痕 —— 这正是 11-26/27 的坑。"""
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    _use_provider(monkeypatch, _FakeProvider(serve="2026-08-27"))  # 服务端仍是上一交易日
+    captured = _capture_alerts(monkeypatch)
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    assert len(captured) == 1
+    ev = captured[0][1]
+    assert ev["source"] == "dragon_tiger"
+    assert ev["type"] == "pull_miss"
+    assert ev["severity"] == "warning"
+    assert "未发布" in ev["message"]
+    assert "2026-08-27" in ev["message"]  # 服务端返回的旧日
+    assert "backfill_dragon_tiger.py --today" in ev["message"]
+
+
+def test_job_escalates_on_fetch_failure(data_dir, trading, monkeypatch):
+    """上游失败(no_data)也要留痕, 且消息里带补采命令。"""
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    _use_provider(monkeypatch, _FakeProvider(fail=True))
+    captured = _capture_alerts(monkeypatch)
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    assert len(captured) == 1
+    ev = captured[0][1]
+    assert ev["type"] == "pull_miss"
+    assert "no_data" in ev["message"]
+    assert "backfill_dragon_tiger.py --today" in ev["message"]
+
+
+def test_job_no_alert_on_success(data_dir, trading, monkeypatch):
+    """当日正常入库不得产生告警。"""
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    _use_provider(monkeypatch, _FakeProvider(serve="2026-08-28"))
+    captured = _capture_alerts(monkeypatch)
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    assert captured == []
+
+
+def test_job_no_alert_when_source_unavailable(data_dir, trading, monkeypatch):
+    """fuyao 未配置(source_unavailable)是良性跳过, 不是告警。"""
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    monkeypatch.setattr(dt, "_provider", lambda: None)
+    captured = _capture_alerts(monkeypatch)
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    assert captured == []
+
+
 # ---- 注册 ----
 
 class _Sched:

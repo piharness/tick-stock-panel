@@ -1773,8 +1773,41 @@ def _is_trading_day() -> bool | None:
     return is_trading_day()
 
 
+def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
+    """龙虎榜当日没入库 ⇒ 告警留痕，消息带补采命令。
+
+    完成判据是 is_expected_day 而非 state：服务端未发布目标日时 state 仍是 ok，
+    只看 state 会得到「每天绿、每天没写今天」的假成功。所以「没拿到今天」的所有
+    形态（未发布 / 上游失败 / 写盘失败）都升级成告警；source_unavailable
+    （fuyao 未配置，无 SLA）已在调用方先分流，不进这里。
+    """
+    state = res.get("state")
+    if state == "ok":
+        reason = f"未发布，服务端仍返回 {res.get('trade_date')}"
+    else:
+        reason = f"失败({state})：{res.get('message')}"
+    logger.warning("dragon_tiger %s %s；补采 backfill_dragon_tiger.py --today",
+                   today, reason)
+    try:
+        from app.services import alert_store
+
+        alert_store.append(data_dir, {
+            "source": "dragon_tiger",
+            "type": "pull_miss",
+            "severity": "warning",
+            "ts": int(time.time() * 1000),
+            "message": (
+                f"龙虎榜 {today} 未入库（{reason}）。补采："
+                f"backend/.venv/Scripts/python.exe "
+                f"backend/scripts/backfill_dragon_tiger.py --today"
+            ),
+        })
+    except Exception as e:  # noqa: BLE001 — 留痕失败不得反噬调度主循环
+        logger.warning("dragon_tiger 告警留痕失败: %s", e)
+
+
 def _run_dragon_tiger_pull(repo) -> None:
-    """把当日龙虎榜三榜落进本地缓存。失败只记日志, 不阻断任何主流程。
+    """把当日龙虎榜三榜落进本地缓存。失败记日志并留痕告警, 不阻断任何主流程。
 
     必须单独排 job 的两个理由:
     - 在线路径 (get_dragon_tiger) 只在 trade_date < today 时写缓存, 拉「今天」
@@ -1801,16 +1834,10 @@ def _run_dragon_tiger_pull(repo) -> None:
         if state == "ok" and res.get("is_expected_day"):
             logger.info("dragon_tiger %s 入库: %s 只 / %s 席位",
                         today, res.get("stocks"), res.get("seats"))
-        elif state == "ok":
-            logger.warning(
-                "dragon_tiger %s 未发布, 服务端仍返回 %s; 若 20:40 那次也没等到, "
-                "手工跑 backfill_dragon_tiger.py --today --force",
-                today, res.get("trade_date"))
         elif state == "source_unavailable":
             logger.info("dragon_tiger 跳过: fuyao 未配置")
         else:
-            logger.warning("dragon_tiger %s 失败(%s): %s",
-                           today, state, res.get("message"))
+            _escalate_dragon_tiger_miss(data_dir, today, res)
     except Exception:  # noqa: BLE001 — 定时任务异常不得影响调度器主循环
         logger.exception("dragon_tiger scheduled pull 异常")
 
