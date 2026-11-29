@@ -189,6 +189,8 @@ const NARR: Record<string, { label: string; tone: Tone }> = {
   unknown: { label: '无法判定', tone: 'muted' },
 }
 
+const VERDICT_TONE: Record<string, Tone> = { ok: 'ok', warn: 'warn', danger: 'danger', muted: 'muted' }
+
 const HYP: Record<string, { label: string; tone: Tone }> = {
   hit: { label: '兑现', tone: 'ok' },
   miss: { label: '未满足', tone: 'danger' },
@@ -245,6 +247,15 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
         </div>
         <div className="font-mono text-[11px] tabular-nums text-muted">冻结 {a.frozen_at}</div>
       </div>
+
+      {a.verdict ? (
+        <div className="flex items-start gap-3 border-b border-border/60 px-4 py-3">
+          <div className="shrink-0 pt-[2px]">
+            <Tag tone={VERDICT_TONE[a.verdict.tone] ?? 'muted'}>{a.verdict.tag}</Tag>
+          </div>
+          <p className="text-[12.5px] leading-[1.8] text-secondary">{a.verdict.text}</p>
+        </div>
+      ) : null}
 
       {reg ? (
         <p className="border-b border-border/60 px-4 py-3 text-[12.5px] leading-[1.8] text-secondary">

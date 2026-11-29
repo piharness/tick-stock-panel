@@ -37,6 +37,8 @@ import polars as pl
 logger = logging.getLogger(__name__)
 
 ENGINE_VERSION = "audit-v1"
+#: 风格腿用的银行指数（中证银行，kline_index_daily 有分区）
+BANK_INDEX = "399986.SZ"
 AUDIT_DIR = "narrative/audits"
 
 #: 同一进程内重复 build 不重算（页面每次 GET 都会走 build）。
@@ -345,6 +347,12 @@ def metrics(data_dir: Path, ev: dict) -> dict:
                     r = h.row(i0 + k, named=True)
                     out[f"t{k}_limit_up"] = int(r.get("limit_up") or 0)
                     out[f"t{k}_above20_pct"] = round(float(r["above_ma20_pct"]) * 100, 1)
+            if i0 + 5 < len(hd):
+                r5 = h.row(i0 + 5, named=True)
+                out["t5_max_consec"] = int(r5.get("max_consecutive") or 0)
+                seg = h["total_amount"].to_list()[i0 + 1: i0 + 6]
+                if len(seg) == 5:
+                    out["avg_amount_5d_yi"] = round(sum(float(x) for x in seg) / 5 / 1e8, 0)
 
     px = _index_px(data_dir)
     if px is not None:
@@ -361,6 +369,13 @@ def metrics(data_dir: Path, ev: dict) -> dict:
                 out["t1_body_pct"] = round((c / o - 1) * 100, 2) if o else None
             if i0 + 5 < len(dts):
                 out["t5_ret_pct"] = round((float(hs["close"][i0 + 5]) / c0 - 1) * 100, 2)
+                # 风格腿：中证银行相对沪深300 的 5 日收益（存量搬家的直接读数）
+                d5 = dts[i0 + 5]
+                bank = px.filter(pl.col("symbol") == BANK_INDEX).sort("date")
+                bd = [x.isoformat() if hasattr(x, "isoformat") else str(x) for x in bank["date"].to_list()]
+                if d0 in bd and d5 in bd:
+                    b0, b5 = float(bank["close"][bd.index(d0)]), float(bank["close"][bd.index(d5)])
+                    out["rel_bank_5d_pct"] = round(((b5 / b0) / (float(hs["close"][i0 + 5]) / c0) - 1) * 100, 2)
 
     mg = data_dir / "margin" / "daily.parquet"
     if mg.exists():
@@ -440,6 +455,19 @@ def _eval(check: dict | None, m: dict) -> tuple[str, str]:
     return ("hit" if all(s == "hit" for s in statuses) else "miss"), " · ".join(reads)
 
 
+def verdict_of(statuses: dict[str, str], verdicts: list[dict] | None) -> dict | None:
+    """把若干条假设的结算状态合成一句读法。第一条命中的规则胜出。
+
+    只在被引用的假设**全部**已结算时才命中（pending / manual 一律不匹配），
+    所以「H2 未满足」不会在 H3 还等数据时提前宣布读法被推翻。
+    """
+    for v in verdicts or []:
+        when = v.get("when") or {}
+        if when and all(statuses.get(k) == s for k, s in when.items()):
+            return {"tag": v.get("tag"), "tone": v.get("tone", "muted"), "text": v.get("text")}
+    return None
+
+
 def build(data_dir: Path, ev: dict) -> dict | None:
     """给一条事件挂上解剖块。无审计文件返回 None（前端不渲染）。"""
     data_dir = Path(data_dir)
@@ -481,9 +509,12 @@ def build(data_dir: Path, ev: dict) -> dict | None:
             "status": status,
             "reading": reading,
         })
+    verdict = verdict_of({h["id"]: h["status"] for h in hyps}, obj.get("verdicts"))
+
     out = {
         "ok": True,
         "date": obj.get("date"),
+        "verdict": verdict,
         "frozen_at": obj.get("frozen_at"),
         "corpus": obj.get("corpus"),
         "time_split": obj.get("time_split"),

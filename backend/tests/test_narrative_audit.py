@@ -154,3 +154,23 @@ def test_metrics_两融取T加1而非最新日(tmp_path):
     m = na.metrics(tmp_path, {"date": "2026-11-27"})
     assert m["margin_t1_date"] == "2026-11-30"
     assert m["margin_chg_yi"] == 50.0  # 21950 − 21900，不是 22200 − 21900
+
+
+def test_verdict_组合判定优先级():
+    """两条都结算才下组合结论；一条还 pending 时只允许单条规则命中。"""
+    V = [
+        {"when": {"H2": "hit", "H3": "hit"}, "tag": "都兑现", "tone": "ok", "text": ""},
+        {"when": {"H2": "miss", "H3": "miss"}, "tag": "都未满足", "tone": "danger", "text": ""},
+        {"when": {"H2": "hit"}, "tag": "只 H2", "tone": "warn", "text": ""},
+        {"when": {"H3": "hit"}, "tag": "只 H3", "tone": "warn", "text": ""},
+    ]
+    assert na.verdict_of({"H2": "miss", "H3": "miss"}, V)["tag"] == "都未满足"
+    assert na.verdict_of({"H2": "hit", "H3": "hit"}, V)["tag"] == "都兑现"
+    assert na.verdict_of({"H2": "hit", "H3": "pending"}, V)["tag"] == "只 H2"
+    assert na.verdict_of({"H2": "manual", "H3": "hit"}, V)["tag"] == "只 H3"
+    assert na.verdict_of({"H2": "pending", "H3": "pending"}, V) is None
+
+
+def test_verdict_空规则不误判():
+    assert na.verdict_of({"H2": "miss"}, [{"when": {}, "tag": "x"}]) is None
+    assert na.verdict_of({"H2": "miss"}, None) is None

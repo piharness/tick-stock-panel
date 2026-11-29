@@ -1444,6 +1444,8 @@ export interface NarrativeAudit {
   } | null
   narratives: NarrativeAuditNarrative[]
   hypotheses: NarrativeAuditHypothesis[]
+  /** 多条假设合成的读法；被引用的假设未全部结算时为 null。 */
+  verdict?: { tag: string; tone: 'ok' | 'warn' | 'danger' | 'muted'; text: string } | null
   crosssec?: {
     n: number
     spearman: number
