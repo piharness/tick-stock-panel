@@ -49,7 +49,7 @@ const ledger = vi.hoisted(() => ({
       disclaimer: '状态是规则输出，不是预测。',
     },
     review: {
-      ok: true, date: '2026-11-27', prev_date: '2026-11-26', kind: 'shock',
+      ok: true, date: '2026-11-27', today: '2026-11-29', prev_date: '2026-11-26', kind: 'shock',
       headline: '点火：428 家涨停，18.4% 站在 MA20 上方',
       facts: {
         date: '2026-11-27', prev_date: '2026-11-26', median_pct: 7.01, prev_median_pct: -0.79,
@@ -210,6 +210,7 @@ it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
   expect(text).toContain('今天发生了什么，明天做什么')
   expect(text).toContain('点火：428 家涨停')
+  expect(text).toContain('没有行情')
   expect(text).toContain('今天是什么日子')
   expect(text).toContain('明天怎么办')
   expect(text).toContain('不追第一波')

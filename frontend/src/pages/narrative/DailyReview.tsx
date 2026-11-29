@@ -66,6 +66,24 @@ function Playbook({
   )
 }
 
+/** 今天与数据日不一致时的说明。周末不是异常，是休市。 */
+function staleNote(date?: string, today?: string) {
+  if (!date || !today || date === today) return null
+  const d = new Date(`${today}T00:00:00`)
+  const dow = d.getDay()
+  const weekend = dow === 0 || dow === 6
+  if (weekend) {
+    return {
+      tag: '休市',
+      text: `今天是周${dow === 0 ? '日' : '六'}，没有行情。以下是 ${date}（最近交易日）的复盘，下一交易日开盘前仍然有效。`,
+    }
+  }
+  return {
+    tag: '待更新',
+    text: `${date} 的复盘已生成；今天是 ${today}，收盘数据还没到，下一篇要等收盘后。`,
+  }
+}
+
 export function DailyReview({ data, loading }: { data?: NarrativeReview; loading?: boolean }) {
   if (loading && !data) {
     return <div className="mt-10 text-[13px] text-muted">正在生成今日复盘…</div>
@@ -94,6 +112,17 @@ export function DailyReview({ data, loading }: { data?: NarrativeReview; loading
           </span>
         ) : null}
       </div>
+
+      {(() => {
+        const n = staleNote(data.date, data.today)
+        if (!n) return null
+        return (
+          <div className="mt-4 flex items-start gap-3 border-l-2 border-border pl-3">
+            <span className="mt-[1px] shrink-0 font-mono text-[11px] tracking-[0.04em] text-muted">{n.tag}</span>
+            <span className="max-w-[42em] text-[12px] leading-[1.75] text-muted">{n.text}</span>
+          </div>
+        )
+      })()}
 
       <h2 className="mt-4 text-[26px] font-medium leading-[1.35] tracking-[-0.01em] text-foreground">
         {data.headline}

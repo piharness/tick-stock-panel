@@ -1387,6 +1387,7 @@ export interface NarrativeReviewSection {
 
 export interface NarrativeReview extends NarrativeBlock {
   date?: string
+  today?: string
   prev_date?: string
   kind?: NarrativeReviewKind
   headline?: string

@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import date as _date
 from pathlib import Path
 
 import polars as pl
@@ -559,6 +560,9 @@ def build(data_dir: Path) -> dict:
         cached = _load(data_dir, last)
         if cached and cached.get("engine_version") == ENGINE_VERSION:
             cached["cached"] = True
+            # today 必须每次现算：周末/节假日打开时，文章还是上一交易日的，
+            # 但「今天是几号」不能冻结在生成那天。
+            cached["today"] = _date.today().isoformat()
             return cached
 
     f = _facts(data_dir)
@@ -595,6 +599,7 @@ def build(data_dir: Path) -> dict:
 
     obj = {
         "ok": True,
+        "today": _date.today().isoformat(),
         "date": f["date"],
         "prev_date": f["prev_date"],
         "engine_version": ENGINE_VERSION,
