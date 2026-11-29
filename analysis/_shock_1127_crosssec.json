@@ -1,0 +1,260 @@
+{
+ "shock_date": "2026-11-27",
+ "n": 5571,
+ "market": {
+  "ret_median_pct": 6.9,
+  "ret_mean_pct": 7.31,
+  "up_share": 0.965,
+  "limit_up_n": 439,
+  "share_positive_20d_ret": 0.1095,
+  "share_ret20_below_minus20pct": 0.2202
+ },
+ "residual_after_mechanics": {
+  "note": "残差 = 11-27 收益 − 三项机械特征的线性预测；单位 pp",
+  "resid_std_pp": 3.4,
+  "resid_median_by_board": [
+   {
+    "board": "科创板",
+    "n": 616,
+    "resid_med": 2.03,
+    "ret_med": 11.7
+   },
+   {
+    "board": "创业板",
+    "n": 1410,
+    "resid_med": 1.03,
+    "ret_med": 9.07
+   },
+   {
+    "board": "北交所",
+    "n": 354,
+    "resid_med": 0.88,
+    "ret_med": 8.18
+   },
+   {
+    "board": "主板",
+    "n": 3191,
+    "resid_med": -0.87,
+    "ret_med": 5.2
+   }
+  ],
+  "top_resid": [
+   {
+    "symbol": "920799.BJ",
+    "name": "艾融软件",
+    "ret_pct": 30.0,
+    "resid_pp": 21.63
+   },
+   {
+    "symbol": "920592.BJ",
+    "name": "华信永道",
+    "ret_pct": 29.96,
+    "resid_pp": 19.82
+   },
+   {
+    "symbol": "920092.BJ",
+    "name": "汉鑫科技",
+    "ret_pct": 29.97,
+    "resid_pp": 17.43
+   },
+   {
+    "symbol": "920493.BJ",
+    "name": "并行科技",
+    "ret_pct": 27.78,
+    "resid_pp": 16.53
+   },
+   {
+    "symbol": "920298.BJ",
+    "name": "腾信精密",
+    "ret_pct": 30.0,
+    "resid_pp": 16.43
+   },
+   {
+    "symbol": "920186.BJ",
+    "name": "中科仪",
+    "ret_pct": 26.0,
+    "resid_pp": 16.21
+   },
+   {
+    "symbol": "920438.BJ",
+    "name": "戈碧迦",
+    "ret_pct": 25.67,
+    "resid_pp": 14.72
+   },
+   {
+    "symbol": "300324.SZ",
+    "name": "旋极信息",
+    "ret_pct": 20.04,
+    "resid_pp": 13.43
+   },
+   {
+    "symbol": "301391.SZ",
+    "name": "卡莱特",
+    "ret_pct": 20.01,
+    "resid_pp": 13.36
+   },
+   {
+    "symbol": "300339.SZ",
+    "name": "润和软件",
+    "ret_pct": 19.99,
+    "resid_pp": 13.35
+   },
+   {
+    "symbol": "300363.SZ",
+    "name": "博腾股份",
+    "ret_pct": 20.0,
+    "resid_pp": 13.22
+   },
+   {
+    "symbol": "301236.SZ",
+    "name": "软通动力",
+    "ret_pct": 20.01,
+    "resid_pp": 12.82
+   }
+  ],
+  "bottom_resid": [
+   {
+    "symbol": "688066.SH",
+    "name": "*ST航图",
+    "ret_pct": -6.59,
+    "resid_pp": -26.25
+   },
+   {
+    "symbol": "300044.SZ",
+    "name": "*ST赛为",
+    "ret_pct": -8.77,
+    "resid_pp": -21.71
+   },
+   {
+    "symbol": "001219.SZ",
+    "name": "青岛食品",
+    "ret_pct": -9.99,
+    "resid_pp": -20.26
+   },
+   {
+    "symbol": "002696.SZ",
+    "name": "百洋股份",
+    "ret_pct": -3.18,
+    "resid_pp": -20.25
+   },
+   {
+    "symbol": "000826.SZ",
+    "name": "*ST启环",
+    "ret_pct": -5.45,
+    "resid_pp": -19.4
+   },
+   {
+    "symbol": "600838.SH",
+    "name": "上海九百",
+    "ret_pct": -3.06,
+    "resid_pp": -18.42
+   },
+   {
+    "symbol": "000820.SZ",
+    "name": "ST节能",
+    "ret_pct": -7.5,
+    "resid_pp": -17.6
+   },
+   {
+    "symbol": "601086.SH",
+    "name": "国芳集团",
+    "ret_pct": -4.07,
+    "resid_pp": -16.56
+   },
+   {
+    "symbol": "600261.SH",
+    "name": "阳光照明",
+    "ret_pct": -2.23,
+    "resid_pp": -15.82
+   },
+   {
+    "symbol": "000678.SZ",
+    "name": "襄阳轴承",
+    "ret_pct": -6.06,
+    "resid_pp": -15.8
+   },
+   {
+    "symbol": "600802.SH",
+    "name": "福建水泥",
+    "ret_pct": -1.17,
+    "resid_pp": -15.42
+   },
+   {
+    "symbol": "000892.SZ",
+    "name": "ST欢瑞",
+    "ret_pct": -1.41,
+    "resid_pp": -15.39
+   }
+  ]
+ },
+ "regression_1127_ret_on_pre_features": {
+  "y": "ret_1127_pct",
+  "x": [
+   "ret20_pre",
+   "vol20_pre",
+   "ln_amt"
+  ],
+  "coef_std": [
+   -1.449,
+   2.577,
+   -0.136
+  ],
+  "t": [
+   -18.07,
+   32.99,
+   -2.4
+  ],
+  "r2": 0.4401,
+  "n": 5571
+ },
+ "quintile_by_ret20_pre": [
+  {
+   "bucket": "Q1",
+   "n": 1115,
+   "ret20_med_pct": -23.69337979094076,
+   "ret_1127_med_pct": 9.839883551673934,
+   "ret_1127_mean_pct": 10.074880266449659,
+   "limit_up_share": 0.12286995515695068
+  },
+  {
+   "bucket": "Q2",
+   "n": 1114,
+   "ret20_med_pct": -18.3006374598159,
+   "ret_1127_med_pct": 8.049780081875348,
+   "ret_1127_mean_pct": 8.626080892180287,
+   "limit_up_share": 0.06912028725314183
+  },
+  {
+   "bucket": "Q3",
+   "n": 1114,
+   "ret20_med_pct": -14.341137373511081,
+   "ret_1127_med_pct": 6.568531282398727,
+   "ret_1127_mean_pct": 7.2964255119061106,
+   "limit_up_share": 0.06014362657091562
+  },
+  {
+   "bucket": "Q4",
+   "n": 1114,
+   "ret20_med_pct": -9.483123594849491,
+   "ret_1127_med_pct": 5.143956995598864,
+   "ret_1127_mean_pct": 5.94539450746601,
+   "limit_up_share": 0.05745062836624776
+  },
+  {
+   "bucket": "Q5",
+   "n": 1114,
+   "ret20_med_pct": 0.9705696581615464,
+   "ret_1127_med_pct": 3.168680747301611,
+   "ret_1127_mean_pct": 4.613324879538078,
+   "limit_up_share": 0.0843806104129264
+  }
+ ],
+ "spearman_ret_vs_ret20_pre": -0.486,
+ "limit_up_profile": {
+  "n": 439,
+  "ret20_pre_median_pct": -16.0,
+  "ret20_pre_median_all_pct": -14.35,
+  "amt_prev_median_yi": 2.75,
+  "amt_prev_median_all_yi": 0.79
+ }
+}

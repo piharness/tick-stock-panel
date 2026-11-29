@@ -3,6 +3,7 @@
 > 2026-11-29。`/narrative` 的主内容改为「冲击账本」，旧的叙事收据五卷折叠到页尾。
 > 代码：`backend/app/services/shock_rules.py`（阈值唯一产点）、`shock_ledger.py`（台账与结算）、
 > `frontend/src/pages/narrative/ShockLedger.tsx`、每日 `daily_pipeline` Step 2.75。
+> 2026-11-27 那条事件的二手叙事审计与横截面解剖见 `docs/shock-2026-11-27-narratives.md`。
 
 ## 0. 一句话
 
