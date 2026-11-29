@@ -525,6 +525,7 @@ def build(data_dir: Path, ev: dict) -> dict | None:
         "frozen_at": obj.get("frozen_at"),
         "corpus": obj.get("corpus"),
         "time_split": obj.get("time_split"),
+        "time_split_5m": obj.get("time_split_5m"),
         "narratives": obj.get("narratives") or [],
         "hypotheses": hyps,
         "crosssec": obj.get("crosssec"),

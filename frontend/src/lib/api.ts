@@ -1444,6 +1444,22 @@ export interface NarrativeAudit {
     source?: string
     note?: string
   } | null
+  /** 5min 面板重算的日内分段；有它时页面优先用它。 */
+  time_split_5m?: {
+    morning_med_pct: number
+    afternoon_med_pct: number
+    gap_med_pct: number
+    first5_med_pct: number
+    rest_med_pct: number
+    day_med_pct: number
+    up_share_1130_pct: number
+    limit_up_1130: number
+    limit_up_1500: number
+    policy_beta_35m_pct: number
+    chinext_proxy_pct: number
+    source?: string
+    note?: string
+  } | null
   narratives: NarrativeAuditNarrative[]
   hypotheses: NarrativeAuditHypothesis[]
   /** 多条假设合成的读法；被引用的假设未全部结算时为 null。 */

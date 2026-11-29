@@ -468,5 +468,20 @@
    "reading": "基线 11-27：USDCNH 6.6551，5 日升值 0.57%；汇率是顺风不是逆风。",
    "source": "新浪财经 7x24；实时汇率网历史表"
   }
- ]
+ ],
+ "time_split_5m": {
+  "morning_med_pct": 2.25,
+  "afternoon_med_pct": 4.25,
+  "gap_med_pct": 0.09,
+  "first5_med_pct": 1.61,
+  "rest_med_pct": 2.41,
+  "day_med_pct": 6.9,
+  "up_share_1130_pct": 83.4,
+  "limit_up_1130": 94,
+  "limit_up_1500": 470,
+  "policy_beta_35m_pct": 1.73,
+  "chinext_proxy_pct": 2.05,
+  "source": "computed_5min",
+  "note": "全市场个股收益中位数；前收取 11-26 15:00；kline_5min 补尾到 11-27 后重算"
+ }
 }

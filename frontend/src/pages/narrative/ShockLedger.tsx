@@ -221,6 +221,7 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
   const main = boards.find(b => b.board === '主板')
   const gap = growth && main ? growth.resid_med_pp - main.resid_med_pp : null
   const ts = a.time_split
+  const ts5 = a.time_split_5m
   const lu = cs?.limit_up_profile
   const judged = a.hypotheses.filter(h => h.status === 'hit' || h.status === 'miss').length
 
@@ -273,7 +274,22 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
 
       <div className="grid gap-x-8 px-4 py-2 lg:grid-cols-2">
         <div>
-          {ts ? (
+          {ts5 ? (
+            <>
+              <Decomp label="按时间拆">
+                上午 <span className="font-mono text-foreground">{sgn(ts5.morning_med_pct)}%</span>
+                <span className="text-muted">（{ts5.up_share_1130_pct.toFixed(1)}% 上涨）</span> → 午后
+                <span className="font-mono text-foreground"> {sgn(ts5.afternoon_med_pct)}%</span>；涨停 11:30 仅
+                {ts5.limit_up_1130} 家、收盘 <span className="font-mono text-foreground">{ts5.limit_up_1500}</span> 家
+              </Decomp>
+              <Decomp label="政策落地">
+                13:00 跳空 <span className="font-mono text-foreground">{sgn(ts5.gap_med_pct)}%</span>，首 5 分钟
+                <span className="font-mono text-foreground"> {sgn(ts5.first5_med_pct)}%</span>，之后
+                <span className="font-mono text-foreground"> {sgn(ts5.rest_med_pct)}%</span>；35 分钟合计
+                <span className="font-mono text-foreground"> {sgn(ts5.policy_beta_35m_pct)}%</span>
+              </Decomp>
+            </>
+          ) : ts ? (
             <Decomp label="按时间拆">
               上午 上证 {sgn(ts.sse_am_pct)}% / 创业板 {sgn(ts.chinext_am_pct)}% → 午后边际
               <span className="font-mono text-foreground"> +{ts.sse_pm_pp.toFixed(2)}pp / +{ts.chinext_pm_pp.toFixed(2)}pp</span>
