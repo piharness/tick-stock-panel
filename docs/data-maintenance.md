@@ -1,23 +1,27 @@
-# 数据维护体检：四道机制，缺哪一道
+# 数据维护体检：四道机制缺哪一道，以及这张表本身漏了什么
 
 > 判据与数字出自 `scripts/data_maintenance_audit.py`（可复跑，见文末）。
 > 本文回答的不是「有没有定时任务」，而是「每一类落盘数据，采集 / 校验 / 自愈 / 回收
-> 四件事各自有没有人负责」。
+> 四件事各自有没有人负责」—— 外加第五道：这张表自己是不是全集。
 
 ## 0. 结论
 
-40 类落盘数据里，**21 类有自动采集，但只有 26 类有判据、19 类能自愈、8 类有回收**。
+登记表 44 类落盘数据里，**21 类有自动采集，但只有 27 类有判据、20 类能自愈、9 类有回收**。
 四道齐全的只有「管道主轴」上那一段（日K 三族 + enriched + 分钟 + 盘口 + regime 系）：
 
 | 轴 | 有 | 没有 | 说明 |
 | --- | --- | --- | --- |
-| 采集 | 21 自动（cron 6 / 管道 15）+ 5 懒加载 | 14 只能人跑 | 手工面全在「外采数据」和「研究产物」 |
-| 校验 | 26（integrity 6 / audit 16 / verify 4） | 14 | 判据边界 = 「会不会算错一笔交易」 |
-| 自愈 | 19 自动 + 4 手动 | 17 | 只有日K族做到「发现即自动修」 |
-| 回收 | prune 4 / cap 4 / 覆盖写 10 | 22 | 覆盖写不算回收，但至少不涨 |
+| 采集 | 21 自动（cron 6 / 管道 15）+ 8 懒加载 | 15 只能人跑 | 手工面全在「外采数据」和「研究产物」 |
+| 校验 | 27（integrity 6 / audit 17 / verify 4） | 17 | 判据边界 = 「会不会算错一笔交易」 |
+| 自愈 | 20 自动 + 4 手动 | 20 | 只有日K族做到「发现即自动修」 |
+| 回收 | prune 4 / cap 5 / 覆盖写 12 | 23 | 覆盖写不算回收，但至少不涨 |
 
-体量：登记表内 12.6 GB，**另有无主产物 22.6 GB**（`data/` 合计 41.7 GB）。
-没有一处机制会删它们，只能人去删。
+体量：登记表内 13.2 GB，`data/` 合计 40.5 GB ⇒ **27.3 GB 不在表内**。
+
+四道之外还有第五道，也是本文最先要认的那一道 —— **覆盖率**：表里这 44 类，
+是不是盘上的全部？`data/` 顶层有 198 个条目，审计器原先只遍历 REGISTRY，
+所以「N 类全部有声明」这句话**无法被它自己的输出推翻**。现在它从磁盘枚举求差集，
+158 项未登记（41 项 ≥1MB 已认领、101 项 <1MB、12 个空目录），待决策 0 项。
 
 ## 1. 为什么要拆成四道
 
@@ -59,9 +63,21 @@
 | ok | 五档/触达 | 轮询 + 15:02 finalize | sealed 定版线 | 无 | 无 | 0 | 2026-11-27 |
 | ok | 市场环境 / 冲击账本 / 叙事 / 模拟盘 / 短线登记 | 管道 2.6/2.75/2.76/2.8 + cron | 各自判据 | 自动补算 | 叙事 120 天 prune | 0 | 11-27~11-29 |
 
-（完整 40 行、含 `file:line` 证据：`python scripts/data_maintenance_audit.py`）
+（完整 44 行、含 `file:line` 证据：`python scripts/data_maintenance_audit.py`）
 
 ## 3. 缺口，按代价排序
+
+**G0 登记表自证：44 类 vs 盘上 198 项**
+审计器只遍历 REGISTRY，所以它能证明「表里每一类的新旧」，不能证明「表是全集」。
+`data/` 顶层有 198 个条目，158 项不在表内、合计 27.3 GB。其中 12 个是空目录（无写入方
+的无主路径）、101 项小于 1 MB、41 项 ≥1 MB。这 41 项里 **4 项是真资产，已补进表**：
+`integrity_backups`（2.9 MB，每次自动修复前落一份 backup_id，只增不减、能否回滚从未验证）、
+`regime_breadth`（1.1 MB，`analysis/_regime_breadth_build.py` 单文件覆盖写，被三份研究脚本读）、
+`.backtest_matrix_cache`（950 MB，见 G8）、`upgrade_guard`（6.7 MB，`state.json` 22:35 仍在写）。
+其余按前缀认领为临时产物（`_diag_*` / `_probe*` / `_pt*` / `_narr*` / `.scratch` / `backfill_*`），
+`stock_5min_sina` / `etf_5min_sina` / `cb_5min_sina` 三个按名字 + 理由单独认领
+（`fetch_5min_sina.py` 自述「不写进 data/kline_5min」，只被两份诊断脚本读）。
+`--strict` 现在会在出现「未分类条目」时退出 1 ⇒ 新目录要么进 REGISTRY，要么写下理由。
 
 **G1 龙虎榜：调度在跑，数据不在（已发生）**
 11-25 之后断了：19:10 主跑与 20:40 补跑都撞上游 5003，只 WARNING。
@@ -90,15 +106,29 @@
 且都直接进 enriched / 策略评分 —— 属于「绿得最快、错得最静」的那一类。
 
 **G6 没有回收层**
-22 类 `retention=none`；`requests-*.jsonl` 无保留期；`data/` 41.7 GB 里 22.6 GB
-是 `_diag_*`(8.4G) / `.scratch`(5.3G) / `_backup`(2.0G) / `backfill_bs_minute`(6.8G) 一类
-无主产物。磁盘满会以「某天写入失败」的形式出现，而不是以「磁盘满」的形式。
+23 类 `retention=none`；`requests-*.jsonl` 无保留期；`data/` 40.5 GB 里 **27.3 GB 不在
+登记表内**（`_diag_*` 8.4G / `.scratch` 5.3G / `backfill_bs_minute` 6.8G / `_backup` 2.0G /
+`research` 1.8G / `.backtest_matrix_cache` 0.95G）。磁盘满会以「某天写入失败」的形式出现，
+而不是以「磁盘满」的形式。注意：这 27.3 GB 与 G0 是同一个数的两面 —— 不在表里的东西
+也不在任何回收策略里。
 
 **G7 单点：所有定时寄生在 web 进程内**
 `daily_pipeline.start_scheduler()` 是唯一注册点（`add_job` 全仓只出现在这一个文件）。
 容器在跑就都有；容器不在就都没有，且没有外部心跳回答「今天该跑的都跑了吗」。
 `misfire_grace_time=3600` 过期即当天不跑（日K 会在次日 batch 自愈，龙虎榜/席位不会）。
 `watchdog` 只能重启僵死进程，不能补跑。
+
+**G8 容量：声明 512 MB，实测 950 MB**
+`.backtest_matrix_cache` 是全表唯一能拿盘面直接对账的硬上限
+（`backtest_matrix_cache_max_mb=512`，`_prune_matrix_disk_cache` 每次构建后淘汰），
+实测 949.6 MB。不是淘汰没跑，是它只 `glob("v*-*")`：两个被杀的构建留下的
+`.v5-*.tmp`（314 MB + 314 MB，mtime 分别 11-16 14:15、11-17 19:35）和 30 个
+`.axes-v1-*.json` 都带点号前缀，**永远进不了淘汰集合**。构建异常时
+`except BaseException: rmtree(temporary)` 会清干净，但进程被硬杀（本机安全策略杀进程
+不留栈）就只剩目录。⇒ 629 MB 死重量，占总量的 2/3。
+修法不是调小上限，而是启动时扫一次 `.<name>.*.tmp` 且 mtime > 1 天。
+这是「声明写在一个地方、执行在另一个地方」的第三种形态：前两种是 G1（job 跑了数据没到）
+和 G5（数据到了没人判）。
 
 ## 4. 已经做对的（不要重做）
 
@@ -120,7 +150,9 @@
    消息里带可直接执行的 backfill 命令。
 3. **手工面先「标 as_of」，再谈自动化**：席位 / 财务 / 多周期归档，页面显式显示
    「数据止于 X」比改成 cron 便宜，也更诚实。
-4. **回收**：`logs` 90 天、`_diag_*`/`_probe_*`/`backfill_*` 30 天，或直接迁出 `data/`。
+4. **回收**：先做零风险的那一刀 —— 启动时扫 `.<name>.*.tmp` 且 mtime > 1 天
+   （G8，629 MB 立刻回来，不碰任何在用数据）；再谈 `logs` 90 天、
+   `_diag_*`/`_probe_*`/`backfill_*` 30 天，或迁出 `data/`。
 5. **外部心跳**：独立于 web 进程的每日一次探针（跑本脚本 `--api`），失败发通知 ——
    这是唯一能发现「进程根本没起来」的机制。
 
@@ -132,16 +164,24 @@
 ```bash
 # 表；带 --api 时与 /api/data/status 交叉核对（两处不一致 = 页面显示了盘上没有的日期）
 backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --api http://localhost:3018
+backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --coverage   # 未登记项明细
+backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --strict     # 红项/未分类 ⇒ 退出 1
 backend/.venv/Scripts/python.exe scripts/data_maintenance_audit.py --json > data/.scratch/dma.json
 ```
 
 REGISTRY 的四列是**从代码读出来的声明**（cron 时点、判据名、修法）。声明写错时脚本
 会自己暴露：它会报「声明每交易日、实际落后 N 个交易日」。所以这张表既查数据，也查声明。
+`--strict` 是给定时任务用的门禁：它把「红项」和「盘上有、表里没有」算成同一种失败 ——
+前者是数据旧了，后者是**这张表本身就旧了**。
 
 ## 7. 本次验证边界
 
-- 已验证：脚本输出；与 `http://localhost:3018/api/data/status` 交叉核对 10 张表一致；
-  11-27 19:10/20:40 两条 5003 日志；`data/dragon_tiger` 最新文件日期；`financial_sync.py:328`
-  的 `auto_schedule` 默认值；`StockMultiDayIntradayChart.tsx` 存在 15m 档。
-- 未验证：Windows 计划任务是否存在（`schtasks` 被本机安全策略拦截，未绕过）；
-  「15分」档在页面上的实际观感（未截图）；容器内 APScheduler 的 job 列表（只读日志推断）。
+- 已验证：脚本连续两次 `--json` 输出逐字节一致（确定性）；覆盖率是磁盘枚举求差集
+  （`data/` 顶层 198 项，登记 44，未登记 158）；`.backtest_matrix_cache` 三个子目录的
+  体积与 mtime；`_prune_matrix_disk_cache` 的 `glob("v*-*")` 与 `cache_max_bytes` 传参链；
+  与 `http://localhost:3018/api/data/status` 交叉核对 10 张表一致；
+  11-27 19:10/20:40 两条 5003 日志；`data/dragon_tiger` 最新文件日期；
+  `financial_sync.py:328` 的 `auto_schedule` 默认值；`StockMultiDayIntradayChart.tsx` 有 15m 档。
+- 未验证：**补采一条没做**（数据未改，等你确认）；Windows 计划任务是否存在
+  （`schtasks` 被本机安全策略拦截，未绕过）；「15分」档在页面上的实际观感（未截图）；
+  容器内 APScheduler 的 job 列表（只读日志推断）；Ruff 未安装，只做了 `py_compile`。

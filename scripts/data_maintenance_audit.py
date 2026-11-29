@@ -19,9 +19,18 @@ REGISTRY 的四列是**从代码读出来的声明**（cron 时点、判据名�
 脚本只做一件事：把声明与实际盘面比对。声明写错时脚本会自己暴露 —— 它会报
 「声明每交易日、实际落后 N 个交易日」。所以这张表既能查数据，也能查声明。
 
+## 第五道：覆盖率
+
+前四道问「这一类有没有维护」，第五道问「这一类在不在表里」。REGISTRY 只遍历自己，
+所以「N 类全部有声明」这句话无法被它自己的输出推翻 —— 盘上多出来的目录对它不可见。
+覆盖率因此反过来做：枚举 `data/` 顶层与登记表求差集。未分类条目（既不在表里、
+也不匹配 SCRATCH 前缀）会让 `--strict` 退出 1，迫使新目录当场二选一。
+
     python scripts/data_maintenance_audit.py            # 人看的表
     python scripts/data_maintenance_audit.py --json     # 机器读
     python scripts/data_maintenance_audit.py --only 行情
+    python scripts/data_maintenance_audit.py --coverage # 未登记项明细
+    python scripts/data_maintenance_audit.py --strict   # 红项/未分类 ⇒ 退出码 1
 """
 from __future__ import annotations
 
@@ -64,6 +73,10 @@ class Asset:
     retention: str
     retention_kind: str   # prune | cap | overwrite | none
     note: str = ""
+    #: 声明给「整个目录」的容量上限（MB）。只填那种在代码里真有硬上限、
+    #: 能拿盘面直接对账的；`logs` 那种「只有 backend.log 轮转、requests 无期限」
+    #: 不填 —— 填了会把无期限的那部分算成越界。
+    cap_mb: float | None = None
 
 
 #: 四列口径的证据位置写在每条 note 里，便于复核时代码与表一起看。
@@ -249,11 +262,54 @@ REGISTRY: tuple[Asset, ...] = (
           "内容寻址，命中即用", LAZY, "键=内容指纹（天然失效）", "audit",
           "自愈：键变即重算", "auto", "factor_columns 上限 1000 文件", "cap",
           "factors/materialize_cache.py:44"),
+    Asset("integrity_backups", "integrity_backups", "完整性修复备份", "runtime",
+          "data_integrity 每次自动修复前落一份 backup_id 目录", LAZY,
+          "无（「备份能不能回滚」从未验证过）", "none",
+          "无（回滚是手工动作）", "none", "只增不减", "none",
+          "integrity_check.py:174；只在修复时产生，体量随修复次数单调增长"),
+    Asset("regime_breadth", "regime_breadth", "广度序列（派生）", "ondemand",
+          "analysis/_regime_breadth_build.py（手工单文件覆盖写）", MANUAL,
+          "无", "none", "无", "none", "单文件覆盖写", "overwrite",
+          "shock_ledger.py:12 明确不读它：研究产物，生产源是 regime_history"),
+    Asset("backtest_matrix_cache", ".backtest_matrix_cache", "回测矩阵缓存", "runtime",
+          "回测/挖掘按 (区间,字段,世代) 构建后落盘", LAZY,
+          "manifest 记录 source_generation，世代不符即失效", "audit",
+          "自愈：缺则重建", "auto",
+          "cap：_prune_matrix_disk_cache 按 512MB 淘汰，但只 glob `v*-*`", "cap",
+          "backtest_matrix_cache_max_mb=512；点号前缀（.tmp / .axes-*）永不进淘汰",
+          cap_mb=512),
+    Asset("upgrade_guard", "upgrade_guard", "升级守卫状态", "runtime",
+          "页面/接口访问时读写 state.json + live/（源码运行时 enabled=false）", LAZY,
+          "无（state.json 单文件，无 schema 版本、无损坏检测）", "none",
+          "无", "none", "单文件覆盖写（每次 6.5 MB 全量重写）", "overwrite",
+          "services/upgrade_guard.py；22:35 仍在写，体量随 live/ 累积"),
 )
 
 #: 只增不减且有实际体积的目录（脚本不判断用途，只报体量，防磁盘静默增长）
 UNMANAGED = ("_backup", "archive", "research", "_diag_surge50_features.parquet",
              "backfill_bs_minute", "backfill_20261117", "_probe_t0", "cache")
+
+#: 顶层条目里「不是数据资产」的四族：一次性诊断/探针产物、临时暂存、备份快照、
+#: 以及误放成数据的脚本（`data/maintenance` 里是 consolidate_*.py，不是数据）。
+#: 它们不必进 REGISTRY，但必须被认领 —— 否则「未登记 28.9 GB」会被读成
+#: 「有 28.9 GB 该进 REGISTRY」。
+SCRATCH = (
+    "_diag_", "_probe", "_tmp", "_pt", "_narr", "_em_", "_api_", "_audit",
+    "_cache", "_chrome_tmp", "_edge_tmp", "_st_hist", "_osfe", "_csindex",
+    "_rev", "_wk", "_backup", "_quarantine", "_staging", "backfill_",
+    "junit-", "test-", "deploy-check", "decision-check",
+    ".scratch", ".backup", ".staging", ".tmp",
+    "archive", "research", "maintenance",
+)
+
+#: 前缀认领不了、但对每一个都查过消费者的：`fetch_5min_sina.py` 落地的是 sina
+#: 的另一套 5min（脚本自述「不写进 data/kline_5min」），只在两份诊断脚本里被读。
+#: 名字 → 理由。新增条目必须带理由，否则就是在给「不认识」开白名单。
+SCRATCH_EXACT = {
+    "stock_5min_sina": "fetch_5min_sina.py 一次性拉取（11-21），非面板链路",
+    "etf_5min_sina": "同上；只被 _diag_etf_microstructure.py 读",
+    "cb_5min_sina": "同上；只被 _diag_feasible_region.py 读",
+}
 
 #: 与 /api/data/status 的交叉核对：同一天，两种量法。
 #: 不一致就说明「API 报的数据日」与「盘上真实分区」已经分叉 —— 这比两者都旧更危险，
@@ -411,8 +467,66 @@ def observe(asset: Asset, today: date) -> Observed:
     return obs
 
 
+def coverage() -> dict[str, object]:
+    """登记表自身的审计：盘上有、表里没有的东西。
+
+    「N 类全部有声明」这句话没法由登记表自证 —— 它只遍历 REGISTRY，盘上多出来的
+    158 个顶层条目对它完全不可见。所以覆盖率必须反过来做：从磁盘枚举，与登记表
+    求差集。这是第五道：前四道问「这一类有没有维护」，这一道问「这一类在不在表里」。
+    """
+    reg = {a.path for a in REGISTRY}
+    unknown: list[tuple[str, int, float]] = []
+    empty: list[str] = []
+    scratch_n = 0
+    scratch_mb = 0.0
+    small_n = 0
+    on_disk: set[str] = set()
+    for p in sorted(DATA.iterdir()):
+        name = p.name
+        on_disk.add(name)
+        if name in reg:
+            continue
+        try:
+            files, size = (_walk(p)[:2] if p.is_dir()
+                           else (1, p.stat().st_size / 1048576))
+        except OSError:
+            continue
+        if files == 0:
+            empty.append(name)
+        elif size < 1.0:
+            small_n += 1
+        elif any(name.startswith(s) for s in SCRATCH) or name in SCRATCH_EXACT:
+            scratch_n += 1
+            scratch_mb += size
+        else:
+            unknown.append((name, files, size))
+    unknown.sort(key=lambda t: -t[2])
+    return {
+        "registered": len(reg),
+        "on_disk": len(on_disk),
+        "missing": sorted(reg - on_disk),
+        "unknown": unknown,
+        "empty": empty,
+        "scratch_n": scratch_n,
+        "scratch_mb": scratch_mb,
+        "small_n": small_n,
+    }
+
+
 def verdict(obs: Observed) -> tuple[str, str]:
     """(等级, 一句话)。等级只用于排序：红>橙>黄>灰>绿。"""
+    level, reason = _verdict_base(obs)
+    cap = obs.asset.cap_mb
+    if cap and obs.size_mb > cap * 1.05:
+        # 容量越界不改变「数据新不新」，但它会以「某天写入失败」的形式变成停机，
+        # 所以至少抬到橙：绿着满盘是最贵的一种绿。
+        return ("红" if level == "红" else "橙",
+                f"实际 {obs.size_mb:.0f} MB 超过声明上限 {cap:.0f} MB"
+                f"（{obs.size_mb / cap:.1f}×）")
+    return level, reason
+
+
+def _verdict_base(obs: Observed) -> tuple[str, str]:
     a = obs.asset
     if not obs.exists or obs.files == 0:
         return ("灰", "目录为空/不存在：无生产者也无消费者（僵尸路径）")
@@ -467,6 +581,10 @@ def main() -> int:
     ap.add_argument("--only", default=None, help="按 key/label 子串过滤")
     ap.add_argument("--api", default=None,
                     help="交叉核对 /api/data/status（如 http://localhost:3018）")
+    ap.add_argument("--coverage", action="store_true",
+                    help="列出未登记的顶层条目（默认只给汇总）")
+    ap.add_argument("--strict", action="store_true",
+                    help="有红项或未分类条目时退出码 1（供定时任务当门禁用）")
     args = ap.parse_args()
 
     today = date.today()
@@ -476,6 +594,7 @@ def main() -> int:
     order = {"红": 0, "橙": 1, "黄": 2, "灰": 3, "绿": 4}
     scored = [(verdict(o), o) for o in rows]
     scored.sort(key=lambda t: (order[t[0][0]], -(t[1].behind or 0)))
+    cov = coverage()
 
     if args.json:
         unmanaged = {}
@@ -499,6 +618,20 @@ def main() -> int:
                 "level": verdict(o)[0], "reason": verdict(o)[1],
             } for (_, o) in scored],
             "unmanaged_mb": unmanaged,
+            "coverage": {
+                "registered": cov["registered"],
+                "on_disk": cov["on_disk"],
+                "unknown": [{"name": n, "files": f, "size_mb": round(s, 1)}
+                            for n, f, s in cov["unknown"]],
+                "empty": cov["empty"],
+                "missing": cov["missing"],
+                "cap_violations": [
+                    {"key": o.asset.key, "size_mb": round(o.size_mb, 1),
+                     "cap_mb": o.asset.cap_mb}
+                    for (lvl, _r), o in scored
+                    if o.asset.cap_mb and o.size_mb > o.asset.cap_mb * 1.05
+                ],
+            },
         }, ensure_ascii=False, indent=2))
         return 0
 
@@ -528,8 +661,31 @@ def main() -> int:
     for (level, _), _o in scored:
         tally[level] = tally.get(level, 0) + 1
     print("汇总：" + "  ".join(f"{k}={v}" for k, v in sorted(tally.items(), key=lambda kv: order[kv[0]])))
-    print("图例：ok 有判据且按时 / ? 按时但无判据 / . 按需或无 SLA / ! 手动链路落后 / !! 声称自动却落后")
+    print("图例：ok 有判据且按时 / ? 按时但无判据 / . 按需或无 SLA / ! 手动链路落后或容量越界 / !! 声称自动却落后")
     print("      最近数据日带 ~ 表示无日期分区，读的是文件 mtime（证据弱一级）")
+
+    unknown = cov["unknown"]
+    unknown_mb = sum(t[2] for t in unknown)
+    over = [(lvl, o) for (lvl, _r), o in scored
+            if o.asset.cap_mb and o.size_mb > o.asset.cap_mb * 1.05]
+    print("-" * 118)
+    print(f"覆盖：REGISTRY {cov['registered']} 类 / data 顶层 {cov['on_disk']} 项"
+          f" ⇒ 未登记且 ≥1MB {len(unknown) + int(cov['scratch_n'])} 项"
+          f"（已认领临时产物 {cov['scratch_n']} 项 {cov['scratch_mb']:.0f} MB，"
+          f"待决策 {len(unknown)} 项 {unknown_mb:.0f} MB）；"
+          f"<1MB {cov['small_n']} 项、空目录 {len(cov['empty'])} 项不列；"
+          f"登记但盘上不存在 {len(cov['missing'])} 项")
+    print(f"容量：声明上限且越界 {len(over)} 项")
+    if args.coverage:
+        for name, files, size in unknown:
+            print(f"    ? {name:44s} {files:>6d} files {size:>9.1f} MB")
+        if cov["empty"]:
+            print("    空目录：" + "、".join(cov["empty"]))
+        if cov["missing"]:
+            print("    登记了但盘上没有：" + "、".join(cov["missing"]))
+
+    reds = sum(1 for (lvl, _r), _o in scored if lvl == "红")
+    failed = reds + len(unknown)
 
     if args.api:
         diffs = crosscheck_api(args.api, {o.asset.key: o for o in rows})
@@ -540,6 +696,11 @@ def main() -> int:
             print(f"与 {args.api} 交叉核对：{len(diffs)} 处不一致（页面会显示一个盘上没有的日期）")
             for line in diffs:
                 print("  " + line)
+
+    if args.strict and failed:
+        print(f"STRICT：{failed} 项不通过（红 {reds} + "
+              f"未分类 {len(unknown)}）")
+        return 1
     return 0
 
 
