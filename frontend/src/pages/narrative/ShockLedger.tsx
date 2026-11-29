@@ -190,8 +190,8 @@ const NARR: Record<string, { label: string; tone: Tone }> = {
 }
 
 const HYP: Record<string, { label: string; tone: Tone }> = {
-  hit: { label: '成立', tone: 'ok' },
-  miss: { label: '否决', tone: 'danger' },
+  hit: { label: '兑现', tone: 'ok' },
+  miss: { label: '未满足', tone: 'danger' },
   pending: { label: '待数据', tone: 'muted' },
   manual: { label: '人工', tone: 'muted' },
 }
@@ -353,7 +353,8 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
 
       <div className="border-t border-border/60 px-4 py-2.5 text-[11px] leading-[1.7] text-muted">
         机械项 = 前期 20 日收益、20 日波动、前一日成交额；残差 = 剔除三项后按板块的中位数。
-        横截面在事件首次出现时冻结，之后不随补数据重算。
+        横截面在事件首次出现时冻结，之后不随补数据重算。「未满足」= 预登记的合取条件没有同时成立，
+        不等于命题被证伪——H1 要求「两融没跟上」与「指数收涨」同时成立，指数下跌时它是不可判，不是假。
       </div>
     </div>
   )

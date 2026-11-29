@@ -132,3 +132,25 @@ def test_metrics_两融当日不判零变化(tmp_path):
     m = na.metrics(tmp_path, {"date": "2026-11-27"})
     assert m["margin_as_of"] == "2026-11-27"
     assert "margin_chg_yi" not in m
+
+
+def test_metrics_两融取T加1而非最新日(tmp_path):
+    """两融 T−6 披露：等数据追上 12-05 时，H1 问的仍是 11-30 的变化。"""
+    d = ["2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-05"]
+    (tmp_path / "margin").mkdir()
+    pl.DataFrame({
+        "date": d,
+        "fin_balance": [22000.0, 21900.0, 21950.0, 22010.0, 22200.0],
+        "fin_buy": [1000.0] * 5,
+        "fin_net_buy": [-100.0] * 5,
+        "short_balance": [100.0] * 5,
+        "total_balance": [22100.0] * 5,
+        "float_mktcap": [800000.0] * 5,
+        "fin_pct_float": [2.5] * 5,
+        "index_level": [4000.0] * 5,
+        "index_chg_pct": [0.1] * 5,
+    }).write_parquet(tmp_path / "margin" / "daily.parquet")
+
+    m = na.metrics(tmp_path, {"date": "2026-11-27"})
+    assert m["margin_t1_date"] == "2026-11-30"
+    assert m["margin_chg_yi"] == 50.0  # 21950 − 21900，不是 22200 − 21900

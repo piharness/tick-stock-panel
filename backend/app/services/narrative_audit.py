@@ -368,11 +368,17 @@ def metrics(data_dir: Path, ev: dict) -> dict:
             m = pl.read_parquet(mg).sort("date")
             md = [str(x) for x in m["date"].to_list()]
             out["margin_as_of"] = md[-1]
-            # 必须严格晚于冲击日：两融在冲击日当天首次出现时，latest−base 恒为 0，
+            # 取「冲击日之后第一个披露日」，不是最新一天——两融 T−6 披露，
+            # 等数据追上时 latest 已经是 6 个交易日之后，用 latest 会把 T+1 的变化
+            # 读成一周的变化。同理，冲击日当天首次出现时 latest−base 恒为 0，
             # 会把「还没披露」读成「零变化」，正好落进 H1 的 hit 区间。宁可不判。
-            if d0 in md and md[-1] > d0:
-                base = float(m["fin_balance"][md.index(d0)])
-                out["margin_chg_yi"] = round(float(m["fin_balance"][-1]) - base, 1)
+            after = [x for x in md if x > d0]
+            if d0 in md and after:
+                i0m, i1m = md.index(d0), md.index(after[0])
+                out["margin_t1_date"] = after[0]
+                out["margin_chg_yi"] = round(
+                    float(m["fin_balance"][i1m]) - float(m["fin_balance"][i0m]), 1
+                )
         except Exception as e:  # noqa: BLE001
             logger.warning("margin 读取失败: %s", e)
 
