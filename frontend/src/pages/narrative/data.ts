@@ -385,160 +385,125 @@ export const STRUCT_REGIME_LABELS: Record<string, string> = {
   trend: '趋势档',
 }
 
-export interface StructRateRow {
-  group: string
+// ===== 状态表（2026-11-29）=====
+// 条件 = 当日收盘广度（MA20 上方占比）；标签 = 未来 20 日，零重叠。
+// 来源 analysis/_state_regime.json（analysis/_state_regime.py 生成），页面只引用不手抄。
+
+export interface StateZone {
+  zone: string
+  lo: number
+  hi: number
   n: number
-  f20: number
-  f60: number
-  hit60: number
-  mdd20?: number
-  tone: Verdict
-  note: string
+  share: number
+  ew: number
+  hs: number
+  hit: number
+  mdd: number
+  p05: number
+  seg05: number
+  seg14: number
 }
 
-/** 历史基准率：同一「冲击」在不同前期广度下的后续，不是同一件事。 */
-export const STRUCT_RATES: StructRateRow[] = [
-  {
-    group: '单日 ≥300 家涨停', n: 28, f20: 2.6, f60: -1.2, hit60: 42.9, mdd20: -16.8,
-    tone: 'danger',
-    note: '28 次已完成（另 1 次是 2026-11-27，无后续）。60 日中位数 −1.7%，20 日最大回撤中位 −16.8%。',
-  },
-  {
-    group: '冲击 · 修复档', n: 39, f20: 7.6, f60: 11.7, hit60: 74.4, mdd20: -4.6,
-    tone: 'ok',
-    note: '冲击前 MA20 上方 15–35%。2024-09-19 在这一档，这是最好的一档。',
-  },
-  {
-    group: '冲击 · 趋势档', n: 64, f20: 0.8, f60: 5.2, hit60: 67.2, mdd20: -6.9,
-    tone: 'muted',
-    note: '冲击前 ≥35%。多数是趋势延续，不是反转；强，但赔率不高。',
-  },
-  {
-    group: '冲击 · 洗盘档', n: 13, f20: 0.3, f60: -1.0, hit60: 53.8, mdd20: -7.7,
-    tone: 'warn',
-    note: '13 次已完成（不含 2026-11-27）。60 日没有正优势，左尾很厚。',
-  },
-  {
-    group: '三日确认', n: 57, f20: 6.6, f60: 8.4, hit60: 73.7,
-    tone: 'ok',
-    note: '20 日相对失败组 +7.1pp（标签与确认共享 3 日）；剔除重叠后 17 日差 +1.9pp、p=0.10。60 日 p=0.36。',
-  },
-  {
-    group: '三日失败', n: 59, f20: -0.5, f60: 5.0, hit60: 62.7,
-    tone: 'danger',
-    note: '第 3 天不跟，20 日没有正期望；但 60 日仍可能被后面的行情救回来。',
-  },
+export const STATE_ZONES: StateZone[] = [
+  { zone: '0–10', lo: 0.0, hi: 0.1, n: 293, share: 5.5, ew: 3.91, hs: 1.05, hit: 66.6, mdd: -4.0, p05: -17.3, seg05: 2.09, seg14: 6.91 },
+  { zone: '10–15', lo: 0.1, hi: 0.15, n: 265, share: 5.0, ew: 3.28, hs: 1.95, hit: 63.4, mdd: -2.8, p05: -13.2, seg05: 3.86, seg14: 2.65 },
+  { zone: '15–20', lo: 0.15, hi: 0.2, n: 300, share: 5.6, ew: 1.33, hs: 0.77, hit: 56.3, mdd: -2.9, p05: -15.5, seg05: 1.56, seg14: 1.15 },
+  { zone: '20–25', lo: 0.2, hi: 0.25, n: 346, share: 6.5, ew: 0.04, hs: -0.05, hit: 47.7, mdd: -3.2, p05: -10.8, seg05: -0.83, seg14: 0.53 },
+  { zone: '25–30', lo: 0.25, hi: 0.3, n: 329, share: 6.2, ew: 1.09, hs: 0.66, hit: 52.9, mdd: -2.6, p05: -10.4, seg05: 1.12, seg14: 1.08 },
+  { zone: '30–35', lo: 0.3, hi: 0.35, n: 318, share: 6.0, ew: 0.43, hs: 0.34, hit: 48.7, mdd: -3.0, p05: -10.6, seg05: 0.04, seg14: 0.63 },
+  { zone: '35–50', lo: 0.35, hi: 0.5, n: 847, share: 15.9, ew: 0.34, hs: 0.11, hit: 51.1, mdd: -2.8, p05: -12.1, seg05: -0.43, seg14: 0.68 },
+  { zone: '50–70', lo: 0.5, hi: 0.7, n: 1042, share: 19.6, ew: 1.01, hs: 0.61, hit: 52.9, mdd: -2.5, p05: -11.2, seg05: 2.15, seg14: 0.5 },
+  { zone: '70–100', lo: 0.7, hi: 1.01, n: 1545, share: 29.0, ew: 3.62, hs: 1.44, hit: 67.1, mdd: -2.6, p05: -15.5, seg05: 4.03, seg14: 3.19 },
 ]
 
-export const STRUCT_TESTS = {
-  confirmP20: 0.001,
-  // 剔除「确认窗口 3 日」与「20 日标签」的重叠后：T+4 开盘 -> T+21 开盘，17 日
-  confirmP20Net: 0.101,
-  confirmNetDiffPp: 1.9,
-  confirmWindowDriftPct: 1.6,
-  confirmP60: 0.36,
-  structural20: { n: 47, g60: 6.35, p: 0.68 },
-  placebo: { runs: 200, real: 0.57, mean: 0.16, p: 0.06 },
-  grid: '3×3×3 参数网格 Sharpe 0.48–0.58，全部高于买入持有 0.39',
+/**
+ * 状态仓位：按当日广度与 5 日方向。唯一实现，Structure 与页头摘要都从这里取，
+ * 不在组件里重算。口径见 docs/structural-reversal.md §10.5。
+ */
+export function stateCap(v: number, d5: number): [number, number] {
+  if (v < 15) return d5 > 5 ? [25, 35] : [10, 15]
+  if (v < 35) return [25, 25]
+  if (v < 50) return [10, 15]
+  if (v < 70) return [35, 40]
+  return [60, 70]
+}
+
+/** 实际仓位：状态上限与事件上限取小；后端给 0（失败/退出）时归零。 */
+export function effectiveCap(v: number, d5: number, eventCap?: number | null): [number, number] {
+  const [lo, hi] = stateCap(v, d5)
+  if (eventCap == null) return [lo, hi]
+  if (eventCap <= 0) return [0, 0]
+  return [Math.min(lo, eventCap), Math.min(hi, eventCap)]
+}
+
+export const STATE_META = {
+  asOf: '2026-11-29',
+  sample: '5,319 个交易日 · 2005-01 ~ 2026-11',
+  lowShare: 16.1,
+  midShare: 34.6,
+  highShare: 48.6,
 } as const
 
-export interface StructCase {
+export interface StateCase {
   key: string
   date: string
-  title: string
-  regime: string
-  before: number
-  above: number
-  delta: number
-  med: number
-  limitUp: number
-  amt: number
-  cap: string
-  confirm: string
-  stop: string
-  result: string
-  tone: Verdict
-}
-
-export const STRUCT_CASES: StructCase[] = [
-  {
-    key: '2024',
-    date: '2024-09-19',
-    title: '九二四：先点火，第三天确认',
-    regime: '修复档',
-    before: 22.0, above: 42.2, delta: 20.2, med: 2.17, limitUp: 67, amt: 1.12,
-    cap: '首仓 40% → 确认后 70%',
-    confirm: '09-24 收盘：+3.3%、广度 77.3%、量能 1.12× → 通过',
-    stop: '09-19 低点 3149.8（−1.4%）',
-    result: '09-20 开盘 3192.4 入场，11-19 退出 3954.6：+23.9%',
-    tone: 'ok',
-  },
-  {
-    key: '2026',
-    date: '2026-11-27',
-    title: '2026-11-27：同样的强度，不同的位置',
-    regime: '洗盘档',
-    before: 7.1, above: 18.4, delta: 11.3, med: 7.01, limitUp: 428, amt: 1.25,
-    cap: '首仓上限 25%',
-    confirm: '12-02 收盘：价格 > 4063.1、广度 ≥30%、量能 ≥0.8× → 才加',
-    stop: '11-27 低点 3883.8（−4.4%）',
-    result: '未确认：不叫牛市，也不清仓——用 25% 试，三天内给答案',
-    tone: 'warn',
-  },
-]
-
-export interface StructStrategyRow {
-  name: string
-  cagr: number
-  vol: number
-  dd: number
-  sharpe: number
+  label: string
+  level: number
+  d5: number
+  n: number
+  r20: number
+  r60: number
+  hit: number
+  path: Array<[number, number]>
   note: string
   tone: Verdict
 }
 
-export const STRUCT_STRATEGY: StructStrategyRow[] = [
+export const STATE_CASES: StateCase[] = [
   {
-    name: '纯择时 0/25/40/70', cagr: 4.81, vol: 9.18, dd: -26.5, sharpe: 0.57,
-    note: '平均仓位 18%；105 笔，胜率 41.9%，均值 +2.25%、中位 −0.40%',
-    tone: 'ok',
+    key: '2024', date: '2024-09-24', label: '九二四', level: 77.3, d5: 52.1, n: 822,
+    r20: 3.13, r60: 8.09, hit: 63, tone: 'ok',
+    path: [[-8,36.8],[-7,32.8],[-6,33.3],[-5,25.1],[-4,22.0],[-3,42.2],[-2,38.4],[-1,39.6],[0,77.3],[1,84.6],[2,94.8],[3,98.8],[4,99.7],[5,99.6],[6,98.8],[7,98.9],[8,98.1],[9,98.8],[10,97.6]],
+    note: '单边推到上限：22 → 42 → 77 → 99.7。趋势加速，可持有。',
   },
   {
-    name: '买入持有沪深300', cagr: 6.70, vol: 24.88, dd: -72.3, sharpe: 0.39,
-    note: '同一区间 2005-01 ~ 2026-11；收益更高，但回撤与波动也更高',
-    tone: 'muted',
-  },
-  {
-    name: '60% 底仓', cagr: 4.72, vol: 14.93, dd: -52.5, sharpe: 0.39,
-    note: '恒定 60%，每日再平衡；作为叠加的对照',
-    tone: 'muted',
-  },
-  {
-    name: '60% 底仓 + 40% 卫星', cagr: 7.73, vol: 18.38, dd: -57.5, sharpe: 0.51,
-    note: '卫星按结构状态 0–100%；比 60% 底仓多 +3.0pp CAGR，回撤几乎不变',
-    tone: 'ok',
+    key: '2026', date: '2026-11-27', label: '11-27', level: 18.6, d5: 10.8, n: 164,
+    r20: 4.53, r60: 8.27, hit: 68, tone: 'warn',
+    path: [[-10,27.4],[-9,20.1],[-8,17.3],[-7,14.7],[-6,11.1],[-5,7.7],[-4,9.2],[-3,9.9],[-2,6.6],[-1,7.2],[0,18.6]],
+    note: '连跌 9 天后首反弹：47 → 6.6 → 18.6。低位急涨，小仓试。',
   },
 ]
 
-export const STRUCT_KILL = [
+export interface StateBacktestRow {
+  name: string
+  cagr: number
+  dd: number
+  sharpe: number
+  avgPos: number
+  y14: number
+  y14bh: number
+  note: string
+  tone: Verdict
+}
+
+export const STATE_BACKTEST: StateBacktestRow[] = [
   {
-    id: 'S1',
-    claim: '第 3 天确认 = 可以加仓',
-    kill: '12-02 收盘未同时满足价格、广度、量能三条 → 清仓，不等下一根阳线。',
+    name: '买入持有沪深300', cagr: 6.7, dd: -72.3,
+    sharpe: 0.39, avgPos: 100.0,
+    y14: 4.4, y14bh: 4.4,
+    note: '同一区间 2005-01~2026-11，满仓', tone: 'muted',
   },
   {
-    id: 'S2',
-    claim: '确认后可以一直拿',
-    kill: '持仓期 MA20 上方占比 <35%，或收盘跌破冲击日最低点 → 次日开盘清仓。',
+    name: '广度开关 ≥35/≥15', cagr: 7.81, dd: -50.0,
+    sharpe: 0.5, avgPos: 76.9,
+    y14: 3.64, y14bh: 4.4,
+    note: '年换手 16.8×，未计成本；双边 20bp 后 CAGR 0.82%', tone: 'warn',
   },
-  {
-    id: 'S3',
-    claim: '涨得越猛越是牛市',
-    kill: '250 日位置 >90% 且量比 >2 → 记「高潮」，不加仓，只收紧退出。',
-  },
-  {
-    id: 'S4',
-    claim: '第 20 天结构就成立了',
-    kill: '20 日结构确认组与失败组的后续 60 日差异 p=0.68 → 不把「结构成立」当加仓理由。',
-  },
+]
+
+export const STATE_KILL = [
+  { id: 'S1', claim: '低位急涨就该重仓', kill: '两个分档口径符号相反（n=15 −4.2% / n=11 +4.3%，t 均<1）→ 只给 25–35%，不给 70%。' },
+  { id: 'S2', claim: '广度高了要减仓', kill: '≥70% 的 20 日 +3.62%、命中 67%（n=1545）→ 不因「涨多了」减仓；跌破 35% 才减。' },
+  { id: 'S3', claim: '可以每天按广度调仓', kill: '年换手 16.8×，双边 20bp 把 CAGR 打到 0.82%；2014 后跑输买入持有 → 只用于事件日定仓。' },
+  { id: 'S4', claim: '结构反转能在第 3 天被确认', kill: '剔除 3 日重叠后 p=0.10；8 特征 LOO AUC 0.49 → 确认只当止损规则。' },
 ] as const

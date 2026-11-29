@@ -24,6 +24,7 @@ import {
 } from '../structural-edge/ui'
 import {
   META, VERDICT, SUMMARY, LAW, LEGS, DOSE, PAIR, TIERS, BOUNDS, KILL, SCOPE, LIVE_BLOCKS,
+  effectiveCap,
   EVENT_BUCKETS, EVENT_MOMENTUM, EVENT_KIND, SEO_READ, EXCLUSION_CHECK,
   type LawRow, type LegRow, type DoseRow, type PairRow, type TierRow, type KillRow,
   type EventBucketRow, type EventMomentumRow, type EventKindRow,
@@ -198,7 +199,7 @@ export function Narrative() {
             叙事的结算周期是 0：涨停在收盘那一刻撮合完，溢价提前支付在隔夜。
             于是热度只剩两件事可读：<span className="text-foreground">谁站在最后一棒</span>，
             以及<span className="text-foreground">钱从哪条腿来</span>。
-            卷零先把「这是不是一次结构反转」判掉，卷一到五仍是叙事收据。
+            卷零先给出「现在在什么位置、该配多少」，卷一到五仍是叙事收据。
           </p>
         </div>
         <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
@@ -206,7 +207,7 @@ export function Narrative() {
           <div>{META.sample}</div>
           <div>{META.universe}</div>
           <div className="text-warning">
-            结构 {b?.structure?.ok ? `${b.structure.position_cap_pct ?? 0}%` : '—'} · 叙事 1 条排除
+            仓位 {b?.structure?.ok ? (() => { const m = b.structure.metrics; const [lo, hi] = effectiveCap(m?.above20_pct ?? 0, m?.d5_pp ?? m?.d_above_pp ?? 0, b.structure.position_cap_pct); return lo === hi ? `${lo}%` : `${lo}–${hi}%` })() : '—'} · 叙事 1 条排除
           </div>
         </div>
       </header>
@@ -229,7 +230,7 @@ export function Narrative() {
               {VERDICT.actionValue}
             </div>
             <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">
-              结构试仓见卷零；这里的「1」只算叙事腿的排除规则。
+              仓位见卷零；这里的「1」只算叙事腿的排除规则。
             </p>
           </div>
         </div>
@@ -250,7 +251,7 @@ export function Narrative() {
       {/* 目录：13 节的长页，没有它读者只能滚。 */}
       <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-muted">
         {[
-          ['structure', '零 · 结构'],
+          ['structure', '零 · 状态'],
           ['reframe', '一 · 换表'],
           ['law', '一 · 定律'],
           ['legs', '一 · 三条腿'],

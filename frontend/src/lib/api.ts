@@ -1305,6 +1305,7 @@ export interface NarrativeStructure extends NarrativeBlock {
     above20_pct?: number
     above20_prev_pct?: number | null
     d_above_pp?: number | null
+    d5_pp?: number | null
     med_ret_pct?: number
     limit_up?: number
     amt_ratio?: number | null

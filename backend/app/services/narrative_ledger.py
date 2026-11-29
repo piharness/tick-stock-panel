@@ -513,6 +513,8 @@ def _classify_structure(hist: pl.DataFrame, px: pl.DataFrame, amount: dict | Non
         "above20_pct": round(float(df["above_ma20_pct"][i]) * 100, 1),
         "above20_prev_pct": round(float(df["above_ma20_pct"][i - 1]) * 100, 1) if i > 0 else None,
         "d_above_pp": round(float(df["d_above"][i]) * 100, 1) if df["d_above"][i] is not None else None,
+        "d5_pp": round(float(df["above_ma20_pct"][i] - df["above_ma20_pct"][i - 5]) * 100, 1)
+        if i >= 5 and df["above_ma20_pct"][i - 5] is not None else None,
         "med_ret_pct": round(float(df["median_pct"][i]) * 100, 2),
         "limit_up": int(df["limit_up"][i] or 0),
         "amt_ratio": round(float(df["amt_ratio"][i]), 2) if df["amt_ratio"][i] is not None else None,

@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Narrative } from './Narrative'
 import { QK } from '@/lib/queryKeys'
-import { DOSE, EVENT_BUCKETS, EVENT_KIND, EVENT_MOMENTUM, KILL, LAW, LEGS, PAIR, STRUCT_RATES, TIERS } from './data'
+import { DOSE, EVENT_BUCKETS, EVENT_KIND, EVENT_MOMENTUM, KILL, LAW, LEGS, PAIR, STATE_ZONES, TIERS } from './data'
 
 const state = vi.hoisted(() => ({ payload: null as unknown }))
 const ledger = vi.hoisted(() => ({
@@ -28,7 +28,7 @@ const ledger = vi.hoisted(() => ({
       ok: true, as_of: '2026-11-27', state: 'ignition', regime: 'washout',
       days_since: 0, shock_date: '2026-11-27', position_cap_pct: 25, climax: false,
       metrics: {
-        above20_pct: 18.4, above20_prev_pct: 7.1, d_above_pp: 11.3,
+        above20_pct: 18.4, above20_prev_pct: 7.1, d_above_pp: 11.3, d5_pp: 11.2,
         med_ret_pct: 7.01, limit_up: 428, amt_ratio: 1.25, up_share_pct: 96.9,
         pos250_pct: 14.2, r60_pct: -12.3, phase: 'repair', state: 'strong',
       },
@@ -135,9 +135,9 @@ afterEach(() => {
 it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
   expect(text).toContain('一张收据，不是一个理由')
-  expect(text).toContain('结构 25% · 叙事 1 条排除')
-  expect(text).toContain('点火未确认 · 洗盘档')
-  expect(text).toContain('这是洗盘档的一次冲击，不是牛市确认')
+  expect(text).toContain('仓位 25% · 叙事 1 条排除')
+  expect(text).toContain('低位急涨')
+  expect(text).toContain('冲击在 11-27')
   expect(text).toContain('约 12-02')
   expect(text).toContain('3883.8')
   expect(text).toContain('叙事是收据，解禁是账单')
@@ -181,16 +181,19 @@ it('关键读数在页面上：剂量跨度 / 配对差 / 活口不在本页', (
   expect(legs).toContain('+291bp')
 })
 
-it('结构块：证据链 / 基准率 / 杀死条件都在', () => {
+it('状态块：当前位置 / 九档 / 两个落点 / 成本 / 杀死条件都在', () => {
   const s = host.querySelector('#structure')?.textContent ?? ''
-  expect(s).toContain('今天的证据链')
-  expect(s).toContain('冲击腿 A')
-  expect(s).toContain('96.9%')
-  expect(s).toContain('历史基准率')
-  expect(s).toContain('冲击 · 洗盘档')
-  expect(s).toContain('结构反转不是一个可以在早期被“确认”的对象')
-  expect(s).toContain('杀死条件')
-  expect(host.querySelectorAll('#structure tbody tr').length).toBeGreaterThanOrEqual(STRUCT_RATES.length)
+  expect(s).toContain('低位急涨')
+  expect(s).toContain('18.4%')
+  expect(s).toContain('25%')
+  expect(s).toContain('九档')
+  expect(s).toContain('0–10%')
+  expect(s).toContain('70–100%')
+  expect(s).toContain('2024-09-24')
+  expect(s).toContain('2026-11-27')
+  expect(s).toContain('年换手')
+  expect(s).toContain('高位不减仓')
+  expect(host.querySelectorAll('#structure [data-zone]').length).toBe(STATE_ZONES.length)
 })
 
 it('实时块：温度 / 主线 / 资金 / 指数 / 词频都按 as_of 显示', () => {
