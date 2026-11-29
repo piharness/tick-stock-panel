@@ -174,3 +174,31 @@ def test_verdict_组合判定优先级():
 def test_verdict_空规则不误判():
     assert na.verdict_of({"H2": "miss"}, [{"when": {}, "tag": "x"}]) is None
     assert na.verdict_of({"H2": "miss"}, None) is None
+
+
+def test_观察覆盖自动判定(tmp_path, monkeypatch):
+    """人看过一遍就该覆盖脚本——即使 check 能算。"""
+    d0 = "2026-11-27"
+    obj = {
+        "version": 1, "engine_version": na.ENGINE_VERSION, "date": d0,
+        "frozen_at": "2026-11-29", "corpus": None, "time_split": None, "narratives": [],
+        "crosssec": None,
+        "hypotheses": [{
+            "id": "H5c", "claim": "汇率", "rule": "贬值 >1%", "at": "T+5",
+            "check": {"all": [{"metric": "t1_ret_pct", "op": "gt", "threshold": 99}]},
+        }],
+        "observations": [{
+            "id": "H5c", "as_of": "2026-11-29", "status": "pending",
+            "reading": "基线：USDCNH 6.6551，5 日升值 0.57%",
+        }],
+    }
+    path = na.audit_path(tmp_path, d0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(na, "metrics", lambda *a, **k: {"t1_ret_pct": 100.0})
+
+    out = na.build(tmp_path, {"date": d0, "settled_through": d0})
+    h = out["hypotheses"][0]
+    assert h["status"] == "pending"  # 不是 check 算出来的 hit
+    assert "6.6551" in h["reading"]
+    assert h["observed_at"] == "2026-11-29"

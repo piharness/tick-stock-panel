@@ -1422,6 +1422,8 @@ export interface NarrativeAuditHypothesis {
   /** hit=成立 miss=否决 pending=待数据 manual=需人工 */
   status: 'hit' | 'miss' | 'pending' | 'manual'
   reading: string
+  /** 人工记账的日期；自动结算或未记录时为 null。 */
+  observed_at?: string | null
 }
 
 /** 事件解剖：一次冲击的横截面分解 + 二手叙事审计 + 假设结算。 */

@@ -349,7 +349,12 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
                   <span className="font-mono text-[10px] text-muted">{h.id}</span>
                   <div className="min-w-0">
                     <div className="text-[12px] leading-[1.7] text-foreground">{h.claim}</div>
-                    <div className="text-[11px] leading-[1.6] text-muted">{h.reading || h.rule}</div>
+                    <div className="text-[11px] leading-[1.6] text-muted">
+                      {h.reading || h.rule}
+                      {h.observed_at ? (
+                        <span className="ml-1.5 whitespace-nowrap text-muted/70">{h.observed_at} 记</span>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-[10px] text-muted">{h.at}</span>

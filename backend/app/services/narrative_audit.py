@@ -495,8 +495,14 @@ def build(data_dir: Path, ev: dict) -> dict | None:
         m = metrics(data_dir, ev)
     else:
         m = {}
+    # 人工记账优先于自动判定：同一件事，人看过一遍就该覆盖脚本的猜测。
+    obs = {o["id"]: o for o in obj.get("observations") or [] if o.get("id")}
     for h in obj["hypotheses"]:
         status, reading = _eval(h.get("check"), m)
+        o = obs.get(h.get("id"))
+        if o:
+            status = o.get("status") or status
+            reading = o.get("reading") or reading
         # 一个指标都没拿到时，与其显示「X 待数据 · Y 待数据」，不如退回判据本身，
         # 读者至少知道在等什么。部分拿到时保留读数，方便看「一半已兑现」。
         if status == "pending" and reading.count("待数据") == len(reading.split(" · ")):
@@ -508,6 +514,7 @@ def build(data_dir: Path, ev: dict) -> dict | None:
             "at": h.get("at"),
             "status": status,
             "reading": reading,
+            "observed_at": (o or {}).get("as_of"),
         })
     verdict = verdict_of({h["id"]: h["status"] for h in hyps}, obj.get("verdicts"))
 
