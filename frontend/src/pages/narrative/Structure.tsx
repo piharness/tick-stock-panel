@@ -3,10 +3,11 @@
  *
  * 这一节回答两个问题，且只回答这两个：
  *   1) 今天是不是一次「冲击」（点火）？—— 是，就只给试仓上限；
- *   2) 三天后跟不跟？—— 跟，加到 70%；不跟，清仓。
+ *   2) 三天后跟不跟？—— 跟，把止损上移到冲击日低点；不跟，清仓。
  *
- * 它**不命名牛市**。第 1 天判不了结构；第 3 天确认只对 20 日交易有显著区分
- * （p=0.001），对 60 日不显著（p=0.36）；第 20 天的「结构确认」也不显著（p=0.68）。
+ * 它**不命名牛市**。第 1 天判不了结构；第 3 天确认与「20 日为正」共享 3 天，
+ * 剔除重叠后沪深300 差 +1.9pp、p=0.10（不再显著），60 日 p=0.36；
+ * 第 20 天的「结构确认」也不显著（p=0.68）。所以确认是止损规则，不是方向预测。
  * 这些数字冻结在 data.ts，实时状态来自 /api/narrative/ledger 的 structure 块。
  */
 import type { NarrativeStructure } from '@/lib/api'
@@ -71,7 +72,7 @@ export function Structure({
   const stateTone = state === 'confirmed' ? 'ok' : (state === 'failed' || state === 'exited') ? 'danger'
     : state === 'ignition' ? 'warn' : 'muted'
   const headline =
-    state === 'confirmed' ? `三日确认成立：按 70% 上限持有，但这不是结构反转的证明。`
+    state === 'confirmed' ? `三日确认成立：按 70% 上限持有。但净窗口分不开 20 日，这不是方向预测。`
       : state === 'failed' ? `三日确认失败：按规则退出，不等下一根阳线。`
         : state === 'exited' ? `确认后已触发退出：当前不持有，等下一次冲击。`
           : state === 'ignition' ? `这是${regime}的一次冲击，不是牛市确认。`
@@ -84,7 +85,7 @@ export function Structure({
           ? `历史修复档 39 次，未来 60 日平均 ${sgn(11.7)}%、命中 74.4%。但第 1 天仍不命名结构，上限 40%。`
           : `历史趋势档 64 次，未来 60 日平均 ${sgn(5.2)}%；多数是延续，不是反转，上限 40%。`)
       : state === 'confirmed'
-        ? `第 3 天确认只对 20 日交易有显著区分（+6.6% vs −0.5%，p=0.001），对 60 日不显著（p=0.36）。`
+        ? `第 3 天确认与「20 日为正」共享 3 天。剔除后 17 日差 +1.9pp、p=0.10，不再显著；对 60 日也不显著（p=0.36）。`
         : state === 'exited'
           ? `退出原因：${b?.exit_reason ?? '规则触发'}${b?.exit_date ? `（${b.exit_date}）` : ''}。上限归零，不因为“已经确认过”而继续持有。`
           : state === 'failed'
@@ -132,7 +133,7 @@ export function Structure({
                 {cap}%
               </div>
               <p className="mt-2 max-w-[17em] text-[11px] leading-[1.7] text-muted">
-                上限，不是目标。确认后 70%，失败清仓；结构是否成立交给 20–60 日。
+                上限，不是目标。确认后 70% 的理由是可承受暴露时间缩短，不是方向被看对；失败清仓。
               </p>
             </div>
           </div>
@@ -199,8 +200,10 @@ export function Structure({
               所以涨停潮本身不能叫反转。
             </p>
             <p className="mt-1.5">
-              第 3 天：能判 20 日交易。<span className="text-foreground">确认组 +6.6% vs 失败组 −0.5%</span>，
-              置换 p=0.001；但 60 日差异 +8.4% vs +5.0%，p=0.36——<span className="text-foreground">判不了结构</span>。
+              第 3 天：确认组 +6.6% vs 失败组 −0.5%（p=0.001）——但确认条件里「3 日价格为正」与
+              「20 日为正」<span className="text-foreground">共享 3 天</span>。把这 3 天剔掉、只看之后的 17 日，
+              差从 +7.1pp 掉到 <span className="text-foreground">+1.9pp（p=0.10）</span>；
+              60 日 +8.4% vs +5.0%（p=0.36）——<span className="text-foreground">结构判不了</span>。
               第 20 天再做「结构确认」，后续 60 日差异也只有 +6.4% vs +4.7%（p=0.68）。
               结构反转不是一个可以在早期被“确认”的对象；它只能在事后被命名。
             </p>

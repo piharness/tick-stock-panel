@@ -368,7 +368,7 @@ export const STRUCT_META = {
   asOf: '2026-11-29',
   sample: '5,319 个交易日 · 2005-01 ~ 2026-11 · 117 次冲击 · 105 笔事件',
   source: 'analysis/_regime_breadth_build.py → _regime_reversal_eval.py → _regime_facts.py',
-  convention: '全 A 等权 · 冲击前广度分档 · 三日确认 · 单边成本 10bp',
+  convention: '全 A 等权 · 冲击前广度分档 · 三日确认 · 单边成本 10bp · 净窗口=剔除 3 日重叠',
 } as const
 
 export const STRUCT_STATE_LABELS: Record<string, string> = {
@@ -421,7 +421,7 @@ export const STRUCT_RATES: StructRateRow[] = [
   {
     group: '三日确认', n: 57, f20: 6.6, f60: 8.4, hit60: 73.7,
     tone: 'ok',
-    note: '20 日相对失败组 +7.1pp，置换 p=0.001；60 日差异不显著（p=0.36）。',
+    note: '20 日相对失败组 +7.1pp（标签与确认共享 3 日）；剔除重叠后 17 日差 +1.9pp、p=0.10。60 日 p=0.36。',
   },
   {
     group: '三日失败', n: 59, f20: -0.5, f60: 5.0, hit60: 62.7,
@@ -432,6 +432,10 @@ export const STRUCT_RATES: StructRateRow[] = [
 
 export const STRUCT_TESTS = {
   confirmP20: 0.001,
+  // 剔除「确认窗口 3 日」与「20 日标签」的重叠后：T+4 开盘 -> T+21 开盘，17 日
+  confirmP20Net: 0.101,
+  confirmNetDiffPp: 1.9,
+  confirmWindowDriftPct: 1.6,
   confirmP60: 0.36,
   structural20: { n: 47, g60: 6.35, p: 0.68 },
   placebo: { runs: 200, real: 0.57, mean: 0.16, p: 0.06 },
