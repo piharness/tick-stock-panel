@@ -33,7 +33,7 @@ const account: EtfWatchAccount = {
   },
   instructions: [
     { no: 1, action: 'BUY', what: '159530.SZ 机器人ETF易方达（机械）', est_amount: 166_667,
-      why: '腿 1 信号 2026-11-20 段首 · slot=权益/6', when: '下一交易日 09:30–14:50 限价',
+      why: '腿 1 信号 2026-11-20 段首 · slot=权益/6', when: '下一交易日 09:25 竞价挂限价，限价有效至 14:50',
       limit_price: 1.145 },
     { no: 2, action: 'BUY', what: '511010 国债ETF国泰', est_amount: 500_000,
       why: '债券 B&H：收盘后保持 债券市值 = 权益 − 腿 1 持仓', when: '腿 1 成交之后' },

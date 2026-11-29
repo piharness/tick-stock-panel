@@ -243,7 +243,7 @@ def test_buy_instruction_uses_next_open_limit():
     buy = [o for o in out if o["action"] == "BUY" and "X.SH" in o["what"]]
     assert buy, "应有腿 1 买入指令"
     assert buy[0]["limit_price"] == 1.145
-    assert "09:30" in buy[0]["when"] and "限价" in buy[0]["when"]
+    assert "09:25" in buy[0]["when"] and "限价" in buy[0]["when"]
 
 
 def _limit_world(open_px: float, low_px: float):

@@ -118,7 +118,7 @@ def derive_instructions(r: dict, ev_w: pd.DataFrame, sessions, sym_mat,
                "what": f"{sym} {name}（{e['industry']}）",
                "est_amount": round(slot, 0),
                "why": f"腿 1 信号 {pd.Timestamp(e['date']).date()} 段首 · slot=权益/6 · 资金不足先卖债券",
-               "when": "下一交易日 09:30–14:50 限价" if limit else "下一交易日收盘"}
+               "when": "下一交易日 09:25 竞价挂限价，限价有效至 14:50" if limit else "下一交易日收盘"}
         if limit:
             rec["limit_price"] = limit
         out.append(rec)
