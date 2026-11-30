@@ -1423,6 +1423,16 @@ class QuoteService:
     def _should_fetch_for_phase(self, phase: str) -> bool:
         return self._should_poll_for_phase(phase)
 
+    def is_polling_active(self) -> bool:
+        """当前是否还有行情轮询在写盘 (含盘前预热与午休/收盘定版重试)。
+
+        给"要读当日分区"的重任务用: 盘中被覆写的只有当日 enriched 分区, 而读方
+        先取 footer 偏移再按偏移读页, 文件被原子替换后偏移对不上, pyarrow 会报
+        `Couldn't deserialize thrift` —— 2026-11-30 三次启动预热失败的根因
+        (收盘后同样条件下必过)。重任务用这条判断避开写入窗口即可, 不必改读法。
+        """
+        return self._should_poll_for_phase(self._market_phase())
+
     def _is_trading_hours(self) -> bool:
         """行情轮询窗口(兼容旧调用): 包含盘前预热和未完成的午休/收盘定版。"""
         return self._should_poll_for_phase(self._market_phase())

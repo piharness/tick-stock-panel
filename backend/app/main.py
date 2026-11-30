@@ -567,6 +567,18 @@ async def _application_lifespan(app: FastAPI):
             )
 
             try:
+                # 行情轮询活跃期不重建矩阵缓存: 它一读就是十几秒, 而当日 enriched
+                # 分区每 6s 被覆写一次, 读方按旧 footer 偏移取页会解码失败
+                # (2026-11-30 三次启动预热都是这么挂的, 收盘后同条件必过)。
+                # 收盘定版完成后 _on_refresh_done 会再次排到这里, 不需要另设定时器。
+                quote_service = getattr(app.state, "quote_service", None)
+                if quote_service is not None and quote_service.is_polling_active():
+                    logger.info(
+                        "matrix cache prewarm skipped: 行情轮询活跃 (当日分区正在覆写), "
+                        "收盘定版后再重建"
+                    )
+                    return
+
                 latest = repo.latest_enriched_date("stock")
                 if latest is None:
                     logger.info("matrix cache prewarm skipped: no stock enriched data")

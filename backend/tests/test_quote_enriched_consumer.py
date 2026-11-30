@@ -200,6 +200,18 @@ def test_monitor_worker_runs_off_caller_thread(tmp_path):
     assert worker.handled == 1
 
 
+def test_is_polling_active_tracks_phase(tmp_path):
+    """重任务用它判断"当日分区是否正在被覆写": 盘中为真, 收盘定版完成后为假。"""
+    svc = _bare_service(KlineRepository(DataStore(tmp_path)))
+    svc._market_phase = lambda: "afternoon"
+    svc._should_poll_for_phase = lambda phase: phase in {"afternoon", "morning_final"}
+    assert svc.is_polling_active() is True
+
+    svc._market_phase = lambda: "close_final"
+    svc._should_poll_for_phase = lambda phase: False   # 定版已完成, 轮询已停
+    assert svc.is_polling_active() is False
+
+
 def test_poll_loop_keeps_fixed_cadence(tmp_path):
     """周期是「开始到开始」的固定节拍: 工作耗时不得累加到间隔上。"""
     svc = _bare_service(KlineRepository(DataStore(tmp_path)))
