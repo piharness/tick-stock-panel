@@ -163,11 +163,12 @@ class _TTLSlot:
             with self._compute:
                 value = loader()
             self._store(value, ok=value is not None, key=key)
-        except BaseException as exc:
+        except BaseException:
             self._store(None, ok=False, key=key)
             with self._lock:
                 self._flight = None
-            flight.set_exception(exc)
+            # 跟随者拿 None 降级（页面显示「无法判断」），不复制 leader 的 500。
+            flight.set_result(None)
             raise
         with self._lock:
             self._flight = None
