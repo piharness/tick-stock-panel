@@ -38,7 +38,7 @@ from app.enriched_generation import (
     get_enriched_generation_snapshot,
 )
 from app.market_time import cn_today
-from app.parquet import scan_enriched_parquet
+from app.parquet import scan_enriched_parquet, scan_parquet_compat
 from app.polars_guard import guarded_collect
 from app.services.minute_adjust import apply_minute_adjustment, minute_basis_is_raw
 from app.tickflow.delisted import (
@@ -2544,7 +2544,10 @@ class KlineRepository:
     def _scan_index_daily_symbol(self, symbol: str, start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         self._scan_error.last = None
         try:
-            lf = scan_enriched_parquet(self._daily_scan_source("kline_index_enriched", self._index_enriched_glob, start, end),
+            # 指数 enriched 不含 change_pct/ma20 等股票特有列, 用 scan_parquet_compat
+            # (无 schema 强制) 读, 否则 ENRICHED_STORAGE_SCHEMA 会把 change_pct 插入 null,
+            # 让 get_index_daily 快路径误判「change_pct 已存在」而返回 null。
+            lf = scan_parquet_compat(self._daily_scan_source("kline_index_enriched", self._index_enriched_glob, start, end),
                                  cast_options=pl.ScanCastOptions(integer_cast="allow-float")).filter(
                 (pl.col("symbol") == symbol)
                 & (pl.col("date") >= start)
@@ -2563,7 +2566,7 @@ class KlineRepository:
     def _scan_etf_daily_symbol(self, symbol: str, start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         self._scan_error.last = None
         try:
-            lf = scan_enriched_parquet(self._daily_scan_source("kline_etf_enriched", self._etf_enriched_glob, start, end),
+            lf = scan_parquet_compat(self._daily_scan_source("kline_etf_enriched", self._etf_enriched_glob, start, end),
                                  cast_options=pl.ScanCastOptions(integer_cast="allow-float")).filter(
                 (pl.col("symbol") == symbol)
                 & (pl.col("date") >= start)
