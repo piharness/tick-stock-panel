@@ -11,6 +11,17 @@
 - 不覆盖工作区已有修改，不虚构测试或审查结果。
 - 以实际验证结果作为完成标准。
 
+## 测试报告的落点（2026-11-30）
+
+`pytest --junitxml` 一律写进 `.pytest_tmp/`，不要写仓库根目录或 `backend/`：
+
+    backend/.venv/Scripts/python.exe -m pytest tests/xxx -q --junitxml=.pytest_tmp/junit_xxx.xml
+
+`.gitignore` 已经挡住 `junit_*.xml`，所以这不会污染 `git status`——但它仍然污染
+**人眼**：2026-11-30 清理时根目录攒了 235 个、`backend/` 攒了 15 个（8.8 MB），
+`ls` 前 200 行全是报告名，"这个目录里有什么"无法一眼看清。已归档到
+`.pytest_tmp/junit-archive-20261130/`（未删除，可回查）。
+
 ## Git 由 agent 独家维护（2026-11-28 起）
 
 本仓的 commit / push **不再征求确认**，也不要问"要提交吗"——见 `CONTRIBUTING.md` §13。

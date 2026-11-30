@@ -100,7 +100,8 @@ def _offline_env(tmp_path, monkeypatch):
     from app.tickflow.repository import DataStore, KlineRepository
 
     monkeypatch.setattr(app_settings, "data_dir", tmp_path)
-    monkeypatch.setattr(instrument_sync, "sync_instruments", lambda data_dir: 0)
+    monkeypatch.setattr(instrument_sync, "sync_instruments",
+                        lambda *_, **__: 0)
     calls: list[dict] = []
     knobs = {"fail": [], "fix": [], "fix_day": TODAY, "keep": []}
 

@@ -910,7 +910,15 @@ def run_now(
             emit("compute_regime", 90, "计算市场环境…")
             from app.api.regime import invalidate_regime_cache
             from app.services import regime_builder
-            new_regime = regime_builder.compute_regime_incremental(repo, repo.store.data_dir)
+
+            def _regime_progress(done: int, total: int) -> None:
+                # 全量回填 5320 天要 20 分钟以上, 而停滞检测按 1200s 无进度判超时。
+                # 每批上报一次, 让长任务与「真卡死」在监控里可区分。
+                emit("compute_regime", 90 + int(2 * done / max(total, 1)),
+                     f"市场环境 {done}/{total} 批", skip_log=True)
+
+            new_regime = regime_builder.compute_regime_incremental(
+                repo, repo.store.data_dir, on_progress=_regime_progress)
             regime_days = new_regime.height if not new_regime.is_empty() else 0
             if regime_days:
                 invalidate_regime_cache()
@@ -1773,6 +1781,28 @@ def _is_trading_day() -> bool | None:
     return is_trading_day()
 
 
+def _pipeline_catchup_needed(repo) -> bool:
+    """今日该有的数据是否缺失 —— 缺则说明 15:35 那次被打断或失败。
+
+    判据用**数据状态**而不是 JobStore 记录: 记录只说明「跑过」, 不说明「齐了」,
+    而写盘失败不回滚任务状态(两侧可以同时是 succeeded 而分区缺一天)。
+    """
+    today = cn_today()
+    enr = repo.store.data_dir / "kline_daily_enriched" / f"date={today}" / "part.parquet"
+    if not enr.exists():
+        return True
+    try:
+        if _prefs.get_pipeline_regime_enabled():
+            from app.services.regime_builder import load_regime_history
+
+            hist = load_regime_history(repo.store.data_dir)
+            if hist.is_empty() or hist["date"].max() < today:
+                return True
+    except Exception as e:  # noqa: BLE001 — 判定不了就不补, 免得无谓重跑
+        logger.warning("pipeline catchup regime 判定失败(按已齐处理): %s", e)
+    return False
+
+
 def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
     """龙虎榜当日没入库 ⇒ 告警留痕，消息带补采命令。
 
@@ -1942,6 +1972,38 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
         replace_existing=True,
     )
 
+    # 盘后兜底: 15:35 那次被打断(开发中新重启 / 上游故障)时, 20:40 按**数据状态**
+    # 判断是否补一次。为什么不拆独立进程就解决「重启杀任务」: 管道与行情轮询共用
+    # 同一批 parquet, 互斥现在靠进程内 paused()/run_slot, 跨进程拆分需先落地 flock,
+    # 否则把「任务失败」换成「数据写坏」——失败可重跑, 写坏不可逆。
+    # 补跑走与定时器同一条执行体, 不新增第二套管道实现。
+    def _pipeline_catchup():
+        try:
+            if _is_trading_day() is False:
+                logger.info("pipeline catchup: 非交易日, 跳过")
+                return
+        except Exception:  # noqa: BLE001 — 判不出来就继续用数据状态判
+            pass
+        try:
+            need = _pipeline_catchup_needed(repo)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("pipeline catchup 判定失败(跳过): %s", e)
+            return
+        if not need:
+            logger.info("pipeline catchup: 今日数据已齐, 跳过")
+            return
+        logger.warning("pipeline catchup: 今日数据缺失, 补跑一次盘后管道")
+        _scheduled_pipeline_task(_pipeline_then_refresh)
+
+    scheduler.add_job(
+        _pipeline_catchup,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=20, minute=40,
+                            timezone="Asia/Shanghai"),
+        id="daily_pipeline_catchup",
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+
     # 盘后: 五档盘口 sealed 定版(时间由偏好决定, 默认15:02, 范围15:01~18:00)
     depth_sched = preferences.get_depth_finalize_time()
 
@@ -2024,7 +2086,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 在事故里长得一样。
     _slate_slots = "+".join(f"{h:02d}:{m:02d}" for _, h, m in SLATE_FINALIZE_SLOTS)
     logger.info("scheduler started; instruments@%02d:%02d, pipeline@%02d:%02d, "
-                "depth@%02d:%02d, slate_finalize@%s mon-fri",
+                "catchup@20:40, depth@%02d:%02d, slate_finalize@%s mon-fri",
                 inst_sched["hour"], inst_sched["minute"], sched["hour"], sched["minute"],
                 depth_sched["hour"], depth_sched["minute"], _slate_slots)
     return scheduler

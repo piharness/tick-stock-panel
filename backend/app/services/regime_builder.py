@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
@@ -630,26 +631,67 @@ def get_regime_coverage(data_dir: Path) -> dict:
 
 # 已结算的 enriched 内容指纹: {"YYYY-MM-DD": [行数, 字节数]}。
 # 与 regime_history/part.parquet 同目录(同一份产物的附属状态, 一起备份/一起迁移)。
+# `__meta__` 是同文件里的保留键(不参与日期迭代), 存整轮结算的进度基线。
 FP_FILE = "_enriched_fingerprints.json"
+_FP_META_KEY = "__meta__"
+
+# 单批重算天数上限。5320 天一次性算要 804s+, 而管道的停滞检测阈值只有 1200s;
+# 250 天一批约 40s, 留足余量。批间 upsert + 提交指纹 ⇒ 失败只丢当前批。
+_BATCH_DAYS = 250
 
 
 def _fp_path(data_dir: Path) -> Path:
     return data_dir / REGIME_DIR / FP_FILE
 
 
-def _load_fingerprints(data_dir: Path) -> dict[str, list[int]]:
-    """读指纹表; 缺失/损坏一律返回空表(= 全部退回 mtime 判定, 宁可多算)。"""
+def _read_fp_raw(data_dir: Path) -> dict:
+    """读指纹表原文(含 `__meta__`); 缺失/损坏一律返回空 dict(= 宁可多算)。"""
     try:
         raw = json.loads(_fp_path(data_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if not isinstance(raw, dict):
-        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _load_fingerprints(data_dir: Path) -> dict[str, list[int]]:
+    """读指纹表里**逐日**的内容指纹(忽略 `__meta__`)。"""
     out: dict[str, list[int]] = {}
-    for k, v in raw.items():
+    for k, v in _read_fp_raw(data_dir).items():
         if isinstance(v, list) and len(v) == 3 and all(isinstance(x, int) for x in v):
             out[str(k)] = [v[0], v[1], v[2]]
     return out
+
+
+def _fp_floor_ns(data_dir: Path) -> int | None:
+    """上次**整轮结算成功**的时刻(ns), 作为 stale 的 mtime 基线。
+
+    为什么不能直接用 regime parquet 的 mtime: 分批 upsert 会让它每批都前进,
+    一旦中途被超时/重启打断, 剩余批次的 enriched mtime 就都小于这个新基线,
+    下次 `mtime > base` 直接判「没被写过」—— 漏算, 而且没有任何后续机制能发现。
+    floor 只在整轮成功后推进, 失败时原地不动, 所以重跑总能看见剩下的批次。
+
+    缺失时返回 None, 调用方退回 regime 文件 mtime(升级后首轮仍会全量, 属预期)。
+    """
+    meta = _read_fp_raw(data_dir).get(_FP_META_KEY)
+    if isinstance(meta, dict):
+        v = meta.get("floor_ns")
+        if isinstance(v, int) and v > 0:
+            return v
+    return None
+
+
+def _mark_settled(data_dir: Path) -> None:
+    """整轮结算成功 → 推进 mtime 基线。**只有全部批次落盘后才能调用。**"""
+    raw = _read_fp_raw(data_dir)
+    meta = raw.get(_FP_META_KEY)
+    meta = dict(meta) if isinstance(meta, dict) else {}
+    meta["floor_ns"] = time.time_ns()
+    raw[_FP_META_KEY] = meta
+    try:
+        atomic_write_text(_fp_path(data_dir), json.dumps(raw, ensure_ascii=False, sort_keys=True))
+    except OSError as e:
+        # 写不成只是下次多扫一遍, 不能让已落盘的 regime 回滚。
+        logger.warning("regime settle floor write failed (soft): %s", e)
 
 
 def _partition_fingerprint(part: Path) -> list[int] | None:
@@ -678,11 +720,16 @@ def _partition_fingerprint(part: Path) -> list[int] | None:
     return [int(rows), int(st.st_size), int(close_sum + 0.5)]
 
 
-def _commit_fingerprints(data_dir: Path, dates: Iterable[date]) -> None:
+def _commit_fingerprints(data_dir: Path, dates: Iterable[date], *,
+                         known: dict[str, list[int]] | None = None) -> None:
     """把这些日期当前的内容指纹记为「已随 regime 结算过」。
 
     必须**在 upsert 成功之后**调用: 先记指纹再算, 一旦算失败, 指纹表会宣布
     「这天已结算」而 regime 里仍是旧行 —— 这个漏算没有任何后续机制能发现。
+
+    `known` 是调用方已经为判定 stale 而读出的指纹(detect_stale_dates 的 fp_sink)。
+    命中时直接复用、不再重读分区: 建立首张指纹表要把 5000+ 个分区各读一遍,
+    在这里再读一遍等于把耗时翻倍, 而停滞阈值的余量本来就只有一倍。
     """
     wanted = {str(d) for d in dates}
     if not wanted:
@@ -691,11 +738,11 @@ def _commit_fingerprints(data_dir: Path, dates: Iterable[date]) -> None:
     enriched_dir = data_dir / "kline_daily_enriched"
     changed = False
     for ds in wanted:
-        try:
-            part = enriched_dir / f"date={ds}" / "part.parquet"
-        except OSError:
-            continue
-        fp = _partition_fingerprint(part)
+        part = enriched_dir / f"date={ds}" / "part.parquet"
+        if known is not None and ds in known:
+            fp = known[ds]
+        else:
+            fp = _partition_fingerprint(part)
         if fp is None:
             if fps.pop(ds, None) is not None:
                 changed = True
@@ -705,19 +752,25 @@ def _commit_fingerprints(data_dir: Path, dates: Iterable[date]) -> None:
             changed = True
     if not changed:
         return
+    # `__meta__` 与逐日指纹同文件: 直接 dump fps 会把结算基线抹掉, 下次误判全量。
+    meta = _read_fp_raw(data_dir).get(_FP_META_KEY)
+    payload: dict = dict(fps)
+    if isinstance(meta, dict):
+        payload[_FP_META_KEY] = meta
     try:
-        atomic_write_text(_fp_path(data_dir), json.dumps(fps, ensure_ascii=False, sort_keys=True))
+        atomic_write_text(_fp_path(data_dir), json.dumps(payload, ensure_ascii=False, sort_keys=True))
     except OSError as e:
         # 写不成只是下次多算一天, 不能让已算好的 regime 回滚。
         logger.warning("regime fingerprints write failed (soft): %s", e)
 
 
-def detect_stale_dates(data_dir: Path, repo) -> list[date]:
+def detect_stale_dates(data_dir: Path, repo, *,
+                       fp_sink: dict[str, list[int]] | None = None) -> list[date]:
     """检测 regime 已有但需要重算的天(enriched 被覆写)。
 
     两级判定:
-      1. mtime 预筛 —— enriched 分区 parquet 的 mtime > regime parquet 的 mtime,
-         说明这一天自上次结算后被写过(廉价, 不读文件内容)。
+      1. mtime 预筛 —— enriched 分区 parquet 的 mtime > 上次**整轮结算**的基线,
+         说明这一天自那次结算后被写过(廉价, 不读文件内容)。
       2. 内容指纹确认 —— 与上次结算时记录的行数+字节数比, 相同则只是被重写了
          一遍(全量重建 enriched / schema 迁移 / 补写同值), **不需要**重算。
 
@@ -726,14 +779,21 @@ def detect_stale_dates(data_dir: Path, repo) -> list[date]:
     重算 4937 天耗时 804s —— 而那批数据一天都没变。指纹表缺失或分区读不成时
     退回第 1 级(宁可多算), 因此升级后第一次运行仍会全量重算一次, 属预期。
 
+    基线为什么是 floor 而不是 regime 文件 mtime: 分批 upsert 会让后者每批前进,
+    中途失败时剩余批次就会被误判成「没被写过」。floor 只在整轮成功后推进。
+
+    `fp_sink`: 传入 dict 时, 本次为判定而读出的内容指纹会填进去 —— 调用方把它
+    交给 _commit_fingerprints(known=...) 复用, 免掉同一分区的第二次读取。
+
     repo 保留在签名里(调用方契约不变), 但 enriched 与 regime 必须同根:
     两者都从 data_dir 定位, 与 _commit_fingerprints 用同一个路径推导。
     """
     regime_p = regime_path(data_dir)
     if not regime_p.exists():
         return []
+    floor_ns = _fp_floor_ns(data_dir)
     try:
-        regime_mtime = regime_p.stat().st_mtime
+        base_mtime = floor_ns / 1e9 if floor_ns else regime_p.stat().st_mtime
     except OSError:
         return []
     enriched_dir = data_dir / "kline_daily_enriched"
@@ -754,12 +814,14 @@ def detect_stale_dates(data_dir: Path, repo) -> list[date]:
         if d not in existing_dates:
             continue
         try:
-            touched = part.stat().st_mtime > regime_mtime
+            touched = part.stat().st_mtime > base_mtime
         except OSError:
             continue
         if not touched:
             continue
         fp = _partition_fingerprint(part)
+        if fp is not None and fp_sink is not None:
+            fp_sink[ds] = fp
         if fp is not None and known_fps.get(ds) == fp:
             continue  # 内容没变, 只是重写
         stale.append(d)
@@ -805,7 +867,8 @@ def _split_contiguous(dates: list[date], *, max_gap_days: int = 4) -> list[tuple
     return segments
 
 
-def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = None) -> pl.DataFrame:
+def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = None,
+                               on_progress=None) -> pl.DataFrame:
     """增量计算 regime(供 daily_pipeline / 启动补算调用)。
 
     双检测: 1) 缺口(enriched 有但 regime 没有) 2) stale(enriched 内容变了)。
@@ -813,6 +876,14 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
 
     重算范围严格等于 to_compute 本身: 先按连续段切分(见 _split_contiguous),
     每段算完再 filter 回目标日期 —— 区间内的非缺口日不重算、不覆盖。
+
+    段内再按 `_BATCH_DAYS` 切批, **每批算完立即 upsert + 提交指纹**。
+    这是 2026-11-30 事故的解药: 当天首次建立指纹表要走全量 5320 天, 一次性算完
+    在 1200s 停滞阈值前必然失败, 而指纹只在最后提交 ⇒ 重跑仍全量 ⇒ 自锁。
+    分批后失败只丢当前批, 已结算的批次下次被指纹判定跳过。
+
+    `on_progress(done, total)`: 每批落盘后回调。5320 天的回填要 20 分钟以上,
+    而管道的停滞检测按「1200s 无进度」判超时 —— 不上报就会被误杀。
     """
     today = today or cn_today()
     existing = load_regime_history(data_dir)
@@ -822,8 +893,10 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
     existing_dates = set(existing["date"].to_list()) if not existing.is_empty() else set()
     missing = sorted(d for d in enriched_dates if d not in existing_dates and d <= today)
 
-    # stale: enriched 被覆写过, 且内容指纹确认已变
-    stale = detect_stale_dates(data_dir, repo)
+    # stale: enriched 被覆写过, 且内容指纹确认已变。
+    # fp_seen 收下判定过程中已读出的指纹, 后面提交时不再重读分区。
+    fp_seen: dict[str, list[int]] = {}
+    stale = detect_stale_dates(data_dir, repo, fp_sink=fp_seen)
 
     to_compute = sorted(set(missing) | set(stale))
     if not to_compute:
@@ -831,28 +904,43 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
         return pl.DataFrame()
 
     segments = _split_contiguous(to_compute)
-    logger.info("regime incremental: compute %d days (missing=%d, stale=%d, segments=%d)",
-                len(to_compute), len(missing), len(stale), len(segments))
+    batches: list[list[date]] = []
+    for seg_start, seg_end in segments:
+        seg_days = [d for d in to_compute if seg_start <= d <= seg_end]
+        for i in range(0, len(seg_days), _BATCH_DAYS):
+            batches.append(seg_days[i:i + _BATCH_DAYS])
+    logger.info("regime incremental: compute %d days (missing=%d, stale=%d, "
+                "segments=%d, batches=%d)",
+                len(to_compute), len(missing), len(stale), len(segments), len(batches))
 
     frames: list[pl.DataFrame] = []
-    for seg_start, seg_end in segments:
-        seg_df = run_regime_batch(repo, start=seg_start, end=seg_end)
+    total_batches = len(batches)
+    for idx, batch in enumerate(batches, 1):
+        seg_df = run_regime_batch(repo, start=batch[0], end=batch[-1])
         if seg_df.is_empty():
             continue
-        # 段内可能含不属于缺口的日子(段是按自然日相邻切的), 只留目标日。
-        seg_df = seg_df.filter(pl.col("date").is_in(to_compute))
-        if not seg_df.is_empty():
-            frames.append(seg_df)
+        # 批区间可能含不属于目标的日子(按自然日相邻切的), 只留目标日。
+        seg_df = seg_df.filter(pl.col("date").is_in(batch))
+        if seg_df.is_empty():
+            continue
+        upsert_regime_history(data_dir, seg_df)
+        refresh_phase_labels(data_dir)
+        # 指纹只能记「已经真正写进 regime 的天」——算出来是空帧的批不算结算。
+        _commit_fingerprints(data_dir, seg_df["date"].to_list(), known=fp_seen)
+        frames.append(seg_df)
+        if on_progress is not None:
+            try:
+                on_progress(idx, total_batches)
+            except Exception as e:  # noqa: BLE001 — 回调失败不得中断结算
+                logger.debug("regime progress callback failed: %s", e)
 
     if not frames:
         return pl.DataFrame()
     new_rows = pl.concat(frames, how="diagonal_relaxed").sort("date")
     if new_rows.is_empty():
         return new_rows
-    upsert_regime_history(data_dir, new_rows)
-    refresh_phase_labels(data_dir)
-    # 指纹只能记「已经真正写进 regime 的天」——算出来是空帧的段不算结算。
-    _commit_fingerprints(data_dir, new_rows["date"].to_list())
+    # 全部批次落盘后才推进 mtime 基线; 中途失败时基线不动, 重跑仍能看见剩余批次。
+    _mark_settled(data_dir)
     return new_rows
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 import pytest
@@ -577,7 +577,7 @@ def test_compute_incremental_does_not_widen_sparse_gaps(tmp_path, monkeypatch):
     monkeypatch.setattr(regime_builder, "enriched_date_set",
                         lambda repo: {date(2026, 1, 2), date(2026, 1, 10), date(2026, 1, 20)})
     monkeypatch.setattr(regime_builder, "detect_stale_dates",
-                        lambda data_dir, repo: [date(2026, 1, 10)])
+                        lambda data_dir, repo, **kw: [date(2026, 1, 10)])
 
     calls: list[tuple[date, date]] = []
 
@@ -601,7 +601,7 @@ def test_compute_incremental_drops_non_target_days_inside_segment(tmp_path, monk
     monkeypatch.setattr(regime_builder, "enriched_date_set",
                         lambda repo: {date(2026, 1, 2), date(2026, 1, 6)})
     monkeypatch.setattr(regime_builder, "detect_stale_dates",
-                        lambda data_dir, repo: [date(2026, 1, 2)])
+                        lambda data_dir, repo, **kw: [date(2026, 1, 2)])
 
     def _fake_batch(repo, start, end):
         # 1/5 在同一区间里, 但它既非缺失也非 stale
@@ -615,5 +615,92 @@ def test_compute_incremental_drops_non_target_days_inside_segment(tmp_path, monk
     new = regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
                                                     today=date(2026, 1, 7))
     assert new["date"].to_list() == [date(2026, 1, 2), date(2026, 1, 6)]
+
+
+# ───────────────────── 分批结算: 2026-11-30 自锁的解药 ─────────────────────
+# 事故: 首次建立指纹表要走全量 5320 天, 一次性算完在 1200s 停滞阈值前必然被杀。
+# 而指纹只在**整轮成功后**提交 ⇒ 重跑仍全量 ⇒ 每次重跑都同样被杀(15:35 烧 73min,
+# 16:47 再烧 56min)。修法: 批间 upsert + 提交指纹, 失败只丢当前批。
+
+
+def test_incremental_computes_in_batches(tmp_path, monkeypatch):
+    """600 天的回填必须切成多批, 不能一次算完。"""
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(600)]
+    monkeypatch.setattr(regime_builder, "enriched_date_set", lambda repo: set(days))
+    monkeypatch.setattr(regime_builder, "detect_stale_dates", lambda *a, **kw: [])
+    monkeypatch.setattr(regime_builder, "_BATCH_DAYS", 250)
+
+    calls: list[date] = []
+
+    def _fake_batch(repo, start, end):
+        calls.append(start)
+        return pl.DataFrame({"date": [start], "state": ["range"], "score": [50.0]})
+
+    monkeypatch.setattr(regime_builder, "run_regime_batch", _fake_batch)
+
+    regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
+                                              today=date(2028, 1, 1))
+    # 600 天 / 250 = 3 批(250 + 250 + 100)
+    assert len(calls) == 3
+
+
+def test_incremental_settles_earlier_batches_before_failure(tmp_path, monkeypatch):
+    """中途被杀时, 已算完的批次必须已落盘 —— 否则重跑还是全量(11-30 自锁)。"""
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(30)]
+    for d in days:
+        _write_enriched(tmp_path, str(d), [1.0, 2.0, 3.0])
+    monkeypatch.setattr(regime_builder, "enriched_date_set", lambda repo: set(days))
+    monkeypatch.setattr(regime_builder, "detect_stale_dates", lambda *a, **kw: [])
+    monkeypatch.setattr(regime_builder, "_BATCH_DAYS", 10)
+
+    calls: list[date] = []
+
+    def _boom(repo, start, end):
+        calls.append(start)
+        if len(calls) == 2:
+            raise RuntimeError("模拟超时被杀")
+        return pl.DataFrame({"date": [start], "state": ["range"], "score": [50.0]})
+
+    monkeypatch.setattr(regime_builder, "run_regime_batch", _boom)
+
+    with pytest.raises(RuntimeError):
+        regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
+                                                  today=date(2027, 1, 1))
+
+    fps = regime_builder._load_fingerprints(tmp_path)
+    assert "2026-01-01" in fps, "第 1 批已 upsert, 指纹必须同步落盘"
+    assert "2026-01-11" not in fps, "第 2 批没算完, 不得记成已结算"
+    # 基线未推进: 否则剩余批次会被 mtime 预筛误判成「没被写过」
+    assert regime_builder._fp_floor_ns(tmp_path) is None
+
+
+def test_settle_floor_advances_only_after_full_success(tmp_path, monkeypatch):
+    """整轮成功后基线才前进, 且前进后不再把旧分区重复判为 stale。"""
+    days = [date(2026, 1, 1), date(2026, 1, 2)]
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": days, "state": ["range", "range"], "score": [50.0, 50.0],
+    }))
+    for d in days:
+        part = _write_enriched(tmp_path, str(d), [1.0, 2.0, 3.0])
+    # 分区写在 regime 之后 → mtime 更新, 模拟「regime 算完之后 enriched 又被写」
+    future = time.time() + 30
+    for d in days:
+        part = tmp_path / "kline_daily_enriched" / f"date={d}" / "part.parquet"
+        os.utime(part, (future, future))
+    monkeypatch.setattr(regime_builder, "enriched_date_set", lambda repo: set(days))
+    monkeypatch.setattr(regime_builder, "run_regime_batch",
+                        lambda repo, start, end: pl.DataFrame({
+                            "date": [start, end], "state": ["range", "range"],
+                            "score": [50.0, 50.0]}))
+
+    # 首次: 没有 floor, 退回 regime mtime → 两天都被重写过, 判 stale
+    assert regime_builder.detect_stale_dates(tmp_path, _RepoWithDir(tmp_path)) == days
+
+    regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
+                                              today=date(2026, 1, 3))
+    assert regime_builder._fp_floor_ns(tmp_path) is not None
+
+    # 指纹已结算: 同一批分区即使 mtime 仍新于基线, 也不再判 stale
+    assert regime_builder.detect_stale_dates(tmp_path, _RepoWithDir(tmp_path)) == []
 
 
