@@ -519,6 +519,22 @@ class BacktestEngine:
                 "enriched data changed while the snapshot was being read"
             )
 
+    def _enriched_changed_from(self, asset_type: str) -> date | None:
+        """最近一次 enriched 发布影响的最早日期; 未知 (旧标记/读失败) 返回 None。
+
+        矩阵缓存用它判断"代际变了但内容没变": 只有变更起点不早于缓存末日,
+        才说明历史分区没被动过, 此时末日分区内容一致就可以复用 (见
+        matrix._manifest_content_matches)。拿不到就返回 None, 走重建 (fail-closed)。
+        """
+        loader = getattr(self.repo, "get_enriched_generation_snapshot", None)
+        if not callable(loader):
+            return None
+        try:
+            snapshot = loader(asset_type)
+        except Exception:  # noqa: BLE001
+            return None
+        return snapshot.ranges[-1][0] if snapshot.ranges else None
+
     def _range_cache_generation(self, asset_type: str, end: date, expected: str | None) -> str | None:
         loader = getattr(self.repo, "get_enriched_generation_snapshot", None)
         if not callable(loader) or expected is None:
@@ -786,6 +802,7 @@ class BacktestEngine:
                         cache_profile.generation if cache_profile is not None else "request"
                     ),
                     source_generation=cache_generation,
+                    source_changed_from=self._enriched_changed_from(asset_type),
                     cancel_event=cancel_event,
                 )
                 self.assert_data_generation(asset_type, source_generation)

@@ -695,6 +695,7 @@ def load_market_data_matrix_from_parquet(
     cache_max_bytes: int = _MATRIX_DISK_CACHE_DEFAULT_MAX_BYTES,
     profile_generation: str = "default",
     source_generation: str | None = None,
+    source_changed_from: date | None = None,
     cancel_event: threading.Event | None = None,
 ) -> MarketDataMatrix:
     """Load a daily market matrix, reusing a covering read-only mmap when possible."""
@@ -772,6 +773,7 @@ def load_market_data_matrix_from_parquet(
         requested_partitions,
         instrument_fingerprint,
         source_generation,
+        source_changed_from,
     )
     if covering is not None:
         path, status = covering
@@ -1204,6 +1206,11 @@ def _build_market_data_matrix_cache_from_dataset(
             "instrument_fingerprint": instrument_fingerprint,
             "profile_generation": str(profile_generation),
             "source_generation": source_generation,
+            # 末日分区在矩阵用列上的内容指纹: 代际不同但内容相同时据此复用缓存
+            "latest_partition_digest": {
+                "date": end.isoformat(),
+                "digest": _matrix_partition_digest(root, end, wanted_fields),
+            },
             "build_timing_ms": timing_ms,
             "timestamp_labels": [value.isoformat() for value in actual_dates],
             "symbols": list(actual_symbols),
@@ -1608,6 +1615,81 @@ def _instrument_fingerprint(instruments: pl.DataFrame | None) -> bytes:
     ).digest()
 
 
+def _matrix_partition_digest(
+    root: Path,
+    day: date,
+    fields: frozenset[str] | set[str],
+) -> str | None:
+    """某日 enriched 分区在「矩阵实际使用列」上的内容指纹。
+
+    刻意不含 quote_ts 之类随每次快照变化的列: 收盘后重发布价格没变, 那些列却变了,
+    把它们算进去等于让缓存永远命中不了 —— 这正是"按发布 UUID 判失效"的病根。
+    """
+    columns = sorted({"symbol", "date", "open", "high", "low", "close", "volume"} | set(fields))
+    files = sorted((root / f"date={day.isoformat()}").glob("*.parquet"))
+    if not files:
+        return None
+    digest = hashlib.blake2b(digest_size=20)
+    digest.update(day.isoformat().encode("utf-8"))
+    for path in files:
+        try:
+            frame = pl.read_parquet(path)
+        except (OSError, ValueError, pl.exceptions.PolarsError):
+            return None
+        present = [name for name in columns if name in frame.columns]
+        if "symbol" not in present:
+            return None
+        frame = frame.select(present).sort("symbol")
+        buffer = frame.write_ipc(None)   # 同数据同字节; 不用 write_ipc(path) 以免落盘
+        if buffer is None:
+            return None
+        digest.update("|".join(present).encode("utf-8"))
+        digest.update(buffer.getvalue())
+    return digest.hexdigest()
+
+
+def _manifest_content_matches(
+    manifest: Mapping[str, Any],
+    parquet_root: Path,
+    cached_end: date,
+    changed_from: date | None,
+) -> bool:
+    """发布代际变了, 但缓存内容是否仍然等于磁盘上的数据。
+
+    两个条件都要满足, 任一不满足就按失效处理 (fail-closed):
+      1. 最近一次发布影响的日期不早于缓存末日 —— 早于此说明历史分区被重写过;
+      2. 缓存末日分区在矩阵用到的列上内容一致 —— 排除盘中价格更新。
+    """
+    if changed_from is None or changed_from < cached_end:
+        return False
+    stored = manifest.get("latest_partition_digest") or {}
+    if not isinstance(stored, Mapping) or stored.get("date") != cached_end.isoformat():
+        return False
+    fields = frozenset(str(name) for name in manifest.get("cache_field_columns") or ())
+    current = _matrix_partition_digest(parquet_root, cached_end, fields)
+    return current is not None and current == stored.get("digest")
+
+
+def _relabel_manifest_generation(
+    manifest_path: Path, manifest: Mapping[str, Any], generation: str,
+) -> None:
+    """内容校验通过后把新代际写回清单, 让下一次打开走"代际相同"的快路径。
+
+    只改清单, 不动 matrix.bin —— 目录名仍带旧代际, 但目录名只用于新建, 不参与匹配。
+    """
+    payload = dict(manifest)
+    payload["source_generation"] = generation
+    try:
+        temporary = manifest_path.with_name(f".{manifest_path.name}.relabel.tmp")
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8",
+        )
+        os.replace(temporary, manifest_path)
+    except OSError:
+        # 写不进去不算失败: 下次打开重算一次内容指纹即可, 不影响正确性。
+        pass
+
+
 def _find_covering_matrix_cache(
     root: Path,
     parquet_root: Path,
@@ -1618,6 +1700,7 @@ def _find_covering_matrix_cache(
     source_partitions: Mapping[str, str],
     instrument_fingerprint: str,
     source_generation: str | None,
+    source_changed_from: date | None = None,
 ) -> tuple[Path, str] | None:
     matches: list[tuple[int, int, Path, str]] = []
     for path in root.glob(f"v{_DIRECT_MATRIX_LOADER_VERSION}-*"):
@@ -1634,13 +1717,22 @@ def _find_covering_matrix_cache(
                 continue
             if manifest.get("instrument_fingerprint") != instrument_fingerprint:
                 continue
-            if source_generation is not None:
-                if manifest.get("source_generation") != source_generation:
-                    continue
             cached_start = date.fromisoformat(str(manifest["coverage_start"]))
             cached_end = date.fromisoformat(str(manifest["coverage_end"]))
             if cached_start > start or cached_end < end:
                 continue
+            if source_generation is not None:
+                if manifest.get("source_generation") != source_generation:
+                    # 发布代际每次写盘换一个 UUID, 同价重发布也会变 —— 只按它判失效,
+                    # 收盘后每次重启都要重建 (实测 90s)。代际不同时改用内容判断:
+                    # 只有"本次发布影响的日期不早于缓存末日"且"末日分区内容一致"
+                    # 才认这份缓存, 并把新代际写回清单, 后续打开不再重算。
+                    if not _manifest_content_matches(
+                        manifest, parquet_root, cached_end, source_changed_from,
+                    ):
+                        continue
+                    _relabel_manifest_generation(manifest_path, manifest, source_generation)
+                    manifest["source_generation"] = source_generation
             cached_fields = frozenset(str(name) for name in manifest["cache_field_columns"])
             if not requested_fields.issubset(cached_fields):
                 continue
