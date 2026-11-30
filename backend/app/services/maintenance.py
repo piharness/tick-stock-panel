@@ -25,6 +25,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,11 +39,144 @@ logger = logging.getLogger(__name__)
 #: audit 子进程的缓存时长：状态轮询 2s 一次，不缓存会把 1s 的进程开销放大 30 倍。
 #: 任务成功后会主动 clear（见 reset_cache），所以不会把旧结论留在页面上。
 _AUDIT_TTL_S = 20.0
-_audit_cache: tuple[float, dict[str, Any] | None] = (0.0, None)
 
-#: 行情链产物数据日的缓存。状态每 2s 被轮询一次，而它要探 4 张表的目录 + 读日K快照，
-#: 不缓存等于把同一批 stat 放大十倍。
-_market_parts_cache: tuple[float, dict[str, str | None]] = (0.0, {})
+#: 探针失败后的退避时长。失败不覆盖旧值；冷启动时靠它避免「每 2s 轮询都起一个
+#: 必然失败的子进程」——探测失败本身通常意味着磁盘/CPU 已经不正常，再放大人为故障。
+_PROBE_RETRY_S = 5.0
+
+
+class _TTLSlot:
+    """单飞 + 陈旧可用（stale-while-revalidate）的探针槽。
+
+    为什么不是「过期就重算」：这两个探针的稳态成本很低（本机 68ms / 35ms），
+    真正的成本在**失效点** —— 盘后管道占满 CPU 与 9p 挂载时，一次 audit 子进程
+    要几十秒。而状态每 2s 被轮询一次：过期就重算会把「一个慢探针」变成「几十个
+    并发子进程」，把本来就紧张的 CPU 彻底压死（2026-11-30 16:00–17:30 全站
+    30–60s 的现场就是这条链路）。
+
+    三条纪律：
+      1. 读路径永不执行 loader —— 有旧值就返回旧值，刷新放后台线程；
+      2. 冷启动只允许一个 leader 计算，其余请求等同一个结果（单飞）；
+      3. force 必须真的等到「本次调用之后」的计算，不能搭上过期结果的顺风车
+         —— 维护任务用它判断「是否落后」，读刷新前的结论会漏掉刚写完的数据。
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._lock = threading.Lock()
+        #: 串行化所有真实计算（含 force 与后台刷新），保证 force 不会与旧计算并行。
+        self._compute = threading.Lock()
+        self._flight: Future | None = None
+        self._value: Any = None
+        self._has = False
+        self._ts = 0.0
+        self._refreshing = False
+        self._retry_at = 0.0
+        #: 结果对应的数据目录。API 允许每请求覆盖 data_dir（测试/多库场景），
+        #: 目录变了就不能把上一个库的结论当成这个库的。
+        self._key: str | None = None
+
+    def age(self) -> float | None:
+        """上次成功结算距今多少秒；从未成功过返回 None（页面用它标注「多久没刷新」）。"""
+        with self._lock:
+            return (time.monotonic() - self._ts) if self._has else None
+
+    def clear(self) -> None:
+        with self._lock:
+            self._flight = None
+            self._value = None
+            self._has = False
+            self._ts = 0.0
+            self._refreshing = False
+            self._retry_at = 0.0
+            self._key = None
+
+    def _store(self, value: Any, *, ok: bool, key: str | None) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if self._key not in (None, key):
+                return  # 结果属于已切走的数据目录, 丢弃, 不覆盖当前库
+            self._key = key
+            if ok:
+                self._value = value
+                self._has = True
+                self._ts = now
+                self._retry_at = 0.0
+            else:
+                # 失败不覆盖旧值：旧结论比「无法判断」更有用，页面会按 age 自曝新鲜度。
+                self._retry_at = now + _PROBE_RETRY_S
+
+    def _refresh(self, loader: Callable[[], Any], key: str | None) -> None:
+        try:
+            with self._compute:
+                value = loader()
+                self._store(value, ok=value is not None, key=key)
+        except BaseException:  # 后台线程不能把异常抛给解释器
+            logger.exception("maintenance: 后台刷新 %s 失败", self._name)
+            self._store(None, ok=False, key=key)
+        finally:
+            with self._lock:
+                self._refreshing = False
+
+    def get(
+        self, loader: Callable[[], Any], *, ttl: float, force: bool = False,
+        key: str | None = None,
+    ) -> Any:
+        if force:
+            # 见纪律 3：独立走 _compute，不读 _flight 里可能是「写入之前」那次计算。
+            with self._compute:
+                value = loader()
+            self._store(value, ok=value is not None, key=key)
+            return value
+
+        now = time.monotonic()
+        with self._lock:
+            if self._key != key:
+                # 换了数据目录：旧结论不属于这个库，按冷启动处理（也不并入旧 flight）。
+                self._flight = None
+                self._has = False
+                self._refreshing = False
+                self._retry_at = 0.0
+                self._key = key
+            if self._has and now - self._ts <= ttl:
+                return self._value
+            # 失败退避期内直接返回现状（可能是 None），不再起子进程。
+            if now < self._retry_at:
+                return self._value if self._has else None
+            if self._has:
+                if not self._refreshing:
+                    self._refreshing = True
+                    threading.Thread(
+                        target=self._refresh, args=(loader, key),
+                        daemon=True, name=f"probe-{self._name}",
+                    ).start()
+                return self._value
+            flight = self._flight
+            leader = flight is None
+            if leader:
+                flight = self._flight = Future()
+
+        if not leader:
+            return flight.result()
+
+        try:
+            with self._compute:
+                value = loader()
+            self._store(value, ok=value is not None, key=key)
+        except BaseException as exc:
+            self._store(None, ok=False, key=key)
+            with self._lock:
+                self._flight = None
+            flight.set_exception(exc)
+            raise
+        with self._lock:
+            self._flight = None
+        flight.set_result(value)
+        return value
+
+
+_AUDIT_SLOT = _TTLSlot("audit")
+_MARKET_PARTS_SLOT = _TTLSlot("market_parts")
 
 #: 数据日探针的回溯天数。只为拿「最近一个分区」，不该为此遍历全部历史目录。
 _ASOF_PROBE_DAYS = 14
@@ -56,9 +191,9 @@ def root() -> Path:
 
 
 def reset_cache() -> None:
-    global _audit_cache, _market_parts_cache
-    _audit_cache = (0.0, None)
-    _market_parts_cache = (0.0, {})
+    """任务成功/失败后主动作废旧结论：下一次读会重算，而不是把旧状态留在页面上。"""
+    _AUDIT_SLOT.clear()
+    _MARKET_PARTS_SLOT.clear()
 
 
 def _run_json(script: Path, timeout: float) -> dict[str, Any] | None:
@@ -88,14 +223,12 @@ def _run_json(script: Path, timeout: float) -> dict[str, Any] | None:
 
 
 def audit_snapshot(*, ttl: float = _AUDIT_TTL_S) -> dict[str, Any] | None:
-    global _audit_cache
-    now = time.monotonic()
-    ts, cached = _audit_cache
-    if cached is not None and now - ts <= ttl:
-        return cached
-    payload = _run_json(root() / "analysis/handbook_audit.py", timeout=25)
-    _audit_cache = (now, payload)
-    return payload
+    """手册链体检快照。ttl<=0 表示强制重算（维护任务判定「是否落后」用）。"""
+    return _AUDIT_SLOT.get(
+        lambda: _run_json(root() / "analysis/handbook_audit.py", timeout=25),
+        ttl=ttl,
+        force=ttl <= 0,
+    )
 
 
 def _partition_table_asof(data_dir: Path, table: str) -> str | None:
@@ -161,18 +294,16 @@ def _compute_market_parts(data_dir: Path) -> dict[str, str | None]:
 
 def market_parts(data_dir: Path) -> dict[str, str | None]:
     """带 TTL 的行情链产物数据日（状态每 2s 被轮询，读盘不能跟着放大）。"""
-    global _market_parts_cache
-    now = time.monotonic()
-    ts, cached = _market_parts_cache
-    if cached and now - ts <= _AUDIT_TTL_S:
-        return cached
-    try:
-        parts = _compute_market_parts(data_dir)
-    except Exception as exc:  # noqa: BLE001 —— 目录不可读就让页面降级，不影响其它域
-        logger.warning("maintenance: 读取行情链覆盖失败：%s", exc)
-        parts = {}
-    _market_parts_cache = (now, parts)
-    return parts
+    def _load() -> dict[str, str | None]:
+        try:
+            return _compute_market_parts(data_dir)
+        except Exception as exc:  # noqa: BLE001 —— 目录不可读就让页面降级，不影响其它域
+            logger.warning("maintenance: 读取行情链覆盖失败：%s", exc)
+            return {}
+
+    return _MARKET_PARTS_SLOT.get(
+        _load, ttl=_AUDIT_TTL_S, key=str(Path(data_dir).resolve()),
+    ) or {}
 
 
 def _kline_last(data_dir: Path) -> str | None:
@@ -351,6 +482,10 @@ def status(data_dir: Path) -> dict[str, Any]:
     )
     # 计划也一起给出去：页面能直接说「将补：行情 → 手册」，用户不必猜点完会发生什么。
     st["plan"] = build_plan(st)
+    # 陈旧可用的代价是「结论可能是几十秒前的」。把新鲜度一并给出，页面才能
+    # 在慢盘/管道占满时显示「体检 42s 前」，而不是让用户以为它是刚算的。
+    age = _AUDIT_SLOT.age()
+    st["snapshot_age_s"] = None if age is None else round(age, 1)
     return st
 
 

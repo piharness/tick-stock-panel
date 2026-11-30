@@ -214,6 +214,15 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.warning("thread pool resize failed (ignored): %s", e)
 
+    # 事件循环滞后采样: 只观测，不参与任何业务。端到端变慢时它是第一分诊工具
+    # （见 app/loop_lag.py 的三种归因）。
+    try:
+        from app.loop_lag import monitor as loop_lag
+
+        loop_lag.start()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("loop lag monitor failed (ignored): %s", e)
+
     # 首次启动: 若配置了 AUTH_PASSWORD 环境变量且未设过密码, 用它初始化。
     # 公网部署免 SSH 端口转发; 已设过密码则不覆盖 (改密码走 UI)。
     try:

@@ -107,7 +107,7 @@ def test_kline_asof_takes_pipeline_products_not_just_daily(tmp_path: Path, monke
     _write("kline_index_daily", "date=2026-11", ["2026-11-24"])
     monkeypatch.setattr(preferences, "get_pipeline_pull_etf", lambda: True)
     monkeypatch.setattr(preferences, "get_pipeline_pull_index", lambda: True)
-    monkeypatch.setattr(svc, "_market_parts_cache", (0.0, {}))
+    svc.reset_cache()
 
     # enriched 与 ETF 都落后 → 取最早的那个
     assert svc._kline_last(tmp_path) == "2026-11-23"
@@ -116,7 +116,7 @@ def test_kline_asof_takes_pipeline_products_not_just_daily(tmp_path: Path, monke
     _write("kline_daily_enriched", "date=2026-11-24", ["2026-11-24"])
     _write("kline_etf_daily", "date=2026-11", ["2026-11-23"])
     monkeypatch.setattr(preferences, "get_pipeline_pull_etf", lambda: False)
-    monkeypatch.setattr(svc, "_market_parts_cache", (0.0, {}))
+    svc.reset_cache()
     assert svc._kline_last(tmp_path) == "2026-11-24"
 
     # 产物缺失时 fail-closed：判不了按落后处理
@@ -131,7 +131,7 @@ def test_kline_asof_takes_pipeline_products_not_just_daily(tmp_path: Path, monke
     )
     monkeypatch.setattr(preferences, "get_pipeline_pull_etf", lambda: True)
     monkeypatch.setattr(preferences, "get_pipeline_pull_index", lambda: True)
-    monkeypatch.setattr(svc, "_market_parts_cache", (0.0, {}))
+    svc.reset_cache()
     assert svc._kline_last(only_stock) is None
 
 
@@ -351,3 +351,120 @@ def test_run_all_marks_unknown_when_the_day_rolls_over_mid_run(monkeypatch):
     assert calls == ["handbook"]
     assert out["converged"] is None
     assert "2026-11-25" in out["note"]
+
+
+# ─────────────────────────── 探针：单飞 + 陈旧可用 ───────────────────────────
+# 2026-11-30 现场：状态每 2s 轮询，audit 子进程在管道占满 CPU 时要几十秒。
+# 「过期就重算」把一次慢探针放大成几十个并发子进程，全站一起卡。
+# 这几条钉住三件事：读路径不执行 loader、冷启动只算一次、force 真的重算。
+
+
+def _wait_until(pred, timeout: float = 3.0) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_probe_slot_cold_reads_run_loader_once():
+    import threading
+    import time
+
+    slot = svc._TTLSlot("t")
+    calls: list[int] = []
+
+    def loader():
+        calls.append(1)
+        time.sleep(0.15)
+        return {"v": 1}
+
+    out: list[dict] = []
+    threads = [threading.Thread(target=lambda: out.append(slot.get(loader, ttl=20))) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert calls == [1], "冷启动并发只允许一个 leader 执行 loader"
+    assert out == [{"v": 1}] * 8
+
+
+def test_probe_slot_serves_stale_immediately_and_refreshes_in_background():
+    import threading
+    import time
+
+    slot = svc._TTLSlot("t")
+    slot.get(lambda: {"v": 1}, ttl=0.01)
+    time.sleep(0.02)
+
+    gate = threading.Event()
+    calls: list[str] = []
+
+    def slow():
+        calls.append("slow")
+        assert gate.wait(2.0)
+        return {"v": 2}
+
+    started = time.perf_counter()
+    value = slot.get(slow, ttl=0.01)
+    elapsed = time.perf_counter() - started
+
+    assert value == {"v": 1}, "过期后先给旧值，不能阻塞在刷新上"
+    assert elapsed < 0.1
+    # 刷新进行中再读一次：不得再起第二个线程
+    assert slot.get(slow, ttl=0.01) == {"v": 1}
+    assert _wait_until(lambda: calls == ["slow"])
+    gate.set()
+    assert _wait_until(lambda: slot.get(slow, ttl=999) == {"v": 2})
+
+
+def test_probe_slot_keeps_last_value_when_refresh_fails():
+    import time
+
+    slot = svc._TTLSlot("t")
+    slot.get(lambda: {"v": 1}, ttl=0.01)
+    time.sleep(0.02)
+
+    assert slot.get(lambda: None, ttl=0.01) == {"v": 1}
+    assert _wait_until(lambda: slot._retry_at > 0), "后台失败要留下退避标记"
+
+    calls: list[int] = []
+    assert slot.get(lambda: calls.append(1) or {"v": 9}, ttl=0.01) == {"v": 1}
+    assert calls == [], "退避期内不得反复起子进程"
+
+
+def test_probe_slot_force_recomputes_even_when_fresh():
+    slot = svc._TTLSlot("t")
+    assert slot.get(lambda: {"v": 1}, ttl=999) == {"v": 1}
+    assert slot.get(lambda: {"v": 2}, ttl=999, force=True) == {"v": 2}
+
+
+def test_audit_snapshot_reuses_then_forces(monkeypatch):
+    calls: list[int] = []
+    monkeypatch.setattr(svc, "_run_json", lambda *a, **k: calls.append(1) or {"facts": {}})
+    svc.reset_cache()
+
+    svc.audit_snapshot()
+    svc.audit_snapshot()
+    assert len(calls) == 1, "TTL 内两次读只应算一次"
+
+    svc.audit_snapshot(ttl=0)
+    assert len(calls) == 2, "ttl=0 是维护判定用的强制重算，不能搭缓存顺风车"
+
+
+def test_status_exposes_snapshot_age(monkeypatch):
+    svc.reset_cache()
+    monkeypatch.setattr(svc, "audit_snapshot", lambda **_k: _audit())
+    monkeypatch.setattr(svc, "_kline_last", lambda _d: "2026-11-23")
+    monkeypatch.setattr(svc, "_active_job", lambda: None)
+    monkeypatch.setattr(svc, "_last_job", lambda: None)
+    monkeypatch.setattr(svc, "market_parts", lambda _d: {"daily": "2026-11-23"})
+
+    st = svc.status(Path("."))
+
+    # 体检被替换成常量时没有真实结算时间 —— 必须给 None（页面显示未知），不能编一个 0。
+    assert "snapshot_age_s" in st and st["snapshot_age_s"] is None
