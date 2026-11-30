@@ -152,6 +152,7 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
         calls["dir"] = minute_dir
         calls["rows"] = df.height
         calls["origin"] = _kw.get("origin")
+        calls["replace_symbols"] = _kw.get("replace_symbols")
         return df.height
 
     monkeypatch.setattr(
@@ -164,6 +165,8 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
     assert calls["symbols"] == ["600000.SH"]
     assert calls["rows"] == 1
     assert calls["origin"] == "refresh", "全量分钟轮的落盘必须带 origin=refresh"
+    # 全天修复轮是窗口帧 (整日重拉), 允许整体替换该 symbol
+    assert calls["replace_symbols"] is True
     st = svc.status()
     assert st["rounds"] == 1
     assert st["last_rows"] == 1
@@ -172,6 +175,36 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
     assert st["last_round_at"] is not None
     assert st["last_error"] is None
     assert st["capability_ok"] is True
+
+
+def test_increment_round_persists_as_non_authoritative_frame(tmp_path, monkeypatch):
+    """增量帧每只只有 3 根 —— 落盘必须声明「非权威帧」。
+
+    否则该 symbol 当天已落的 240 根会被整体替换成 3 根 (盘后同步会当天修回来,
+    所以只在盘中分时图上暴露: 一天里除了最后 3 根什么都没有)。
+    """
+    svc = _svc(tmp_path, monkeypatch)
+    inc = _inc_df()
+    seen: dict = {}
+
+    monkeypatch.setattr(
+        "app.services.kline_sync.fetch_intraday_universe_increment",
+        lambda *a, **k: (inc, 1),
+    )
+    monkeypatch.setattr(
+        minute_refresh.MinuteRefreshService, "_today_coverage_lag_minutes",
+        lambda self: 1.0,
+    )
+    monkeypatch.setattr(
+        "app.services.kline_sync._write_minute_partition",
+        lambda df, minute_dir, **kw: seen.update(kw) or df.height,
+    )
+
+    svc._run_round()
+
+    assert svc.status()["last_mode"] == "increment"
+    assert seen.get("origin") == "refresh"
+    assert seen.get("replace_symbols") is False
 
 
 def test_run_round_records_error_when_burst_empty(tmp_path, monkeypatch):

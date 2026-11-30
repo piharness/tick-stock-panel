@@ -160,6 +160,9 @@ def test_preexisting_ghost_does_not_lock_the_day(tmp_path):
 
     written = _write_minute_partition(
         _frame(_bar("000001.SZ", "2026-01-05 09:31:00", 10.0)), minute_dir,
+        # 增量帧: 断言的是「新行照写、旧行(含脏行)一根不删」这半边语义;
+        # 窗口帧会把该 symbol 整体替换, 那一条由 test_minute_partition_write 钉住。
+        replace_symbols=False,
     )
 
     stored = pl.read_parquet(out)

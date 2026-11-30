@@ -444,8 +444,15 @@ class MinuteRefreshService:
             # 无互斥的两个写者并发替换同一分区时, 后写者以过期基底覆盖丢整批行,
             # 且会共用同一 tmp 文件交错损坏。实测增量轮落盘 ~10ms, 锁占用可忽略。
             with self._repo._write_lock:
+                # 帧的权威性随模式变 (同一句话在两种轮里是相反的):
+                # - 全天修复轮 (full) 整日重拉, 是窗口帧 ⇒ 整体替换该 symbol,
+                #   与盘后同步同一语义 (半截/残渣由整段重写清掉);
+                # - 稳态增量轮 (increment) 每只最多 3 根, 只是尾部增量 ⇒ 按键合并。
+                #   若也整体替换, 一轮就把当天已落的 240 根削成 3 根: 盘后同步会当天
+                #   修回来, 但盘中分时一天里只剩最后 3 根 (2026-11-30 复核发现)。
                 written = kline_sync._write_minute_partition(
                     df, self._repo.store.data_dir / "kline_minute", origin="refresh",
+                    replace_symbols=(mode == "full"),
                 )
             write_ms = (time.perf_counter() - write_started) * 1000
 

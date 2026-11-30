@@ -687,15 +687,10 @@ maintenance 单飞（子进程）、矩阵预热（polars 释放 GIL）。
 | 循环滞后 | 未测 | p99 < 200ms | `/health.loop` |
 | **回滚条件** | — | 窗口照旧 | 把 `fetch_in_child` 置 False 即回旧行为，无需改数据 |
 
-### 12.7 顺带发现的三处既有红（**不在**本次范围）
+### 12.7 顺带发现的三处红
 
-跑测试面时撞到的，都已经在改动前的 HEAD 上验证过同样红：
-
-| 用例 | 判断 |
-|---|---|
-| `test_minute_partition_merge` 2 条 | **用例过期**：符号级原子覆盖是 2026-11-25 的有意语义（代码注释写明「上游保证半截 symbol 不进 new_rows」），用例仍按 merge-upsert 断言。 |
-| `test_kline_sync_timezone` 2 条 | **环境相关**：用例只把 `get_minute_data_provider` patch 成 tickflow，而真实 `data/user_data/preferences.json` 里是 tdx；`_selected_minute_provider_name` 的交叉校验判它 `unavailable:tdx` → `sync_and_persist_minute` 提前返回。断言本身没错，缺的是偏好隔离。 |
-| `test_minute_gap_repair` 取消用例 | **时序不稳**：Windows 上 `refresh` 断言偶发，HEAD 同样红。 |
+跑测试面时撞到的，都已确认在本次改动前就红。**当晚已全部处理，见 §13** ——
+其中两处不是「用例过期」，是真的在丢数据。
 
 ### 12.8 还没证明的
 
@@ -707,6 +702,98 @@ maintenance 单飞（子进程）、矩阵预热（polars 释放 GIL）。
 3. **冻结里如果还混着第二个机制**（§11.6 的 view 重建锁、内存峰值），本改动只消掉主因。
    判据是 12.6 的 15s 格：若窗口消失 ⇒ 主因成立；若仍有残窗 ⇒ 剩下的才是第二个机制。
 4. 本轮所有数字仍来自 Windows + Docker、9p bind mount、单机单容器。
+
+---
+
+## 13. 2026-11-30 23:00：三处红修完，其中两处是真 bug
+
+§12.7 把三处红记成「旧账」。逐条查下去，**只有第三处是测试自己的问题**；
+前两处是 2026-11-25 那次「symbol 级原子覆盖」留下的两处真实缺陷，只是它们
+当时都没被测到 —— 一处被测试暴露成了红，另一处连测试都没覆盖到。
+
+### 13.1 缺陷一：盘中增量轮会把当天 240 根削成 3 根
+
+`_write_minute_partition` 在 11-25 改成「触及的 symbol 整体替换」，理由是
+「provider 保证半截 symbol 不落盘」。这条对**窗口帧**成立（盘后 5 交易日整段、
+live 当日全窗口、补拉 days 天），但 `minute_refresh` 传的是**增量帧**：
+universe 端点每只最多回 3 根。
+
+后果：盘中每 6s 一轮，每轮都把全市场该 symbol 当天已落的 240 根替换成 3 根。
+盘后 15:35 的同步会把这天修回来，所以**数据体检发现不了**；当天暴露的只有
+分时图「一天里除了最后 3 根什么都没有」。该开关当前是关的
+（`minute_refresh_enabled=false`），属于未引爆的哑弹。
+
+修法：把「帧的权威性」变成显式参数，而不是由默认值替调用方猜。
+
+```python
+_write_minute_partition(df, minute_dir, *, origin=..., replace_symbols=True)
+```
+
+- `True`（窗口帧，默认）：触及的 symbol 整体替换 —— 保住 11-25 要修的 gap/残渣。
+- `False`（增量帧）：按 `(symbol, datetime)` 合并，既有行一根不删。
+
+`minute_refresh` 按模式传：`replace_symbols=(mode == "full")`。全天修复轮是整日
+重拉（窗口帧），稳态增量轮是尾部增量（非权威）—— **同一句话在两种轮里是相反的**，
+所以不能只在调用点上写死一个常量。
+
+### 13.2 缺陷二：幽灵行闸门在覆盖模式下静默失效（更严重）
+
+`_off_grid_duplicate_rows` 的判据是「同一 symbol 当日，越界时刻的行与网格上的行
+OHLCV 全等」。它需要**正本和副本同时可见**。11-25 把传入的 pool 收窄成
+`new_rows` 之后：
+
+1. 盘后帧如果只送来那根 13:00 幽灵、正本 11:30 已在盘上 ⇒ 判据看不到正本 ⇒
+   返回空 ⇒ 幽灵照存；
+2. 同一次替换还把该 symbol 当天其余 239 根一起删掉 —— 一条幽灵行赔掉一整天。
+
+`test_minute_grid_gate` 的两条早在 11-25 就红了，红的原因一直显示为
+「written 应为 0、实为 1」，很容易被当成用例过期。
+
+修法两处：
+
+- 判据看**「本次 ∪ 盘上(仅本次触及的 symbol)」**的合计视图。只取触及 symbol
+  是为了不把「每块都白算 130 万行」加回写路径（盘后 22 块）。
+- 归属按 `(symbol, datetime)` 用 semi/anti 真正切一刀。原写法 `from_batch = bad`
+  依赖「pool 里只有入帧」这个已不成立的前提；在合计视图下它会把**盘上原有的脏行
+  也当成本次输入而「隔离」掉**——那是删证据，属于修法自己制造的二次伤害。
+
+### 13.3 缺陷三：两条时区用例的红是「偏好没隔离」
+
+用例只 patch 了 `preferences.get_minute_data_provider() → "tickflow"`，而真实
+`data/user_data/preferences.json` 里是 `tdx`。`_selected_minute_provider_name()`
+会把 getter 与落盘值交叉校验（这正是它存在的理由：识别 getter 的静默回退），
+于是判成 `unavailable:tdx`，`sync_and_persist_minute` 提前返回 0 —— 用例和机器
+状态耦合。修法是在用例里连 `preferences.load` 一起隔离。
+
+### 13.4 测试自身的竞态：取消用例
+
+`terminate()` 会**立刻**强制回收重任务容量（卡死线程可能永远回不来），而工作线程
+要等 `finish.set()` 之后才走到 `_run` 的 finally 刷新视图。原用例用
+`wait_for(limiter.in_use == 0)` 当同步点 ⇒ 断言固定跑在刷新之前。
+改成等真正要验的后置条件 `wait_for(env.refresh.called)`。
+
+### 13.5 我第一轮改动带来的 2 条（已补桩）
+
+`test_tdxquant_provider` 的两条端到端用例把 provider monkeypatch 在父进程里，
+取数出进程后子进程看到的是真实源（本机不可用）⇒ 0 行落盘。它们测的是
+「tdxquant 的字段/单位/改标能不能走到 parquet」，不是进程边界，所以补的是
+「同一调用放回父进程执行」的桩；进程边界本身由 `test_minute_fetch_proc` 覆盖。
+
+### 13.6 结果
+
+| 文件 | 改动 | 断言 |
+|---|---|---|
+| `backend/app/services/kline_sync.py` | `replace_symbols` 参数；判据看合计视图；归属 semi/anti 切分 | — |
+| `backend/app/services/minute_refresh.py` | 按 mode 传权威性 | 增量帧必须 `replace_symbols=False`（新增守卫） |
+| `tests/test_minute_partition_write.py`（原 `_merge`） | 重写为「两种帧」 | 增量帧 09:31 旧行必须还在；窗口帧整体替换 |
+| `tests/test_minute_grid_gate.py` | 幽灵用例保留窗口帧；旧脏行用例改为增量帧 | 幽灵 0 行落盘 + 分区不动；旧脏行只报不删 |
+| `tests/test_kline_sync_timezone.py` | 隔离 `preferences.load` | 窗口仍是北京墙钟 |
+| `tests/test_minute_gap_repair.py` | 等 `refresh.called` 而不是容量 | 取消后仍刷新分块已写数据 |
+| `tests/test_tdxquant_provider.py` | 补子进程边界桩 | 字段/单位走到 parquet |
+
+相关面 **131 passed**（grid / partition_write / symbol_atomic / refresh / timezone /
+gap_repair / tdxquant）。`test_minute_symbol_atomic` 的三条一字未改 —— 窗口帧的
+整体替换契约本来就有守卫，缺的是**另一侧**。
 
 ---
 

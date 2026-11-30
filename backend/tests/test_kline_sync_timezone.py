@@ -59,6 +59,11 @@ def _capture_minute_window(monkeypatch, tmp_path, local_dt: datetime, **kwargs) 
         return pl.DataFrame()
 
     monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "tickflow")
+    # 偏好**必须整体隔离**: `_selected_minute_provider_name` 会把 getter 与
+    # `preferences.load()` 的落盘值交叉校验, 只 patch getter 时, 本机 data/ 里若写着
+    # 自定义源 (如 tdx) 就会被判成 `unavailable:tdx`, sync_and_persist_minute 提前
+    # 返回 0 —— 且这一失败与「哪台机器跑」有关, 是最难查的那类红。
+    monkeypatch.setattr(kline_sync.preferences, "load", lambda: {})
     monkeypatch.setattr(kline_sync.preferences, "get_minute_sync_segment_days", lambda: 20)
     monkeypatch.setattr(kline_sync, "_cleanup_null_datetime_minute", lambda repo: None)
     monkeypatch.setattr(kline_sync, "_migrate_symbol_to_date_partition", lambda repo: None)

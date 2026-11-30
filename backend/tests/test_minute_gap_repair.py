@@ -152,4 +152,9 @@ def test_cancelled_repair_refreshes_partial_data_and_releases_capacity(repair_en
     assert env.store.get(job_id)["status"] == "failed"
     assert "用户停止" in env.store.get(job_id)["error"]
     assert env.store.get(job_id)["stage"] == "sync_minute"
+    # 取消是协作式的: terminate() 会**立刻**强制回收容量 (卡死线程可能永远回不来,
+    # 见 job_store.terminate 的注释), 但工作线程要等 finish.set() 之后才走到
+    # `_run` 的 finally 刷新视图。所以「容量归零」早于「刷新已发生」, 断言必须等
+    # 真正要验的那个后置条件 —— 等 in_use 会在 Windows 上稳定跑在刷新之前 (实测 0 次)。
+    wait_for(lambda: env.refresh.called)
     env.refresh.assert_called_once_with(env.repo, "kline_minute")

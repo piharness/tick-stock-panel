@@ -1338,7 +1338,9 @@ def _quarantine_off_grid_duplicates(
     return out
 
 
-def _write_minute_partition(df: pl.DataFrame, minute_dir, *, origin: str = "unknown") -> int:
+def _write_minute_partition(
+    df: pl.DataFrame, minute_dir, *, origin: str = "unknown", replace_symbols: bool = True,
+) -> int:
     """按 _trade_date 分区落盘分钟 K (读旧→按 symbol 原子覆盖→原子写)。返回**实际落盘行数**。
 
     抽自原 sync_and_persist_minute 末尾的循环, 供流式落盘 (每段一次) 与一次性迁移共用。
@@ -1354,6 +1356,17 @@ def _write_minute_partition(df: pl.DataFrame, minute_dir, *, origin: str = "unkn
 
     origin 只进隔离记录与日志: 四个落盘入口 (live/postclose/refresh/migrate) 除此
     之外没有任何区分方式, 而复发时第一个问题永远是「这个是谁写的」。
+
+    replace_symbols 是**帧的权威性**, 不是调用方的偏好, 两者不可混为一谈:
+
+    - ``True`` (默认, 窗口帧): 本次帧对该 symbol 是完整权威 —— 盘后同步按 5 交易日
+      窗口整段重写、live 按当日全窗口重拉、补拉按 days 天重拉。触及的 symbol 整体
+      替换, 未触及行原样保留 (2026-11-25: 半截重跑用 merge 会留 gap 与残渣)。
+    - ``False`` (增量帧): 本次帧只是该 symbol 的尾部增量 —— 盘中刷新每轮只回最新
+      3 根 (`get_intraday_latest` / `intraday_universe(count=3)`)。此时只能按键合并,
+      既有行一律保留; 若也整体替换, 一轮就把当天 240 根削成 3 根 (2026-11-30 复核
+      发现 refresh 一直走默认值, 属尚未暴露的数据丢失: 盘后同步会当天修复它, 但
+      盘中分时只剩最后 3 根)。
     """
     if df.is_empty():
         return 0
@@ -1363,35 +1376,60 @@ def _write_minute_partition(df: pl.DataFrame, minute_dir, *, origin: str = "unkn
         trade_date = day_df["_trade_date"][0]
         out = minute_dir / f"date={trade_date}" / "part.parquet"
         new_rows = day_df.drop("_trade_date")
+        touched = new_rows["symbol"].unique().to_list()
+        existing = None
         if out.exists():
             existing = pl.read_parquet(out)
             if "datetime" in existing.columns:
                 existing = existing.filter(pl.col("datetime").is_not_null())
-            # symbol 级原子覆盖: 本次触及的 symbol 一律用本次数据整体替换, 未触及行
-            # 原样保留。旧实现 concat+unique(keep=last) 是 merge-upsert, 隐含
-            # 「新行是旧行超集」的假设 —— 正常增量成立, 但中断/窗口变化留下半截
-            # symbol 时, keep=last 既补不全旧行缺的洞、也删不掉旧行多出来的行,
-            # 序列残留 gap (2026-11-25 反复中断重跑实测 2,893 只 bars≠240)。
-            # 覆盖把该 symbol 的权威数据整体交给本次调用; 上游 provider 已保证
-            # 半截的 symbol 不会进 new_rows (tdx._page_bars 的 complete 标志)。
-            touched = new_rows["symbol"].unique().to_list()
-            tail = existing.filter(~pl.col("symbol").is_in(touched))
+            if replace_symbols:
+                # symbol 级原子覆盖: 本次触及的 symbol 一律用本次数据整体替换, 未触及行
+                # 原样保留。旧实现 concat+unique(keep=last) 是 merge-upsert, 隐含
+                # 「新行是旧行超集」的假设 —— 正常增量成立, 但中断/窗口变化留下半截
+                # symbol 时, keep=last 既补不全旧行缺的洞、也删不掉旧行多出来的行,
+                # 序列残留 gap (2026-11-25 反复中断重跑实测 2,893 只 bars≠240)。
+                # 覆盖把该 symbol 的权威数据整体交给本次调用; 上游 provider 已保证
+                # 半截的 symbol 不会进 new_rows (tdx._page_bars 的 complete 标志)。
+                tail = existing.filter(~pl.col("symbol").is_in(touched))
+            else:
+                # 增量帧 (盘中刷新每轮只回最新 3 根): 只覆盖同键, 既有行全部保留。
+                # 这里若按 symbol 整体替换, 一轮就把当天 240 根削成 3 根。
+                tail = existing.join(
+                    new_rows.select("symbol", "datetime").unique(),
+                    on=["symbol", "datetime"], how="anti",
+                )
             pool = new_rows
         else:
             pool, tail = new_rows, None
 
-        # 判据必须查**合并后**的 pool, 不能只看入帧: 副本和正本可能落在两个批次里
-        # (11-05 那 40 行的 amount 是另一套取整, 说明是两条路径各转换了一次)。
+        # 判据必须查**本次 + 盘上**的合计视图, 不能只看入帧: 副本和正本可能落在
+        # 两个批次里 (11-05 那 40 行的 amount 是另一套取整, 说明是两条路径各转换了
+        # 一次), 也可能一个在本次帧、一个已经在盘上。
+        #
+        # 2026-11-30 复核: 覆盖模式把 pool 收窄成 new_rows 之后, 这条判据对
+        # 「本次只送来幽灵、正本在盘上」的帧永远返回空 —— 闸门静默失效, 幽灵行照存,
+        # 还顺手把该 symbol 当天其余 239 根一起替换掉。所以判据看合并视图,
+        # 写入仍按 replace_symbols 决定的 pool 走。
         #
         # 但归属决定动作 —— 这一次的输入带来的副本可以隔离（丢掉的是刚拿到的那一份）;
         # 盘上本来就有的只报不删（写路径无从判断该删哪一根: 11-12 那 7 只是 13:00
         # 顶替 11:30, 该改标）。旧实现一律拒绝, 后果是「只要分区里有历史脏行, 这一天
         # 之后每次同步都撞同一堵墙」—— 永久锁死, 且拒绝的是一整帧好数据。
         kept = new_rows
-        bad = _off_grid_duplicate_rows(pool)
+        # 只取**本次触及的 symbol** 的盘上行: 判据本来就按 symbol 比, 全分区参与
+        # 会让每块都白算 130 万行 (盘后 22 块 ⇒ 22 次无谓的网格判定)。
+        scrutinee = new_rows if existing is None else pl.concat(
+            [existing.filter(pl.col("symbol").is_in(touched)), new_rows],
+            how="diagonal_relaxed",
+        )
+        bad = _off_grid_duplicate_rows(scrutinee)
         if not bad.is_empty():
             keys = new_rows.select("symbol", "datetime").unique()
-            from_batch = bad
+            # 归属按 (symbol, datetime) 切: 在本次键里的才是「本次带来的副本」,
+            # 其余是盘上原有的脏行。判据既然看的是合计视图, 这里就必须真正切一刀
+            # (旧写法 `from_batch = bad` 只在 pool 仅含入帧时才对, 那会把盘上脏行
+            # 也一并「隔离」掉 —— 等于删证据)。
+            from_batch = bad.join(keys, on=["symbol", "datetime"], how="semi")
             on_disk = bad.join(keys, on=["symbol", "datetime"], how="anti")
             if not from_batch.is_empty():
                 provider = _selected_minute_provider_name()

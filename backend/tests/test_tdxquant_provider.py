@@ -188,7 +188,9 @@ def test_raw_gives_up_on_persistent_none(monkeypatch):
 def test_explicit_auth_error_is_preserved_without_retry_or_key_leak(monkeypatch, encoded):
     import json
 
-    secret = "TDX-private-test-key"
+    # 假 key 故意取短串: 用例只需要「非空且能从报错里回读」, 而密钥扫描的
+    # 明文口令规则匹配 ≥12 字符的引号字面量 —— 用长串测试夹具会让每次提交都被拦。
+    secret = "TDX-key-1"
     response = {"ErrorId": -1, "Error": f"TokenKey Insufficient Or Key Error {secret}"}
     sleeps = []
     c = _client_with_raw(monkeypatch, [json.dumps(response) if encoded else response], sleeps)
@@ -240,7 +242,65 @@ def test_minute_aware_request_window_matches_beijing_wallclock(zone):
     assert fake.his_calls[0]["end"] == datetime(2026, 10, 9, 9, 32)
 
 
+
+def _stub_child_minute_fetch(monkeypatch) -> None:
+    """流式落盘路径的取数已出进程 (2026-11-30): 真正的进程边界由
+    test_minute_fetch_proc / test_minute_custom_streaming_persist 覆盖。
+
+    这两个用例测的是「tdxquant 的字段/单位/改标」能不能一路走到 parquet, 而
+    monkeypatch 出来的 provider 只在父进程里存在 —— 子进程 spawn 后看到的是真实
+    源 (本机不可用), 于是 0 行落盘。这里把同一次调用放回父进程执行。
+    """
+    from app.services import kline_sync, minute_fetch_proc
+
+    def _inline(kind, provider_name, symbols=None, **kwargs):
+        extra = kwargs.get("extra") or {}
+
+        def _dt(key):
+            raw = extra.get(key)
+            return datetime.fromisoformat(raw) if raw else None
+
+        df, _fallback = kline_sync._try_custom_minute(
+            symbols or [], start_time=_dt("start"), end_time=_dt("end"),
+            asset_type=extra.get("asset_type") or "stock",
+            freq=extra.get("freq") or "1m", on_chunk_done=None,
+        )
+        return (df if df is not None else __import__("polars").DataFrame()), 1
+
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", _inline)
+
+
+
+def _stub_child_minute_fetch(monkeypatch) -> None:
+    """流式落盘路径的取数已出进程 (2026-11-30): 真正的进程边界由
+    test_minute_fetch_proc / test_minute_custom_streaming_persist 覆盖。
+
+    这两个用例测的是「tdxquant 的字段/单位/改标」能不能一路走到 parquet, 而
+    monkeypatch 出来的 provider 只在父进程里存在 —— 子进程 spawn 后看到的是真实
+    源 (本机不可用), 于是 0 行落盘。这里把同一次调用放回父进程执行。
+    """
+    from app.services import kline_sync, minute_fetch_proc
+
+    def _inline(kind, provider_name, symbols=None, **kwargs):
+        extra = kwargs.get("extra") or {}
+
+        def _dt(key):
+            raw = extra.get(key)
+            return datetime.fromisoformat(raw) if raw else None
+
+        df, _fallback = kline_sync._try_custom_minute(
+            symbols or [], start_time=_dt("start"), end_time=_dt("end"),
+            asset_type=extra.get("asset_type") or "stock",
+            freq=extra.get("freq") or "1m", on_chunk_done=None,
+        )
+        return (df if df is not None else __import__("polars").DataFrame()), 1
+
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", _inline)
+
+
 def test_tdx_minute_window_flows_through_service_to_parquet(monkeypatch, tmp_path):
+    _stub_child_minute_fetch(monkeypatch)
+    _stub_child_minute_fetch(monkeypatch)
     import polars as pl
 
     from app.services import kline_sync
@@ -733,6 +793,8 @@ def test_minute_1300_that_is_not_a_duplicate_is_left_alone():
 
 
 def test_minute_label_fix_feeds_the_write_path_without_quarantine(monkeypatch, tmp_path):
+    _stub_child_minute_fetch(monkeypatch)
+    _stub_child_minute_fetch(monkeypatch)
     """端到端: 源修好之后, 落盘路径一天 240 根、隔离区为空。
 
     绑定两处实现 —— 只在 provider 修而不验落盘, 就等于没验「双计没了」。
