@@ -591,6 +591,14 @@ async def _application_lifespan(app: FastAPI):
                     cancel_event=matrix_prewarm_owner.cancel_event,
                     owner="矩阵缓存预热",
                 ):
+                    # 排队可能要几分钟 (等一个长回测让出槽), 期间盘前/午后开盘都可能
+                    # 把行情轮询拉起来。拿到槽之后必须以此刻的状态复判, 上面那次检查
+                    # 只负责"别白排队"。
+                    if quote_service is not None and quote_service.is_polling_active():
+                        logger.info(
+                            "matrix cache prewarm skipped: 排队期间行情轮询已恢复, 本次不重建"
+                        )
+                        return
                     result = prewarm_matrix_cache(
                         BacktestEngine(repo),
                         strategy_engine,
