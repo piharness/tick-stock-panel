@@ -54,6 +54,7 @@ def test_persist_path_pulls_and_persists_per_chunk(monkeypatch):
         assert kwargs.get("on_chunk_done") is None, "块内不应再转发进度回调"
         return _minute_df(symbols), False
 
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tickflow")
     monkeypatch.setattr(kline_sync, "_try_custom_minute", fake_try)
     monkeypatch.setattr(kline_sync, "_CUSTOM_MINUTE_CHUNK", 50)
 
@@ -74,6 +75,7 @@ def test_persist_path_empty_symbols_no_calls(monkeypatch):
     """空标的池: 不调用 provider, 直接返回空 df。"""
     calls: list[list[str]] = []
 
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tickflow")
     monkeypatch.setattr(
         kline_sync,
         "_try_custom_minute",
@@ -94,6 +96,7 @@ def test_persist_path_falls_through_to_tickflow_on_provider_failure(monkeypatch)
         calls.append(list(symbols))
         return pl.DataFrame(schema=_MINUTE_DF_SCHEMA), True  # fallback
 
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tickflow")
     monkeypatch.setattr(kline_sync, "_try_custom_minute", fake_try)
     monkeypatch.setattr(kline_sync, "_CUSTOM_MINUTE_CHUNK", 50)
 
@@ -133,8 +136,8 @@ def test_no_segment_path_returns_df_directly(monkeypatch):
     assert out.height == 2
 
 
-@pytest.mark.parametrize("streaming", [False, True])
-def test_explicit_provider_failure_is_not_reported_as_successful_empty_sync(monkeypatch, streaming):
+def test_explicit_provider_failure_is_not_reported_as_successful_empty_sync(monkeypatch):
+    """非流式路径 (实时补拉): 源拒绝要原样抛出, 不能变成「成功拉到空」。"""
     from types import SimpleNamespace
 
     from app.data_providers.base import ProviderRequestError
@@ -147,11 +150,72 @@ def test_explicit_provider_failure_is_not_reported_as_successful_empty_sync(monk
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "example")
     monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (SimpleNamespace(get_minute=fail), False, None))
     monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("不得跨源请求 TickFlow"))
+    with pytest.raises(ProviderRequestError, match="凭据或额度"):
+        kline_sync.sync_minute_batch(["600519.SH", "000001.SZ"])
+    assert len(calls) == 1
+
+
+def test_streaming_provider_denial_in_child_still_fails_the_sync(monkeypatch):
+    """流式路径 (盘后同步) 取数已出进程: 源的拒绝仍必须向上抛, 且不许落盘。"""
+    from app.data_providers.base import ProviderRequestError
+    from app.services import minute_fetch_proc
+
+    seen: dict = {}
+
+    def fake_child(kind, provider_name, symbols=None, **kwargs):
+        seen.update({"kind": kind, "provider": provider_name, "kwargs": kwargs})
+        raise ProviderRequestError("数据源凭据或额度不可用")
+
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tdx")
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", fake_child)
     persisted = []
     with pytest.raises(ProviderRequestError, match="凭据或额度"):
-        kline_sync.sync_minute_batch(["600519.SH", "000001.SZ"], on_segment=persisted.append if streaming else None)
-    assert len(calls) == 1
+        kline_sync.sync_minute_batch(
+            ["600519.SH", "000001.SZ"], on_segment=persisted.append,
+        )
     assert persisted == []
+    assert seen["kind"] == "minute_window" and seen["provider"] == "tdx"
+    assert seen["kwargs"]["propagate_provider_error"] is True
+
+
+def test_streaming_custom_source_fetches_in_child_and_persists_in_parent(monkeypatch):
+    """自定义源的取数出进程, 落盘仍在父进程 (写锁跨进程无效)。
+
+    判据来自 2026-11-30 的 A/B: 进程内取 250 只/75s 时解释器只剩 ~6% 可用,
+    API 全站 60s 级冻结; 同一任务在子进程里 5ms 心跳零停摆。
+    """
+    from app.services import minute_fetch_proc
+
+    chunks: list[list[str]] = []
+    progress: list[tuple[int, int, str]] = []
+    segs: list[pl.DataFrame] = []
+
+    def fake_child(kind, provider_name, symbols=None, **kwargs):
+        chunks.append(list(symbols))
+        # 子进程每完成一只就回一条 progress —— 父进程据此做心跳与取消检查
+        for i in range(1, 4):
+            kwargs["on_progress"](i, 4)
+        return _minute_df(symbols), 1
+
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tdx")
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", fake_child)
+    monkeypatch.setattr(
+        kline_sync, "_try_custom_minute",
+        lambda *a, **k: pytest.fail("自定义源不应再在父进程内取数"),
+    )
+    monkeypatch.setattr(kline_sync, "_CUSTOM_MINUTE_CHUNK", 50)
+
+    kline_sync.sync_minute_batch(
+        [f"{i:06d}.SZ" for i in range(120)],
+        on_chunk_done=lambda c, t, label=None: progress.append((c, t, label or "")),
+        on_segment=segs.append,
+    )
+
+    assert [len(c) for c in chunks] == [50, 50, 20]
+    assert len(segs) == 3 and sum(len(s) for s in segs) == 120
+    # 块内心跳 + 块末各一次: 3 块 × (3 心跳 + 1 块末)
+    assert progress.count((1, 3, "custom")) == 4
+    assert progress[-1] == (3, 3, "custom")
 
 
 @pytest.mark.parametrize("days", [20, 365])

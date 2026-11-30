@@ -75,6 +75,32 @@ def _setup_custom_provider(monkeypatch, provider: object, has_dataset: bool = Tr
     )
 
 
+def _stub_child_fetch(monkeypatch) -> None:
+    """流式落盘路径的取数已出进程 (2026-11-30): 单测里用「父进程内同一调用」替代。
+
+    真进程边界由 test_minute_fetch_proc（子进程内路由/进度/错误类型）与
+    test_minute_custom_streaming_persist（父进程侧调用与落盘）覆盖；这里保留
+    这些用例原本要断言的东西 —— on_segment 收到什么、写是否在仓库锁内。
+    """
+    from app.services import minute_fetch_proc
+
+    def _inline(kind, provider_name, symbols=None, **kwargs):
+        extra = kwargs.get("extra") or {}
+
+        def _dt(key):
+            raw = extra.get(key)
+            return datetime.fromisoformat(raw) if raw else None
+
+        df, _fallback = kline_sync._try_custom_minute(
+            symbols or [], start_time=_dt("start"), end_time=_dt("end"),
+            asset_type=extra.get("asset_type") or "stock",
+            freq=extra.get("freq") or "1m", on_chunk_done=None,
+        )
+        return (df if df is not None else pl.DataFrame()), 1
+
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", _inline)
+
+
 # ---------- 测试 1: 自定义源成功返回 1 分钟 K ----------
 
 def test_custom_minute_provider_returns_1m_k(monkeypatch):
@@ -467,6 +493,7 @@ def test_minute_batch_since_returns_only_new_bars(monkeypatch):
 # ---------- 测试 10: sync_minute_batch 自定义源成功时调 on_segment (Issue 1) ----------
 
 def test_sync_minute_batch_custom_calls_on_segment(monkeypatch):
+    _stub_child_fetch(monkeypatch)
     """Issue 1: sync_minute_batch 自定义源成功 + 传了 on_segment →
     调 on_segment(df), 返回空 df (数据已落盘)。
     """
@@ -497,6 +524,7 @@ def test_sync_minute_batch_custom_calls_on_segment(monkeypatch):
 # ---------- 测试 11: 自定义源返回空 df 时不调 on_segment (Issue 1 边界) ----------
 
 def test_sync_minute_batch_custom_empty_df_skips_on_segment(monkeypatch):
+    _stub_child_fetch(monkeypatch)
     """Issue 1 边界: 自定义源返回空 df → 不调 on_segment (与 TickFlow `if seg_out:` 对称)。
     """
     mock_provider = MagicMock()
@@ -549,6 +577,7 @@ def test_sync_and_persist_minute_custom_failure_does_not_call_tickflow(monkeypat
 
 
 def test_sync_and_persist_minute_custom_persists(monkeypatch, tmp_path):
+    _stub_child_fetch(monkeypatch)
     """Issue 1 端到端: sync_and_persist_minute + 自定义源 →
     _write_minute_partition 被调, written > 0。
     """
@@ -591,6 +620,7 @@ def test_sync_and_persist_minute_custom_persists(monkeypatch, tmp_path):
 
 
 def test_sync_and_persist_minute_holds_repository_write_lock(monkeypatch, tmp_path):
+    _stub_child_fetch(monkeypatch)
     expected_df = _mock_minute_df()
     mock_provider = MagicMock()
     mock_provider.get_minute.return_value = expected_df

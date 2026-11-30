@@ -1605,11 +1605,41 @@ def sync_minute_batch(
         # 已落盘块由分区 merge-upsert 幂等去重。
         chunk_list = list(chunked(symbols, _CUSTOM_MINUTE_CHUNK)) or []
         any_fallback = False
+        # 自定义源的取数必须出进程 (2026-11-30 实测, 见 minute_fetch_proc 模块注释):
+        # 原生传输层在 API 进程内取数时把解释器压到只剩 ~6% 可用 —— 250 只/75s 的一轮里
+        # 5ms 心跳只跑到 959 次 (子进程同任务 14137 次)。盘后 sync_minute 要在进程内连续
+        # 跑 20-30 分钟, 于是 15:58 起全站 60s 级冻结, 连纯内存端点也排队。
+        # 落盘仍留在主进程 repo._write_lock 下: 锁跨进程无效, 写不能搬出去。
+        from app.services import minute_fetch_proc
+
+        write_source = _selected_minute_provider_name()
+        fetch_in_child = (
+            write_source != "tickflow" and not write_source.startswith("unavailable:")
+        )
         for idx, chunk_syms in enumerate(chunk_list, start=1):
-            sub_df, sub_fallback = _try_custom_minute(
-                chunk_syms, start_time=start_time, end_time=end_time,
-                asset_type=asset_type, freq="1m", on_chunk_done=None,
-            )
+            if fetch_in_child:
+                # 一次取数 75s, 心跳是这段时间里唯一的取消检查点
+                heartbeat = (
+                    (lambda _c, _t, _i=idx: on_chunk_done(_i, len(chunk_list), "custom"))
+                    if on_chunk_done is not None else None
+                )
+                sub_df, _requests = minute_fetch_proc.fetch_via_child(
+                    "minute_window", write_source, chunk_syms,
+                    extra={
+                        "start": start_time.isoformat() if start_time else None,
+                        "end": end_time.isoformat() if end_time else None,
+                        "asset_type": asset_type,
+                        "freq": "1m",
+                    },
+                    on_progress=heartbeat,
+                    propagate_provider_error=True,
+                )
+                sub_fallback = False
+            else:
+                sub_df, sub_fallback = _try_custom_minute(
+                    chunk_syms, start_time=start_time, end_time=end_time,
+                    asset_type=asset_type, freq="1m", on_chunk_done=None,
+                )
             if sub_fallback:
                 any_fallback = True
                 break

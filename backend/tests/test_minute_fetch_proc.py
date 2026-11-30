@@ -85,9 +85,12 @@ class _Conn:
 
     def __init__(self) -> None:
         self.payload: dict | None = None
+        self.messages: list[dict] = []
 
     def send(self, payload: dict) -> None:
-        self.payload = payload
+        self.messages.append(payload)
+        if payload.get("type") == "final":
+            self.payload = payload
 
     def close(self) -> None:
         pass
@@ -122,14 +125,14 @@ def _minute_frame() -> pl.DataFrame:
     })
 
 
-def _child(monkeypatch, provider: _Provider, kind: str, symbols: list[str]):
+def _child(monkeypatch, provider: _Provider, kind: str, symbols: list[str], extra=None):
     from app.services import kline_sync
 
     monkeypatch.setattr(
         kline_sync, "_resolve_full_minute_provider", lambda name: (provider, False, None),
     )
     conn = _Conn()
-    minute_fetch_proc._child_fetch(conn, kind, "tdx", symbols)
+    minute_fetch_proc._child_fetch(conn, kind, "tdx", symbols, extra)
     return conn.payload
 
 
@@ -158,5 +161,80 @@ def test_child_increment_uses_latest_endpoint(monkeypatch):
     payload = _child(monkeypatch, provider, "custom_latest", [])
     df, requests = minute_fetch_proc.decode_payload(payload)
     assert df.height == 1 and requests >= 1
+
+
+# ------------------------------------------------- 盘后窗口取数 (minute_window)
+def _window_child(monkeypatch, *, ret=None, raises=None):
+    """直接替换 `_try_custom_minute`, 断言子进程传过去的窗口参数。"""
+    from app.services import kline_sync
+
+    seen: dict = {}
+
+    def fake_try(symbols, **kwargs):
+        seen.update(kwargs)
+        seen["symbols"] = list(symbols)
+        if raises is not None:
+            raise raises
+        if kwargs.get("on_chunk_done"):
+            kwargs["on_chunk_done"](1, 2, "custom")
+            kwargs["on_chunk_done"](2, 2, "custom")
+        return (ret if ret is not None else _minute_frame()), False
+
+    monkeypatch.setattr(kline_sync, "_try_custom_minute", fake_try)
+    conn = _Conn()
+    minute_fetch_proc._child_fetch(
+        conn, "minute_window", "tdx", ["600000.SH"],
+        {
+            "start": "2026-11-24T09:30:00+08:00",
+            "end": "2026-11-27T15:00:00+08:00",
+            "asset_type": "stock",
+            "freq": "1m",
+        },
+    )
+    return conn, seen
+
+
+def test_minute_window_passes_window_and_reports_progress(monkeypatch):
+    """盘后取数与父进程原调用逐参数等价, 且靠 progress 消息证明子进程还活着。"""
+    from datetime import datetime, timedelta, timezone
+
+    conn, seen = _window_child(monkeypatch)
+    tz = timezone(timedelta(hours=8))
+    assert seen["start_time"] == datetime(2026, 11, 24, 9, 30, tzinfo=tz)
+    assert seen["end_time"] == datetime(2026, 11, 27, 15, 0, tzinfo=tz)
+    assert seen["asset_type"] == "stock" and seen["freq"] == "1m"
+    assert seen["symbols"] == ["600000.SH"]
+
+    progress = [m for m in conn.messages if m.get("type") == "progress"]
+    assert [(p["cur"], p["total"]) for p in progress] == [(1, 2), (2, 2)]
+    df, requests = minute_fetch_proc.decode_payload(conn.payload)
+    assert df.height == 1 and requests == 2
+
+
+def test_minute_window_reports_provider_error_type(monkeypatch):
+    """凭据/额度不可用必须带 error_type 回传 —— 否则盘后同步会伪装成「今天没数据」。"""
+    from app.data_providers.base import ProviderRequestError
+
+    conn, _ = _window_child(monkeypatch, raises=ProviderRequestError("额度不足"))
+    assert conn.payload["ok"] is False
+    assert conn.payload["error_type"] == "ProviderRequestError"
+    assert "额度不足" in conn.payload["error"]
+
+
+def test_outcome_reraises_provider_error_only_when_asked():
+    from app.data_providers.base import ProviderRequestError
+
+    payload = {"ok": False, "error_type": "ProviderRequestError", "error": "权限不可用"}
+    with pytest.raises(ProviderRequestError, match="权限不可用"):
+        minute_fetch_proc._outcome(
+            payload, kind="minute_window", provider_name="tdx", started=0.0,
+            propagate_provider_error=True,
+        )
+    # 盘中刷新保持「空轮 + 告警」, 一次抖动不升级成服务异常
+    df, requests = minute_fetch_proc._outcome(
+        payload, kind="minute_window", provider_name="tdx", started=0.0,
+        propagate_provider_error=False,
+    )
+    assert df.is_empty() and requests == 0
 
 
