@@ -1,12 +1,15 @@
-"""看门狗触发逻辑测试 (不真退出进程)。"""
+"""看门狗的两条新语义：卡住的时间才是判据、卡住时自动拍栈。"""
 from __future__ import annotations
 
 import asyncio
 
-from app.watchdog import HealthWatchdog, default_probe
+from app import stall_capture
+from app.watchdog import HealthWatchdog
 
 
-async def _run_watchdog(probe_results, *, threshold=2, interval=0.01, timeout=0.2):
+async def _run_watchdog(
+    probe_results, *, threshold=2, interval=0.01, timeout=0.2, wedged_after_s=0.0
+):
     exits: list[int] = []
     idx = 0
 
@@ -25,9 +28,10 @@ async def _run_watchdog(probe_results, *, threshold=2, interval=0.01, timeout=0.
         interval_s=interval,
         probe_timeout_s=timeout,
         failure_threshold=threshold,
+        wedged_after_s=wedged_after_s,
     )
     wd.start()
-    for _ in range(50):
+    for _ in range(80):
         await asyncio.sleep(0.02)
         if exits or wd._task.done():
             break
@@ -44,6 +48,66 @@ async def test_success_resets_failure_counter() -> None:
     # 失败 1 次 → 成功 → 再失败 1 次: 未达连续阈值, 不退出。
     exits = await _run_watchdog([RuntimeError("slow"), None, RuntimeError("slow")])
     assert exits == []
+
+
+async def test_repeated_failures_within_window_do_not_exit() -> None:
+    """管道争抢的形态：连续失败多次, 但总时长没到 wedged_after_s ⇒ 不许杀进程。
+
+    这条守的是 2026-11-26 16:55 / 11-27 17:13 的事故 —— 当时阈值只看次数,
+    盘后管道把 collect 闸占了 >30s 就把整个后端重启了。
+    """
+    exits = await _run_watchdog(
+        [TimeoutError("gate busy")] * 6, threshold=2, wedged_after_s=60.0
+    )
+    assert exits == []
+
+
+async def test_long_stall_eventually_exits() -> None:
+    """真死锁：卡住时长超过窗口 ⇒ 仍然交棒给 supervisor。"""
+    exits = await _run_watchdog(
+        [TimeoutError("deadlock")] * 40, threshold=2, wedged_after_s=0.05
+    )
+    assert exits == [70]
+
+
+async def test_failure_within_window_logs_warning_not_critical(monkeypatch) -> None:
+    warnings: list[str] = []
+    from app import watchdog as wd_mod
+
+    class _Cap:
+        def warning(self, msg, *a):
+            warnings.append(msg % a if a else msg)
+
+        def critical(self, msg, *a):
+            raise AssertionError("临界日志不该在未判定僵死时出现")
+
+        def error(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(wd_mod, "logger", _Cap())
+    await _run_watchdog([TimeoutError("busy")], threshold=5, wedged_after_s=60.0)
+    assert any("slow/failed" in w for w in warnings)
+
+
+async def test_probe_failure_captures_stall(monkeypatch, tmp_path) -> None:
+    """冻结现场必须当场落盘：事后无法重建, 只有这一刻能拿到栈。"""
+    stall_capture.configure(tmp_path)
+    try:
+        calls: list[tuple[str, dict]] = []
+
+        def fake_capture(reason, *, extra=None):
+            calls.append((reason, extra or {}))
+            return tmp_path / "x.txt"
+
+        monkeypatch.setattr("app.watchdog.stall_capture.capture", fake_capture)
+        await _run_watchdog([TimeoutError("gate busy")], threshold=99)
+        assert calls, "探测失败必须触发一次现场捕获"
+        reason, extra = calls[0]
+        assert "gate busy" in reason
+        assert extra["consecutive_failures"] == 1
+        assert "stalled_s" in extra
+    finally:
+        stall_capture.configure(None)
 
 
 async def test_stop_cancels_task_parked_inside_probe() -> None:
@@ -77,8 +141,10 @@ async def test_stop_cancels_task_parked_inside_probe() -> None:
         release.set()
 
 
-async def test_default_probe_passes_on_healthy_resources() -> None:
+def test_default_probe_passes_on_healthy_resources() -> None:
     import threading
+
+    from app.watchdog import default_probe
 
     lock = threading.Lock()
     default_probe(lock)  # 不抛即通过

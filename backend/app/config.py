@@ -135,11 +135,15 @@ class Settings(BaseSettings):
     polars_collect_background_permits: int = 2
 
     # 后端自愈看门狗 — 探测 collect 闸与全局写锁, 连续失败即退出交由
-    # supervisor 拉起 (见 app/watchdog.py)。误伤防护靠保守阈值。
+    # supervisor 拉起 (见 app/watchdog.py)。误伤防护靠保守阈值：
+    # 连续失败**且**已持续 wedged_after_s 才算僵死 —— 盘后管道争抢会让探针
+    # 每 72s 超时一次但总会自己解开, 单看次数会在管道运行时误杀后端
+    # (2026-11-26 16:55 / 11-27 17:13 各一次, 见 docs/system-optimization.md)。
     watchdog_enabled: bool = True
     watchdog_interval_s: float = 30.0
     watchdog_probe_timeout_s: float = 15.0
     watchdog_failure_threshold: int = 2
+    watchdog_wedged_after_s: float = 300.0
 
     # 策略批量执行 (run_all / 策略页全量跑) 的并发 worker 上限。实测 2026-09-07:
     # polars eager 操作内部已多线程并行, 外层再并发 4 worker 属超订, 41 策略
@@ -193,6 +197,8 @@ class Settings(BaseSettings):
             raise ValueError("watchdog intervals must be positive")
         if self.watchdog_failure_threshold < 1:
             raise ValueError("watchdog_failure_threshold must be >= 1")
+        if self.watchdog_wedged_after_s < 0:
+            raise ValueError("watchdog_wedged_after_s must be >= 0")
         if self.strategy_run_all_workers < 1:
             raise ValueError("strategy_run_all_workers must be >= 1")
         if self.strategy_run_all_first_return_s < 0:

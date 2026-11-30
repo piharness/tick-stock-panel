@@ -68,6 +68,7 @@ def _memory_snapshot() -> dict:
 
 @router.get("/health")
 def health() -> dict:
+    from app import stall_capture
     from app.loop_lag import monitor as loop_lag
 
     return {
@@ -79,6 +80,8 @@ def health() -> dict:
         # 事件循环滞后: 端到端慢时先看它 —— 秒级滞后说明整个进程被同步调用占住,
         # 正常但接口仍慢则说明在排队 (线程池/锁), 两者修法不同。
         "loop": loop_lag.snapshot(),
+        # 卡顿现场: 非 0 说明这轮进程已经拍过栈, 去 logs/stalls/ 看当时卡在哪一行。
+        "stalls": stall_capture.stats(),
     }
 
 
