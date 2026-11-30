@@ -319,6 +319,18 @@ class QuoteService:
         self._volume_delta_span_s: float = 0.0
         self._etf_history_cache: tuple[tuple, pl.DataFrame] | None = None
 
+        # enriched 计算消费者: 取数线程只投递「最新快照」, 计算 + 写盘由独立线程做。
+        # 之前 compute 同步跑在轮询线程里 (指数全量 2.2s + 股票增量 0.7s + 写盘),
+        # 而轮询周期是 `工作 + sleep(interval)` ⇒ 6s 配置实测被拖到 9~18s。
+        # 合并语义 = 最新快照胜: enriched 是当日全量快照而非增量, 丢掉中间帧不丢数据,
+        # 只需要"最新一帧被算到"。按资产分槽, 避免股票每轮刷新把指数那帧饿死。
+        self._enriched_pending: dict[str, tuple[pl.DataFrame, pl.DataFrame | None, bool]] = {}
+        self._enriched_lock = threading.Lock()
+        self._enriched_wake = threading.Event()
+        self._enriched_stop = threading.Event()
+        self._enriched_thread: threading.Thread | None = None
+        self._enriched_coalesced = 0   # 被更新快照顶掉的帧数 (排障用, 不对外)
+
     # ================================================================
     # 生命周期
     # ================================================================
@@ -335,6 +347,12 @@ class QuoteService:
             self._interval = clamped
             self._running = True
             self._enabled = True
+            self._enriched_stop.clear()
+            if self._enriched_thread is None or not self._enriched_thread.is_alive():
+                self._enriched_thread = threading.Thread(
+                    target=self._enriched_loop, name="enriched-consumer", daemon=True,
+                )
+                self._enriched_thread.start()
             self._thread = threading.Thread(target=self._poll_loop, daemon=True)
             self._thread.start()
         self._save_enabled(True)
@@ -349,6 +367,17 @@ class QuoteService:
             self._thread = None
         if thread:
             thread.join(timeout=10)
+        # 消费者在取数线程之后停: 先让生产者退场, 再收工人, 避免 join 期间又被投递。
+        # 未算完的待办直接丢弃 —— 收盘语义由 final 分支的同步 drain 保证,
+        # 进程退出后盘后管道也会按官方日线重算。
+        self._enriched_stop.set()
+        self._enriched_wake.set()
+        worker = self._enriched_thread
+        self._enriched_thread = None
+        if worker:
+            worker.join(timeout=10)
+        with self._enriched_lock:
+            self._enriched_pending.clear()
         self._etf_history_cache = None
         # 此处不持久化关闭: lifespan shutdown (容器停止/重启) 也调用 stop,
         # 持久化 False 会让每次重启后实时行情都变关闭、需手动再开。
@@ -780,8 +809,14 @@ class QuoteService:
                 logger.info("最终行情同步开始")
             snapshot = self._fetch_full_market_quotes(final_boundary_ms=final_boundary_ms)
             updated = self._fetched_at > before
+        # 定版轮 (午休/收盘最后一版): 消费者是异步的, 必须等这一轮 enriched 落盘
+        # 再评估/停轮询 —— 否则当天最后一帧指标丢掉, 而轮次到此结束不会再补。
+        if final:
+            self._drain_enriched()
         # 监控评估移出取数锁执行: 评估输入是本轮快照 (daily_df/quote_extra),
-        # 离锁执行结果不变; 时序不变式 (enriched 替换后才评估) 仍由调用顺序保证。
+        # 离锁执行结果不变。enriched 改为消费者异步计算后, 评估读的是最近一帧
+        # (定版轮已 drain 到本轮), 非定版轮最多落后一轮 —— 与原来"同一轮"
+        # 的差别是亚秒级, 且 daily_df/quote_extra 仍是本轮实时值。
         if snapshot is not None:
             with self._evaluate_lock:
                 self._evaluate_monitors(*snapshot)
@@ -1017,11 +1052,10 @@ class QuoteService:
         quote_extra = self._build_quote_extra(stock_records)
         etf_quote_extra = self._build_quote_extra(etf_records)
 
-        # ---- 增量计算 enriched + 写盘 + 更新缓存 ----
-        if not daily_df.is_empty() and self._repo:
-            self._flush_live_enriched(daily_df, quote_extra, asset_type="stock")
-        if not etf_daily_df.is_empty() and self._repo:
-            self._flush_live_enriched(etf_daily_df, etf_quote_extra, asset_type="etf")
+        # ---- 投递 enriched 计算 (独立消费者: 计算/写盘不占轮询线程) ----
+        if self._repo:
+            self._submit_enriched(daily_df, quote_extra, asset_type="stock")
+            self._submit_enriched(etf_daily_df, etf_quote_extra, asset_type="etf")
         # ---- 指数: 核心四只每轮已显式拉取, 与股票/ETF 同口径 merge 写盘 ----
         # 不能再门控 has_asset_rules("index"): 默认配置无指数监控规则, 否则
         # 盘中 kline_index_enriched 停在上一交易日, 读侧守卫直接跳过不注入。
@@ -1033,7 +1067,10 @@ class QuoteService:
                     self._repo.merge_live_daily_asset("index", index_daily_df)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("指数日K写盘失败: %s", e)
-                self._flush_live_enriched(index_daily_df, self._build_quote_extra(index_records), asset_type="index", merge=True)
+                self._submit_enriched(
+                    index_daily_df, self._build_quote_extra(index_records),
+                    asset_type="index", merge=True,
+                )
 
         # ---- 通知 SSE ----
         self._broadcast_quote_updated()
@@ -1323,7 +1360,7 @@ class QuoteService:
             # 基于这些非连续竞价价格。
             if not self._is_continuous_trading():
                 return
-            # 获取 enriched 数据 (刚算好的)
+            # 获取 enriched 数据 (消费者最近算好的那一帧; 异步后最多落后一轮)
             enriched_today, enriched_date = self.get_enriched_today()
             # 股票快照就绪 = 非空 + 日期为当日。未就绪时仅跳过股票轮,
             # ETF/指数轮有各自的空表+日期守卫, 不受影响 (纯指数行情/自选场景可独立评估)。
@@ -1948,6 +1985,75 @@ class QuoteService:
     # enriched 增量计算
     # ================================================================
 
+    def _enriched_loop(self) -> None:
+        """消费者线程: 醒来就把当前待算快照全部算完再睡。
+
+        `wait(1.0)` 而不是无限 wait: stop() 只置事件, 若这里卡在等待上会拖满
+        join 超时。1s 空转代价可忽略 (无待办时一次 wait + clear)。
+        """
+        while not self._enriched_stop.is_set():
+            self._enriched_wake.wait(1.0)
+            self._enriched_wake.clear()
+            if self._enriched_stop.is_set():
+                return
+            self._drain_enriched()
+
+    def _submit_enriched(
+        self,
+        daily_df: pl.DataFrame,
+        quote_extra: pl.DataFrame | None,
+        *,
+        asset_type: str,
+        merge: bool = False,
+    ) -> None:
+        """投递一轮 enriched 快照给消费者 (非阻塞)。
+
+        未启动消费者时退回同步计算: 测试常用 `QuoteService.__new__` 造最小实例,
+        它们没有这些线程状态, 且断言的是"调用后已落盘"。不能因此让生产路径
+        也同步 —— 生产实例 start() 时一定会建消费者线程。
+        """
+        if daily_df.is_empty():
+            return
+        stop = getattr(self, "_enriched_stop", None)
+        worker = getattr(self, "_enriched_thread", None)
+        if stop is None or worker is None:
+            # 最小实例 (测试用 `__new__` 构造, 或 start() 之前手工调用): 保持同步语义
+            self._flush_live_enriched(daily_df, quote_extra, asset_type=asset_type, merge=merge)
+            return
+        if stop.is_set():
+            return          # 已收工: 丢弃, 收盘语义由 final 的同步 drain 保证
+        with self._enriched_lock:
+            if asset_type in self._enriched_pending:
+                self._enriched_coalesced += 1
+            self._enriched_pending[asset_type] = (daily_df, quote_extra, merge)
+        self._enriched_wake.set()
+
+    def _drain_enriched(self) -> int:
+        """把当前待办算完, 返回处理帧数。按资产取最新, 计算期间新到的帧留到下一轮。"""
+        lock = getattr(self, "_enriched_lock", None)
+        if lock is None:
+            return 0        # 最小实例: 没有待办队列
+        done = 0
+        while True:
+            if self.is_paused():
+                # 盘后管道/数据修正正在改写同一批分区: 待办留着, 恢复后再算
+                # (与取数用的是同一个暂停守卫, 不另造一套)。
+                return done
+            with lock:
+                if not self._enriched_pending:
+                    return done
+                asset_type = next(iter(self._enriched_pending))
+                daily_df, quote_extra, merge = self._enriched_pending.pop(asset_type)
+            try:
+                self._flush_live_enriched(
+                    daily_df, quote_extra, asset_type=asset_type, merge=merge,
+                )
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                # 单轮失败不许退出循环: 退出后 enriched 永久停更, 页面继续读旧缓存
+                # 且没有任何提示 (静默降级比报错更贵)。
+                logger.warning("enriched 计算失败 (%s): %s", asset_type, e)
+
     @staticmethod
     def _etf_history_files(root: Path, today: date) -> tuple:
         # Daily storage uses date partitions. Probe only the existing 150-day
@@ -2074,6 +2180,14 @@ class QuoteService:
                 daily_ohlcv = daily_df.select([c for c in ohlcv_cols if c in daily_df.columns])
                 full_df = pl.concat([hist_df, daily_ohlcv], how="diagonal_relaxed")
                 full_df = full_df.sort(["symbol", "date"])
+
+                # 指数是全市场历史 + 按码显式拉取的少量实时: 历史里 ~599 只只有当日
+                # 拉到的几只最终会被 `date == today` 留下, 其余算完即弃。按当日实际
+                # 载入的标的裁剪, compute_enriched 实测 0.90s → 0.03s (59,802 行 → 404 行)。
+                # 只对 merge 分支生效: flush 是覆写语义, 裁掉标的会截断当日分区。
+                if asset_type == "index" and merge:
+                    quoted = daily_ohlcv["symbol"].unique().to_list()
+                    full_df = full_df.filter(pl.col("symbol").is_in(quoted))
 
                 factor_dir = {"stock": "adj_factor", "etf": "adj_factor_etf"}.get(asset_type)
                 factor_path = self._repo.store.data_dir / factor_dir / "all.parquet" if factor_dir else None
