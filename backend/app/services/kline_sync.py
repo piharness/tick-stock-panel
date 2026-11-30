@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1605,6 +1606,97 @@ def _try_custom_minute(
     return (df, False)
 
 
+def _minute_fetch_workers() -> int:
+    """盘后分钟取数的并发度 (子进程数)。读 settings, 非法值退回 1 (串行)。"""
+    from app.config import settings
+
+    try:
+        return max(1, int(getattr(settings, "minute_fetch_workers", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _fetch_and_persist_chunks_parallel(
+    chunk_list: list[list[str]],
+    source: str,
+    *,
+    start_time: datetime | None,
+    end_time: datetime | None,
+    asset_type: AssetType,
+    on_chunk_done: Callable[[int, int, str], None] | None,
+    on_segment: Callable[[pl.DataFrame], None],
+    workers: int,
+) -> None:
+    """并行取数 (每块一个子进程) + **调用线程串行落盘**。
+
+    并发单位为什么是进程: 见 `config.minute_fetch_workers` 注释 —— tdxrs 单连接
+    ~3.4 只/秒, 同进程加线程无效 (8 线程 3.00 / 24 线程 3.23 req/s), 4 个进程
+    实测 13.7 req/s。瓶颈是单连接 RTT, 不是服务端限速。
+
+    与串行版逐条对齐的契约:
+      - `on_segment` 只在调用线程执行 —— 它会拿 `repo._write_lock`, 跨线程并发写
+        同一分区是「后写者以过期基底覆盖、丢整批行」, 锁跨进程/跨写者无效。
+      - 进度单调不减且不超 total: 心跳报 `done + 1` (有块在飞), 块末报 `done`。
+        并发后「第几块」不再唯一, 这里只表达「完成了多少」。
+      - 任一块抛错 (含取消用的 `JobCancelledError`) ⇒ 停发新块、在飞的块跑完即弃、
+        错误原样上抛; 已落盘的块保留 (与串行版中断行为一致)。
+    """
+    from app.services import minute_fetch_proc
+
+    total = len(chunk_list)
+    extra = {
+        "start": start_time.isoformat() if start_time else None,
+        "end": end_time.isoformat() if end_time else None,
+        "asset_type": asset_type,
+        "freq": "1m",
+    }
+    state = {"done": 0}
+    lock = threading.Lock()
+    abort = threading.Event()
+    logger.info(
+        "分钟取数并发: %d 个子进程 × %d 块 (每块 %d 只), 落盘仍在调用线程",
+        workers, total, len(chunk_list[0]) if chunk_list else 0,
+    )
+
+    def _report(beat: bool) -> None:
+        if on_chunk_done is None:
+            return
+        with lock:
+            cur = min(state["done"] + 1, total) if beat else state["done"]
+            on_chunk_done(cur, total, "custom")
+
+    def _work(chunk_syms: list[str]) -> pl.DataFrame:
+        def _beat(_cur: int, _total: int) -> None:
+            if abort.is_set():
+                return
+            _report(True)
+
+        df, _requests = minute_fetch_proc.fetch_via_child(
+            "minute_window", source, chunk_syms,
+            extra=extra, on_progress=_beat, propagate_provider_error=True,
+        )
+        return df
+
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="minute-fetch")
+    futures = [pool.submit(_work, chunk) for chunk in chunk_list]
+    try:
+        for fut in as_completed(futures):
+            df = fut.result()
+            with lock:
+                state["done"] += 1
+            if df is not None and not df.is_empty():
+                on_segment(df)
+            _report(False)
+    except BaseException:
+        # 取消 (JobCancelledError 是 BaseException) 或真失败: 不让新块再起
+        abort.set()
+        for f in futures:
+            f.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def sync_minute_batch(
     symbols: list[str],
     start_time: datetime | None = None,
@@ -1654,6 +1746,16 @@ def sync_minute_batch(
         fetch_in_child = (
             write_source != "tickflow" and not write_source.startswith("unavailable:")
         )
+        # 并发取数(子进程 × N), 落盘仍在调用线程。串行版只保留给 workers<=1 或单块,
+        # 便于回退与单块小样本(实时补拉)保持原有时序。
+        workers = _minute_fetch_workers()
+        if fetch_in_child and workers > 1 and len(chunk_list) > 1:
+            _fetch_and_persist_chunks_parallel(
+                chunk_list, write_source,
+                start_time=start_time, end_time=end_time, asset_type=asset_type,
+                on_chunk_done=on_chunk_done, on_segment=on_segment, workers=workers,
+            )
+            return pl.DataFrame()
         for idx, chunk_syms in enumerate(chunk_list, start=1):
             if fetch_in_child:
                 # 一次取数 75s, 心跳是这段时间里唯一的取消检查点

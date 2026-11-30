@@ -51,6 +51,16 @@ pydantic、polars 组装）都被压到十几分之一，于是连纯内存端�
 
 原生调用没有超时语义，父进程必须自己兜。超时 → terminate 子进程并按空轮处理
 （调用方已有空轮计数与告警），绝不无限等。
+
+## 调用方的两个约束
+
+1. **脚本必须有 `if __name__ == "__main__"` 守卫**。`spawn` 会在子进程里重新导入
+   主模块；没有守卫的脚本会在每个子进程里再跑一遍主逻辑（2026-11-30 实测：
+   6 块并发变成递归 spawn，42 秒后全部 "no payload"）。服务进程（uvicorn）本身
+   是守卫过的，只有 analysis/ 下的一次性脚本会踩。
+2. **并发只加在取数侧**。`fetch_via_child` 可从多个线程同时调用（每块各自一个
+   子进程、各自一条管道）；落盘仍必须回到单一线程，见 `kline_sync.
+   _fetch_and_persist_chunks_parallel`。
 """
 from __future__ import annotations
 

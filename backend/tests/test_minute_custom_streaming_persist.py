@@ -211,11 +211,54 @@ def test_streaming_custom_source_fetches_in_child_and_persists_in_parent(monkeyp
         on_segment=segs.append,
     )
 
-    assert [len(c) for c in chunks] == [50, 50, 20]
+    assert sorted(len(c) for c in chunks) == [20, 50, 50]
     assert len(segs) == 3 and sum(len(s) for s in segs) == 120
-    # 块内心跳 + 块末各一次: 3 块 × (3 心跳 + 1 块末)
-    assert progress.count((1, 3, "custom")) == 4
-    assert progress[-1] == (3, 3, "custom")
+    # 并发取数后「第几块」不再唯一: 只保证单调不减、不超 total、最后到 total,
+    # 且块内确有进度(不是只在块末跳一次)。
+    curs = [c for c, _t, _l in progress]
+    assert curs == sorted(curs)
+    assert max(curs) <= 3 and progress[-1] == (3, 3, "custom")
+    assert any(c < 3 for c in curs)
+
+
+def test_parallel_fetch_overlaps_children_and_persists_on_calling_thread(monkeypatch):
+    """多进程取数: 同时在飞的块 ≥2, 但落盘必须全部发生在调用线程。
+
+    写锁是进程内 `threading.Lock` —— 跨写者并发替换同一分区会「后写者以过期基底
+    覆盖、丢整批行」。所以并发只允许在取数侧, 落盘仍串行。
+    """
+    import threading as _threading
+    import time as _time
+
+    from app.services import minute_fetch_proc
+
+    in_flight = {"now": 0, "max": 0}
+    guard = _threading.Lock()
+    main_ident = _threading.get_ident()
+    write_idents: list[int] = []
+
+    def fake_child(kind, provider_name, symbols=None, **kwargs):
+        with guard:
+            in_flight["now"] += 1
+            in_flight["max"] = max(in_flight["max"], in_flight["now"])
+        _time.sleep(0.05)
+        with guard:
+            in_flight["now"] -= 1
+        return _minute_df(symbols), 1
+
+    monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tdx")
+    monkeypatch.setattr(minute_fetch_proc, "fetch_via_child", fake_child)
+    monkeypatch.setattr(kline_sync, "_minute_fetch_workers", lambda: 4)
+    monkeypatch.setattr(kline_sync, "_CUSTOM_MINUTE_CHUNK", 10)
+
+    kline_sync.sync_minute_batch(
+        [f"{i:06d}.SZ" for i in range(40)],
+        on_segment=lambda df: write_idents.append(_threading.get_ident()),
+    )
+
+    assert in_flight["max"] >= 2, "4 个 worker 下应有多块同时在飞"
+    assert write_idents, "每块都应有落盘回调"
+    assert all(i == main_ident for i in write_idents), "落盘必须回到调用线程"
 
 
 @pytest.mark.parametrize("days", [20, 365])
