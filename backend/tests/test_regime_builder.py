@@ -487,3 +487,133 @@ def test_build_regime_mask_first_formal_day_requires_warmup_predecessor(tmp_path
     )
     assert mask is not None
     assert mask.tolist() == [True, False, True]
+
+
+# ───────────────────────── 增量放大回归(2026-11-30) ─────────────────────────
+# 事故: 2026-11-27 16:00 enriched 全量重建(5318 分区 mtime 全刷新), 11-29 管道
+# 据此判 5318 天 stale → 一次重算 4937 天耗时 804s, 而内容一天没变。
+# 两项约束共同守住: (a) stale 判定必须比内容而不是 mtime;
+#                  (b) 重算范围必须等于目标日期集合, 不是它的首尾区间。
+
+
+def _write_enriched(tmp_path, ds: str, closes: list[float]):
+    d = tmp_path / "kline_daily_enriched" / f"date={ds}"
+    d.mkdir(parents=True, exist_ok=True)
+    part = d / "part.parquet"
+    pl.DataFrame({
+        "symbol": [f"S{i:04d}" for i in range(len(closes))],
+        "close": closes,
+    }).write_parquet(part)
+    return part
+
+
+class _RepoWithDir:
+    def __init__(self, data_dir):
+        class _Store:
+            pass
+        self.store = _Store()
+        self.store.data_dir = data_dir
+
+
+def test_partition_fingerprint_stable_for_identical_content(tmp_path):
+    """同一份内容写到两个路径 → 指纹完全相同(字节数与 close 和都是确定性的)。"""
+    a = _write_enriched(tmp_path, "2026-01-02", [1.0, 2.0, 3.0])
+    b = tmp_path / "copy.parquet"
+    b.write_bytes(a.read_bytes())
+    assert regime_builder._partition_fingerprint(a) == regime_builder._partition_fingerprint(b)
+
+
+def test_detect_stale_skips_rewrite_with_unchanged_content(tmp_path):
+    """mtime 更新但内容没变(全量重建/补写同值) → 不判 stale。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2)], "state": ["range"], "score": [50.0],
+    }))
+    part = _write_enriched(tmp_path, "2026-01-02", [1.0, 2.0, 3.0])
+    repo = _RepoWithDir(tmp_path)
+
+    # 首次: 没有指纹记录 → 保守判 stale
+    assert regime_builder.detect_stale_dates(tmp_path, repo) == [date(2026, 1, 2)]
+
+    regime_builder._commit_fingerprints(tmp_path, [date(2026, 1, 2)])
+    # 重写同内容并强行把 mtime 推到未来(模拟全量重建)
+    part.write_bytes(part.read_bytes())
+    future = time.time() + 30
+    os.utime(part, (future, future))
+
+    assert regime_builder.detect_stale_dates(tmp_path, repo) == []
+
+
+def test_detect_stale_flags_changed_content(tmp_path):
+    """内容真的变了(close 改一个值) → 仍判 stale。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2)], "state": ["range"], "score": [50.0],
+    }))
+    part = _write_enriched(tmp_path, "2026-01-02", [1.0, 2.0, 3.0])
+    repo = _RepoWithDir(tmp_path)
+    regime_builder._commit_fingerprints(tmp_path, [date(2026, 1, 2)])
+
+    _write_enriched(tmp_path, "2026-01-02", [1.0, 2.0, 9.9])
+    future = time.time() + 30
+    os.utime(part, (future, future))
+
+    assert regime_builder.detect_stale_dates(tmp_path, repo) == [date(2026, 1, 2)]
+
+
+def test_split_contiguous_keeps_sparse_days_separate():
+    """跨周末(≤4 自然日)归一段, 相隔两周则另起一段 —— 稀疏缺口不得合并成十年区间。"""
+    segs = regime_builder._split_contiguous([
+        date(2026, 1, 2), date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 20),
+    ])
+    assert segs == [(date(2026, 1, 2), date(2026, 1, 6)), (date(2026, 1, 20), date(2026, 1, 20))]
+    assert regime_builder._split_contiguous([]) == []
+
+
+def test_compute_incremental_does_not_widen_sparse_gaps(tmp_path, monkeypatch):
+    """一个 1/10 的 stale 不得让 1/2~1/20 之间的所有日期一起重算。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2), date(2026, 1, 20)],
+        "state": ["range", "range"], "score": [50.0, 50.0],
+    }))
+    monkeypatch.setattr(regime_builder, "enriched_date_set",
+                        lambda repo: {date(2026, 1, 2), date(2026, 1, 10), date(2026, 1, 20)})
+    monkeypatch.setattr(regime_builder, "detect_stale_dates",
+                        lambda data_dir, repo: [date(2026, 1, 10)])
+
+    calls: list[tuple[date, date]] = []
+
+    def _fake_batch(repo, start, end):
+        calls.append((start, end))
+        return pl.DataFrame({"date": [date(2026, 1, 10)], "state": ["range"], "score": [50.0]})
+
+    monkeypatch.setattr(regime_builder, "run_regime_batch", _fake_batch)
+
+    new = regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
+                                                    today=date(2026, 1, 21))
+    assert calls == [(date(2026, 1, 10), date(2026, 1, 10))]
+    assert new["date"].to_list() == [date(2026, 1, 10)]
+
+
+def test_compute_incremental_drops_non_target_days_inside_segment(tmp_path, monkeypatch):
+    """段区间内的非目标日(不在缺口集合里)必须被过滤掉, 不得被覆盖重写。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2)], "state": ["range"], "score": [50.0],
+    }))
+    monkeypatch.setattr(regime_builder, "enriched_date_set",
+                        lambda repo: {date(2026, 1, 2), date(2026, 1, 6)})
+    monkeypatch.setattr(regime_builder, "detect_stale_dates",
+                        lambda data_dir, repo: [date(2026, 1, 2)])
+
+    def _fake_batch(repo, start, end):
+        # 1/5 在同一区间里, 但它既非缺失也非 stale
+        return pl.DataFrame({
+            "date": [date(2026, 1, 2), date(2026, 1, 5), date(2026, 1, 6)],
+            "state": ["range", "range", "range"], "score": [50.0, 50.0, 50.0],
+        })
+
+    monkeypatch.setattr(regime_builder, "run_regime_batch", _fake_batch)
+
+    new = regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
+                                                    today=date(2026, 1, 7))
+    assert new["date"].to_list() == [date(2026, 1, 2), date(2026, 1, 6)]
+
+

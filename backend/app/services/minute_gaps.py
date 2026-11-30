@@ -75,26 +75,68 @@ def _expected_bars_for(trade_date: _date, today: _date, now_hm: tuple[int, int])
     return FULL_DAY_BARS
 
 
-def _daily_active_symbols(daily_dir: Path, date_str: str) -> set[str] | None:
-    """用同日股票日线核对成交; None 表示无法核对, 不能排除零成交分钟记录。"""
-    part = daily_dir / f"date={date_str}" / "part.parquet"
-    if not part.exists():
+def _daily_part_path(daily_dir: Path, date_str: str) -> Path | None:
+    """日K 分区路径: 生产库按**月**分区(date=YYYY-MM), 也兼容测试/旧库的日分区。"""
+    for cand in (daily_dir / f"date={date_str}" / "part.parquet",
+                 daily_dir / f"date={date_str[:7]}" / "part.parquet"):
+        if cand.exists():
+            return cand
+    return None
+
+
+def _daily_active_symbols(
+    daily_dir: Path,
+    date_str: str,
+    *,
+    cache: dict[str, pl.DataFrame | None] | None = None,
+) -> set[str] | None:
+    """用同日股票日线核对成交; None 表示无法核对, 不能据此判定整日缺失。
+
+    cache: path -> 已读取的月/日分区(跨日复用)。生产库是月分区, 一次全量体检
+    会连续问到同一个月里的 20 天 —— 逐日重读该月文件等于把 12 万行读 20 遍。
+    """
+    part = _daily_part_path(daily_dir, date_str)
+    if part is None:
         return None
-    try:
-        if not {"symbol", "volume", "amount"}.issubset(pl.read_parquet_schema(part)):
+    key = str(part)
+    frame = cache.get(key) if cache is not None else None
+    if frame is None:
+        try:
+            schema = pl.read_parquet_schema(part)
+            if not {"symbol", "volume", "amount"}.issubset(schema):
+                if cache is not None:
+                    cache[key] = None
+                return None
+            cols = ["symbol", "volume", "amount"] + (["date"] if "date" in schema else [])
+            frame = pl.read_parquet(part, columns=cols)
+            # 非零或未知字段都不能作为「无成交」依据。零成交分钟在正常交易日也会出现,
+            # 因而只在标的整日零成交、且日线没有相反证据时排除该标的日。
+            frame = frame.with_columns(
+                pl.col(c).cast(pl.Float64, strict=False) for c in ("volume", "amount")
+            ).filter(
+                (pl.col("volume") != 0).fill_null(True) | (pl.col("amount") != 0).fill_null(True)
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("分钟体检日线核对失败 %s: %s", part, e)
+            if cache is not None:
+                cache[key] = None
             return None
-        daily = pl.read_parquet(part, columns=["symbol", "volume", "amount"])
-        if daily.is_empty():
-            return None
-        daily = daily.with_columns(pl.col(c).cast(pl.Float64, strict=False) for c in ("volume", "amount"))
-        # 非零或未知字段都不能作为「无成交」依据。零成交分钟在正常交易日也会出现,
-        # 因而只在标的整日零成交、且日线没有相反证据时排除该标的日。
-        return set(daily.filter(
-            (pl.col("volume") != 0).fill_null(True) | (pl.col("amount") != 0).fill_null(True)
-        )["symbol"].to_list())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("分钟体检日线核对失败 %s: %s", part, e)
+        if cache is not None:
+            cache[key] = frame
+    if frame is None or frame.is_empty():
         return None
+    if "date" in frame.columns:
+        try:
+            target = _date.fromisoformat(date_str)
+        except ValueError:
+            return None
+        day = frame.filter(pl.col("date") == target)
+        if day.is_empty():
+            # 日线里没有这一天(节假日/日线尚未更新) ⇒ 无法核对, 不是「全部缺席」。
+            # 否则一次日线滞后会把整个交易日误报成几千只缺口的假警报。
+            return None
+        return set(day["symbol"].to_list())
+    return set(frame["symbol"].to_list())
 
 
 def scan_minute_gaps(
@@ -115,6 +157,7 @@ def scan_minute_gaps(
             "status": "ok", "scanned_dates": 0, "scanned_symbols": 0,
             "complete_dates": [], "gaps": [], "summary_by_date": [], "truncated": False,
             "inactive_symbol_days": 0,
+            "whole_day_gaps": [], "whole_day_truncated": False,
         }
 
     symbol_set = set(symbols) if symbols else None
@@ -126,6 +169,15 @@ def scan_minute_gaps(
     complete_dates: list[str] = []
     inactive_symbol_days = 0
     truncated = False
+    # 整日缺失: 同日日K 有成交、但分钟分区里连一条记录都没有的标的。
+    # 与 gaps 分开放: 一个交易日可能出现数千只整日缺失(2026-11-20 缺 5220 只),
+    # 混进 gaps 会把 limit 吃光, 让「部分残」的真实缺口从响应里消失。
+    whole_day_gaps: list[dict] = []
+    missing_whole_by_date: dict[str, tuple[int, int]] = {}   # date -> (只数, expected)
+    whole_day_truncated = False
+    daily_cache: dict[str, pl.DataFrame | None] = {}
+    # 按天汇总在扫描时就累加(与明细 limit 解耦), 见下方 gap_symbols 的注释。
+    by_date: dict[str, dict] = {}
 
     for part in sorted(minute_dir.glob("date=*/part.parquet")):
         date_str = part.parent.name.removeprefix("date=")
@@ -146,14 +198,38 @@ def scan_minute_gaps(
             logger.warning("分钟分区读取失败 %s: %s", part, e)
             continue
         scanned_dates += 1
-        if df.is_empty():
-            complete_dates.append(date_str)
-            continue
         if symbol_set is not None:
             df = df.filter(pl.col("symbol").is_in(list(symbol_set)))
-            if df.is_empty():
-                continue
-        scanned_symbols.update(df["symbol"].unique().to_list())
+        present = set(df["symbol"].unique().to_list()) if not df.is_empty() else set()
+        scanned_symbols.update(present)
+
+        # 整日缺失判定必须用「同日应当有数据的标的」做基准, 而不是分区里已有的标的 ——
+        # 旧实现只校验已存在 (symbol,date) 的根数, 于是 11-17~11-20 这种「3236 只
+        # 整日缺席、留下的每只都是满 240 根」的分区会进 complete_dates(假绿)。
+        daily_active = _daily_active_symbols(
+            minute_dir.parent / "kline_daily", date_str, cache=daily_cache,
+        )
+        whole_missing: list[str] = []
+        if daily_active is not None:
+            candidates = daily_active if symbol_set is None else (daily_active & symbol_set)
+            whole_missing = sorted(candidates - present)
+            if whole_missing:
+                missing_whole_by_date[date_str] = (len(whole_missing), expected)
+                for sym in whole_missing:
+                    if len(whole_day_gaps) >= limit:
+                        whole_day_truncated = True
+                        break
+                    whole_day_gaps.append({
+                        "symbol": sym, "date": date_str,
+                        "actual_bars": 0, "expected_bars": expected,
+                        "missing_bars": expected,
+                    })
+
+        if df.is_empty():
+            # 分区整空: 有整日缺失才算缺口日; 核对不了日K 的老日期维持原语义(不判定)。
+            if daily_active is None:
+                complete_dates.append(date_str)
+            continue
 
         aggregations = [
             pl.len().alias("n"),
@@ -168,22 +244,35 @@ def scan_minute_gaps(
                 ).all().alias("zero_activity")
             )
         agg = df.group_by("symbol").agg(aggregations)
-        if "zero_activity" in agg.columns and agg["zero_activity"].any():
-            daily_active = _daily_active_symbols(minute_dir.parent / "kline_daily", date_str)
-            if daily_active is not None:
-                inactive = agg.filter(
-                    pl.col("zero_activity") & ~pl.col("symbol").is_in(list(daily_active))
-                )["symbol"].to_list()
-                inactive_symbol_days += len(inactive)
-                agg = agg.filter(~pl.col("symbol").is_in(inactive))
+        if daily_active is not None and "zero_activity" in agg.columns and agg["zero_activity"].any():
+            inactive = agg.filter(
+                pl.col("zero_activity") & ~pl.col("symbol").is_in(list(daily_active))
+            )["symbol"].to_list()
+            inactive_symbol_days += len(inactive)
+            agg = agg.filter(~pl.col("symbol").is_in(inactive))
         if agg.is_empty():
             continue  # 无成交记录不标记为完整交易日, 也没有可补齐的分钟缺口
         threshold = expected * COMPLETE_RATIO
         bad = agg.filter(pl.col("n") < threshold)
         if bad.is_empty():
-            complete_dates.append(date_str)
+            if not whole_missing:
+                complete_dates.append(date_str)
             continue
-        for row in bad.sort("n").iter_rows(named=True):
+
+        # 计数与明细分开记: 计数在扫描时按天累加, **不受明细 limit 影响**。
+        # 旧实现"明细满了就 break 整个循环", 一天的部分残就能让后面所有日期
+        # 完全不出现在 summary 里 —— 页面看到的是"只有一天有问题", 实际后面几天
+        # 一个都没体检。整日缺失那 5000 只需要 5000 行明细, 这种事每天都会发生。
+        cell = by_date.setdefault(date_str, {
+            "date": date_str, "gap_symbols": 0, "missing_bars": 0,
+            "expected_bars": expected, "missing_whole_symbols": 0,
+        })
+        cell["gap_symbols"] += bad.height
+        cell["missing_bars"] += int((expected - bad["n"]).sum())
+        if len(gaps) >= limit:
+            truncated = True
+            continue
+        for row in bad.sort("n").head(limit - len(gaps)).iter_rows(named=True):
             gaps.append(MinuteGap(
                 symbol=row["symbol"],
                 trade_date=date_str,
@@ -192,20 +281,17 @@ def scan_minute_gaps(
                 first_time=row["first"].strftime("%H:%M") if row["first"] else None,
                 last_time=row["last"].strftime("%H:%M") if row["last"] else None,
             ))
-            if len(gaps) >= limit:
-                truncated = True
-                break
-        if truncated:
-            break
+        if len(gaps) >= limit:
+            truncated = True
 
-    # 按日期汇总: 哪天有几只股票残、合计缺多少根
-    by_date: dict[str, dict] = {}
-    for gap in gaps:
-        cell = by_date.setdefault(gap.trade_date, {
-            "date": gap.trade_date, "gap_symbols": 0, "missing_bars": 0, "expected_bars": gap.expected_bars,
+    for date_str, (count, expected) in missing_whole_by_date.items():
+        cell = by_date.setdefault(date_str, {
+            "date": date_str, "gap_symbols": 0, "missing_bars": 0, "expected_bars": expected,
+            "missing_whole_symbols": 0,
         })
-        cell["gap_symbols"] += 1
-        cell["missing_bars"] += gap.missing_bars
+        # 不并进 missing_bars: 该字段的历史语义是「部分残的日子缺多少根」,
+        # 混入整日缺失会让既有页面上的数字无提示地从几千跳到几百万。
+        cell["missing_whole_symbols"] = count
 
     return {
         "status": "ok",
@@ -214,6 +300,8 @@ def scan_minute_gaps(
         "inactive_symbol_days": inactive_symbol_days,
         "complete_dates": sorted(complete_dates),
         "gaps": [g.to_dict() for g in gaps],
+        "whole_day_gaps": whole_day_gaps,
+        "whole_day_truncated": whole_day_truncated,
         "summary_by_date": sorted(by_date.values(), key=lambda c: c["date"]),
         "truncated": truncated,
         "limit": limit,

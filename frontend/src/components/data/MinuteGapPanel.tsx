@@ -41,11 +41,21 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
   })
 
   const all = gaps.data?.gaps ?? []
+  // 整日缺失(分区里一条记录都没有)与「部分残」分开展示: 一天可能几千只,
+  // 混进 gaps 会把明细 limit 吃光, 让真正需要看的部分残从列表里消失。
+  const wholeAll = gaps.data?.whole_day_gaps ?? []
   const filtered = useMemo(() => {
     const kw = filter.trim().toUpperCase()
     return kw ? all.filter(g => g.symbol.toUpperCase().includes(kw) || g.date.includes(kw)) : all
   }, [all, filter])
-  const repairSymbols = useMemo(() => [...new Set(filtered.map(g => g.symbol))], [filtered])
+  const filteredWhole = useMemo(() => {
+    const kw = filter.trim().toUpperCase()
+    return kw ? wholeAll.filter(g => g.symbol.toUpperCase().includes(kw) || g.date.includes(kw)) : wholeAll
+  }, [wholeAll, filter])
+  const repairSymbols = useMemo(
+    () => [...new Set([...filtered, ...filteredWhole].map(g => g.symbol))],
+    [filtered, filteredWhole],
+  )
   const batchRepair = useMutation({
     mutationFn: (symbols: string[]) => api.repairMinuteGaps(symbols),
     onSuccess: (result, symbols) => {
@@ -76,6 +86,8 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
 
   const summary = gaps.data?.summary_by_date ?? []
   const totalMissing = summary.reduce((n, c) => n + c.missing_bars, 0)
+  const totalWholeMissing = summary.reduce((n, c) => n + (c.missing_whole_symbols ?? 0), 0)
+  const totalGaps = all.length + wholeAll.length
 
   return (
     <div className="space-y-4">
@@ -84,7 +96,7 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
           <span className="text-muted">
             扫描 {gaps.data?.scanned_dates ?? 0} 个交易日 · {gaps.data?.scanned_symbols ?? 0} 只标的
           </span>
-          {all.length === 0 ? (
+          {totalGaps === 0 ? (
             <span className="flex items-center gap-1 text-bear">
               <CheckCircle2 className="h-3.5 w-3.5" />
               未发现分钟数据缺口
@@ -92,12 +104,13 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
           ) : (
             <span className="flex items-center gap-1 text-warning">
               <AlertTriangle className="h-3.5 w-3.5" />
-              {all.length} 条缺口 · 合计缺 {totalMissing.toLocaleString()} 根
+              {totalGaps} 条缺口 · 合计缺 {totalMissing.toLocaleString()} 根
+              {totalWholeMissing > 0 && ` · ${totalWholeMissing.toLocaleString()} 只标的整日缺席`}
             </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {all.length > 0 && (
+          {totalGaps > 0 && (
             <button
               type="button"
               onClick={() => batchRepair.mutate(repairSymbols)}
@@ -131,10 +144,11 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
           批量补拉启动失败：{String((batchRepair.error as Error)?.message ?? batchRepair.error)}
         </div>
       )}
-      {all.length > 0 && (
+      {totalGaps > 0 && (
         <p className="text-[11px] leading-relaxed text-muted">
-          一键补齐处理{filter.trim() ? '当前筛选的' : '已列出的全部'} {filtered.length} 条缺口，跨页按 {repairSymbols.length} 只标的去重补拉；任务结束后更新体检结果。
+          一键补齐处理{filter.trim() ? '当前筛选的' : '已列出的全部'} {filtered.length + filteredWhole.length} 条缺口，跨页按 {repairSymbols.length} 只标的去重补拉；任务结束后更新体检结果。
           {gaps.data?.truncated && <span className="text-warning"> 本次体检列表已截断，仅处理已列出的记录。</span>}
+          {totalWholeMissing > 0 && <span className="text-warning"> 整日缺席只受上游历史窗口限制，超出窗口的补不回来。</span>}
         </p>
       )}
 
@@ -143,6 +157,7 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
           {summary.map(c => (
             <span key={c.date} className="rounded bg-warning/10 px-2 py-0.5 text-[10px] text-warning">
               {c.date} · {c.gap_symbols} 只 · 缺 {c.missing_bars} 根
+              {(c.missing_whole_symbols ?? 0) > 0 && ` · 整日缺 ${c.missing_whole_symbols} 只`}
             </span>
           ))}
         </div>

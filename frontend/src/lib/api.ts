@@ -5241,7 +5241,17 @@ export const api = {
       complete_dates: string[]
       inactive_symbol_days?: number
       gaps: MinuteGapRow[]
-      summary_by_date: { date: string; gap_symbols: number; missing_bars: number; expected_bars: number }[]
+      /** 整日缺失: 同日日K 有成交、分钟分区没有任何记录。明细受 limit 截断。 */
+      whole_day_gaps?: MinuteGapRow[]
+      whole_day_truncated?: boolean
+      summary_by_date: {
+        date: string
+        gap_symbols: number
+        missing_bars: number
+        expected_bars: number
+        /** 当日整日缺席的标的数(不并入 gap_symbols) */
+        missing_whole_symbols?: number
+      }[]
       truncated: boolean
       limit?: number
     }>(`/api/kline/minute-gaps${qs ? `?${qs}` : ''}`)

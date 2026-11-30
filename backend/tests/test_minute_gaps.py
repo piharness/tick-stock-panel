@@ -272,3 +272,71 @@ def test_get_minute_returns_partial_instead_of_dropping(tmp_path, monkeypatch):
     assert out["expected"] == 240
     assert out["actual"] == 171
     assert called["n"] == 0, "有本地残缺数据时不应再向源补拉"
+
+
+# ─────────────── 整日缺失: 11-17~11-20 那类「留下的人都是满分」的分区 ───────────────
+# 旧实现只校验已存在的 (symbol,date) 根数, 3236 只整日缺席、留下的每只都 240 根
+# ⇒ 判为 complete_dates(假绿)。下面三条守住新口径。
+
+
+def _write_daily_month(daily_dir: Path, month: str, rows: list[tuple[str, str, float]]) -> None:
+    """写 date=YYYY-MM/part.parquet (生产库日K 按**月**分区)。rows=(symbol, date, volume)。"""
+    d = daily_dir / f"date={month}"
+    d.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({
+        "symbol": [r[0] for r in rows],
+        "date": [_dt.date.fromisoformat(r[1]) for r in rows],
+        "volume": [r[2] for r in rows],
+        "amount": [r[2] * 10.0 for r in rows],
+    }).write_parquet(d / "part.parquet")
+
+
+def test_whole_day_missing_symbol_is_reported(tmp_path):
+    """日K 有成交、分钟分区完全没有记录 → 计入整日缺失, 且该日不再是完整日。"""
+    minute_dir = tmp_path / "kline_minute"
+    _write_partition(minute_dir, "2026-10-22", _full_day("600519.SH"))
+    _write_daily_month(tmp_path / "kline_daily", "2026-10", [
+        ("600519.SH", "2026-10-22", 1000.0),
+        ("000001.SZ", "2026-10-22", 2000.0),
+    ])
+
+    r = scan_minute_gaps(minute_dir, today=_BJ, now_hm=(20, 0))
+
+    assert [g["symbol"] for g in r["whole_day_gaps"]] == ["000001.SZ"]
+    assert r["whole_day_gaps"][0]["actual_bars"] == 0
+    assert r["summary_by_date"][0]["missing_whole_symbols"] == 1
+    assert r["summary_by_date"][0]["gap_symbols"] == 0   # 不把整日缺失混进部分残
+    assert "2026-10-22" not in r["complete_dates"]
+
+
+def test_daily_partition_absent_does_not_fake_whole_day_gaps(tmp_path):
+    """日线里没有这一天(未更新/节假日) → 无法核对, 不得把整个交易日误报成缺口。"""
+    minute_dir = tmp_path / "kline_minute"
+    _write_partition(minute_dir, "2026-10-22", _full_day("600519.SH"))
+    # 月分区存在, 但只有 10-21 的数据
+    _write_daily_month(tmp_path / "kline_daily", "2026-10", [
+        ("600519.SH", "2026-10-21", 1000.0),
+        ("000001.SZ", "2026-10-21", 2000.0),
+    ])
+
+    r = scan_minute_gaps(minute_dir, today=_BJ, now_hm=(20, 0))
+
+    assert r["whole_day_gaps"] == []
+    assert all(c["missing_whole_symbols"] == 0 for c in r["summary_by_date"])
+    assert r["complete_dates"] == ["2026-10-22"]
+
+
+def test_summary_not_truncated_by_detail_limit(tmp_path):
+    """明细 limit 用尽后, 后续日期的汇总计数仍必须完整(旧实现会 break 整个循环)。"""
+    minute_dir = tmp_path / "kline_minute"
+    short = _full_day("600519.SH")[:100]
+    for ds in ("2026-10-19", "2026-10-20", "2026-10-21"):
+        _write_partition(minute_dir, ds, short + _full_day("000001.SZ")[:100])
+
+    r = scan_minute_gaps(minute_dir, today=_BJ, now_hm=(20, 0), limit=1)
+
+    assert r["truncated"] is True
+    assert len(r["gaps"]) == 1
+    assert [(c["date"], c["gap_symbols"]) for c in r["summary_by_date"]] == [
+        ("2026-10-19", 2), ("2026-10-20", 2), ("2026-10-21", 2),
+    ]

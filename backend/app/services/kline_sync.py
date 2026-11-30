@@ -42,6 +42,14 @@ logger = logging.getLogger(__name__)
 # 不升反降)。250 ⇒ 24 批, 写放大缩 ~24 倍; 单帧 250×1200 行 ≈ 50MB, 内存安全。
 _CUSTOM_MINUTE_CHUNK = 250
 
+# 缺口驱动的回溯上限(交易日)。硬约束来自成本: 每只每次翻一页(800 根 ≈3.3 交易日),
+# 回溯窗口每多一页, 全市场同步就多 ~30 分钟(tdx 通道实测 ~3.2 req/s, 加并发无效,
+# 见 plugins/tdx/provider.py 的 _MINUTE_CONCURRENCY 注释)。
+# 取 2 ⇒ 窗口 ≈4 自然日 ⇒ 2 页, 只补「昨天与今天」; 更早的缺口由页面「一键补齐」
+# 或 repair_minute_gaps 定点处理, 不在每日管道里顺带(会把 30 分钟变成 90 分钟)。
+# 补完之后缺口消失, 下次自动退回 1 页 —— 这是它自己收敛的方式。
+_MINUTE_GAP_LOOKBACK_DAYS = 2
+
 # 流式日K落盘暂存的攒批块数(标的数)。逐块写盘会让「标的数 × 交易日数」个
 # 微型 parquet 文件爆炸(5890 只 × 250 天 ≈ 147 万个, 实测仅写盘就 >80 分钟,
 # 远超看门狗的进度停滞阈值), 攒批后每块只产生「交易日数」个文件。
@@ -2198,6 +2206,58 @@ def _migrate_symbol_to_date_partition(repo: KlineRepository) -> None:
     logger.info("minute-K migration done: %d rows migrated", combined.height)
 
 
+def _recent_gap_start(repo, days: int) -> datetime | None:
+    """最近 days 个交易日里最早一处分钟缺口所在日的 0 点(北京时区)。无缺口返回 None。
+
+    为什么需要这个: 增量起点 last_dt = 「本地最新分钟时间戳」, 它只保证接着往后拉。
+    而缺口在时间轴**中间** —— 某天被写成半截(收盘快照只落 15:00 一根 / 中途重启),
+    或某些标的整日没落盘, 从 last_dt 往后拉一行也补不到。2026-11-29 实测:
+    分钟同步耗时 1778s 落盘 0 行, 而 11-17~11-27 的缺口一行没动。
+
+    缺口判定复用 minute_gaps(与页面体检同一口径), 只扫最近 days 个分区,
+    成本 ~0.3s; 失败或核对不了日线时返回 None = 维持原增量行为(fail-safe)。
+    """
+    lookback = max(1, min(days, _MINUTE_GAP_LOOKBACK_DAYS))
+    minute_dir = repo.store.data_dir / "kline_minute"
+    if not minute_dir.exists():
+        return None
+    try:
+        parts = sorted(
+            p.parent.name.removeprefix("date=") for p in minute_dir.glob("date=*/part.parquet")
+        )
+    except OSError:
+        return None
+    if not parts:
+        return None
+    window = parts[-lookback:]
+    today_str = cn_today().isoformat()
+    if today_str not in window:
+        window.append(today_str)
+    try:
+        from app.services import minute_gaps as _minute_gaps
+
+        now = cn_now()
+        rep = _minute_gaps.scan_minute_gaps(
+            minute_dir, today=cn_today(), now_hm=(now.hour, now.minute), dates=window,
+        )
+    except Exception as e:  # noqa: BLE001 — 体检失败不得阻断同步
+        logger.warning("minute gap probe failed (soft), fallback to incremental: %s", e)
+        return None
+    gapped = sorted({
+        c["date"] for c in rep.get("summary_by_date", [])
+        if c.get("gap_symbols") or c.get("missing_whole_symbols")
+    })
+    if not gapped:
+        return None
+    try:
+        earliest = date.fromisoformat(gapped[0])
+    except ValueError:
+        return None
+    # datetime.min.time() 而不是 from datetime import time: 本模块已 import time
+    # (标准库计时模块), 同名导入会把它覆盖掉。
+    return datetime.combine(earliest, datetime.min.time(), tzinfo=CN_TZ)
+
+
 def sync_and_persist_minute(
     symbols: list[str],
     repo: KlineRepository,
@@ -2262,7 +2322,16 @@ def sync_and_persist_minute(
             calendar_days = int(days * 7 / 5) + 5
             start_time = now - timedelta(days=calendar_days)
         elif last_dt:
-            start_time = last_dt
+            # 缺口驱动: last_dt 只能保证「接着最新时间戳往后拉」, 补不到中间的洞。
+            # 最近 days 个交易日里若有缺口, 起点回溯到最早那天 0 点(覆盖全天)。
+            gap_start = _recent_gap_start(repo, days)
+            if gap_start is not None and gap_start < last_dt:
+                start_time = gap_start
+                logger.info(
+                    "minute sync: 缺口驱动回溯, 起点 %s (last_dt=%s)", start_time, last_dt,
+                )
+            else:
+                start_time = last_dt
         else:
             start_time = now - timedelta(days=days)
         end_time = now
