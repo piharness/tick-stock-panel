@@ -17,6 +17,10 @@ DAILY_STORAGE_SCHEMA: dict[str, pl.DataType] = {
     "quote_ts": pl.Int64,
 }
 
+# enriched 落盘列的唯一真源（含 dtype）。列名清单 ENRICHED_STORAGE_COLS 由本 schema 的
+# keys 派生（见 indicators/pipeline.py），不再维护第二份列名定义——否则改落盘契约会漏改
+# 其中一份，导致 scan_enriched_parquet 用旧 schema 把新列裁掉（2026-11-30 实况）。
+# change_pct(T-1)/ma20(T-20) 是「依赖历史的累积量」，必须在生产侧算定并落盘，消费侧只读。
 ENRICHED_STORAGE_SCHEMA: dict[str, pl.DataType] = {
     "symbol": pl.Utf8,
     "date": pl.Date,
@@ -24,6 +28,8 @@ ENRICHED_STORAGE_SCHEMA: dict[str, pl.DataType] = {
     "high": pl.Float64,
     "low": pl.Float64,
     "close": pl.Float64,
+    "change_pct": pl.Float64,
+    "ma20": pl.Float64,
     "volume": pl.Float64,
     "amount": pl.Float64,
     "raw_close": pl.Float64,

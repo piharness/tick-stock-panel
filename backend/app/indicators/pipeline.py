@@ -32,7 +32,12 @@ from app.enriched_generation import (
     enriched_publication_incomplete,
 )
 from app.market_time import cn_today
-from app.parquet import scan_daily_parquet, scan_enriched_parquet, scan_parquet_compat
+from app.parquet import (
+    ENRICHED_STORAGE_SCHEMA,
+    scan_daily_parquet,
+    scan_enriched_parquet,
+    scan_parquet_compat,
+)
 from app.price_limits import (
     no_limit_window_days,
     no_limit_window_margin_days,
@@ -110,17 +115,13 @@ def invalidate_custom_signals() -> None:
     _custom_prev_fields_cache = None
 
 
-# enriched parquet 仅存储的列 (14 列)
-ENRICHED_STORAGE_COLS = [
-    "symbol", "date",
-    "open", "high", "low", "close",          # 前复权
-    "volume", "amount",
-    "raw_close", "raw_high", "raw_low",       # 不复权原始价
-    "turnover_rate",                           # 依赖当时的 float_shares, 不可回推
-    "consecutive_limit_ups",                   # 递推状态, 需从历史 cum_sum
-    "consecutive_limit_downs",
-    "quote_ts",                                # 行情时间戳(ms): 盘后校验/量比折算/跨天完整性
-]
+# enriched parquet 仅存储的列 (16 列) —— 列名唯一真源是 parquet.ENRICHED_STORAGE_SCHEMA，
+# 这里只派生 keys，不再维护第二份列名清单（改落盘契约时两处会失同步）。
+# change_pct/ma20 是「依赖历史的累积量」——它们的值只由「该标的到今天为止的完整历史」
+# 决定, 与「从哪一天开始重算」无关。必须落盘固化: 若只在消费侧按区间重算,
+# 暖机窗(自然日)与所需交易日数不一致时会随回填分组改变结果 (regime above_ma20_pct
+# 区间 vs 单日 0.3814/0.3812, 2026-11-30 实测)。消费侧只读、缺列才回退重算。
+ENRICHED_STORAGE_COLS = list(ENRICHED_STORAGE_SCHEMA.keys())
 
 # 长任务等待实时发布让出的上限。实时行情每轮持有发布几毫秒到几百毫秒,
 # 60s 足以跨过任意一轮; 超过则说明确有其他长任务在跑, 继续等没有意义。

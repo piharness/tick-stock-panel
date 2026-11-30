@@ -355,7 +355,11 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
         return pl.DataFrame()
     # 新评分模型只需 change_pct(赚钱/抗跌维) + ma20(趋势维); 不再需要 vol_ratio_5d
     # (compute_limit_signals 文档虽提及但函数体未实际使用, 已验证可安全省去 → 省内存)
-    df = compute_indicators(df, needed={"change_pct", "ma20"})
+    # change_pct/ma20 已由生产侧用完整历史算定并落盘 (ENRICHED_STORAGE_COLS):
+    # 读落盘列即消除「暖机自然日 ≠ 交易日」带来的分组非确定性。仅当旧分区缺列时
+    # (迁移过渡期) 才回退到局部重算 —— 那是兼容路径, 不是结果来源。
+    if "change_pct" not in df.columns or "ma20" not in df.columns:
+        df = compute_indicators(df, needed={"change_pct", "ma20"})
     if instruments is not None and not instruments.is_empty():
         df = compute_limit_signals(
             df, instruments,

@@ -704,3 +704,67 @@ def test_settle_floor_advances_only_after_full_success(tmp_path, monkeypatch):
     assert regime_builder.detect_stale_dates(tmp_path, _RepoWithDir(tmp_path)) == []
 
 
+# ───────────────────── 落盘累积量: 2026-11-30 分组非确定性收敛 ─────────────────────
+# 事故: regime 的 change_pct(T-1) / ma20(T-20) 是「依赖历史的累积量」, 生产侧已用
+# 完整历史算定, 但落盘时被 ENRICHED_STORAGE_COLS 丢弃, 消费侧 _compute_batch 只好按
+# 40 自然日暖机窗重算。某标的「第 20 个交易日」恰落暖机窗外时, 单日口径 ma20=null,
+# above_ma20_pct 随回填分组漂移 (区间 0.3814 vs 单日 0.3812)。修法: 落盘这两个列,
+# 消费侧只读、缺列才重算。下面两条守这个契约。
+
+
+def test_compute_batch_reads_persisted_change_pct_and_ma20(tmp_path):
+    """落盘了 change_pct/ma20 后, 消费侧只读不重算, 分组不再改变结果。
+
+    落盘 ma20 故意取一个滚动均值算不出的哨兵值 99.0: 若被局部重算会变 null/10.0,
+    断言 99.0 恒成立即证明走了「读落盘」而非「重算」路径。
+    """
+    enriched_dir = tmp_path / "kline_daily_enriched"
+    p, d = date(2026, 11, 27), date(2026, 11, 30)
+    for ds, ma20 in ((p, 9.9), (d, 99.0)):
+        part = enriched_dir / f"date={ds}"
+        part.mkdir(parents=True)
+        pl.DataFrame({
+            "symbol": ["S"],
+            "date": [ds],
+            "close": [10.0],
+            "change_pct": [0.01],
+            "ma20": [ma20],
+            "consecutive_limit_ups": [1],
+        }).write_parquet(part / "part.parquet")
+
+    repo = _RepoWithDir(tmp_path)
+    batch = regime_builder._compute_batch(repo, enriched_dir, pl.DataFrame(),
+                                          pl.DataFrame(), p, d, 40)
+    single = regime_builder._compute_batch(repo, enriched_dir, pl.DataFrame(),
+                                           pl.DataFrame(), d, d, 40)
+    b = batch.filter(pl.col("date") == d).row(0, named=True)
+    s = single.filter(pl.col("date") == d).row(0, named=True)
+    # 区间 vs 单日: 同一交易日读到同一个落盘值, 不随分组漂移
+    assert b["ma20"] == s["ma20"] == 99.0
+    assert b["change_pct"] == s["change_pct"] == 0.01
+
+
+def test_compute_batch_recomputes_when_persisted_cols_missing(tmp_path):
+    """旧分区缺 change_pct/ma20（迁移过渡期）, _compute_batch 仍回退局部重算。
+
+    单日窗口只有 1 行, 20 日均线不足 → ma20 为 null, 但列必须存在, 证明重算路径
+    未被误删 (新契约落盘前的老数据仍可被 regime 消费)。
+    """
+    enriched_dir = tmp_path / "kline_daily_enriched"
+    d = date(2026, 11, 30)
+    part = enriched_dir / f"date={d}"
+    part.mkdir(parents=True)
+    pl.DataFrame({
+        "symbol": ["S"],
+        "date": [d],
+        "close": [10.0],
+        "consecutive_limit_ups": [1],
+    }).write_parquet(part / "part.parquet")
+
+    repo = _RepoWithDir(tmp_path)
+    df = regime_builder._compute_batch(repo, enriched_dir, pl.DataFrame(),
+                                       pl.DataFrame(), d, d, 40)
+    assert "ma20" in df.columns
+    assert "change_pct" in df.columns
+
+
