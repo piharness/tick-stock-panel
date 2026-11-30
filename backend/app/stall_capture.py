@@ -25,6 +25,8 @@ from __future__ import annotations
 import contextlib
 import faulthandler
 import logging
+import os
+import sys
 import threading
 import time
 from datetime import datetime
@@ -91,6 +93,10 @@ def capture(reason: str, *, extra: dict[str, Any] | None = None) -> Path | None:
         with path.open("w", encoding="utf-8") as fh:
             fh.write(f"# stall capture @ {datetime.now().astimezone().isoformat()}\n")
             fh.write(f"# reason: {reason}\n")
+            # 进程自证身份: 同一个 data/logs/stalls/ 既可能收到 uvicorn 的真实冻结,
+            # 也可能被测试/脚本误写。argv 一眼就能区分「服务现场」与「pytest 桩」。
+            fh.write(f"# pid: {os.getpid()}\n")
+            fh.write(f"# argv: {' '.join(sys.argv)[:300]}\n")
             for key, value in (extra or {}).items():
                 fh.write(f"# {key}: {value}\n")
             try:

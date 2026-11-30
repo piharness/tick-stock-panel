@@ -1,0 +1,24 @@
+"""测试进程不许碰生产证据目录。
+
+`stall_capture` 默认把栈写进 `<data_dir>/logs/stalls/`，而 `data/logs/stalls/`
+是判断「冻结卡在哪一行」的唯一原始证据。看门狗测试故意让探针失败，于是每跑
+一次测试就往那个目录塞一张假栈 —— 2026-11-30 22:00 的第一次验证就这样塞了
+两张 `RuntimeError('wedge')` 桩栈（220059、220115），第二天要读的「现场」
+里混着测试产物，等于让证据本身不可信。
+
+这里统一改道每个测试自己的 `tmp_path`：需要断言的测试照旧自己 configure，
+但"忘了 configure"不再意味着写生产。`configure()` 同时会清掉 20s 限速，
+测试之间不会互相吞掉落盘。
+"""
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_stall_capture(tmp_path):
+    from app import stall_capture
+
+    stall_capture.configure(tmp_path / "stalls")
+    yield
+    stall_capture.configure(None)

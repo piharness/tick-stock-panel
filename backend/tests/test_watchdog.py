@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from app import stall_capture
 from app.watchdog import HealthWatchdog
@@ -108,6 +109,26 @@ async def test_probe_failure_captures_stall(monkeypatch, tmp_path) -> None:
         assert "stalled_s" in extra
     finally:
         stall_capture.configure(None)
+
+
+async def test_stall_capture_does_not_touch_production_dir(tmp_path) -> None:
+    """负控: 假冻结不许写进 data/logs/stalls/。
+
+    2026-11-30 22:00「73 条全绿」那次顺手把两张 `RuntimeError('wedge')` 桩栈
+    写进了生产证据目录（220059 / 220115），而那份目录正是第二天判断「冻结卡在
+    哪一行」的唯一原始证据。conftest 的 autouse 隔离守这条，这里验它真生效。
+    """
+    from app.config import settings
+
+    prod = Path(settings.data_dir) / "logs" / "stalls"
+    before = sorted(p.name for p in prod.glob("stall-*.txt")) if prod.exists() else []
+
+    await _run_watchdog([TimeoutError("gate busy")], threshold=99, wedged_after_s=60.0)
+
+    after = sorted(p.name for p in prod.glob("stall-*.txt")) if prod.exists() else []
+    assert after == before, "测试不许往生产证据目录写假栈"
+    # 反证: 隔离目录里确实落了盘 —— 否则「没写生产」可能只是根本没拍到
+    assert list((tmp_path / "stalls").glob("stall-*.txt")), "隔离目录应有一张真实落盘"
 
 
 async def test_stop_cancels_task_parked_inside_probe() -> None:
