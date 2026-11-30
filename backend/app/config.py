@@ -158,6 +158,12 @@ class Settings(BaseSettings):
     # 落盘仍在主进程 (_write_lock), 并发只发生在取数侧。
     minute_fetch_workers: int = 4
 
+    # 指数/ETF 日K的分块并发。TickFlow 批量日K单块(100 只)的延迟极不稳定:
+    # 2026-12-01 实测 8 块 = 46s/120s/131s/7s/3s/60s/17s/3s —— 4 块串行 304s,
+    # 4 块并发 60.5s (5.03×)。并发后仍在接口声明的 60 rpm 之内(提交按 rpm 节流,
+    # 4 路 × ~6s 延迟 ≈ 40 req/min)。
+    daily_fetch_workers: int = 4
+
     # run_all 渐进式返回: HTTP 同步等待时限 (秒)。策略按历史耗时升序执行,
     # 到点后已算完的随响应返回, 未算完的转后台继续算并逐个写入策略缓存,
     # 前端轮询 cached-summary 点亮卡片。0 = 关闭 (整段阻塞, 旧行为)。

@@ -51,6 +51,30 @@ ProgressCb = Callable[..., None]
 _ENRICHED_VERIFY_WINDOW = 30
 
 
+def _daily_symbol_coverage(data_dir: Path, day) -> int:
+    """`kline_daily` 某日已落盘的标的人数（月分区优先，兼容旧日分区）。读不到返回 0。
+
+    用途: 判断「今日日K是否已由收盘快照写全」—— 写全就不必再用官方源重拉一份
+    傍晚才发布、此刻为空的当日线（2026-11-30: 119 批 / 484s / 0 行）。
+    """
+    base = Path(data_dir) / "kline_daily"
+    for part in (
+        base / f"date={day.strftime('%Y-%m')}" / "part.parquet",
+        base / f"date={day.isoformat()}" / "part.parquet",
+    ):
+        if not part.exists():
+            continue
+        try:
+            df = pl.read_parquet(part, columns=["date", "symbol"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("daily coverage read failed (%s): %s", part, e)
+            continue
+        n = df.filter(pl.col("date") == day)["symbol"].n_unique()
+        if n:
+            return int(n)
+    return 0
+
+
 def _recent_enriched_partitions(enriched_dir: Path, max_dates: int) -> list[Path]:
     """取最近 max_dates 个 enriched 日期分区, 升序。
 
@@ -419,24 +443,43 @@ def run_now(
         # 完整性修复场景: start_date = min(本地最新日, 最早坏日) —
         #   today_exists 时 latest_daily=今天, 不取 min 会漏掉坏日。
         start_date = min(d for d in (latest_daily, stale_day) if d is not None)
-        daily_range_start = start_date
-        emit("sync_daily", 12, f"获取日K [{start_date} ~ {today}]…")
-        logger.info("sync_daily: [%s ~ %s] %s", start_date, today,
-                    "refresh today" if today_exists else "gap fill")
+        # 今日分区已由收盘快照(QuoteService close_final)写全时, 这次「补今天」是纯浪费:
+        # 官方源当日日线要到傍晚才发布, 15:35 拉到的是 0 行 —— 2026-11-30 实测
+        # 119 批 / 484s / 覆盖 0 天, 而当日 5,578 行早在 15:14 就由收盘快照落盘。
+        # 只在「覆盖 ≥95% 标的」时跳过; 覆盖不足(盘中重启/部分写)仍走原路径补缺口。
+        snapshot_covered = 0
+        if (
+            today_exists and stale_day is None and override_start_date is None
+            and start_date == today
+        ):
+            snapshot_covered = _daily_symbol_coverage(repo.store.data_dir, today)
+        if snapshot_covered >= max(1, int(0.95 * len(universe))):
+            new_daily_days = 0
+            emit("sync_daily", 45,
+                 f"日K 今日已由收盘快照落盘({snapshot_covered} 只), 跳过重拉")
+            logger.info(
+                "sync_daily: skip today-refresh — close snapshot covers %d/%d symbols",
+                snapshot_covered, len(universe),
+            )
+        else:
+            daily_range_start = start_date
+            emit("sync_daily", 12, f"获取日K [{start_date} ~ {today}]…")
+            logger.info("sync_daily: [%s ~ %s] %s", start_date, today,
+                        "refresh today" if today_exists else "gap fill")
 
-        def _daily_chunk_progress(cur: int, tot: int) -> None:
-            emit("sync_daily", 12 + int(33 * cur / tot),
-                 f"日K 批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
-        written_daily = kline_sync.sync_and_persist_daily_batch(
-            universe, repo, capset,
-            start_date=_dt.combine(start_date, _dt.min.time()),
-            end_date=_dt.combine(today, _dt.min.time()),
-            on_chunk_done=_daily_chunk_progress,
-        )
-        gap_days = (today - start_date).days
-        new_daily_days = gap_days
-        emit("sync_daily", 45, f"日K 完成,覆盖 {gap_days} 天")
-        logger.info("sync_daily: [%s ~ %s] done, %d days", start_date, today, gap_days)
+            def _daily_chunk_progress(cur: int, tot: int) -> None:
+                emit("sync_daily", 12 + int(33 * cur / tot),
+                     f"日K 批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
+            written_daily = kline_sync.sync_and_persist_daily_batch(
+                universe, repo, capset,
+                start_date=_dt.combine(start_date, _dt.min.time()),
+                end_date=_dt.combine(today, _dt.min.time()),
+                on_chunk_done=_daily_chunk_progress,
+            )
+            gap_days = (today - start_date).days
+            new_daily_days = gap_days
+            emit("sync_daily", 45, f"日K 完成,覆盖 {gap_days} 天")
+            logger.info("sync_daily: [%s ~ %s] done, %d days", start_date, today, gap_days)
     else:
         # 首次：无任何数据 → batch 拉 1 年
         start_date = today - _td(days=365)

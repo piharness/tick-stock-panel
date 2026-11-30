@@ -6,9 +6,10 @@ quotes.get_by_universes 作为补充来源。日K统一走 klines.batch。
 """
 from __future__ import annotations
 
-import logging
 import gc
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
 import polars as pl
@@ -329,21 +330,13 @@ def sync_and_persist_index_daily(
 
     total_rows = 0
     failed: list[str] = []
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        chunk_failed: list[str] = []
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-            # 超时批次只进 failed_out, 不传就等于整批静默丢弃: 2026-11-05 起
-            # 指数每日只落 6~8 行, 就是因为首批发 100 只超时后无人接手,
-            # 而分区"存在且非空"让所有下游判据都绿。
-            failed_out=chunk_failed,
-        )
+    chunks = list(chunked(symbols, batch_size))
+    done = 0
+    for i, raw, chunk_failed in _iter_daily_raw_chunks(
+        chunks, count=count, start_time=start_time, end_time=end_time,
+        rpm=limit.rpm, workers=_daily_fetch_workers(),
+    ):
+        done += 1
         if chunk_failed:
             failed.extend(chunk_failed)
             logger.warning(
@@ -352,13 +345,13 @@ def sync_and_persist_index_daily(
             )
         if raw.is_empty():
             if on_chunk_done:
-                on_chunk_done(i + 1, len(chunks))
+                on_chunk_done(done, len(chunks))
             continue
 
         total_rows += _persist_index_frame(raw)
-        logger.info("index/etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
+        logger.info("index/etf daily synced: %d/%d chunks, +%d rows", done, len(chunks), raw.height)
         if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
+            on_chunk_done(done, len(chunks))
         del raw
         gc.collect()
     repo.refresh_index_views()
@@ -370,6 +363,67 @@ def sync_and_persist_index_daily(
             len(failed), len(symbols),
         )
     return total_rows
+
+
+def _daily_fetch_workers() -> int:
+    """日K分块并发度。读 settings, 非法值退回 1 (串行)。"""
+    from app.config import settings
+
+    try:
+        return max(1, int(getattr(settings, "daily_fetch_workers", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _iter_daily_raw_chunks(
+    chunks: list[list[str]],
+    *,
+    count: int | None,
+    start_time: datetime,
+    end_time: datetime,
+    rpm: int | None,
+    workers: int,
+) -> Iterator[tuple[int, pl.DataFrame, list[str]]]:
+    """并发取指数/ETF 日K分块，**按完成顺序**产出 `(块号, raw, 失败标的)`。
+
+    为什么并发: 单块(100 只)的延迟极不稳定 —— 2026-12-01 实测同一窗口 8 块分别是
+    46/120/131/7/3/60/17/3 秒（SDK 30s 超时 + 重试把慢块放大成分钟级）。4 块串行
+    304s，4 块并发 60.5s（5.03×），且总提交速率仍按 `rpm` 节流，不超接口声明的 60 rpm。
+
+    契约:
+      - 取数在 worker 线程（httpx 客户端线程安全，已实测 4 路并发无错）；
+        **落盘由调用方在消费线程做** —— `append_*_daily` 是「读分区→合并→原子写」，
+        跨线程并发替换同一分区会丢批。
+      - `sleep_between_batches` 在**提交**处节流，保证「提交速率」不超 rpm；
+        实际并发不超过 workers，慢块也不会让它突破。
+      - 任一分块抛错 ⇒ 停发后续、在飞的块跑完即弃、错误原样上抛（已落盘块保留）。
+    """
+    def _one(chunk: list[str]) -> tuple[pl.DataFrame, list[str]]:
+        failed: list[str] = []
+        raw = kline_sync.sync_daily_batch(
+            chunk, count=count, batch_size=None,
+            start_time=start_time, end_time=end_time, failed_out=failed,
+        )
+        return raw, failed
+
+    if workers <= 1 or len(chunks) <= 1:
+        for i, chunk in enumerate(chunks):
+            sleep_between_batches(i, rpm)
+            raw, failed = _one(chunk)
+            yield i, raw, failed
+        return
+
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="daily-fetch")
+    futures = {}
+    try:
+        for i, chunk in enumerate(chunks):
+            sleep_between_batches(i, rpm)
+            futures[pool.submit(_one, chunk)] = i
+        for fut in as_completed(futures):
+            raw, failed = fut.result()
+            yield futures[fut], raw, failed
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
@@ -518,23 +572,22 @@ def sync_and_persist_etf_daily(
     batch_size = min_batch(preferences.get_index_daily_batch_size(), limit)
 
     total_rows = 0
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-        )
+    chunks = list(chunked(symbols, batch_size))
+    done = 0
+    for _i, raw, _chunk_failed in _iter_daily_raw_chunks(
+        chunks, count=count, start_time=start_time, end_time=end_time,
+        rpm=limit.rpm, workers=_daily_fetch_workers(),
+    ):
+        done += 1
         if raw.is_empty():
+            if on_chunk_done:
+                on_chunk_done(done, len(chunks))
             continue
 
         total_rows += _persist_etf_frame(raw)
-        logger.info("etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
+        logger.info("etf daily synced: %d/%d chunks, +%d rows", done, len(chunks), raw.height)
         if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
+            on_chunk_done(done, len(chunks))
         del raw
         gc.collect()
     repo.refresh_index_views()
