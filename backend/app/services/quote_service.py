@@ -9,13 +9,14 @@
   - _enriched_cache 是唯一的盘中数据源 (OHLCV + 全套技术指标)
   - _live_agg_cache 是递推状态 (只加载一次, 盘中不变)
 
-数据流 (每轮 ~15s):
-  1. API 拉取 → raw_records (临时变量)
-  2. raw_records → 写 kline_daily (不复权原始价格)
-  3. raw_records → 更新 _enriched_cache 的 OHLCV
-  4. 增量计算 enriched 指标 (~50ms)
-  5. 写 kline_daily_enriched + 替换 _enriched_cache
-  6. 通知 SSE
+数据流 (每轮按配置节拍, 默认 6s):
+  1. 轮询线程: API 拉取 → raw_records → 写 kline_daily (不复权) → 投递 enriched 帧
+  2. 消费者线程 (enriched): 增量计算指标 → 写 kline_daily_enriched + 替换 _enriched_cache
+  3. 消费者线程 (monitor): 读 enriched 缓存做告警/策略评估
+  4. 轮询线程: 通知 SSE
+
+  第 2/3 步不在轮询线程里跑: 它们合计数秒, 而轮询周期是「开始到开始」的固定节拍,
+  同步执行会把 6s 配置拖成 8~18s (2026-11-30 日志实测)。
 
 生命周期:
   - 服务启动时读取 preferences，若 enabled 则自动启动线程
@@ -28,11 +29,13 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
@@ -237,6 +240,92 @@ def _monitor_name_map(repo) -> dict[str, str]:
     return {s: n for s, n in repo.get_name_map().items() if n}
 
 
+class _LatestSnapshotWorker:
+    """「每个 key 只留最新一帧」的单线程消费者。
+
+    为什么不用队列: 生产者每轮产出的是**当日全量快照**而非增量, 消费慢于生产时
+    FIFO 只会越积越旧; 丢掉中间帧不丢数据, 只需要最新那帧被处理。
+    为什么单线程: 处理函数内部要读写 repo 的同一批缓存/分区, 串行才是原来的语义。
+
+    处理失败只记日志、不退出循环 —— 线程退出等于该链路永久停更, 页面继续读旧
+    缓存且没有报错, 比抛异常更难发现。
+    """
+
+    def __init__(self, name: str, handler: Callable[[str, Any], None]) -> None:
+        self._name = name
+        self._handler = handler
+        self._pending: dict[str, Any] = {}
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.coalesced = 0   # 被更新帧顶掉的次数 (排障用)
+        self.handled = 0     # 已处理帧数
+
+    def start(self) -> None:
+        self._stop.clear()
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(
+                target=self._loop, name=self._name, daemon=True,
+            )
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        thread, self._thread = self._thread, None
+        if thread:
+            thread.join(timeout=10)
+        self.clear()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None
+
+    def submit(self, key: str, payload: Any) -> bool:
+        """投递一帧, 返回是否已入队 (False = 已停, 调用方自行决定降级)。"""
+        if self._stop.is_set():
+            return False
+        with self._lock:
+            if key in self._pending:
+                self.coalesced += 1
+            self._pending[key] = payload
+        self._wake.set()
+        return True
+
+    def drain(self, should_skip: Callable[[], bool] | None = None) -> int:
+        """算完当前待办, 返回处理帧数。计算期间新到的帧留到下一轮。"""
+        done = 0
+        while True:
+            if should_skip is not None and should_skip():
+                return done
+            with self._lock:
+                if not self._pending:
+                    return done
+                key = next(iter(self._pending))
+                payload = self._pending.pop(key)
+            try:
+                self._handler(key, payload)
+                self.handled += 1
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                logger.warning("%s 处理失败 (%s): %s", self._name, key, e)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._pending.clear()
+
+    def _loop(self) -> None:
+        # wait(1.0) 而不是无限 wait: stop() 只置事件, 卡在等待上会拖满 join 超时。
+        # 1s 空转的代价可忽略 (无待办时一次 wait + clear)。
+        while not self._stop.is_set():
+            self._wake.wait(1.0)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            self.drain()
+
+
 class QuoteService:
     """全局实时行情服务 — 单例。"""
 
@@ -319,17 +408,14 @@ class QuoteService:
         self._volume_delta_span_s: float = 0.0
         self._etf_history_cache: tuple[tuple, pl.DataFrame] | None = None
 
-        # enriched 计算消费者: 取数线程只投递「最新快照」, 计算 + 写盘由独立线程做。
-        # 之前 compute 同步跑在轮询线程里 (指数全量 2.2s + 股票增量 0.7s + 写盘),
-        # 而轮询周期是 `工作 + sleep(interval)` ⇒ 6s 配置实测被拖到 9~18s。
-        # 合并语义 = 最新快照胜: enriched 是当日全量快照而非增量, 丢掉中间帧不丢数据,
-        # 只需要"最新一帧被算到"。按资产分槽, 避免股票每轮刷新把指数那帧饿死。
-        self._enriched_pending: dict[str, tuple[pl.DataFrame, pl.DataFrame | None, bool]] = {}
-        self._enriched_lock = threading.Lock()
-        self._enriched_wake = threading.Event()
-        self._enriched_stop = threading.Event()
-        self._enriched_thread: threading.Thread | None = None
-        self._enriched_coalesced = 0   # 被更新快照顶掉的帧数 (排障用, 不对外)
+        # 两个「最新帧」消费者: enriched 计算/写盘、监控评估。
+        # 二者原本同步跑在轮询线程里, 而轮询周期是 `工作 + sleep(interval)`,
+        # 工作耗时直接叠加到周期上 (实测 6s 配置被拖成 8~18s)。
+        self._enriched_worker = _LatestSnapshotWorker("enriched-consumer", self._handle_enriched)
+        self._monitor_worker = _LatestSnapshotWorker("monitor-consumer", self._handle_monitor)
+        # 超拍统计: 本轮工作耗时 >= interval 时不再补发, 从当前时刻重新对齐
+        self._tick_overruns = 0
+        self._tick_overrun_warned_at = 0.0
 
     # ================================================================
     # 生命周期
@@ -347,12 +433,8 @@ class QuoteService:
             self._interval = clamped
             self._running = True
             self._enabled = True
-            self._enriched_stop.clear()
-            if self._enriched_thread is None or not self._enriched_thread.is_alive():
-                self._enriched_thread = threading.Thread(
-                    target=self._enriched_loop, name="enriched-consumer", daemon=True,
-                )
-                self._enriched_thread.start()
+            self._enriched_worker.start()
+            self._monitor_worker.start()
             self._thread = threading.Thread(target=self._poll_loop, daemon=True)
             self._thread.start()
         self._save_enabled(True)
@@ -370,14 +452,8 @@ class QuoteService:
         # 消费者在取数线程之后停: 先让生产者退场, 再收工人, 避免 join 期间又被投递。
         # 未算完的待办直接丢弃 —— 收盘语义由 final 分支的同步 drain 保证,
         # 进程退出后盘后管道也会按官方日线重算。
-        self._enriched_stop.set()
-        self._enriched_wake.set()
-        worker = self._enriched_thread
-        self._enriched_thread = None
-        if worker:
-            worker.join(timeout=10)
-        with self._enriched_lock:
-            self._enriched_pending.clear()
+        self._monitor_worker.stop()
+        self._enriched_worker.stop()
         self._etf_history_cache = None
         # 此处不持久化关闭: lifespan shutdown (容器停止/重启) 也调用 stop,
         # 持久化 False 会让每次重启后实时行情都变关闭、需手动再开。
@@ -735,6 +811,7 @@ class QuoteService:
         # 线程身份检查: stop() 清标志 → 释放锁 → join 前, 另一线程 start() 可能把
         # _running 置回 True, 老线程只看共享标志会永不退出 (join 超时 + 双轮询)。
         # _thread 指向新线程/None 时, 老循环在下一轮检查点自行退出。
+        deadline = time.monotonic()
         while self._running and self._enabled and self._thread is threading.current_thread():
             try:
                 # 管道/数据修正运行期间临时暂停取数, 防止与管道写同一批 parquet 竞态。
@@ -778,10 +855,30 @@ class QuoteService:
             except Exception as e:  # noqa: BLE001
                 logger.warning("行情轮询异常: %s", e)
 
-            waited = 0.0
-            while self._running and self._enabled and waited < self._interval:
-                time.sleep(0.5)
-                waited += 0.5
+            # 固定节拍: 下一拍 = 本轮开始 + interval, 而不是"干完活再睡 interval"。
+            # 后者把工作耗时叠到周期上 (实测 6s 配置跑成 8~18s, 间隔越拉越大)。
+            deadline += self._interval
+            now = time.monotonic()
+            if deadline <= now:
+                # 本轮超过间隔: 不补发漏掉的拍 —— 补发会让越落后的机器越忙。
+                # 从当前时刻重新对齐, 并把"配置的节拍没兑现"显式记下来 (每分钟至多一条)。
+                self._tick_overruns += 1
+                if now - self._tick_overrun_warned_at >= 60.0:
+                    self._tick_overrun_warned_at = now
+                    logger.warning(
+                        "行情轮询超拍: 本轮超出间隔 %.1fs (间隔 %.1fs, 累计 %d 次); "
+                        "已按当前时刻重新对齐, 不补发",
+                        now - deadline, self._interval, self._tick_overruns,
+                    )
+                deadline = now
+            while (
+                self._running and self._enabled
+                and self._thread is threading.current_thread()
+            ):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.5, remaining))
 
     def _cleanup_day_scoped_state(self) -> None:
         """按日清理 final 同步状态 (键为 (date, phase), 严格无界累积)。
@@ -809,25 +906,26 @@ class QuoteService:
                 logger.info("最终行情同步开始")
             snapshot = self._fetch_full_market_quotes(final_boundary_ms=final_boundary_ms)
             updated = self._fetched_at > before
-        # 定版轮 (午休/收盘最后一版): 消费者是异步的, 必须等这一轮 enriched 落盘
-        # 再评估/停轮询 —— 否则当天最后一帧指标丢掉, 而轮次到此结束不会再补。
+        # 定版轮 (午休/收盘最后一版): 消费者是异步的, 必须等这一轮 enriched 落盘、
+        # 监控评估跑完再停轮询 —— 否则当天最后一帧丢掉, 而轮次到此结束不会再补。
+        # 顺序不能反: 先 enriched, 评估才读得到本帧。
         if final:
             self._drain_enriched()
-        # 监控评估移出取数锁执行: 评估输入是本轮快照 (daily_df/quote_extra),
-        # 离锁执行结果不变。enriched 改为消费者异步计算后, 评估读的是最近一帧
-        # (定版轮已 drain 到本轮), 非定版轮最多落后一轮 —— 与原来"同一轮"
-        # 的差别是亚秒级, 且 daily_df/quote_extra 仍是本轮实时值。
+            self._drain_monitor()
+        # 监控评估投递给独立消费者: 评估链含告警落盘/模拟盘逐账户 IO/webhook 判定,
+        # 实测约 1.0s/轮 (13:00 前后对照), 留在轮询线程里就是直接加在周期上。
+        # 评估读 enriched 缓存, 与本帧最多相差一轮; 定版轮已 drain 到本轮。
         if snapshot is not None:
-            with self._evaluate_lock:
-                self._evaluate_monitors(*snapshot)
+            self._submit_monitor(snapshot)
         return updated
 
     def _fetch_full_market_quotes(
         self, final_boundary_ms: int | None = None
     ) -> tuple[pl.DataFrame, pl.DataFrame | None] | None:
-        """拉取全市场行情 → 写 daily + 计算 enriched + 更新缓存。
+        """拉取全市场行情 → 写 daily → 投递 enriched 帧给消费者。
 
-        返回 (daily_df, quote_extra) 快照供调用方在锁外评估监控; 空/失败轮返回 None。
+        返回 (daily_df, quote_extra) 快照供调用方投递监控评估; 空/失败轮返回 None。
+        enriched 的计算/写盘不在这里做 (消费者线程), 否则会把耗时叠进轮询周期。
         """
         from app.services import preferences
 
@@ -1075,9 +1173,9 @@ class QuoteService:
         # ---- 通知 SSE ----
         self._broadcast_quote_updated()
 
-        # ---- 策略监控 + 告警评估 ----
-        # 由调用方 (_fetch_quotes) 持 _evaluate_lock 在取数锁外执行;
-        # 返回本轮快照 (daily_df, quote_extra) 作为评估输入
+        # ---- 监控评估 ----
+        # 不在本线程执行: 返回本轮快照 (daily_df, quote_extra), 由 _fetch_quotes
+        # 投递给 monitor 消费者 (持 _evaluate_lock 串行)。
         return daily_df, quote_extra
 
     # ================================================================
@@ -1985,19 +2083,20 @@ class QuoteService:
     # enriched 增量计算
     # ================================================================
 
-    def _enriched_loop(self) -> None:
-        """消费者线程: 醒来就把当前待算快照全部算完再睡。
+    # ---- 消费者侧 ----
+    def _handle_enriched(self, asset_type: str, payload: tuple) -> None:
+        daily_df, quote_extra, merge = payload
+        self._flush_live_enriched(
+            daily_df, quote_extra, asset_type=asset_type, merge=merge,
+        )
 
-        `wait(1.0)` 而不是无限 wait: stop() 只置事件, 若这里卡在等待上会拖满
-        join 超时。1s 空转代价可忽略 (无待办时一次 wait + clear)。
-        """
-        while not self._enriched_stop.is_set():
-            self._enriched_wake.wait(1.0)
-            self._enriched_wake.clear()
-            if self._enriched_stop.is_set():
-                return
-            self._drain_enriched()
+    def _handle_monitor(self, _key: str, payload: tuple) -> None:
+        # 评估读的是 repo 里「消费者最近算好的」enriched, 与本帧相隔最多一轮;
+        # 定版轮由 _fetch_quotes 先 drain enriched 再 drain 这里, 保证读到本帧。
+        with self._evaluate_lock:
+            self._evaluate_monitors(*payload)
 
+    # ---- 生产者侧 ----
     def _submit_enriched(
         self,
         daily_df: pl.DataFrame,
@@ -2009,50 +2108,38 @@ class QuoteService:
         """投递一轮 enriched 快照给消费者 (非阻塞)。
 
         未启动消费者时退回同步计算: 测试常用 `QuoteService.__new__` 造最小实例,
-        它们没有这些线程状态, 且断言的是"调用后已落盘"。不能因此让生产路径
-        也同步 —— 生产实例 start() 时一定会建消费者线程。
+        它们没有线程状态, 且断言的是"调用后已落盘"。不能因此让生产路径也同步 ——
+        生产实例 start() 时一定会起消费者。
         """
         if daily_df.is_empty():
             return
-        stop = getattr(self, "_enriched_stop", None)
-        worker = getattr(self, "_enriched_thread", None)
-        if stop is None or worker is None:
-            # 最小实例 (测试用 `__new__` 构造, 或 start() 之前手工调用): 保持同步语义
-            self._flush_live_enriched(daily_df, quote_extra, asset_type=asset_type, merge=merge)
+        worker = getattr(self, "_enriched_worker", None)
+        if worker is None or not worker.running:
+            self._flush_live_enriched(
+                daily_df, quote_extra, asset_type=asset_type, merge=merge,
+            )
             return
-        if stop.is_set():
-            return          # 已收工: 丢弃, 收盘语义由 final 的同步 drain 保证
-        with self._enriched_lock:
-            if asset_type in self._enriched_pending:
-                self._enriched_coalesced += 1
-            self._enriched_pending[asset_type] = (daily_df, quote_extra, merge)
-        self._enriched_wake.set()
+        worker.submit(asset_type, (daily_df, quote_extra, merge))
 
     def _drain_enriched(self) -> int:
-        """把当前待办算完, 返回处理帧数。按资产取最新, 计算期间新到的帧留到下一轮。"""
-        lock = getattr(self, "_enriched_lock", None)
-        if lock is None:
-            return 0        # 最小实例: 没有待办队列
-        done = 0
-        while True:
-            if self.is_paused():
-                # 盘后管道/数据修正正在改写同一批分区: 待办留着, 恢复后再算
-                # (与取数用的是同一个暂停守卫, 不另造一套)。
-                return done
-            with lock:
-                if not self._enriched_pending:
-                    return done
-                asset_type = next(iter(self._enriched_pending))
-                daily_df, quote_extra, merge = self._enriched_pending.pop(asset_type)
-            try:
-                self._flush_live_enriched(
-                    daily_df, quote_extra, asset_type=asset_type, merge=merge,
-                )
-                done += 1
-            except Exception as e:  # noqa: BLE001
-                # 单轮失败不许退出循环: 退出后 enriched 永久停更, 页面继续读旧缓存
-                # 且没有任何提示 (静默降级比报错更贵)。
-                logger.warning("enriched 计算失败 (%s): %s", asset_type, e)
+        """同步算完待办 enriched (定版轮/测试用)。暂停期间留着不算。"""
+        worker = getattr(self, "_enriched_worker", None)
+        if worker is None:
+            return 0
+        return worker.drain(should_skip=self.is_paused)
+
+    def _submit_monitor(self, snapshot: tuple[pl.DataFrame, pl.DataFrame | None]) -> None:
+        """投递一轮监控评估 (非阻塞)。理由同 _submit_enriched。"""
+        worker = getattr(self, "_monitor_worker", None)
+        if worker is None or not worker.running:
+            with self._evaluate_lock:
+                self._evaluate_monitors(*snapshot)
+            return
+        worker.submit("tick", snapshot)
+
+    def _drain_monitor(self) -> int:
+        worker = getattr(self, "_monitor_worker", None)
+        return 0 if worker is None else worker.drain()
 
     @staticmethod
     def _etf_history_files(root: Path, today: date) -> tuple:
