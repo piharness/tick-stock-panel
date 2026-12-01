@@ -137,6 +137,8 @@ _HEAD_LOCK = threading.Lock()
 _HEAD_CACHE: dict[str, tuple[tuple[int, int], Head]] = {}
 _PARTS_LOCK = threading.Lock()
 _PARTS_CACHE: dict[str, tuple[str, tuple[Part, ...]]] = {}
+#: 摊平后的交易日序列, 与 _PARTS_CACHE 同 generation 失效。
+_DAYS_ORDER_CACHE: dict[str, tuple[str, tuple[date, ...]]] = {}
 #: 进程内「这个分区已经登记过哪些日子」: 让高频覆盖写 (盘中每 6s 一次)
 #: 不必为了回答"有没有新日期"去读 60KB 的 parts.json。
 _SEEN_LOCK = threading.Lock()
@@ -203,14 +205,27 @@ def read_parts(data_dir: Path | str, table: str) -> tuple[Part, ...] | None:
 
 
 def read_days(data_dir: Path | str, table: str) -> list[date] | None:
-    """全表真实覆盖的交易日 (升序)。替代 ``list_partition_dates`` 的请求路径用法。"""
-    parts = read_parts(data_dir, table)
-    if parts is None:
+    """全表真实覆盖的交易日 (升序)。替代 ``list_partition_dates`` 的请求路径用法。
+
+    读的是清单里已经摊平的 ``days``, 不重新对 591 个分区做并集 —— 那要构造上万个
+    date 对象, 实测比读文件本身还贵 (41ms vs 7ms)。
+    """
+    head = read_head(data_dir, table)
+    if head is None:
         return None
-    out: set[date] = set()
-    for part in parts:
-        out.update(part.days)
-    return sorted(out)
+    path = parts_path(data_dir, table)
+    with _PARTS_LOCK:
+        hit = _DAYS_ORDER_CACHE.get(str(path))
+    if hit is not None and hit[0] == head.generation:
+        return list(hit[1])
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        days = tuple(d for d in (_as_date(v) for v in payload.get("days") or ()) if d is not None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    with _PARTS_LOCK:
+        _DAYS_ORDER_CACHE[str(path)] = (head.generation, days)
+    return list(days)
 
 
 def read_range_files(
@@ -334,7 +349,12 @@ def rebuild(
                 )
             )
         parts.sort(key=lambda p: (p.first or date.min, p.name))
-        head = _commit(Path(data_dir), table, tuple(parts))
+        # 字段数: enriched 表在页面上要显示「多少列」, 且它是 schema 漂移的信号。
+        # 求法是取最近 5 个分区的**并集** —— 只看最新一个会把「最新一天缺列」
+        # 静默成「这张表只有 N 列」(2026-11-13 实测 kline_etf_enriched 少 quote_ts)。
+        # 它是巡检成本, 放在这里 (CLI), 不放在 /status 的请求路径上。
+        fields = _schema_fields(base) if "enriched" in dirname else None
+        head = _commit(Path(data_dir), table, tuple(parts), fields=fields)
         out[table] = head
         if log is not None:
             log(
@@ -378,12 +398,15 @@ def invalidate(table: str | None = None) -> None:
         if table is None:
             _HEAD_CACHE.clear()
             _PARTS_CACHE.clear()
+            _DAYS_ORDER_CACHE.clear()
             _SEEN.clear()
             return
         for key in [k for k in _HEAD_CACHE if f"{table}.head" in k]:
             _HEAD_CACHE.pop(key, None)
         for key in [k for k in _PARTS_CACHE if f"{table}.parts" in k]:
             _PARTS_CACHE.pop(key, None)
+        for key in [k for k in _DAYS_ORDER_CACHE if f"{table}.parts" in k]:
+            _DAYS_ORDER_CACHE.pop(key, None)
         for key in [k for k in _SEEN if k[1].startswith(f"{table}:")]:
             _SEEN.pop(key, None)
 
@@ -453,6 +476,31 @@ def _load_parts_for_update(data_dir: Path | str, table: str) -> tuple[tuple[Part
         return _scan_parts(base), False
 
 
+def _schema_fields(dirpath: Path, *, sample: int = 5) -> int | None:
+    """最近 ``sample`` 个分区 schema 的列并集数。读不到返回 None。
+
+    并集而不是"取最新一个": 各分区 schema 会漂移, 只看最新一份会把「最新一天
+    缺列」静默成「这张表只有 N 列」。代价是每个分区一次 footer 读 (~6ms)。
+    """
+    parts = iter_partition_dirs(dirpath)
+    if not parts:
+        return None
+    names: set[str] = set()
+    for part in parts[-sample:]:
+        files = sorted(part.glob("*.parquet"))
+        if not files:
+            continue
+        try:
+            import pyarrow.parquet as pq
+
+            # 必须用 ParquetFile 而不是 pq.read_table(单文件): 后者按 dataset
+            # 打开, 单文件会被当成目录展开, schema 合并失败, 异常被吞成空集合。
+            names.update(pq.ParquetFile(files[0]).schema_arrow.names)
+        except Exception:  # noqa: BLE001
+            continue
+    return len(names) or None
+
+
 def _scan_parts(base: Path) -> tuple[Part, ...]:
     out: list[Part] = []
     for part in iter_partition_dirs(base):
@@ -476,7 +524,16 @@ def _commit(
     data_dir: Path, table: str, parts: tuple[Part, ...], *, fields: int | None = None,
 ) -> Head:
     """原子提交 parts + head。先 parts 后 head: 中途崩溃时读方看到旧 head,
-    不会出现「head 说有天, parts 里没有」这种读不了的组合。"""
+    不会出现「head 说有天, parts 里没有」这种读不了的组合。
+
+    ``fields=None`` 表示「本次不重新测字段数」: 沿用上一份 head 的值, 而不是清空。
+    字段数是**漂移信号**, 由 ``rebuild``/``--verify`` 现场读 schema 求得; 常规写入
+    (每分钟都在发生) 拿不到准确并集, 不该把一个已知值抹成 None。
+    """
+    if fields is None:
+        prev_head = read_head(data_dir, table)
+        if prev_head is not None:
+            fields = prev_head.fields
     dirname = TABLES.get(table, table)
     layout = "monthly" if is_monthly_daily_table(dirname) else "daily"
     all_days: set[date] = set()
@@ -519,6 +576,8 @@ def _commit(
             "v": CATALOG_VERSION,
             "table": table,
             "generation": generation,
+            # 摊平一份: 读方要的是"全表覆盖哪些交易日", 不该每次自己并对集。
+            "days": [d.isoformat() for d in sorted(all_days)],
             "parts": [
                 [
                     p.name,

@@ -123,6 +123,32 @@ def test_rebuild_agrees_with_scan(tmp_path, repo):
     assert from_catalog == from_scan
 
 
+def test_status_aggregates_read_catalog_not_filesystem(tmp_path, repo, monkeypatch):
+    """请求路径不许枚举分区: 目录存在时, 聚合只读清单。
+
+    这是第三层的可执行版本 —— 「别再在 handler 里 scandir」不靠 review 记得,
+    靠这条用例: 一旦请求路径又去数目录, 测试直接失败。
+    """
+    from app.api import data as data_mod
+
+    for day in (dt.date(2026, 11, 28), dt.date(2026, 11, 30), dt.date(2026, 12, 1)):
+        repo.append_daily(_daily_frame(day))
+    catalog.invalidate()
+    catalog.rebuild(tmp_path, ["daily"])
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("请求路径枚举了分区目录 —— 有目录时应该读清单")
+
+    monkeypatch.setattr(data_mod, "list_partition_dates", _boom)
+    monkeypatch.setattr(data_mod, "iter_partition_dirs", _boom)
+
+    stats = data_mod._safe_aggregate_daily(repo)
+    assert stats is not None
+    assert stats["trading_days"] == 3
+    assert stats["earliest_date"] == "2026-11-28"
+    assert stats["latest_date"] == "2026-12-01"
+
+
 def test_verify_detects_drift(tmp_path, repo):
     """有人绕过写入者往磁盘塞分区时, --verify 必须报出来 (请求路径不查, 定时任务查)。"""
     repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))

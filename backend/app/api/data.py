@@ -193,6 +193,8 @@ _inflight_lock = threading.Lock()
 
 _last_finished_cache: dict[str, str | None] | None = None
 _last_finished_lock = threading.Lock()
+#: 后台补算「上次跑完于」的单飞标记 (见 _last_finished)。
+_last_finished_refreshing = False
 
 # 冷启动种子: 上一次进程算出的 storage 值。容器重启后首屏即可显示占用,
 # 不必等一次全目录遍历 (1500+ 文件 stat, 9p 挂载上 3.4s)。
@@ -388,6 +390,34 @@ def _kline_coverage_days(data_dir: Path) -> list[date]:
         return []
 
 
+def _catalog_head(repo, table: str):
+    """表目录里的覆盖摘要; 目录还没建出来时返回 None, 调用方回退枚举。
+
+    这是 `/status` 从「扫盘」变成「读清单」的入口: 12 个聚合里有 6 个只需要
+    earliest / latest / trading_days, 而这三个数写方落盘时就知道。
+    """
+    from app import catalog
+
+    try:
+        return catalog.read_head(repo.store.data_dir, table)
+    except Exception as e:  # noqa: BLE001 —— 目录不可用只降级为慢路径
+        logger.debug("catalog head %s failed: %s", table, e)
+        return None
+
+
+def _head_stats(head, *, symbols: int = 0, fields: int | None = None) -> dict:
+    out = {
+        "rows": 0,
+        "earliest_date": head.first.isoformat() if head.first else None,
+        "latest_date": head.last.isoformat() if head.last else None,
+        "symbols_covered": symbols,
+        "trading_days": head.days,
+    }
+    if fields is not None:
+        out["fields"] = fields
+    return out
+
+
 def _safe_aggregate_daily(repo, view: str = "kline_daily") -> dict | None:
     """日K轻量统计 — 零数据扫描。
 
@@ -397,6 +427,10 @@ def _safe_aggregate_daily(repo, view: str = "kline_daily") -> dict | None:
     daily_dir = repo.store.data_dir / "kline_daily"
     if not daily_dir.exists():
         return None
+    head = _catalog_head(repo, "daily")
+    if head is not None and head.partitions:
+        return _head_stats(head, symbols=_count_instruments_symbols(repo))
+
     ordered = _kline_coverage_days(repo.store.data_dir)
     if not ordered:
         return None
@@ -468,6 +502,18 @@ def _safe_aggregate_enriched(repo) -> dict | None:
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
     if not enriched_dir.exists():
         return None
+
+    # 字段数优先取目录 (rebuild/--verify 现场读 schema 求的并集)。现场再读一遍
+    # 要走 5 个 footer (~44ms) 且三个 enriched 表各一遍 —— 那是**漂移巡检**,
+    # 属于写侧/CLI, 不该压在页面刷新的请求路径上。
+    head = _catalog_head(repo, "enriched")
+    if head is not None and head.partitions:
+        fields = head.fields
+        if fields is None:
+            fields = _partition_column_count(enriched_dir) or 0
+        return _head_stats(
+            head, symbols=_count_instruments_symbols(repo), fields=fields,
+        )
 
     # 字段数：读一个文件的 schema；失败回退视图 DESCRIBE
     fields = _partition_column_count(enriched_dir)
@@ -582,7 +628,12 @@ def _safe_aggregate_etf_instruments(repo) -> dict | None:
 
 
 def _partition_table_stats(
-    dirpath: Path, symbols: int, *, fields: int | None = None
+    dirpath: Path,
+    symbols: int,
+    *,
+    fields: int | None = None,
+    repo=None,
+    table: str | None = None,
 ) -> dict | None:
     """按分区目录名汇总一张表的日期覆盖与交易日数（零 parquet 扫描）。
 
@@ -599,6 +650,11 @@ def _partition_table_stats(
     那天显示的就是维表数; 统一到维表口径反而消除了"同一个数字随有没有日K变"。
     要改成"有数据的标的数"必须先解决"如何在不打开 249 个文件的前提下求得它"。
     """
+    if repo is not None and table:
+        head = _catalog_head(repo, table)
+        if head is not None and head.partitions:
+            return _head_stats(head, symbols=symbols, fields=fields)
+
     dates = list_partition_dates(dirpath)
     if not dates:
         return None
@@ -619,29 +675,49 @@ def _safe_aggregate_index_daily(repo) -> dict | None:
     """指数日K统计 — 分区目录名 + 维表，不扫描行情数据。"""
     dirpath = repo.store.data_dir / "kline_index_daily"
     symbols = (_safe_aggregate_index_instruments(repo) or {}).get("symbols_covered", 0)
-    return _partition_table_stats(dirpath, symbols)
+    return _partition_table_stats(dirpath, symbols, repo=repo, table="index_daily")
 
 
 def _safe_aggregate_index_enriched(repo) -> dict | None:
     """指数 enriched 统计 — 字段数读一个文件 schema，其余走目录名。"""
     dirpath = repo.store.data_dir / "kline_index_enriched"
     symbols = (_safe_aggregate_index_instruments(repo) or {}).get("symbols_covered", 0)
-    return _partition_table_stats(dirpath, symbols, fields=_partition_column_count(dirpath) or 0)
+    head = _catalog_head(repo, "index_enriched")
+    fields = head.fields if head is not None else None
+    if fields is None:
+        fields = _partition_column_count(dirpath) or 0
+    return _partition_table_stats(
+        dirpath, symbols, fields=fields,
+        repo=repo, table="index_enriched",
+    )
 
 
 def _safe_aggregate_etf_enriched(repo) -> dict | None:
     """ETF enriched 统计 — 独立 kline_etf_enriched，口径同指数 enriched。"""
     dirpath = repo.store.data_dir / "kline_etf_enriched"
     symbols = (_safe_aggregate_etf_instruments(repo) or {}).get("symbols_covered", 0)
-    return _partition_table_stats(dirpath, symbols, fields=_partition_column_count(dirpath) or 0)
+    head = _catalog_head(repo, "etf_enriched")
+    fields = head.fields if head is not None else None
+    if fields is None:
+        fields = _partition_column_count(dirpath) or 0
+    return _partition_table_stats(
+        dirpath, symbols, fields=fields,
+        repo=repo, table="etf_enriched",
+    )
 
 
 def _safe_aggregate_etf_daily(repo) -> dict | None:
     """ETF 日K统计 — 优先独立 kline_etf_daily，兼容旧 index 存储。"""
     dirpath = repo.store.data_dir / "kline_etf_daily"
+    # 先问目录: 判断"有没有分区"本身也是一次枚举, 有清单时没必要付。
+    head = _catalog_head(repo, "etf_daily")
+    if head is not None and head.partitions:
+        symbols = (_safe_aggregate_etf_instruments(repo) or {}).get("symbols_covered", 0)
+        return _head_stats(head, symbols=symbols)
+
     if list_partition_dates(dirpath):
         symbols = (_safe_aggregate_etf_instruments(repo) or {}).get("symbols_covered", 0)
-        return _partition_table_stats(dirpath, symbols)
+        return _partition_table_stats(dirpath, symbols, repo=repo, table="etf_daily")
     # 旧布局: ETF 行混在 kline_index_daily 里, 只能走 SQL 过滤
     try:
         row = repo.execute_one(
@@ -719,6 +795,10 @@ def _safe_aggregate_minute(repo) -> dict | None:
     minute_dir = repo.store.data_dir / "kline_minute"
     if not minute_dir.exists():
         return None
+
+    head = _catalog_head(repo, "minute")
+    if head is not None and head.partitions:
+        return _head_stats(head, symbols=_count_instruments_symbols(repo))
 
     dates = list_partition_dates(minute_dir)
     if not dates:
@@ -945,25 +1025,51 @@ def _schedule_storage_refresh(data_dir: Path) -> None:
 
 
 def _last_finished(job_label: str) -> str | None:
-    """从 JobStore 读最近一次该类型任务的完成时间（缓存到 pipeline 终态失效）。"""
-    global _last_finished_cache
+    """最近一次该类型任务的完成时间 —— 陈旧可用, 不在请求里读任务历史。
+
+    为什么不能现场算: ``job_store.list_recent(50)`` 要**读 50 个任务 JSON**,
+    9p 上实测 271ms (5.4ms/文件)。它只是页面上的一行"上次跑完于 …", 却排在
+    `/status` 的冷路径上 —— 和"为了显示一个数去开几千个文件"是同一类错误。
+
+    改成: 有缓存就返回; 没有就起一个后台线程去算, 本次返回 None (页面显示占位)。
+    下一次轮询 (2~30s 后) 自然就有了。
+    """
+    global _last_finished_cache, _last_finished_refreshing
     with _last_finished_lock:
         if _last_finished_cache is not None:
             return _last_finished_cache.get(job_label)
+        if _last_finished_refreshing:
+            return None
+        _last_finished_refreshing = True
 
-    from app.services.pipeline_jobs import job_store
-    jobs = job_store.list_recent(limit=50)
-    cache: dict[str, str | None] = {}
-    for j in jobs:
-        if j["status"] not in ("succeeded", "failed"):
-            continue
-        if "instruments_rows" in (j.get("result") or {}) and "instruments" not in cache:
-            cache["instruments"] = j["finished_at"]
-        if "daily_days" in (j.get("result") or {}) and "pipeline" not in cache:
-            cache["pipeline"] = j["finished_at"]
-    with _last_finished_lock:
-        _last_finished_cache = cache
-    return cache.get(job_label)
+    threading.Thread(
+        target=_refresh_last_finished, name="status-last-finished", daemon=True,
+    ).start()
+    return None
+
+
+def _refresh_last_finished() -> None:
+    """后台算一次「上次跑完于」。失败保持空缓存, 下次请求会再试。"""
+    global _last_finished_cache, _last_finished_refreshing
+    try:
+        from app.services.pipeline_jobs import job_store
+
+        jobs = job_store.list_recent(limit=50)
+        cache: dict[str, str | None] = {}
+        for j in jobs:
+            if j["status"] not in ("succeeded", "failed"):
+                continue
+            if "instruments_rows" in (j.get("result") or {}) and "instruments" not in cache:
+                cache["instruments"] = j["finished_at"]
+            if "daily_days" in (j.get("result") or {}) and "pipeline" not in cache:
+                cache["pipeline"] = j["finished_at"]
+        with _last_finished_lock:
+            _last_finished_cache = cache
+    except Exception as e:  # noqa: BLE001 —— 展示字段失败不影响 /status
+        logger.debug("last finished refresh failed: %s", e)
+    finally:
+        with _last_finished_lock:
+            _last_finished_refreshing = False
 
 
 def _data_pipeline_busy(request: Request) -> bool:
