@@ -375,3 +375,25 @@ def test_clear_blocks_every_domain_while_running(env):
     store.fail(clear_id, "done")
     # 清库结束后一切照旧
     assert store.create(kind="slate")[1] is True
+
+
+def test_active_data_job_covers_clear_but_not_decision(env):
+    """「有没有人在动行情数据」的判据 = 行情域 ∪ 破坏性域, 不含决策域。
+
+    /status 的降级与数据页的进度横幅都走它: 漏掉清库 ⇒ 删库期间去重聚合;
+    算进决策域 ⇒ 名单定稿时数据页整页降级, 而它一个行情文件都不写。
+    """
+    store, _ = env
+    assert pipeline_jobs.active_data_job() == (None, None)
+
+    slate_id, _ = store.create(kind="slate")
+    assert pipeline_jobs.active_data_job() == (None, None), "决策域不该让数据页降级"
+    store.fail(slate_id, "done")
+
+    clear_id, _ = store.create(kind="clear")
+    assert pipeline_jobs.active_data_job() == (clear_id, GLOBAL_DOMAIN)
+    store.fail(clear_id, "done")
+
+    pipe_id, _ = store.create(kind="pipeline")
+    assert pipeline_jobs.active_data_job() == (pipe_id, MARKET_DOMAIN)
+    store.fail(pipe_id, "done")

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.enriched_generation import EnrichedPublication
 from app.indicators.pipeline import ENRICHED_COLUMNS
-from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
+from app.services.pipeline_jobs import active_data_job, job_store
 from app.tickflow.partitions import iter_partition_dirs, list_partition_dates, parse_partition_range
 
 logger = logging.getLogger(__name__)
@@ -1052,7 +1052,7 @@ def _refresh_last_finished() -> None:
     """后台算一次「上次跑完于」。失败保持空缓存, 下次请求会再试。"""
     global _last_finished_cache, _last_finished_refreshing
     try:
-        from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
+        from app.services.pipeline_jobs import job_store
 
         jobs = job_store.list_recent(limit=50)
         cache: dict[str, str | None] = {}
@@ -1081,9 +1081,10 @@ def _data_pipeline_busy(request: Request) -> bool:
     owner = getattr(request.app.state, "matrix_prewarm_owner", None)
     if owner is not None and getattr(owner, "is_running", False):
         return True
-    # 只看**行情域**: 这里要判的是「有没有人在写/读这批 parquet, 我要不要退回纯缓存」。
-    # 决策域的名单定稿同时在跑不该让整页数据降级 —— 它不写行情文件。
-    active_id = job_store.active_id(MARKET_DOMAIN)
+    # 只看「会动行情数据」的域(行情 + 清库): 这里要判的是「有没有人在写/读这批
+    # parquet, 我要不要退回纯缓存」。清库删的就是它, 漏掉它会让 /status 在删库
+    # 期间去重聚合; 决策域的名单定稿则不写行情文件, 不该让整页数据降级。
+    active_id, _domain = active_data_job()
     if not active_id:
         return False
     active = job_store.get(active_id) or {}
@@ -1309,9 +1310,9 @@ def _clear_data_impl(state, progress=None):
         clear_assets(data_dir, {"stock", "etf", "index"})
         (data_dir / "user_data" / "integrity_report.json").unlink(missing_ok=True)
         # 清除同步历史（内存 + 磁盘 job_store/ 文件夹）。
-        # keep=当前任务: 否则清库跑到一半会把自己的记录、_active_id 与取消标志一起删掉，
+        # keep=当前任务: 否则清库跑到一半会把自己的记录、域登记与取消标志一起删掉，
         # 页面随即 404，而且从此没有任何入口能取消它。
-        from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
+        from app.services.pipeline_jobs import job_store
         job_store.clear(keep=job_id)
 
         # 清除财务数据

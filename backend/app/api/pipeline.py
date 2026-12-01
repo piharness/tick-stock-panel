@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.jobs import daily_pipeline
 from app.services.pipeline_jobs import (
     JobCancelledError,
-    MARKET_DOMAIN,
+    active_data_job,
     job_store,
     release_run_slot,
     run_job,
@@ -179,9 +179,10 @@ def cancel_job(job_id: str) -> dict:
 
 @router.get("/jobs")
 def list_jobs(limit: int = 20) -> dict:
-    # 绑定**行情域**: 这张卡是「盘后同步/分钟/清库」的进度。决策域的名单定稿
-    # 可以和行情管道同时在跑, 让它的 id 顶掉这个字段会把进度条挂到别的任务上。
-    active_id = job_store.active_id(MARKET_DOMAIN)
+    # 只认「会动行情数据」的域(行情 + 清库): 这张卡是「盘后同步/分钟/清库」的进度。
+    # 决策域的名单定稿可以和行情管道同时在跑, 让它的 id 顶掉这个字段会把进度条
+    # 挂到别的任务上; 而清库必须算进来 —— 前端靠 active_kind='clear' 恢复横幅。
+    active_id, _domain = active_data_job()
     active = (job_store.get(active_id) or {}) if active_id else {}
     return {
         "active_id": active_id,

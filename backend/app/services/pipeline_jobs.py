@@ -86,6 +86,26 @@ def domain_of_kind(kind: str | None) -> str:
     """任务类别 → 写域。**唯一定义点**: create() 与执行通道都从这里取值。"""
     return _WRITE_DOMAINS.get(kind or "", _DEFAULT_DOMAIN)
 
+
+#: 「会动行情数据」的域集合(行情 + 破坏性)。
+#: 判断「/status 要不要退回纯缓存」「进度卡挂在哪条任务上」都按这个集合问, 不能
+#: 按单个 market 域问 —— 清库删的也是同一批 parquet, 漏掉它会让 /status 在删库
+#: 期间去重聚合, 页面横幅也会失去 'clear' 这个 kind。
+DATA_DOMAINS = (MARKET_DOMAIN, GLOBAL_DOMAIN)
+
+
+def active_data_job() -> tuple[str | None, str | None]:
+    """(job_id, domain): 正在动行情数据的那条任务; 行情域优先, 其次破坏性域。
+
+    行情域与破坏性域互斥(见 create 的锁内判定), 所以这里至多命中一条;
+    写成循环只是为了不让调用方各自去拼「先查哪个域」。
+    """
+    for dom in DATA_DOMAINS:
+        jid = job_store.active_id(dom)
+        if jid:
+            return jid, dom
+    return None, None
+
 # 卡死判定阈值(秒)。语义是「进度停滞」而非「总时长」:
 # running 期间只要 progress() 还在上报(每个分块都会回调), 就永远不算卡死 ——
 # 慢带宽/高延迟环境下的冷启动全市场拉取可能远超 20 分钟, 但只要分块在推进,
