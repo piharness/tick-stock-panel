@@ -19,15 +19,27 @@
 **19.5s/次**。`get_dragon_tiger` 一次请求调了它两遍（`target is None` 分支 +
 `resolve_trade_date`）⇒ 38.5s, 直接顶穿前端 30s 超时。
 
-三层缓存，全部靠**内容指纹**而不是时间：
-  1. 进程内 `_DAYS_CACHE` —— 稳态 0.02s；
-  2. 磁盘快照 `data/_cache/trading_days/kline_daily.json` —— 重启后 0.02s
-     （不用再付那 19.5s，也不必等启动预热跑完）；
-  3. 指纹不匹配时重算并原子覆盖快照。
+三级校验，按**信号的代价**分档，不按「时间过了多久」：
 
-指纹必须抓住两类变化：新增交易日/跨月 → 目录名集合变；当月继续写入（目录名不变）
-→ 该月分区文件的 mtime 变。月分区在字符串序上排在 `date=2026-11-19` **之前**，
-所以「最后 3 个目录」可能全是日分区，必须单独盯住最新那个月分区。
+| 信号 | 代价 | 处理 |
+| --- | --- | --- |
+| 目录集合 + 最新月分区 mtime 都没变 | ~4ms | 直接返回进程内缓存 |
+| 只有 mtime 变（月内追加当日行） | ~50ms | 只补读**最新月分区**一个文件 |
+| 目录集合变（新月 / 新日分区 / 清库） | ~19s | 整表重扫，一个月一次 |
+
+  1. 进程内 `_DAYS_CACHE` —— 稳态 ~4ms；
+  2. 磁盘快照 `data/_cache/trading_days/kline_daily.json` —— 重启后 ~50ms
+     （读快照 + 补读最新月分区，不必再付那 19.5s）；
+  3. 只有目录集合真的变了才整表重扫并原子覆盖快照。
+
+为什么要分档而不是「mtime 一变就重算」（2026-12-01 的教训）：盘中 `QuoteService`
+每 6s 重写一次当月分区的当日日 K，mtime 一直在变，而「有哪些交易日」几乎不变。
+拿 mtime 当失效条件 = 缓存每 6s 作废一次，而一次重算要 19s（比作废周期还长），
+命中率**结构性为 0**：`/api/data/status` 38s、`/api/market-recap/dragon-tiger`
+每次 20.2s（连打两次一样慢）。判据不是「冷启动慢」，是「第二次也慢」。
+
+日分区仍从目录名直读（零 parquet 扫描）；月分区在字符串序上排在 `date=2026-11-19`
+**之前**，所以取「最新月分区」必须按 `len(name) == 12` 过滤，不能取 `parts[-1]`。
 """
 
 from __future__ import annotations
@@ -43,11 +55,16 @@ from datetime import date
 from pathlib import Path
 
 from app.market_time import cn_now
-from app.tickflow.partitions import MONTHLY_DAILY_TABLES, iter_partition_dirs, list_partition_dates
+from app.tickflow.partitions import (
+    MONTHLY_DAILY_TABLES,
+    iter_partition_dirs,
+    list_partition_dates,
+    partition_dates,
+)
 
 logger = logging.getLogger(__name__)
 
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 #: 快照目录故意放在 `_` 前缀下：不进任何 `date=*` / `**/*.parquet` 的业务扫描
 SNAPSHOT_TABLE = "kline_daily"
 
@@ -58,21 +75,46 @@ _DAYS_BUILD = threading.Lock()
 _DAYS_CACHE: dict[str, tuple[dict, list[date]]] = {}
 
 
-def _fingerprint(parts: list[Path]) -> dict:
-    """目录名集合的摘要 + 最新月分区与最后几个分区的 mtime。
+def _dirs_of(fp: dict) -> dict:
+    """指纹里「目录集合」那一半：新增/删除分区目录会改它，月内追加不会。"""
+    return {"dirs": fp.get("dirs"), "names": fp.get("names")}
 
-    返回 dict 而不是 tuple：它要被原样写进 JSON，还要能从 JSON 读回来做等值比较。
-    用摘要而不是把 590 个目录名全存进去——快照文件因此只有几 KB。
-    """
+
+def _dirs_fingerprint(parts: list[Path]) -> dict:
+    """目录名集合的摘要。一次 readdir 即可，实测 ~4ms（591 个目录）。"""
     names = "\n".join(p.name for p in parts)
-    digest = hashlib.sha256(names.encode("utf-8")).hexdigest()[:16]
-    stamps: list[list] = []
+    return {
+        "dirs": len(parts),
+        "names": hashlib.sha256(names.encode("utf-8")).hexdigest()[:16],
+    }
+
+
+def _newest_month(parts: list[Path]) -> Path | None:
+    """最新月分区目录；没有月分区（纯日分区布局）返回 None。"""
     monthly = [p for p in parts if len(p.name) == 12]
-    watch = (monthly[-1:] if monthly else []) + parts[-3:]
-    for p in watch:
+    return monthly[-1] if monthly else None
+
+
+def _fingerprint(parts: list[Path]) -> dict:
+    """两级信号：目录集合（便宜、决定要不要整表重扫）+ 最新月分区 mtime（决定要不要补差）。
+
+    为什么不是单一 mtime：盘中 QuoteService 每 6s 重写一次当月分区的当日日 K，
+    mtime 一直在变，而「有哪些交易日」这个答案几乎不变。把 mtime 当失效条件，
+    就等于让缓存每 6s 作废一次 —— 而一次重算是 19s，比作废周期还长，命中率
+    结构性为 0（2026-12-01 实测：`/api/data/status` 38s、龙虎榜每次 20s）。
+
+    所以：
+      - 目录集合变了（新月/新增日分区/清库）→ 必须整表重扫，这是唯一昂贵的路径；
+      - 只有 mtime 变（月内追加当日行）→ 只补读**最新月分区**（一个文件，~50ms）。
+    """
+    fp = _dirs_fingerprint(parts)
+    newest = _newest_month(parts)
+    probe: list | None = None
+    if newest is not None:
         with contextlib.suppress(OSError):
-            stamps.append([p.name, p.stat().st_mtime_ns])
-    return {"dirs": len(parts), "names": digest, "stamps": stamps}
+            probe = [newest.name, newest.stat().st_mtime_ns]
+    fp["probe"] = probe
+    return fp
 
 
 def snapshot_path(data_dir: Path) -> Path:
@@ -80,12 +122,18 @@ def snapshot_path(data_dir: Path) -> Path:
 
 
 def _read_snapshot(path: Path, fp: dict) -> list[date] | None:
-    """指纹不匹配 / 文件损坏 / 版本不同 → None（调用方重算，不报错）。"""
+    """目录集合不匹配 / 文件损坏 / 版本不同 → None（整表重扫）。
+
+    只看目录集合，不看 probe：月内追加只会**多**日期，调用方拿到旧集合后可以用
+    `_refresh_tail` 花 ~50ms 补差，没必要为一笔当日写入重扫 591 个分区。
+    """
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if payload.get("version") != SNAPSHOT_VERSION or payload.get("fingerprint") != fp:
+    if payload.get("version") != SNAPSHOT_VERSION:
+        return None
+    if payload.get("dirs") != _dirs_of(fp):
         return None
     try:
         # 去重 + 排序：文件被手工改坏时也不能让调用方拿到乱序/重复的日历
@@ -105,7 +153,8 @@ def _write_snapshot(path: Path, fp: dict, days: list[date]) -> None:
                     "version": SNAPSHOT_VERSION,
                     "table": SNAPSHOT_TABLE,
                     "built_at": cn_now().isoformat(timespec="seconds"),
-                    "fingerprint": fp,
+                    "dirs": _dirs_of(fp),
+                    "probe": fp.get("probe"),
                     "days": [d.isoformat() for d in days],
                 },
                 ensure_ascii=False,
@@ -158,13 +207,10 @@ def note_partition_dates(data_dir: Path | str, table: str, days: Iterable[date])
     merged = sorted(set(hit[1]) | fresh)
     fp = _fingerprint(parts)
     if merged == hit[1]:
-        # 日期集合没变，**但指纹里的 mtime 变了**：盘中 QuoteService 每 6s 重写一次
-        # 当月分区（当日日 K 快照），集合不变而目录 mtime 变。以前这里直接 return，
-        # 缓存里的指纹停留在写入前 ⇒ 下一次读必失配 ⇒ 全表重扫 19s，而且 19s 里
-        # 还会再被写 3 次 ⇒ 命中率结构性为 0（2026-12-01 实测
-        # `/api/market-recap/dragon-tiger` 每次都 20.2s，连打两次也一样）。
-        # 只刷内存指纹、不重写快照：快照 ~75KB，每 6s 重写一次不划算；重启后由
-        # 启动预热重扫一次即可。
+        # 日期集合没变，只有 mtime 变（盘中 QuoteService 每 6s 重写当月分区的
+        # 当日日 K）。这里必须把 probe 一起推进，否则下一次读会认为「月分区又变了」
+        # 而去补读一遍 —— 虽然只是 ~50ms，但每 6s 一次纯属白付。
+        # 只刷内存，不重写快照（75KB × 每 6s 在 9p 上不划算）。
         with _DAYS_LOCK:
             _DAYS_CACHE[key] = (fp, hit[1])
         return False  # 没有新日期
@@ -178,11 +224,29 @@ def note_partition_dates(data_dir: Path | str, table: str, days: Iterable[date])
     return True
 
 
+def _refresh_tail(parts: list[Path], known: list[date]) -> list[date]:
+    """只补读最新月分区（一个文件，~50ms），不整表重扫（591 个分区，19s）。
+
+    进入条件：目录集合没变 —— 说明没有新月、没有新增日分区，月内追加的日期只
+    可能落在最新月分区里。并集而不是替换：补差只能加，不能因为一个分区读失败
+    就把已有日期丢掉。
+    """
+    newest = _newest_month(parts)
+    if newest is None:
+        return list(known)
+    return sorted(set(known) | partition_dates(newest))
+
+
 def kline_trading_days(data_dir: Path) -> list[date]:
     """本地日 K 覆盖的交易日 (升序)。扫描失败返回空表, 由调用方决定降级行为。
 
     返回的列表是副本：调用方会 `sort(reverse=True)` / `filter` 后自用，
     共享同一个 list 对象迟早会被就地排序改坏。
+
+    三级代价，按「信号有多贵」而不是「时间过了多久」分档：
+      ~4ms   目录集合与 probe 都没变 → 直接返回（热路径，占 99.9%）；
+      ~50ms  只有最新月分区 mtime 变 → 补读那一个分区；
+      ~19s   目录集合变（新月/新日分区/清库）→ 整表重扫，一个月一次。
     """
     base = Path(data_dir) / "kline_daily"
     parts = iter_partition_dirs(base)
@@ -204,11 +268,24 @@ def kline_trading_days(data_dir: Path) -> list[date]:
         if hit is not None and hit[0] == fp:
             return list(hit[1])
 
+        if hit is not None and _dirs_of(hit[0]) == _dirs_of(fp):
+            days = _refresh_tail(parts, hit[1])
+            with _DAYS_LOCK:
+                _DAYS_CACHE[key] = (fp, days)
+            return list(days)
+
         snap = snapshot_path(Path(data_dir))
         days = _read_snapshot(snap, fp)
         if days is None:
             days = sorted(list_partition_dates(base))
             _write_snapshot(snap, fp, days)
+        else:
+            # 快照可能是「上一次落盘之后又追加了当日行」的旧集合：补读一次最新月
+            # 分区（~50ms），有变化才重写快照。重启后首屏因此不再等 19s。
+            refreshed = _refresh_tail(parts, days)
+            if refreshed != days:
+                days = refreshed
+                _write_snapshot(snap, fp, days)
         with _DAYS_LOCK:
             _DAYS_CACHE[key] = (fp, days)
     return list(days)
