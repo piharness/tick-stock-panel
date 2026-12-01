@@ -476,11 +476,12 @@ def _materialize_derived(repo) -> None:
 
 
 def run_all(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
-    """job 执行体：算缺口 → 只跑缺的 → 跑完复核 → 物化派生结论。
+    """job 执行体：算缺口 → 只跑缺的（行情 → 手册）→ 跑完复核 → 物化派生结论。
 
-    物化放在最外层包一层，是为了让它只有**一个**收口：body 里有 4 条正常返回
-    路径（全最新 / 体检不可用 / 跨日 / 收敛），逐条加调用迟早漏一条 —— 而漏掉
-    的那条恰好是「什么也没干」的路径，也就是重启后最常走的那条。
+    物化放在最外层包一层，是为了让它只有**一个**收口：本体有 4 条正常返回路径
+    （全最新 / 体检不可用 / 跨日 / 收敛），逐条加调用迟早漏一条 —— 而漏掉的那条
+    恰好是「什么也没干」的路径，也就是重启后最常走的那条。三条执行纪律见
+    `_run_plan` 的 docstring。
     """
     out = _run_plan(repo, capset, data_dir, progress)
     _materialize_derived(repo)
@@ -488,7 +489,7 @@ def run_all(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
 
 
 def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
-    """按缺口执行的一轮维护（`run_all` 的本体，见其 docstring）。
+    """按缺口执行的一轮维护（`run_all` 的本体）。
 
     三条纪律（自愈的完整定义）:
       1. 只跑落后的域；全最新直接返回，不重跑任何脚本、不动业务数据

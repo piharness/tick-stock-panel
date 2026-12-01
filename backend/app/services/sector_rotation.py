@@ -547,7 +547,10 @@ def build_sector_rotation(
         前半=走强组, 后半=走弱组; N = auto_rows, 缺省 10); 某桶无该板块行情时为 null /
       universe: [{name, pct_now, activity, n_members, n_members_with_bars, excluded}]
         全部板块清单按活跃度降序 (自定义选择器的数据源, activity 为 None 排后,
-        永不剔除; excluded=True 表示被自动活跃榜过滤, 仅影响自动选取)
+        永不剔除; excluded=True 表示被自动活跃榜过滤, 仅影响自动选取) /
+      stale: 本次返回的是否「超过 TTL 的旧结论」(刷新已在后台跑) /
+      age_s: 结论距上次重算多少秒 (None = 从未成功结算)
+        —— stale/age_s 描述「这份结论有多旧」, 与 as_of (数据看到几点) 不是一回事
     不可计算时返回 {status: "no_data"|"empty", reason, date?} (fail-closed, 不静默)。
     """
     args = _resolve_args(
@@ -640,13 +643,23 @@ def _load(repo, data_dir: Path, key: tuple, args: dict[str, Any]) -> dict:
     """取一份结论: 先认磁盘快照（写时物化），指纹不匹配才现算。
 
     只在内存槽冷启动/过期刷新时被调用 —— 稳态读根本不走这里（O(1) 内存命中）。
+    「现算」这一次打一条 info：它是这套机制唯一需要盯的数字 —— 一次 TTL 窗口
+    正常只有 1 条；轮询周期里出现 N 条就说明单飞或 TTL 又退化了。
     """
     target = _latest_minute_partition(data_dir / "kline_minute")
     fingerprint = _minute_fingerprint(data_dir, target) if target else None
     snapshot = _read_snapshot(data_dir, key, fingerprint)
     if snapshot is not None:
+        logger.debug("sector_rotation 命中快照 %s (as_of=%s)", key[0], snapshot.get("as_of"))
         return snapshot
-    return _compute(repo, data_dir, args)
+    started = time.perf_counter()
+    result = _compute(repo, data_dir, args)
+    logger.info(
+        "sector_rotation 现算 %s/%s %s → %s，用时 %.0fms（快照未命中）",
+        args["kind"], args["sort_by"], target, result.get("status"),
+        (time.perf_counter() - started) * 1000,
+    )
+    return result
 
 
 def _compute(repo, data_dir: Path, args: dict[str, Any]) -> dict:

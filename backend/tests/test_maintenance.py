@@ -550,3 +550,91 @@ def test_market_parts_never_scans_the_whole_calendar(tmp_path, monkeypatch):
         "etf": "kline_etf_daily-asof",
         "index": "kline_index_daily-asof",
     }
+
+
+def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
+    """物化只有**一个**收口：run_all 外层包一层，任何正常返回都要走到。
+
+    逐条返回路径加调用迟早漏一条，而漏掉的那条恰是「什么也没干」的路径 ——
+    也就是重启后最常走的那条（数据已最新，但仍然需要把派生结论物化出来）。
+    """
+    from types import SimpleNamespace
+
+    from app.services import sector_rotation
+
+    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    seen: list[str] = []
+    monkeypatch.setattr(
+        sector_rotation, "materialize",
+        lambda _repo: seen.append("called") or {"written": [], "skipped": []},
+    )
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    out = svc.run_all(repo, None, Path("."), lambda *a, **k: None)
+
+    assert out["skipped"] is True
+    assert seen == ["called"], "「全最新」这条路径也必须物化"
+
+
+def test_run_all_survives_materialize_failure(tmp_path, monkeypatch):
+    """物化是加速手段，不是正确性前提：它炸了不能把一次成功的维护变成失败。"""
+    from types import SimpleNamespace
+
+    from app.services import sector_rotation
+
+    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+
+    def boom(_repo):
+        raise RuntimeError("物化炸了")
+
+    monkeypatch.setattr(sector_rotation, "materialize", boom)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    out = svc.run_all(repo, None, Path("."), lambda *a, **k: None)
+
+    assert out["skipped"] is True
+    assert "converged" in out
+
+
+def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
+    """物化只有**一个**收口：run_all 外层包一层，任何正常返回都要走到。
+
+    逐条返回路径加调用迟早漏一条，而漏掉的那条恰是「什么也没干」的路径 ——
+    也就是重启后最常走的那条（数据已最新，但仍然需要把派生结论物化出来）。
+    """
+    from types import SimpleNamespace
+
+    from app.services import sector_rotation
+
+    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    seen: list[str] = []
+    monkeypatch.setattr(
+        sector_rotation, "materialize",
+        lambda _repo: seen.append("called") or {"written": [], "skipped": []},
+    )
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    out = svc.run_all(repo, None, Path("."), lambda *a, **k: None)
+
+    assert out["skipped"] is True
+    assert seen == ["called"], "「全最新」这条路径也必须物化"
+
+
+def test_run_all_survives_materialize_failure(tmp_path, monkeypatch):
+    """物化是加速手段，不是正确性前提：它炸了不能把一次成功的维护变成失败。"""
+    from types import SimpleNamespace
+
+    from app.services import sector_rotation
+
+    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+
+    def boom(_repo):
+        raise RuntimeError("物化炸了")
+
+    monkeypatch.setattr(sector_rotation, "materialize", boom)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    out = svc.run_all(repo, None, Path("."), lambda *a, **k: None)
+
+    assert out["skipped"] is True
+    assert "converged" in out
