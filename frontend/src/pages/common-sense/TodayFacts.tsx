@@ -17,10 +17,12 @@ import type { MarketSnapshotRow } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { ALL_ANCHORS, computeAnchor, type AnchorId, type AnchorResult } from './anchors'
 
+// 语义色只走 token：danger/warning/accent。原生调色板 (red-600/emerald-600) 在
+// 深色主题下对比度会掉到 2:1 以下，且与「涨跌红绿」抢同一套视觉语言。
 const TONE_VALUE: Record<AnchorResult['tone'], string> = {
-  danger: 'text-red-600',
-  warn: 'text-amber-600',
-  ok: 'text-emerald-600',
+  danger: 'text-danger',
+  warn: 'text-warning',
+  ok: 'text-accent',
   neutral: 'text-foreground',
 }
 
@@ -37,8 +39,8 @@ export function TodayFacts({
   )
 
   return (
-    <section className="rounded-card border border-border bg-surface/80 p-3">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+    <section className="rounded-card border border-border bg-surface/70">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border/60 px-3 py-2">
         <Activity className="h-3.5 w-3.5 text-accent" />
         <h2 className="text-[12px] font-medium text-foreground">今日市场事实</h2>
         <span className="text-[10px] text-muted">
@@ -46,18 +48,19 @@ export function TodayFacts({
         </span>
       </div>
 
-      <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+      {/* 发丝线网格, 不再套九个小盒子: 一格一个读数, 线负责分组、留白负责呼吸。 */}
+      <div className="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-3">
         {anchors.map((a, i) => {
           const id = ALL_ANCHORS[i]
           if (!a) {
             return (
               <div
                 key={id}
-                className="rounded border border-border/50 bg-base/30 px-2 py-1.5"
+                className="border-b border-border/60 px-3 py-2.5 last:border-b-0 sm:border-b-0 sm:border-r sm:[&:nth-child(2n)]:border-r-0 lg:[&:nth-child(2n)]:border-r lg:[&:nth-child(3n)]:border-r-0"
                 title="今日数据不足：缺列或全为空值，不给 0（0 会被读成「没有风险」）"
               >
-                <div className="text-[10px] text-muted/70">{ANCHOR_LABEL[id]}</div>
-                <div className="mt-0.5 font-mono text-[12px] text-muted/50">今日数据不足</div>
+                <div className="text-[10px] text-muted">{ANCHOR_LABEL[id]}</div>
+                <div className="mt-1 font-mono text-[12px] text-muted/60">今日数据不足</div>
               </div>
             )
           }
@@ -65,7 +68,7 @@ export function TodayFacts({
             <button
               key={id}
               onClick={() => onPick(id)}
-              className="group rounded border border-border/60 bg-base/20 px-2 py-1.5 text-left transition-colors hover:border-accent/40 hover:bg-elevated/40"
+              className="group border-b border-border/60 px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-elevated/40 sm:border-b-0 sm:border-r sm:[&:nth-child(2n)]:border-r-0 lg:[&:nth-child(2n)]:border-r lg:[&:nth-child(3n)]:border-r-0"
             >
               <div className="flex items-center gap-1">
                 <span className="text-[10px] text-secondary">{a.label}</span>
@@ -75,12 +78,12 @@ export function TodayFacts({
                 <span className={cn('font-mono text-[15px] font-semibold leading-none', TONE_VALUE[a.tone])}>
                   {a.value}
                 </span>
-                {a.unit && <span className="text-[9px] text-muted">{a.unit}</span>}
+                {a.unit && <span className="text-[10px] text-muted">{a.unit}</span>}
               </div>
-              <p className="mt-1 line-clamp-2 text-[9px] leading-relaxed text-muted" title={a.read}>
+              <p className="mt-1 line-clamp-2 text-[10px] leading-[1.55] text-muted" title={a.read}>
                 {a.read}
               </p>
-              <p className="mt-0.5 truncate font-mono text-[8px] text-muted/50" title={a.sample}>
+              <p className="mt-0.5 truncate font-mono text-[9px] text-muted/50" title={a.sample}>
                 {a.sample}
               </p>
             </button>

@@ -27,6 +27,7 @@ import { RulesPanel } from './Rules'
 import { PageNavProvider, PageTabs, TAB_KEYS, scrollToId, tabFromHash, type TabKey } from './Shell'
 import { ToolsPanel } from './Tools'
 import { useWatchData } from './useWatch'
+import { PageFrame } from '@/components/ui'
 
 export function Library() {
   const [active, setActive] = useState<TabKey>(() => tabFromHash())
@@ -78,71 +79,61 @@ export function Library() {
 
   return (
     <PageNavProvider value={nav}>
-      <div ref={rootRef} className="mx-auto max-w-[1180px] px-6 pb-24 pt-8">
-        <header className="flex flex-col gap-7 border-b border-border pb-7 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-              策略图书馆 · 理论与证据 · 低频更新
-            </div>
-            <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
-              策略图书馆<span className="mx-2.5 font-light text-muted/40">/</span>事件低吸
-            </h1>
-            <p className="mt-3 max-w-[44em] text-[14px] leading-[1.8] text-secondary">
-              这里只放结论：总则与规则冻结，证据只在重跑实验时变，反证只追加。
-              读到旧数，说明没人重跑实验，不代表市场还在那个状态。
-              每天该看的机会在「机会雷达」。
-            </p>
-          </div>
-          <LibraryMeta payloadAsOf={payload ? payload.meta.asof : null} artAsOf={art.data?.as_of ?? null} />
-        </header>
+      <div ref={rootRef}>
+        <PageFrame
+          width="reading"
+          sticky
+          wrapSubtitle
+          title="策略图书馆 · 事件低吸"
+          eyebrow="策略图书馆 · 理论与证据 · 低频更新"
+          subtitle="这里只放结论：总则与规则冻结，证据只在重跑实验时变，反证只追加。读到旧数，说明没人重跑实验，不代表市场还在那个状态。每天该看的机会在「机会雷达」。"
+          meta={<LibraryMeta payloadAsOf={payload ? payload.meta.asof : null} artAsOf={art.data?.as_of ?? null} />}
+          tabs={<PageTabs active={active} onChange={go} />}
+        >
+          <Panel id="mandate" active={active}><MandatePanel payload={payload} account={account} /></Panel>
+          <Panel id="evidence" active={active}>
+            <EvidencePanel
+              payload={payload}
+              art={art.data ?? null}
+              artErr={artErr}
+              artFetching={art.isFetching}
+              confirmDays={confirmDays}
+              onConfirmDays={setConfirmDays}
+              onRetry={() => void art.refetch()}
+            />
+          </Panel>
+          <Panel id="rules" active={active}><RulesPanel /></Panel>
+          <Panel id="archive" active={active}><ArchivePanel /></Panel>
+          <Panel id="tools" active={active}><ToolsPanel active={active === 'tools'} /></Panel>
 
-        <PageTabs active={active} onChange={go} />
-
-        <Panel id="mandate" active={active}><MandatePanel payload={payload} account={account} /></Panel>
-        <Panel id="evidence" active={active}>
-          <EvidencePanel
-            payload={payload}
-            art={art.data ?? null}
-            artErr={artErr}
-            artFetching={art.isFetching}
-            confirmDays={confirmDays}
-            onConfirmDays={setConfirmDays}
-            onRetry={() => void art.refetch()}
-          />
-        </Panel>
-        <Panel id="rules" active={active}><RulesPanel /></Panel>
-        <Panel id="archive" active={active}><ArchivePanel /></Panel>
-        <Panel id="tools" active={active}><ToolsPanel active={active === 'tools'} /></Panel>
-
-        <footer className="mt-20 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-border pt-4 text-[11px] leading-[1.7] text-muted">
-          <span className="max-w-[52em]">
-            本页只记录结论，不构成投资建议。静态数字来自{' '}
-            <code className="font-mono text-secondary">data.ts</code>，活读数来自{' '}
-            <code className="font-mono text-secondary">/api/etf-watch</code> 与{' '}
-            <code className="font-mono text-secondary">/api/position-art</code>。
-          </span>
-          <span className="shrink-0 font-mono tracking-[0.08em]">library · five chapters</span>
-        </footer>
+          <footer className="mt-12 flex flex-wrap items-start justify-between gap-x-8 gap-y-2 border-t border-border pt-3 text-[10px] leading-[1.7] text-muted">
+            <span className="max-w-[74ch]">
+              本页只记录结论，不构成投资建议。静态数字来自{' '}
+              <code className="font-mono text-secondary">data.ts</code>，活读数来自{' '}
+              <code className="font-mono text-secondary">/api/etf-watch</code> 与{' '}
+              <code className="font-mono text-secondary">/api/position-art</code>。
+            </span>
+            <span className="shrink-0 font-mono tracking-[0.08em]">library · five chapters</span>
+          </footer>
+        </PageFrame>
       </div>
     </PageNavProvider>
   )
 }
 
 /**
- * 页头右侧的「最近更新」：图书馆不是实时页，它需要回答的是
+ * 页头的「最近更新」：图书馆不是实时页，它需要回答的是
  * 「这些结论最后一次被数据 touching 是什么时候」，而不是今天的行情。
+ * 放在 meta 行里（而不是右侧独立栏）：页头右侧留给操作与状态，读数全部走 meta。
  */
 function LibraryMeta({ payloadAsOf, artAsOf }: { payloadAsOf: string | null; artAsOf: string | null }) {
   return (
-    <div className="flex shrink-0 flex-col items-start border-l-2 border-border py-0.5 pl-4 sm:w-[216px]">
-      <span className="text-[11px] font-medium tracking-[0.14em] text-muted">最近更新</span>
-      <span className="mt-2.5 text-[15px] font-medium leading-none text-foreground">
-        {payloadAsOf ?? '—'}
-      </span>
-      <span className="mt-2 text-[11.5px] leading-[1.6] text-muted">
-        扫描快照{artAsOf ? ` · 反例登记 ${artAsOf}` : ''}
-      </span>
-    </div>
+    <>
+      <span className="text-[10px] font-medium tracking-[0.1em] text-muted">最近更新</span>
+      <span className="font-mono tabular-nums text-secondary">{payloadAsOf ?? '—'}</span>
+      <span aria-hidden className="text-border">·</span>
+      <span>扫描快照{artAsOf ? ` · 反例登记 ${artAsOf}` : ''}</span>
+    </>
   )
 }
 

@@ -25,6 +25,13 @@ export default {
         bear:       'hsl(var(--bear) / <alpha-value>)',
         warning:    'hsl(var(--warning) / <alpha-value>)',
         danger:     'hsl(var(--danger) / <alpha-value>)',
+        // 分类色:只在「类别互斥」时用 (主场 / 标签 / 口径组), 不当装饰色
+        cat1:       'hsl(var(--cat-1) / <alpha-value>)',
+        cat2:       'hsl(var(--cat-2) / <alpha-value>)',
+        cat3:       'hsl(var(--cat-3) / <alpha-value>)',
+        cat4:       'hsl(var(--cat-4) / <alpha-value>)',
+        cat5:       'hsl(var(--cat-5) / <alpha-value>)',
+        cat6:       'hsl(var(--cat-6) / <alpha-value>)',
       },
       fontFamily: {
         sans: ['Inter', '"HarmonyOS Sans SC"', '"PingFang SC"', 'system-ui', 'sans-serif'],
@@ -34,6 +41,7 @@ export default {
         card: '8px',
         btn: '6px',
         input: '4px',
+        chip: '4px',
         dialog: '12px',
       },
       transitionTimingFunction: {

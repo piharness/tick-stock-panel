@@ -4,6 +4,10 @@
 
 涉及代码二次开发、前端插槽、后端可替换策略、扩展注册或上游升级兼容时，还必须阅读 [`docs/secondary-development.md`](docs/secondary-development.md)。该文档区分当前已实现能力与目标扩展契约；不得根据设计示例虚构尚不存在的 API。
 
+涉及任何前端页面/组件的样式改动，必须先读 [`docs/ui-design-language.md`](docs/ui-design-language.md)：
+页面外壳（`PageFrame` / `PageHeader`）、视图切换（`Tabs`）、分区（`Panel` / `SectionHeading`）、
+状态色与字号刻度只有那一处定义；不要在新页面里另造一套。组件实现在 `frontend/src/components/ui/`。
+
 同时遵守以下规则：
 
 - 先理解调用链和现有测试，再进行修改。

@@ -17,8 +17,7 @@ import { useSearchParams } from 'react-router-dom'
 import { BookOpen, FlaskConical, ScanSearch, ShieldAlert } from 'lucide-react'
 import { api, type CaseDoc } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { cn } from '@/lib/cn'
-import { PageHeader } from '@/components/PageHeader'
+import { PageFrame, Tabs } from '@/components/ui'
 import { ScanPanel } from './case-lab/ScanPanel'
 import { DissectPanel, type DissectSeed } from './case-lab/DissectPanel'
 import { CasesPanel } from './case-lab/CasesPanel'
@@ -68,45 +67,28 @@ export function CaseLab() {
   }
 
   return (
-    <div className="min-h-full bg-base pb-8">
-      <PageHeader
-        title="操盘档案"
-        subtitle="用盘后可算的痕迹，去对账事后才知道的叙事。这一页不猜谁是庄，只把「结构 → 后果」和「叙事 → 痕迹」两笔账摊开。"
-        right={
-          <div className="flex items-center gap-2 text-[10px] text-muted">
-            <span className="hidden sm:inline">判据统计：</span>
-            <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono">1 / 5 / 20 日</span>
-            <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono">匹配对照</span>
-          </div>
-        }
-      />
-
-      <div className="flex flex-wrap items-center gap-1 border-b border-border px-5 py-2">
-        {TABS.map(t => {
-          const Icon = t.icon
-          const on = tab === t.id
-          return (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              title={t.hint}
-              className={cn(
-                'flex items-center gap-1.5 rounded-btn border px-2.5 py-1 text-[11px] transition-colors',
-                on
-                  ? 'border-accent/40 bg-accent/10 text-accent'
-                  : 'border-transparent text-secondary hover:bg-elevated hover:text-foreground',
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          )
-        })}
-        <span className="ml-2 hidden text-[10px] text-muted sm:inline">
-          {TABS.find(t => t.id === tab)?.hint}
-        </span>
-      </div>
-
+    <PageFrame
+      width="wide"
+      title="操盘档案"
+      eyebrow="操盘档案 · 结构 → 后果 · 叙事 → 痕迹"
+      subtitle="用盘后可算的痕迹，去对账事后才知道的叙事。这一页不猜谁是庄，只把「结构 → 后果」和「叙事 → 痕迹」两笔账摊开。"
+      meta={(
+        <>
+          <span>判据统计</span>
+          <span className="rounded-chip border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px]">1 / 5 / 20 日</span>
+          <span className="rounded-chip border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px]">匹配对照</span>
+        </>
+      )}
+      tabs={(
+        <Tabs
+          ariaLabel="操盘档案视图"
+          items={TABS.map(t => ({ key: t.id, label: t.label, icon: t.icon, hint: t.hint }))}
+          value={tab}
+          onChange={setTab}
+          aside={TABS.find(t => t.id === tab)?.hint}
+        />
+      )}
+    >
       {tab === 'scan' && <ScanPanel onPick={pick} />}
       {tab === 'dissect' && (
         <DissectPanel seed={seed} onSaveCase={saveCase} cases={caseBrief} />
@@ -116,7 +98,7 @@ export function CaseLab() {
       )}
       {tab === 'stats' && <StatsPanel />}
 
-      <footer className="mx-5 mt-4 rounded-card border border-border bg-surface px-3 py-2 text-[10px] leading-relaxed text-muted">
+      <footer className="mt-4 rounded-card border border-border bg-surface/70 px-3 py-2.5 text-[10px] leading-[1.7] text-muted">
         <b className="text-secondary">边界声明：</b>
         本页只读本地日线（2005 起）、龙虎榜（2025-11 起）、标的维表，加上你自己录入的案例文本。
         公告全文、大宗交易、股东名册、质押与减持数据都不在仓库里，因此「本地未见痕迹」只表示
@@ -124,6 +106,6 @@ export function CaseLab() {
         页面里的结构命中是统计特征，不构成对任何主体操纵的指控，也不是交易建议。
         所有判据只用 T 日及之前的数据；T+1 收益按「次日开盘买、收盘卖」并剔除开盘即涨停的样本。
       </footer>
-    </div>
+    </PageFrame>
   )
 }

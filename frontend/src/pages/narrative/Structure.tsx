@@ -50,11 +50,11 @@ function ZoneRow({ z, cur }: { z: StateZone; cur: boolean }) {
       </span>
       <span className="relative block h-[9px] w-full overflow-hidden rounded-[2px] bg-foreground/[0.055]">
         <span
-          className={cn('absolute inset-y-0 left-0 rounded-[2px]', neg ? 'bg-emerald-600/75' : 'bg-rose-600/75')}
+          className={cn('absolute inset-y-0 left-0 rounded-[2px]', neg ? 'bg-bear/70' : 'bg-bull/70')}
           style={{ width: `${Math.max(pct, 0.6)}%` }}
         />
       </span>
-      <span className={cn('text-right font-mono tabular-nums', neg ? 'text-emerald-700' : 'text-foreground')}>
+      <span className={cn('text-right font-mono tabular-nums', neg ? 'text-bear' : 'text-foreground')}>
         {sgn(z.ew, 2)}
       </span>
       <span className="text-right font-mono tabular-nums text-sky-700">{sgn(z.hs, 2)}</span>
@@ -176,7 +176,7 @@ export function Structure({
           <div className="mt-9">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="text-[12px] font-medium text-foreground">九档：当日广度 → 未来 20 日</div>
-              <div className="font-mono text-[10.5px] tabular-nums text-muted">
+              <div className="font-mono text-[10px] tabular-nums text-muted">
                 柱=全A等权（不可交易） · 蓝字=沪深300 · 末列=命中
               </div>
             </div>
@@ -210,7 +210,7 @@ export function Structure({
                   <span>60 日 <span className="text-foreground">{sgn(c.r60)}%</span></span>
                 </div>
                 <div className="mt-2 text-[12px] leading-[1.7] text-secondary">{c.note}</div>
-                <div className="mt-1 font-mono text-[10.5px] tabular-nums text-muted">
+                <div className="mt-1 font-mono text-[10px] tabular-nums text-muted">
                   同格 n={c.n} · 60 日命中 {c.hit}%
                 </div>
               </div>
@@ -225,9 +225,9 @@ export function Structure({
                 { head: 'CAGR', align: 'right', render: r => <span className={cn('font-mono text-[12px] tabular-nums', r.tone === 'warn' ? 'text-warning' : '')}>{r.cagr.toFixed(2)}%</span> },
                 { head: '最大回撤', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.dd.toFixed(1)}%</span> },
                 { head: 'Sharpe', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.sharpe.toFixed(2)}</span> },
-                { head: '均仓', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.avgPos}%</span> },
-                { head: '2014 后', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.y14.toFixed(2)}% <span className="text-[10px]">/ bh {r.y14bh.toFixed(2)}%</span></span> },
-                { head: '说明', render: r => <span className="text-[11.5px] leading-[1.6] text-muted">{r.note}</span> },
+                { head: '均仓', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.avgPos}%</span> },
+                { head: '2014 后', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.y14.toFixed(2)}% <span className="text-[10px]">/ bh {r.y14bh.toFixed(2)}%</span></span> },
+                { head: '说明', render: r => <span className="text-[11px] leading-[1.6] text-muted">{r.note}</span> },
               ]}
               rows={STATE_BACKTEST}
               rowKey={r => r.name}

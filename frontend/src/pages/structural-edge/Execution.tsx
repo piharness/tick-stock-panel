@@ -328,12 +328,12 @@ export function Ledger({ payload, onOpenSymbol }: {
               aria-label={`查看 ${e.best_symbol}${e.best_name ? ` ${e.best_name}` : ''} 的 K 线`}
               className="text-left hover:text-accent"
             >
-              <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
+              <span className="block text-[12px] text-foreground">{e.best_name ?? '—'}</span>
               <span className="block font-mono text-[11px] tabular-nums text-muted underline-offset-2 group-hover:underline">{e.best_symbol}</span>
             </button>
           ) : (
             <>
-              <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
+              <span className="block text-[12px] text-foreground">{e.best_name ?? '—'}</span>
               <span className="font-mono text-[11px] tabular-nums text-muted">{e.best_symbol ?? ''}</span>
             </>
           )}

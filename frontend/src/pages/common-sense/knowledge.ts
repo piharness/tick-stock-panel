@@ -98,8 +98,8 @@ export const CERTAINTY_META: Record<Certainty, { label: string; hint: string }> 
 
 /** 确定性色标：体系图、速查列表共用同一套，避免两处各配一次色。 */
 export const CERTAINTY_CHIP: Record<Certainty, string> = {
-  'hard-rule': 'border border-red-500/30 bg-red-500/10 text-red-600',
-  'strong-consensus': 'border border-amber-500/30 bg-amber-500/10 text-amber-600',
+  'hard-rule': 'border border-danger/30 bg-danger/10 text-danger',
+  'strong-consensus': 'border border-warning/30 bg-warning/10 text-warning',
   'probabilistic': 'border border-sky-500/30 bg-sky-500/10 text-sky-600',
   'heuristic': 'border border-border bg-elevated/50 text-muted',
 }

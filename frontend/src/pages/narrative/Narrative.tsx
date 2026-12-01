@@ -19,6 +19,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
+import { PageFrame } from '@/components/ui'
 import {
   Section, DataTable, Callout, Tag, Tiles, Tile, StatGrid, Empty, Cadence, type Col,
 } from '../structural-edge/ui'
@@ -80,14 +81,14 @@ const lawCols: Col<LawRow>[] = [
 const legCols: Col<LegRow>[] = [
   { head: '腿', w: '9%', render: r => <span className="text-[12px] font-medium text-foreground">{r.leg}</span> },
   { head: '对象', w: '16%', render: r => <span className="text-[12px] leading-[1.6] text-secondary">{r.object}</span> },
-  { head: '本仓已完成的检验', w: '26%', render: r => <span className="text-[11.5px] leading-[1.6] text-muted">{r.tests}</span> },
-  { head: '读数', w: '26%', render: r => <span className="text-[11.5px] leading-[1.6] text-foreground">{r.read}</span> },
-  { head: '用法', render: r => <span className="text-[11.5px] leading-[1.6] text-secondary">{r.use}</span> },
+  { head: '本仓已完成的检验', w: '26%', render: r => <span className="text-[11px] leading-[1.6] text-muted">{r.tests}</span> },
+  { head: '读数', w: '26%', render: r => <span className="text-[11px] leading-[1.6] text-foreground">{r.read}</span> },
+  { head: '用法', render: r => <span className="text-[11px] leading-[1.6] text-secondary">{r.use}</span> },
 ]
 
 const doseCols: Col<DoseRow>[] = [
   { head: '当日涨停家数', w: '96px', render: r => <span className="text-[12px] font-medium text-foreground">{r.bucket}</span> },
-  { head: '样本', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{num(r.n)}</span> },
+  { head: '样本', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{num(r.n)}</span> },
   {
     head: '未来 5 日',
     render: r => <span className={cn('font-mono text-[12px] tabular-nums', tone(r.x5))}>{sgn(r.x5)}<span className="ml-1 text-[10px] text-muted">t {sgn(r.x5t, 2)}</span></span>,
@@ -98,13 +99,13 @@ const doseCols: Col<DoseRow>[] = [
   },
   {
     head: '2025 x20',
-    render: r => <span className={cn('font-mono text-[11.5px] tabular-nums', tone(r.y2025 ?? 0))}>{r.y2025 == null ? '—' : sgn(r.y2025)}</span>,
+    render: r => <span className={cn('font-mono text-[11px] tabular-nums', tone(r.y2025 ?? 0))}>{r.y2025 == null ? '—' : sgn(r.y2025)}</span>,
   },
   {
     head: '2026 x20',
-    render: r => <span className={cn('font-mono text-[11.5px] tabular-nums', tone(r.y2026 ?? 0))}>{r.y2026 == null ? '—' : sgn(r.y2026)}</span>,
+    render: r => <span className={cn('font-mono text-[11px] tabular-nums', tone(r.y2026 ?? 0))}>{r.y2026 == null ? '—' : sgn(r.y2026)}</span>,
   },
-  { head: '波动比', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.vr.toFixed(3)}</span> },
+  { head: '波动比', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.vr.toFixed(3)}</span> },
 ]
 
 const pairCols: Col<PairRow>[] = [
@@ -117,23 +118,23 @@ const pairCols: Col<PairRow>[] = [
     render: r => (
       <span className={cn('font-mono text-[12px] tabular-nums', tone(r.diff))}>
         {r.unit === 'bp' ? sgn(r.diff) : r.diff.toFixed(2)}
-        <span className="ml-1.5 text-[10.5px] text-muted">/ {r.t == null ? '—' : sgn(r.t, 2)}</span>
+        <span className="ml-1.5 text-[10px] text-muted">/ {r.t == null ? '—' : sgn(r.t, 2)}</span>
       </span>
     ),
   },
-  { head: '负向日', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.win.toFixed(0)}%</span> },
+  { head: '负向日', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.win.toFixed(0)}%</span> },
 ]
 
 const tierCols: Col<TierRow>[] = [
   { head: '名次', w: '30%', render: r => <span className="text-[12px] text-foreground">{r.tier}</span> },
   { head: '20 日配对差', align: 'right', render: r => <span className={cn('font-mono text-[12px] tabular-nums', tone(r.diff))}>{sgn(r.diff)}bp</span> },
   { head: 't', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums text-muted">{sgn(r.t, 2)}</span> },
-  { head: '天数', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.days}</span> },
+  { head: '天数', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.days}</span> },
 ]
 
 const evBucketCols: Col<EventBucketRow>[] = [
   { head: '解禁 / 流通', w: '14%', render: r => <span className="text-[12px] font-medium text-foreground">{r.bucket}</span> },
-  { head: '事件', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{num(r.events)}</span> },
+  { head: '事件', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{num(r.events)}</span> },
   {
     head: '解禁前 20 日',
     align: 'right',
@@ -160,7 +161,7 @@ const evMomCols: Col<EventMomentumRow>[] = [
 
 const evKindCols: Col<EventKindRow>[] = [
   { head: '限售类型（≥10% 桶）', w: '26%', render: r => <span className="text-[12px] text-foreground">{r.kind}</span> },
-  { head: '事件', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{num(r.events)}</span> },
+  { head: '事件', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{num(r.events)}</span> },
   {
     head: '解禁前 20 日',
     align: 'right',
@@ -186,43 +187,39 @@ export function Narrative() {
   const liveRows = LIVE_BLOCKS.map(x => ({ ...x, block: b?.[x.key as keyof NarrativeLedger['blocks']] }))
 
   return (
-    <div className="mx-auto max-w-[1180px] px-6 pb-24 pt-8">
-      <header className="flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            每日复盘 · 收盘后更新（{b?.review?.date ?? b?.shocks?.as_of ?? META.asOf}）
-          </div>
-          <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
-            复盘<span className="mx-2.5 font-light text-muted/40">/</span>今天发生了什么，明天做什么
-          </h1>
-          <p className="mt-3 max-w-[46em] text-[14px] leading-[1.8] text-secondary">
-            每天收盘后自动生成：今天的定性、和昨天比什么变了、为什么、昨天的判断兑现没有、
-            明天涨平跌三态分别怎么做。判断写下来才有资格被检验，
-            <span className="text-foreground">所以每一篇都留档，不回头改</span>。
-            下面的账本记的是同一件事的另一面——每次点火在 T+1 / T+3 / T+5 / T+20 的结算。
-          </p>
-        </div>
-        <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
-          <div className="font-mono tabular-nums">冻结读数 {META.asOf}</div>
-          <div>{META.sample}</div>
-          <div>{META.universe}</div>
-          <div className="text-warning">
+    <PageFrame
+      width="reading"
+      sticky
+      wrapSubtitle
+      title="复盘 / 今天发生了什么，明天做什么"
+      eyebrow={`每日复盘 · 收盘后更新（${b?.review?.date ?? b?.shocks?.as_of ?? META.asOf}）`}
+      subtitle="每天收盘后自动生成：今天的定性、和昨天比什么变了、为什么、昨天的判断兑现没有、明天涨平跌三态分别怎么做。判断写下来才有资格被检验，所以每一篇都留档，不回头改。"
+      meta={(
+        <>
+          <span className="font-mono tabular-nums">冻结读数 {META.asOf}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>{META.sample}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>{META.universe}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span className="text-warning">
             仓位 {b?.structure?.ok ? (() => { const m = b.structure.metrics; const [lo, hi] = effectiveCap(m?.above20_pct ?? 0, m?.d5_pp ?? m?.d_above_pp ?? 0, b.structure.position_cap_pct); return lo === hi ? `${lo}%` : `${lo}–${hi}%` })() : '—'} · 叙事 1 条排除
-          </div>
-        </div>
-      </header>
-
+          </span>
+        </>
+      )}
+    >
+      <div className="max-w-[980px]">
       <DailyReview data={b?.review} loading={q.isLoading} />
 
-      <div className="mt-16 border-t border-border pt-6">
+      <div className="mt-10 border-t border-border pt-5">
         <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} compact />
       </div>
 
-      <details className="mt-16 border-t border-border pt-6">
+      <details className="mt-10 border-t border-border pt-5">
         <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">
           归档 · 叙事收据与结构五卷（2026-11-28 冻结，展开查看）
         </summary>
-        <p className="mt-3 max-w-[46em] text-[12px] leading-[1.8] text-muted">
+        <p className="mt-3 max-w-[74ch] text-[12px] leading-[1.8] text-muted">
           三条腿（叙事 / 日结算 / 事件）全部为零或不可识别；唯一活口是解禁前 20 日的负漂移（−276bp），
           只够做排除。下面保留完整论证与数字，方便复核，但不再是每日要读的部分。
         </p>
@@ -311,7 +308,7 @@ export function Narrative() {
             漂移被提前支付，剩下的只有回吐。
           </p>
         </Callout>
-        <p className="mt-5 max-w-[46em] text-[13px] leading-[1.8] text-muted">
+        <p className="mt-5 max-w-[74ch] text-[13px] leading-[1.8] text-muted">
           这条定律把 /chip 的两个相反结果收成一个：两融（逐日盯市）无漂移，质押贴线（事件盯市）
           +291bp。搬到大盘，问题从「哪条叙事会涨」变成「这条叙事用哪种频率结算」。
         </p>
@@ -604,7 +601,7 @@ export function Narrative() {
           <DataTable
             cols={[
               { head: '#', w: '36px', render: r => <span className="font-mono text-[11px] text-muted">{r.rank}</span> },
-              { head: '概念', w: '20%', render: r => <span className="text-[12.5px] font-medium text-foreground">{r.member}</span> },
+              { head: '概念', w: '20%', render: r => <span className="text-[12px] font-medium text-foreground">{r.member}</span> },
               { head: '涨停', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.limit_up_count}</span> },
               { head: '最高板', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.max_boards}</span> },
               { head: '二板+', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums text-muted">{r.ge2_count}</span> },
@@ -622,7 +619,7 @@ export function Narrative() {
               {
                 head: '额占比',
                 align: 'right',
-                render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{r.amt_share_pct.toFixed(2)}%</span>,
+                render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{r.amt_share_pct.toFixed(2)}%</span>,
               },
             ]}
             rows={b.mainline.rows ?? []}
@@ -738,7 +735,7 @@ export function Narrative() {
         ) : (
           <DataTable
             cols={[
-              { head: '指数', w: '18%', render: r => <span className="text-[12.5px] font-medium text-foreground">{r.name}</span> },
+              { head: '指数', w: '18%', render: r => <span className="text-[12px] font-medium text-foreground">{r.name}</span> },
               { head: '收盘', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.close.toFixed(2)}</span> },
               {
                 head: '当日',
@@ -769,15 +766,15 @@ export function Narrative() {
         {b?.index?.ok && (b.index.etf_rows ?? []).length > 0 && (
           <div className="mt-8">
             <div className="text-[12px] font-medium text-foreground">宽基 ETF：逐日结算的那一层</div>
-            <p className="mt-1.5 max-w-[46em] text-[12px] leading-[1.7] text-muted">
+            <p className="mt-1.5 max-w-[74ch] text-[12px] leading-[1.7] text-muted">
               宽基 ETF 的份额申赎在收盘完成，折溢价当天被套利抹平，所以它读不出方向。
               可以读的是两件事：波动分位（拥挤度）与 5 日跟踪偏离（ETF 收益 − 标的指数收益）。
               偏离为正，说明二级市场在抢筹、把价格推到净值之上——这是申赎套利还没做完的痕迹。
             </p>
             <DataTable
               cols={[
-                { head: 'ETF', w: '18%', render: r => <span className="text-[12.5px] font-medium text-foreground">{r.name}</span> },
-                { head: '标的', w: '12%', render: r => <span className="font-mono text-[10.5px] text-muted">{r.index_symbol}</span> },
+                { head: 'ETF', w: '18%', render: r => <span className="text-[12px] font-medium text-foreground">{r.name}</span> },
+                { head: '标的', w: '12%', render: r => <span className="font-mono text-[10px] text-muted">{r.index_symbol}</span> },
                 { head: '收盘', align: 'right', render: r => <span className="font-mono text-[12px] tabular-nums">{r.close.toFixed(3)}</span> },
                 {
                   head: '当日',
@@ -796,7 +793,7 @@ export function Narrative() {
                   align: 'right',
                   render: r => <span className={cn('font-mono text-[12px] tabular-nums', tone(r.track5_pp))}>{sgn(r.track5_pp, 2)}pp</span>,
                 },
-                { head: '成交额', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums text-muted">{num(r.amt_yi, 1)} 亿</span> },
+                { head: '成交额', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums text-muted">{num(r.amt_yi, 1)} 亿</span> },
               ]}
               rows={b.index.etf_rows ?? []}
               rowKey={r => r.symbol}
@@ -831,8 +828,8 @@ export function Narrative() {
             {(b.words.rows ?? []).map(w => (
               <span key={w.word} className="inline-flex items-baseline gap-2 border-b border-border/60 pb-1">
                 <span className="text-[13px] text-foreground">{w.word}</span>
-                <span className="font-mono text-[10.5px] tabular-nums text-muted">{w.n} 次</span>
-                <span className={cn('font-mono text-[10.5px] tabular-nums', tone(w.net_yi))}>{sgn(w.net_yi, 2)} 亿</span>
+                <span className="font-mono text-[10px] tabular-nums text-muted">{w.n} 次</span>
+                <span className={cn('font-mono text-[10px] tabular-nums', tone(w.net_yi))}>{sgn(w.net_yi, 2)} 亿</span>
               </span>
             ))}
           </div>
@@ -901,7 +898,7 @@ export function Narrative() {
                           <span className="w-[86px] shrink-0 text-right font-mono text-[11px] tabular-nums text-secondary">
                             {x.mcap_yi.toFixed(1)} 亿
                           </span>
-                          <span className="w-[42px] shrink-0 text-right font-mono text-[10.5px] tabular-nums text-muted">{x.n} 只</span>
+                          <span className="w-[42px] shrink-0 text-right font-mono text-[10px] tabular-nums text-muted">{x.n} 只</span>
                         </div>
                       )
                     })}
@@ -919,12 +916,12 @@ export function Narrative() {
                       </span>
                     ),
                   },
-                  { head: '解禁市值', align: 'right', render: r => <span className="font-mono text-[11.5px] tabular-nums">{r.mcap_yi.toFixed(1)} 亿</span> },
+                  { head: '解禁市值', align: 'right', render: r => <span className="font-mono text-[11px] tabular-nums">{r.mcap_yi.toFixed(1)} 亿</span> },
                   {
                     head: '占流通',
                     align: 'right',
                     render: r => (
-                      <span className={cn('font-mono text-[11.5px] tabular-nums', r.ratio_pct >= 10 ? 'text-danger' : 'text-muted')}>
+                      <span className={cn('font-mono text-[11px] tabular-nums', r.ratio_pct >= 10 ? 'text-danger' : 'text-muted')}>
                         {r.ratio_pct.toFixed(1)}%
                       </span>
                     ),
@@ -1030,6 +1027,7 @@ export function Narrative() {
         </div>
       </Section>
       </details>
-    </div>
+      </div>
+    </PageFrame>
   )
 }

@@ -30,7 +30,7 @@ import {
   api,
   type TableGameScan,
 } from '@/lib/api'
-import { PageHeader } from '@/components/PageHeader'
+import { Button, PageFrame } from '@/components/ui'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import {
@@ -146,30 +146,32 @@ export function Battleflow() {
   }
 
   return (
-    <div className="min-h-full bg-base pb-6">
-      <PageHeader
-        title="博弈链路"
+    <PageFrame
+      eyebrow="博弈链路 · 谁在对面 · 他的约束有多硬"
+      title="博弈链路"
+      width="full"
         subtitle="同一根 K 线，六种钱读出六种意思。这一页不预测明天，只回答三件事：今天谁在对面、他的约束有多硬、你什么时候才看得到他的动作。"
-        right={
+        actions={
           <div className="flex items-center gap-2">
-            <span className="hidden font-mono text-[11px] text-muted sm:inline">
-              {scan.data?.trade_date ?? overview.data?.as_of ?? '—'}
+            <span className="hidden font-mono text-[10px] tabular-nums text-muted sm:inline">
+              榜单 {scan.data?.trade_date ?? overview.data?.as_of ?? '—'}
             </span>
-            <button
+            <Button
+              icon={RefreshCw}
+              variant="outline"
               onClick={() => {
                 void overview.refetch(); void scan.refetch()
                 void game.refetch(); void board.refetch()
               }}
-              className="flex items-center gap-1 rounded-btn border border-border bg-surface px-2.5 py-1.5 text-xs text-secondary transition-colors hover:bg-elevated hover:text-foreground"
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', (scan.isFetching || fresh.pulling) && 'animate-spin')} /> 刷新
-            </button>
+              <span className={cn(scan.isFetching || fresh.pulling ? 'animate-pulse' : undefined)}>刷新</span>
+            </Button>
           </div>
         }
-      />
+    >
 
       {/* 交易时段条 —— 回答「现在能做什么」，不是「现在几点」 */}
-      <div className="border-b border-border px-5 py-2">
+      <div className="border-b border-border py-2">
         <div className="flex flex-wrap items-center gap-2">
           <Clock className="h-3.5 w-3.5 text-muted" />
           {PHASE_ORDER.map((p, i) => {
@@ -194,7 +196,7 @@ export function Battleflow() {
       </div>
 
       {/* 三条判断：一屏读完，不用滚 */}
-      <div className="grid grid-cols-1 gap-2 px-5 py-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-3">
         <div className="rounded-card border border-border bg-surface px-3 py-2">
           <div className="text-[10px] text-muted">今天谁在对面（{top?.scan.trade_date ?? '—'}）</div>
           <div className="mt-0.5 truncate text-[13px] text-foreground">
@@ -242,7 +244,7 @@ export function Battleflow() {
       </div>
 
       {/* ===== ① 扫描 + ② 明早的判定 ===== */}
-      <div className="px-5">
+      <div className="">
         <Scan
           scan={scan.data}
           active={activeSymbol}
@@ -267,7 +269,7 @@ export function Battleflow() {
       </div>
 
       {/* ===== ③ 个股实例：时间轴 + 规则台 ===== */}
-      <div className="mt-5 px-5">
+      <div className="mt-6">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="text-[13px] font-semibold text-foreground">个股实例</h2>
           <span className="text-[10px] text-muted">
@@ -355,7 +357,7 @@ export function Battleflow() {
           <div className="rounded-card border border-border bg-surface p-3">
             <div className="mb-2 flex items-baseline gap-2">
               <span className="text-[11px] font-medium text-foreground">事件时间轴</span>
-              <span className="text-[9px] text-muted">右端是「你什么时候能看到」</span>
+              <span className="text-[10px] text-muted">右端是「你什么时候能看到」</span>
             </div>
             <Timeline
               events={b?.events ?? []}
@@ -367,7 +369,7 @@ export function Battleflow() {
       </div>
 
       {/* ===== ④ 账本 + 名册 ===== */}
-      <div className="mt-5 px-5">
+      <div className="mt-6">
         {g ? <Ledger ledger={g.ledger} /> : (
           <div className={cn(
             'rounded-card border px-3 py-2 text-[11px]',
@@ -380,7 +382,7 @@ export function Battleflow() {
         )}
       </div>
 
-      <div className="mt-4 px-5">
+      <div className="mt-6">
         <div className="mb-2 flex flex-wrap items-baseline gap-2">
           <h2 className="text-[13px] font-semibold text-foreground">对手盘名册</h2>
           <span className="text-[10px] text-muted">
@@ -391,28 +393,28 @@ export function Battleflow() {
       </div>
 
       {/* ===== ⑤ 看不见的部分 + ⑥ 信息链 ===== */}
-      <div className="mt-4 px-5">
+      <div className="mt-6">
         {g && <Unobservable objects={g.objects} tables={g.missing_tables} />}
       </div>
 
       {g?.retail && (
-        <p className="px-5 pt-3 text-[10px] leading-relaxed text-secondary">
+        <p className="mt-3 text-[10px] leading-relaxed text-secondary">
           散户体感代理：全市场 {g.retail.n} 只票里，<b className="text-foreground">{ratio(g.retail.under_pct)}</b>
           的现价低于自己近 20 日均价，中位差 {g.retail.median_gap_pct}%。
           这就是「指数还行、我却一直在亏」的算术来源——不是错觉。
         </p>
       )}
 
-      <div className="mt-3 px-5">
+      <div className="mt-6">
         {g && <InfoChain items={g.info_chain} />}
       </div>
 
-      <p className="px-5 pt-4 text-[10px] leading-relaxed text-muted">
+      <p className="mt-4 border-t border-border pt-3 text-[10px] leading-relaxed text-muted">
         本页的「可观测 / 只有代理 / 无数据」是三种不同的东西，不能混读：
         标「无数据」的对象不是不重要，是本地缺那张表（十大股东、解禁、大宗交易、质押、ETF 份额）。
         扫描层、名册与账本的重算入口是 <code className="font-mono">python -m app.services.table_game --scan</code>，
         与页面同源；账本里的每个数字都能用那条命令复现。
       </p>
-    </div>
+    </PageFrame>
   )
 }

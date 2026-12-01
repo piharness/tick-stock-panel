@@ -220,9 +220,9 @@ const DOT: Record<KnowledgeItem['certainty'], string> = {
 }
 
 const TONE_CHIP: Record<AnchorResult['tone'], string> = {
-  danger: 'bg-red-500/10 text-red-600',
-  warn: 'bg-amber-500/10 text-amber-600',
-  ok: 'bg-emerald-500/10 text-emerald-600',
+  danger: 'bg-danger/10 text-danger',
+  warn: 'bg-warning/10 text-warning',
+  ok: 'bg-accent/10 text-accent',
   neutral: 'bg-elevated text-secondary',
 }
 
@@ -263,9 +263,9 @@ export function ItemDetail({
 
       {/* 常见误解 —— 这一页最值钱的一行 */}
       <div className="mt-2 flex items-start gap-1.5 rounded border border-amber-500/25 bg-amber-500/[0.06] px-2 py-1.5">
-        <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
+        <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
         <p className="text-[10px] leading-relaxed text-secondary">
-          <b className="text-amber-600">常见误解：</b>{item.misconception}
+          <b className="text-warning">常见误解：</b>{item.misconception}
         </p>
       </div>
 
@@ -388,8 +388,8 @@ export function ItemDetail({
 }
 
 const TONE_TEXT: Record<AnchorResult['tone'], string> = {
-  danger: 'text-red-600',
-  warn: 'text-amber-600',
-  ok: 'text-emerald-600',
+  danger: 'text-danger',
+  warn: 'text-warning',
+  ok: 'text-accent',
   neutral: 'text-foreground',
 }

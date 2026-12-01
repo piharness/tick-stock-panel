@@ -18,11 +18,10 @@
  *   - 所有面板常驻 DOM，非当前视图用 hidden 隐藏（可被检索/测试读到）；
  *   - 默认视图仍是「执行」，因为它是唯一每天需要看的一章。
  */
-import {
-  createContext, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
-} from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Archive as ArchiveIcon, BarChart3, BookOpen, ListChecks, Wrench, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { Tabs } from '@/components/ui'
 
 /** 图书馆的五章。每天要看的「执行」已拆成独立页面 /handbook（机会雷达）。 */
 export type TabKey = 'mandate' | 'evidence' | 'rules' | 'archive' | 'tools'
@@ -155,11 +154,10 @@ export function CrossLink({
 }
 
 /**
- * 顶层视图切换。固定在滚动容器顶部，长页里也能随时换视图。
+ * 顶层视图切换。委托给全局 Tabs —— 这一页不再自己实现一套 tablist。
  *
- * 这一版去掉了图标：六个 14px 的图标 + 六段 10px 的频率说明，把 tab 条变成了
- * 第二张目录。现在只留两行 —— 章名（13.5px）与频率（10.5px）——
- * 频率仍写在 tab 上（nav.test.tsx 守），但降为脚注级；图标留给左侧目录。
+ * 两行布局（章名 + 更新频率）是图书馆特有的信息: 频率是"什么时候该重读这一章"，
+ * 与章名同等重要，所以常显而不是塞进 title。视觉上与其它页共用同一条下划线 tab。
  */
 export function PageTabs({
   active, onChange,
@@ -167,76 +165,21 @@ export function PageTabs({
   active: TabKey
   onChange: (key: TabKey) => void
 }) {
-  const btns = useRef<Array<HTMLButtonElement | null>>([])
-  const listRef = useRef<HTMLDivElement>(null)
-
-  // 窄屏 tab 条横向滚动：切到靠右的视图（或深链进来）时，把当前 tab 滚到中间。
-  useEffect(() => {
-    const i = TABS.findIndex(t => t.key === active)
-    const btn = btns.current[i]
-    const list = listRef.current
-    if (!btn || !list) return
-    const listRect = list.getBoundingClientRect()
-    const btnRect = btn.getBoundingClientRect()
-    if (listRect.width === 0) return
-    const target = list.scrollLeft + btnRect.left - listRect.left - (listRect.width - btnRect.width) / 2
-    if (typeof list.scrollTo === 'function') list.scrollTo({ left: Math.max(0, target), behavior: 'smooth' })
-  }, [active])
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, i: number) => {
-    let next = -1
-    if (e.key === 'ArrowRight') next = (i + 1) % TABS.length
-    else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = TABS.length - 1
-    if (next < 0) return
-    e.preventDefault()
-    btns.current[next]?.focus()
-    onChange(TABS[next].key)
-  }
-
   return (
-    <div className="sticky top-0 z-20 -mx-6 mt-7 border-b border-border bg-base/95 backdrop-blur supports-[backdrop-filter]:bg-base/80">
-      <div
-        ref={listRef}
-        role="tablist"
-        aria-label="投资手册章节"
-        className="flex gap-1 overflow-x-auto px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {TABS.map((t, i) => {
-          const on = active === t.key
-          /** tab 上只留频率的前半句（「冻结 · 只随裁决改」→「冻结」）；完整说明在左侧目录。 */
-          const short = t.cadence.split('·')[0].trim()
-          return (
-            <button
-              key={t.key}
-              ref={el => { btns.current[i] = el }}
-              id={`se-tab-${t.key}`}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              aria-controls={`se-panel-${t.key}`}
-              tabIndex={on ? 0 : -1}
-              onClick={() => onChange(t.key)}
-              onKeyDown={e => onKeyDown(e, i)}
-              className={cn(
-                'group relative flex shrink-0 flex-col items-start border-b-2 px-3.5 pb-3 pt-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40',
-                on ? 'border-accent' : 'border-transparent hover:border-border',
-              )}
-            >
-              <span className={cn('flex items-baseline gap-1.5 text-[14px] font-medium leading-none transition-colors', on ? 'text-foreground' : 'text-secondary group-hover:text-foreground')}>
-                {t.label}
-              </span>
-              <span className={cn('mt-2 text-[11px] leading-none tracking-[0.04em] transition-colors', on ? 'text-secondary' : 'text-muted')}>
-                {short}
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-base via-base/80 to-transparent lg:hidden" />
-      <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-base via-base/80 to-transparent lg:hidden" />
-    </div>
+    <Tabs
+      ariaLabel="投资手册章节"
+      idPrefix="se"
+      variant="stacked"
+      items={TABS.map(t => ({
+        key: t.key,
+        label: t.label,
+        icon: t.icon,
+        note: t.cadence.split('·')[0].trim(),
+        hint: t.hint,
+      }))}
+      value={active}
+      onChange={onChange}
+    />
   )
 }
 
@@ -327,9 +270,11 @@ export function SectionRail({
 export function TabLayout({ tab, items, children }: { tab: TabKey; items: RailItem[]; children: ReactNode }) {
   const def = TABS.find(t => t.key === tab) ?? TABS[0]
   return (
-    <div className="mt-10 grid gap-9 xl:grid-cols-[188px_minmax(0,1fr)] xl:gap-14">
+    <div className="mt-7 grid gap-8 xl:grid-cols-[176px_minmax(0,1fr)] xl:gap-10">
       <SectionRail items={items} cadence={def.cadence} hint={def.hint} />
-      <div className="min-w-0">
+      {/* 正文列宽 720px：节标题的 hairline、表格、正文共用同一条右边界。
+          此前 hairline 铺满整行、正文只有 68ch，右侧空出一截, 看起来像排版坏了。 */}
+      <div className="min-w-0 max-w-[720px]">
         {/* 窄屏没有左侧目录：只补一句「这一章多久变一次」，频率本身已写在 tab 上，不再重复。 */}
         <p className="mb-8 max-w-[46em] text-[12px] leading-[1.7] text-muted xl:hidden">{def.hint}</p>
         {children}

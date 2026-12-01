@@ -49,7 +49,7 @@ export function StatsPanel() {
   const s = stats.data
 
   return (
-    <div className="px-5 py-3">
+    <div className="px-0 py-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-3 text-muted">
           <span>

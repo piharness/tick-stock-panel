@@ -254,12 +254,12 @@ export function AuditCard({ a }: { a: NarrativeAudit }) {
           <div className="shrink-0 pt-[2px]">
             <Tag tone={VERDICT_TONE[a.verdict.tone] ?? 'muted'}>{a.verdict.tag}</Tag>
           </div>
-          <p className="text-[12.5px] leading-[1.8] text-secondary">{a.verdict.text}</p>
+          <p className="text-[12px] leading-[1.8] text-secondary">{a.verdict.text}</p>
         </div>
       ) : null}
 
       {reg ? (
-        <p className="border-b border-border/60 px-4 py-3 text-[12.5px] leading-[1.8] text-secondary">
+        <p className="border-b border-border/60 px-4 py-3 text-[12px] leading-[1.8] text-secondary">
           「前期跌多少 + 波动多大」解释了当日个股差异的
           <span className="font-mono text-foreground"> {Math.round(reg.r2 * 100)}%</span>
           {gap != null ? (

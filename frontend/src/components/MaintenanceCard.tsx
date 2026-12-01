@@ -90,11 +90,11 @@ export function MaintenanceCard() {
   if (status.isError || !data) {
     return (
       <div className="mt-4 flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3">
-        <div className="text-[11.5px] text-secondary">维护状态读取失败：{String((status.error as Error)?.message ?? '未知原因')}</div>
+        <div className="text-[11px] text-secondary">维护状态读取失败：{String((status.error as Error)?.message ?? '未知原因')}</div>
         <button
           type="button"
           onClick={() => void status.refetch()}
-          className="flex items-center gap-1 rounded border border-border px-2 py-1 text-[10.5px] text-secondary hover:text-foreground"
+          className="flex items-center gap-1 rounded border border-border px-2 py-1 text-[10px] text-secondary hover:text-foreground"
         >
           <RefreshCw className="h-3 w-3" /> 重试
         </button>
@@ -113,7 +113,7 @@ export function MaintenanceCard() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className={cn('h-1.5 w-1.5 rounded-full', fresh ? 'bg-accent' : 'bg-warning')} />
-            <span className="text-[12.5px] font-medium text-foreground">自动维护</span>
+            <span className="text-[12px] font-medium text-foreground">自动维护</span>
             <span className="text-[10px] text-secondary">
               {PHASE[data.phase] ?? data.phase}
               {data.expected ? ` · 应收盘日 ${data.expected}` : ''}
@@ -131,7 +131,7 @@ export function MaintenanceCard() {
               type="button"
               onClick={() => cancel.mutate(job.id)}
               disabled={cancel.isPending}
-              className="rounded border border-border px-2 py-1 text-[10.5px] text-secondary hover:text-foreground disabled:opacity-40"
+              className="rounded border border-border px-2 py-1 text-[10px] text-secondary hover:text-foreground disabled:opacity-40"
             >
               停止
             </button>
@@ -150,7 +150,7 @@ export function MaintenanceCard() {
             disabled={running || run.isPending || fresh}
             onClick={() => run.mutate()}
             className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition-colors',
+              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium transition-colors',
               fresh
                 ? 'cursor-default border border-border text-secondary'
                 : 'bg-accent text-white hover:opacity-90 disabled:opacity-60',
@@ -177,7 +177,7 @@ export function MaintenanceCard() {
       )}
 
       {(failed || startError) && (
-        <div className="mt-2 flex items-start gap-1.5 text-[10.5px] leading-relaxed text-danger">
+        <div className="mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-danger">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
           <span>{startError ? `无法启动更新：${startError}` : `上次更新失败：${failed}`}</span>
           <button type="button" onClick={() => run.mutate()} className="shrink-0 underline underline-offset-2">重试</button>
@@ -193,7 +193,7 @@ export function MaintenanceCard() {
 
 function DomainLine({ d }: { d: MaintenanceDomain }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-1.5 text-[10.5px]">
+    <div className="flex min-w-0 items-baseline gap-1.5 text-[10px]">
       <span className={cn('h-1.5 w-1.5 shrink-0 self-center rounded-full', d.stale ? 'bg-warning' : 'bg-accent/70')} />
       <span className="font-medium text-foreground">{d.label}</span>
       <span className="font-mono tabular-nums text-secondary">{d.asof ?? '未生成'}</span>

@@ -43,7 +43,7 @@ const TONE_DOT: Record<Tone, string> = {
  */
 export function Tag({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] leading-[1.5] text-secondary">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] leading-[1.5] text-secondary">
       <span aria-hidden className={cn('h-[5px] w-[5px] shrink-0 rounded-full', TONE_DOT[tone])} />
       <span>{children}</span>
     </span>
@@ -69,7 +69,7 @@ const CADENCE_LABEL: Record<CadenceKind, string> = {
 export function Cadence({ kind, note }: { kind: CadenceKind; note?: string }) {
   const live = kind === 'daily'
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] leading-none text-muted">
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px] leading-none text-muted">
       {live && <span aria-hidden className="h-[5px] w-[5px] rounded-full bg-accent" />}
       <span className={live ? 'text-secondary' : undefined}>{CADENCE_LABEL[kind]}</span>
       {note && <span className="text-muted/80">· {note}</span>}
@@ -86,9 +86,9 @@ export function Cadence({ kind, note }: { kind: CadenceKind; note?: string }) {
 export function Stat({ k, v, d }: { k: string; v: string; d?: string }) {
   return (
     <div className="border-t border-border pt-3">
-      <div className="text-[12px] leading-4 text-muted">{k}</div>
-      <div className="mt-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-foreground">{v}</div>
-      {d && <div className="mt-2 text-[12px] leading-[1.65] text-muted">{d}</div>}
+      <div className="text-[10px] leading-4 text-muted">{k}</div>
+      <div className="mt-2 font-mono text-[20px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-foreground">{v}</div>
+      {d && <div className="mt-2 text-[10px] leading-[1.55] text-muted">{d}</div>}
     </div>
   )
 }
@@ -132,17 +132,17 @@ export function Section({
   const stale = (lag ?? 0) > 0
   const hasMeta = Boolean(source || asOf || stale || drift)
   return (
-    <section id={id} className={cn('scroll-mt-28', first ? '' : 'mt-16', className)}>
+    <section id={id} className={cn('scroll-mt-28', first ? '' : 'mt-11', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-b border-border pb-3">
-        <h2 className="flex min-w-0 items-baseline gap-3 text-[18px] font-semibold leading-[1.4] tracking-[-0.01em] text-foreground">
-          {no && <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-muted">{no}</span>}
+        <h2 className="flex min-w-0 items-baseline gap-3 text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-foreground">
+          {no && <span className="shrink-0 font-mono text-[10px] font-medium tabular-nums text-muted">{no}</span>}
           <span className="min-w-0">{title}</span>
         </h2>
         {actions}
       </div>
-      {lead && <div className="mt-4 max-w-[46em] text-[14px] leading-[1.8] text-secondary">{lead}</div>}
+      {lead && <div className="mt-3 text-[13px] leading-[1.75] text-secondary">{lead}</div>}
       {hasMeta && (
-        <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[11px] leading-[1.6] text-muted">
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[10px] leading-[1.6] text-muted">
           {stale && (
             <span className="font-medium text-warning">行情落后 {lag} 个交易日（补数据后重跑，不要照旧数下单）</span>
           )}
@@ -152,7 +152,7 @@ export function Section({
           {source && <span className="break-all">{source}</span>}
         </div>
       )}
-      <div className="mt-6">{children}</div>
+      <div className="mt-4">{children}</div>
     </section>
   )
 }
@@ -181,12 +181,12 @@ export function Callout({
   return (
     <div
       className={cn(
-        'mt-6 border-l-2 pl-4 text-[14px] leading-[1.8] text-foreground',
+        'mt-6 border-l-2 pl-3.5 text-[13px] leading-[1.75] text-foreground',
         TONE_RULE[tone],
         className,
       )}
     >
-      {label && <div className="mb-1.5 text-[11px] font-medium tracking-[0.14em] text-muted">{label}</div>}
+      {label && <div className="mb-1 text-[10px] font-medium tracking-[0.12em] text-muted">{label}</div>}
       <div>{children}</div>
     </div>
   )
@@ -229,11 +229,11 @@ export function DataTable<T>({
   const fixed = cols.some(c => c.w)
   return (
     <div className="mt-4">
-      {reason && <div className="max-w-[46em] text-[12px] leading-[1.7] text-muted">{reason}</div>}
+      {reason && <div className="text-[11px] leading-[1.7] text-muted">{reason}</div>}
       <div className="relative mt-2">
         <div className="overflow-x-auto overscroll-x-contain">
           <table
-            className={cn('w-full border-collapse', dense ? 'text-[13px]' : 'text-[13px]', fixed && 'table-fixed')}
+            className={cn('w-full border-collapse', dense ? 'text-[12px]' : 'text-[12px]', fixed && 'table-fixed')}
             style={min ? { minWidth: min } : undefined}
           >
             {fixed && (
@@ -247,7 +247,7 @@ export function DataTable<T>({
                   <th
                     key={c.head}
                     className={cn(
-                      'border-b border-border text-left align-bottom text-[11px] font-medium leading-[1.4] tracking-[0.06em] text-muted first:pl-0 last:pr-0',
+                      'border-b border-border text-left align-bottom text-[10px] font-medium leading-[1.4] tracking-[0.06em] text-muted first:pl-0 last:pr-0',
                       cell, c.align === 'right' && 'text-right', c.headCls,
                     )}
                   >
@@ -311,13 +311,13 @@ export function Tile({
   return (
     <div className={cn('flex flex-col border-t border-border pt-3', className)}>
       {(lead || aside) && (
-        <div className="flex items-baseline justify-between gap-3 text-[11px] leading-4 text-muted">
+        <div className="flex items-baseline justify-between gap-3 text-[10px] leading-4 text-muted">
           <span className="font-mono tabular-nums">{lead}</span>
           {aside}
         </div>
       )}
-      <div className="mt-1.5 text-[14px] font-medium leading-[1.5] text-foreground">{title}</div>
-      {body && <div className="mt-1.5 text-[12px] leading-[1.7] text-secondary">{body}</div>}
+      <div className="mt-1.5 text-[13px] font-medium leading-[1.5] text-foreground">{title}</div>
+      {body && <div className="mt-1.5 text-[11px] leading-[1.7] text-secondary">{body}</div>}
       {foot && <div className="mt-auto pt-2.5">{foot}</div>}
     </div>
   )
@@ -326,7 +326,7 @@ export function Tile({
 /** 空态：不画虚线框。一句话 + 一条发丝线，读者知道这里没内容就够了。 */
 export function Empty({ text }: { text: ReactNode }) {
   return (
-    <div className="mt-5 border-t border-border pt-4 text-[13px] leading-[1.7] text-muted">{text}</div>
+    <div className="mt-5 border-t border-border pt-4 text-[12px] leading-[1.7] text-muted">{text}</div>
   )
 }
 
@@ -334,10 +334,10 @@ export function Empty({ text }: { text: ReactNode }) {
 export function Fold({ id, title, hint, children }: { id: string; title: string; hint?: string; children: ReactNode }) {
   return (
     <details id={id} className="group scroll-mt-28 border-t border-border">
-      <summary className="flex cursor-pointer select-none list-none items-baseline gap-3 py-3.5 text-[14px] font-medium leading-snug text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer select-none list-none items-baseline gap-3 py-3 text-[13px] font-medium leading-snug text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="h-3.5 w-3.5 shrink-0 translate-y-0.5 text-muted transition-transform duration-150 group-open:rotate-90" />
         <span className="min-w-0">{title}</span>
-        {hint && <span className="ml-auto hidden shrink-0 text-[11px] font-normal text-muted sm:block">{hint}</span>}
+        {hint && <span className="ml-auto hidden shrink-0 text-[10px] font-normal text-muted sm:block">{hint}</span>}
       </summary>
       <div className="pb-8 pt-1">{children}</div>
     </details>
@@ -423,11 +423,11 @@ export function ChartCard({
   return (
     <div className={cn('border-t border-border pt-3', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className="text-[13px] font-medium text-foreground">{title}</div>
-        {hint && <div className="font-mono text-[11px] text-muted">{hint}</div>}
+        <div className="text-[12px] font-medium text-foreground">{title}</div>
+        {hint && <div className="font-mono text-[10px] text-muted">{hint}</div>}
       </div>
       <div className="mt-2">{children}</div>
-      {footer && <div className="mt-2 text-[12px] leading-[1.7] text-muted">{footer}</div>}
+      {footer && <div className="mt-2 text-[11px] leading-[1.7] text-muted">{footer}</div>}
     </div>
   )
 }

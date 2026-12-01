@@ -94,7 +94,7 @@ export function CasesPanel({
   })
 
   return (
-    <div className="flex min-h-[60vh] gap-3 px-5 py-3">
+    <div className="flex min-h-[60vh] gap-3 px-0 py-3">
       <aside className="w-72 shrink-0">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-[11px] text-muted">共 {items.length} 个案例</span>

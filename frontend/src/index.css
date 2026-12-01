@@ -20,6 +20,14 @@
   --bear: 152 67% 45%;       /* #12B76A 绿跌 */
   --warning: 32 95% 50%;     /* #F79009 */
   --danger: 4 87% 60%;       /* #F04438 */
+  /* 分类色 (categorical) — 只在「类别互斥、需要一眼分开」时使用 (主场/标签/口径组),
+   * 不做装饰。亮色下同色相压暗, 保证对比度, 见 §6.0.3。 */
+  --cat-1: 217 78% 48%;
+  --cat-2: 268 52% 52%;
+  --cat-3: 173 62% 30%;
+  --cat-4: 28 88% 40%;
+  --cat-5: 340 62% 46%;
+  --cat-6: 199 78% 34%;
   /* 原生滚动条/表单控件外观跟随主题。实测 (mac WKWebView, 2026-10): 声明了
    * 标准 scrollbar-color 后引擎按规范压掉 ::-webkit-scrollbar 伪类, 但颜色值
    * 又不被支持 → 落回亮色默认, 深色主题下出现白色滚动条 (桌面客户端反馈);
@@ -41,6 +49,12 @@ html.dark {
   --bear: 152 67% 45%;
   --warning: 32 95% 50%;
   --danger: 4 87% 60%;
+  --cat-1: 217 91% 62%;
+  --cat-2: 268 62% 68%;
+  --cat-3: 172 52% 50%;
+  --cat-4: 32 88% 58%;
+  --cat-5: 342 72% 64%;
+  --cat-6: 199 76% 55%;
 }
 
 /* 价格 / 数字一律等宽 */
@@ -151,4 +165,85 @@ body {
 .animate-breath-sync {
   animation: breath-sync 2.8s ease-in-out infinite;
 }
+
+/* === §6.1 长文排版 (tf-prose) ===
+ * 用于 /library /chip /narrative 这类「读」的页面。看板页不要用它——
+ * 那些页面靠表格与指标对齐, 行高放大反而降低扫描效率。
+ *
+ * 刻度: 正文 14/1.75, 行宽 68ch, 标题只在 h2/h3 两级, 段间距统一 .85em。
+ * 颜色只用语义 token: 正文 secondary, 强调 foreground, 链接 accent。
+ */
+.tf-prose {
+  max-width: 68ch;
+  color: hsl(var(--fg-secondary));
+  font-size: 14px;
+  line-height: 1.75;
+}
+.tf-prose > * + * { margin-top: 0.85em; }
+.tf-prose p { margin: 0; }
+.tf-prose strong, .tf-prose b { color: hsl(var(--fg-primary)); font-weight: 600; }
+.tf-prose em { font-style: normal; color: hsl(var(--fg-primary)); }
+.tf-prose h2 {
+  margin: 2.2em 0 0.6em;
+  color: hsl(var(--fg-primary));
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+.tf-prose h3 {
+  margin: 1.8em 0 0.5em;
+  color: hsl(var(--fg-primary));
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.tf-prose h2:first-child, .tf-prose h3:first-child { margin-top: 0; }
+.tf-prose ul, .tf-prose ol { margin: 0.6em 0 0; padding-left: 1.15em; }
+.tf-prose li + li { margin-top: 0.35em; }
+.tf-prose ul > li { list-style: none; position: relative; }
+.tf-prose ul > li::before {
+  content: '';
+  position: absolute;
+  left: -0.85em;
+  top: 0.72em;
+  width: 4px;
+  height: 1px;
+  background: hsl(var(--fg-muted) / 0.7);
+}
+.tf-prose ol { list-style: decimal; }
+.tf-prose code {
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  background: hsl(var(--elevated));
+  color: hsl(var(--fg-primary));
+  font-family: theme('fontFamily.mono');
+  font-size: 0.88em;
+}
+.tf-prose a { color: hsl(var(--accent)); text-underline-offset: 2px; }
+.tf-prose a:hover { text-decoration: underline; }
+.tf-prose blockquote {
+  margin: 1.1em 0;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 2px solid hsl(var(--accent) / 0.45);
+  color: hsl(var(--fg-secondary));
+}
+.tf-prose table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tf-prose th, .tf-prose td {
+  padding: 5px 8px;
+  border-bottom: 1px solid hsl(var(--border) / 0.7);
+  text-align: left;
+}
+.tf-prose th { color: hsl(var(--fg-muted)); font-weight: 500; }
+.tf-prose hr { margin: 1.6em 0; border: 0; border-top: 1px solid hsl(var(--border)); }
+
+/* 标签级文字: 10px + 字距, 只给「栏目标签 / 元信息」用, 一段话不要用它 */
+.tf-eyebrow {
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: hsl(var(--fg-muted));
+}
+
 

@@ -115,7 +115,7 @@ export function DissectPanel({
   const existing = cases.filter(c => c.symbol === submitted.symbol)
 
   return (
-    <div className="px-5 py-3">
+    <div className="px-0 py-3">
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-0.5 text-[10px] text-muted">
           标的

@@ -5,10 +5,12 @@
  * 它与图书馆（/library）的分工用一句话说清：
  *   雷达回答「今天做什么」，图书馆回答「凭什么这么做」。
  *
- * 设计语言刻意与图书馆不同（这不是不统一，是两种使用频率的两种材质）：
+ * 与图书馆共用同一套外壳（PageFrame + Tabs + 同一字号刻度），差别只在**内容密度**：
  *   图书馆是文档 —— 发丝线、无卡片、可长读；
- *   雷达是仪表 —— 少量圆角卡片承载「可操作的少数对象」，
- *   默认折叠一切参考性内容，首屏只回答一个问题：今天有没有可下注的。
+ *   雷达是仪表 —— 少量卡片承载「可操作的少数对象」，默认折叠一切参考性内容，
+ *   首屏只回答一个问题：今天有没有可下注的。
+ * （2026-12 之前这里写的是「设计语言刻意与图书馆不同」，那一版把"密度不同"做成了
+ *   "两套视觉"：标题 34px vs 30px、卡片 16px 圆角 vs 发丝线。读者换页时以为换了产品。）
  *
  * 页面结构（自上而下，按收盘后 3 分钟能否做完决定排）：
  *   01 今天（判定 hero：候选数 + 三项微指标）
@@ -33,11 +35,12 @@ import { AccountCard, CashLegCard, Ledger, NextSteps, RegisterCard, SymbolButton
 import { ScanTable } from './ScanTable'
 import { coverageGap, lagSessions } from './live'
 import { Callout, Empty, Fold } from './ui'
+import { Badge, PageFrame } from '@/components/ui'
 import { useWatchData } from './useWatch'
 
 /** 雷达页的卡片材质：浅底一层极淡投影，深底换 4% 白描边（阴影在黑底上不可见）。 */
 const CARD =
-  'rounded-2xl border border-border/70 bg-surface shadow-[0_1px_3px_rgba(0,0,0,0.04)] dark:shadow-none dark:ring-1 dark:ring-white/[0.05]'
+  'rounded-card border border-border bg-surface transition-colors hover:border-accent/30'
 
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
 
@@ -120,59 +123,51 @@ export function Daily() {
     : null
 
   return (
-    <div className="mx-auto max-w-[1080px] px-6 pb-24 pt-10">
-      {/* ------------------------------------------------ 00 页头 */}
-      <header className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            机会雷达 · 事件低吸 · 收盘后判定
-          </div>
-          <h1 className="mt-3 text-[34px] font-semibold leading-[1.1] tracking-[-0.02em] text-foreground">
-            {asof ? dateLabel(asof) : err ? '等待盘后扫描' : '读取中…'}
-          </h1>
-          {payload && (
-            <p className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-secondary">
-              <span>市场状态 · {MARKET_STATE[payload.market.state] ?? payload.market.state}</span>
-              <span aria-hidden className="text-border">·</span>
-              <span>沪深300 {payload.market.hs300_close}</span>
-              <span aria-hidden className="text-border">·</span>
-              <span>V1 结算 {payload.ledger.v1.progress ?? '—'}</span>
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 flex-col items-start gap-2.5 sm:items-end">
+    <PageFrame
+      width="wide"
+      title={asof ? dateLabel(asof) : err ? '等待盘后扫描' : '读取中…'}
+      eyebrow="机会雷达 · 事件低吸 · 收盘后判定"
+      subtitle={payload
+        ? (
+          <>
+            市场状态 · {MARKET_STATE[payload.market.state] ?? payload.market.state}
+            <span aria-hidden className="mx-1.5 text-border">·</span>
+            沪深300 {payload.market.hs300_close}
+            <span aria-hidden className="mx-1.5 text-border">·</span>
+            V1 结算 {payload.ledger.v1.progress ?? '—'}
+          </>
+        )
+        : undefined}
+      actions={(
+        <>
           <Link
             to="/library"
-            className="group inline-flex items-center gap-1.5 rounded-full border border-border px-3.5 py-1.5 text-[12px] text-secondary transition-colors hover:border-foreground/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="group inline-flex h-7 items-center gap-1.5 rounded-btn border border-border bg-surface px-2.5 text-[11px] text-secondary transition-colors hover:border-foreground/20 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
             策略图书馆
-            <ArrowUpRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            <ArrowUpRight className="h-3 w-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </Link>
-          <span className={cn(
-            'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px]',
-            payload ? 'bg-accent/[0.08] text-accent' : 'bg-elevated text-muted',
-          )}>
-            <span className={cn('h-[5px] w-[5px] rounded-full', payload ? 'bg-accent' : 'bg-border')} />
+          <Badge tone={payload ? 'accent' : 'neutral'} variant="dot" mono>
             {payload ? `扫描完成 ${payload.meta.asof}` : err ? '扫描未就绪' : '正在读取…'}
-          </span>
-        </div>
-      </header>
-
+          </Badge>
+        </>
+      )}
+    >
       {(lag > 0 || gap) && (
-        <div className="mt-6 rounded-xl border border-warning/40 bg-warning/[0.06] px-4 py-3 text-[12.5px] leading-[1.7] text-foreground">
+        <Callout tone="warn" label="数据滞后" className="mb-5">
           {lag > 0 && <p>行情落后 {lag} 个交易日：先补数据再重跑扫描，下面的判定不能直接用于下单。</p>}
           {gap && (
-            <p className={lag > 0 ? 'mt-1.5' : undefined}>
+            <p className={lag > 0 ? 'mt-1' : undefined}>
               {gap.text}：今天的盘后链路没跑。补跑{' '}
-              <code className="rounded bg-base px-1 py-0.5 font-mono text-[11px]">analysis/etf_watch.py</code>、
-              <code className="rounded bg-base px-1 py-0.5 font-mono text-[11px]">etf_watch_account.py</code>。
+              <code className="rounded bg-base px-1 py-0.5 font-mono text-[10px]">analysis/etf_watch.py</code>、
+              <code className="rounded bg-base px-1 py-0.5 font-mono text-[10px]">etf_watch_account.py</code>。
             </p>
           )}
-        </div>
+        </Callout>
       )}
 
       {/* ------------------------------------------------ 01 今天 */}
-      <section id="today" className="mt-10 scroll-mt-24">
+      <section id="today" className="mt-7 scroll-mt-24">
         {payload
           ? <Today payload={payload} segFirst={segKnown ? segFirst.length : null} onOpenSymbol={openSymbol} />
           : <Offline err={err} />}
@@ -180,9 +175,9 @@ export function Daily() {
 
       {/* ------------------------------------------------ 02 候选卡 */}
       {payload && candidates.length > 0 && (
-        <section className="mt-10">
+        <section className="mt-7">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 className="flex items-baseline gap-2.5 text-[17px] font-semibold tracking-[-0.01em] text-foreground">
+            <h2 className="flex items-baseline gap-2.5 text-[14px] font-semibold tracking-[-0.01em] text-foreground">
               候选观察
               <span className="rounded-full bg-accent/[0.08] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-accent">
                 {candidates.length}
@@ -194,7 +189,7 @@ export function Daily() {
             <div className="mt-5 text-[11px] font-medium tracking-[0.1em] text-accent">段首 · 今日首次满足四条，账户按此买入</div>
           )}
           {segFirst.length > 0 && (
-            <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {segFirst.map(c => (
                 <CandidateCard key={c.industry} c={c} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
               ))}
@@ -206,7 +201,7 @@ export function Daily() {
             </div>
           )}
           {ongoing.length > 0 && (
-            <div className={cn('grid gap-4 sm:grid-cols-2 lg:grid-cols-3', segKnown ? 'mt-3' : 'mt-5')}>
+            <div className={cn('grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4', segKnown ? 'mt-3' : 'mt-5')}>
               {ongoing.map(c => (
                 <CandidateCard key={c.industry} c={c} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
               ))}
@@ -226,7 +221,7 @@ export function Daily() {
       </DailySection>
 
       {/* ------------------------------------------------ 05 参考区（默认收起） */}
-      <div className="mt-10 border-t border-border pt-2">
+      <div className="mt-9 border-t border-border pt-1">
         <Fold id="scan" title="判定明细：四条判据逐行业" hint="按判定优先级排，同档按回撤深度">
           {payload
             ? <ScanTable payload={payload} swipeHint />
@@ -248,7 +243,7 @@ export function Daily() {
       </div>
 
       {/* ------------------------------------------------ 页脚 */}
-      <footer className="mt-16 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-border pt-4 text-[11px] leading-[1.7] text-muted">
+      <footer className="mt-9 flex flex-wrap items-start justify-between gap-x-8 gap-y-2 border-t border-border pt-3 text-[10px] leading-[1.7] text-muted">
         <span className="max-w-[52em]">
           判定口径只有一份：<code className="font-mono text-secondary">analysis/etf_watch.py</code>。
           为什么是这些条件，读{' '}
@@ -268,16 +263,16 @@ export function Daily() {
         contextBar={previewContext}
         onClose={() => setPreview(null)}
       />
-    </div>
+    </PageFrame>
   )
 }
 
 /** Fold 的收起态在深链/检索时需要 id；DailySection 只给展开节用。 */
 function DailySection({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
   return (
-    <section id={id} className="mt-14 scroll-mt-24">
+    <section id={id} className="mt-9 scroll-mt-24">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
+        <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         {note && <span className="text-[11px] text-muted">{note}</span>}
       </div>
       <div className="mt-5">{children}</div>
@@ -309,9 +304,9 @@ function Today({ payload, segFirst, onOpenSymbol }: {
   return (
     <div className="border-y border-border py-6">
       <div className="text-[11px] font-medium tracking-[0.14em] text-muted">下一交易日</div>
-      <div className="mt-2 text-[30px] font-semibold leading-[1.1] tracking-[-0.02em] text-foreground">{headline}</div>
+      <div className="mt-2 text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">{headline}</div>
       <p className="mt-2 max-w-[46em] text-[13px] leading-[1.7] text-secondary">{sub}</p>
-      <div className="mt-6 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[400px]">
+      <div className="mt-5 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[440px]">
         <Figure k="当前候选" v={`${candidate} 个`} d={candidate > 0 ? '四条全过，非买入清单' : '今日无四条全过'} />
         <Figure
           k="今日新入账"
@@ -341,7 +336,7 @@ function Figure({ k, v, d, tone, hint }: { k: string; v: string; d?: ReactNode; 
   return (
     <div className="border-t border-border/70 pt-2.5">
       <div className="text-[11px] text-muted" title={hint}>{k}</div>
-      <div className={cn('mt-1.5 font-mono text-[18px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
+      <div className={cn('mt-1 font-mono text-[16px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
       {d != null && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
     </div>
   )
@@ -365,13 +360,13 @@ function CandidateCard({
       onKeyDown={e => { if (e.key === 'Enter' && c.best_symbol) onOpen({ symbol: c.best_symbol, name: c.best_name, industry: c }) }}
       className={cn(
         CARD,
-        'group cursor-pointer p-5 transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(0,0,0,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        'group cursor-pointer p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
       )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
-            <span className="text-[15px] font-semibold text-foreground">{c.industry}</span>
+            <span className="text-[13px] font-semibold text-foreground">{c.industry}</span>
             {/* 回撤 = 已跌到的位置：A 股语义里「跌」用绿，这一页红绿只表示涨跌 */}
             <span className="font-mono text-[13px] tabular-nums text-bear">{(c.dd * 100).toFixed(1)}%</span>
           </div>
@@ -434,7 +429,7 @@ function Offline({ err }: { err: string }) {
       </div>
       {err && (
         <>
-          <pre className="mt-6 inline-block rounded-lg border border-border px-3.5 py-2 font-mono text-[12.5px] text-foreground">
+          <pre className="mt-6 inline-block rounded-lg border border-border px-3.5 py-2 font-mono text-[12px] text-foreground">
             python analysis/etf_watch.py
           </pre>
           <p className="mt-4 max-w-[42em] text-[12px] leading-[1.7] text-muted">
@@ -442,7 +437,7 @@ function Offline({ err }: { err: string }) {
           </p>
         </>
       )}
-      <div className="mt-7 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[400px]">
+      <div className="mt-5 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[440px]">
         <Figure k="当前候选" v="—" />
         <Figure k="今日新入账" v="—" />
       </div>

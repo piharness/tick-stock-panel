@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowRight, Loader2, RefreshCw } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
+import { Segmented } from '@/components/ui'
 import { pctSigned, toneCls } from './calibers'
 
 export function ScanPanel({ onPick }: {
@@ -30,24 +31,16 @@ export function ScanPanel({ onPick }: {
   const rows = data?.names ?? []
 
   return (
-    <div className="px-5 py-3">
+    <div className="px-0 py-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[11px] text-muted">
           <span>回看</span>
-          {[20, 40, 60, 120].map(n => (
-            <button
-              key={n}
-              onClick={() => setLookback(n)}
-              className={cn(
-                'rounded-btn border px-2 py-0.5 font-mono transition-colors',
-                lookback === n
-                  ? 'border-accent/40 bg-accent/10 text-accent'
-                  : 'border-border bg-surface text-secondary hover:bg-elevated',
-              )}
-            >
-              {n}日
-            </button>
-          ))}
+          <Segmented
+            size="sm"
+            value={String(lookback)}
+            onChange={v => setLookback(Number(v))}
+            items={[20, 40, 60, 120].map(n => ({ key: String(n), label: `${n}日` }))}
+          />
           <span className="ml-2 font-mono text-muted">
             {data?.start ?? '—'} → {data?.as_of ?? '—'}
           </span>

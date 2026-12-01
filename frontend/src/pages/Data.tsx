@@ -1380,7 +1380,7 @@ export function Data() {
                           style={{ width: `${Math.max(2, clearJob.data?.progress ?? 0)}%` }}
                         />
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-secondary">
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-secondary">
                         <span className="truncate">
                           {clearStageText(clearJob.data?.stage)}
                           {clearJob.data?.log?.length ? ` · ${clearJob.data.log[clearJob.data.log.length - 1].msg}` : ''}

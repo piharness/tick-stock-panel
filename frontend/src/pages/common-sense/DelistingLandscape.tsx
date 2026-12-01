@@ -149,7 +149,7 @@ export function DelistingLandscape({ rows }: { rows: MarketSnapshotRow[] }) {
       {riskList.length > 0 && (
         <button
           onClick={() => setShowList(s => !s)}
-          className="mt-2 inline-flex items-center gap-1 rounded-btn border border-red-500/30 bg-red-500/[0.06] px-2 py-1 text-[10px] text-red-600 transition-colors hover:bg-red-500/10"
+          className="mt-2 inline-flex items-center gap-1 rounded-btn border border-danger/30 bg-danger/[0.08] px-2 py-1 text-[10px] text-danger transition-colors hover:bg-danger/15"
         >
           <ShieldAlert className="h-3 w-3" />
           {showList ? '收起' : '展开'}正在逼近死线的 {riskList.length} 只票
@@ -172,7 +172,7 @@ export function DelistingLandscape({ rows }: { rows: MarketSnapshotRow[] }) {
                 <tr key={r.symbol} className="border-b border-border/30 last:border-0">
                   <td className="px-2 py-1 font-medium text-foreground">{r.name}</td>
                   <td className="px-2 py-1 font-mono text-muted">{r.symbol}</td>
-                  <td className="px-2 py-1 text-right font-mono text-red-600">{r.close.toFixed(3)}</td>
+                  <td className="px-2 py-1 text-right font-mono text-danger">{r.close.toFixed(3)}</td>
                   <td className="px-2 py-1 text-right font-mono text-secondary">{(r.mcap / 1e8).toFixed(2)} 亿</td>
                   <td className="px-2 py-1 text-secondary">{r.why}</td>
                 </tr>

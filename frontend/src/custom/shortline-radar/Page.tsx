@@ -64,7 +64,7 @@ import { LU_EXCLUSIONS, LU_STUDY } from './luBuyPoint'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { fmtBigNum } from '@/lib/format'
-import { PageHeader } from '@/components/PageHeader'
+import { Button, PageFrame } from '@/components/ui'
 import { DateInput } from '@/components/DateInput'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { SHORTLINE_RADAR_PAGE_SUBTITLE, SHORTLINE_RADAR_PAGE_TITLE } from './meta'
@@ -75,20 +75,20 @@ const ARENA_ORDER: ShortlineRadarArena[] = ['institution', 'quant', 'hotmoney', 
 const ARENA_META: Record<ShortlineRadarArena, {
   label: string; short: string; dot: string; bar: string; soft: string
 }> = {
-  institution: { label: '机构主场', short: '机构', dot: 'bg-violet-500', bar: 'bg-violet-500/70', soft: 'bg-violet-500/[0.06]' },
-  quant: { label: '量化主场', short: '量化', dot: 'bg-cyan-500', bar: 'bg-cyan-500/70', soft: 'bg-cyan-500/[0.06]' },
-  hotmoney: { label: '游资主场', short: '游资', dot: 'bg-orange-500', bar: 'bg-orange-500/70', soft: 'bg-orange-500/[0.06]' },
-  nowhere: { label: '无人区', short: '无人', dot: 'bg-zinc-400', bar: 'bg-zinc-400/70', soft: 'bg-zinc-500/[0.05]' },
+  institution: { label: '机构主场', short: '机构', dot: 'bg-cat2', bar: 'bg-cat2/70', soft: 'bg-cat2/[0.07]' },
+  quant: { label: '量化主场', short: '量化', dot: 'bg-cat6', bar: 'bg-cat6/70', soft: 'bg-cat6/[0.07]' },
+  hotmoney: { label: '游资主场', short: '游资', dot: 'bg-cat4', bar: 'bg-cat4/70', soft: 'bg-cat4/[0.07]' },
+  nowhere: { label: '无人区', short: '无人', dot: 'bg-muted/60', bar: 'bg-muted/50', soft: 'bg-elevated/40' },
 }
 
 // ===== 属性标签：互斥视图，不是分类 =====
 const TAG_ORDER: ShortlineRadarTag[] = ['bluechip', 'whitehorse', 'leader', 'yaogu']
 
 const TAG_META: Record<ShortlineRadarTag, { label: string; chip: string; dot: string }> = {
-  bluechip: { label: '蓝筹', chip: 'border-blue-500/25 bg-blue-500/[0.07] text-blue-600', dot: 'bg-blue-500' },
-  whitehorse: { label: '白马', chip: 'border-emerald-500/25 bg-emerald-500/[0.07] text-emerald-600', dot: 'bg-emerald-500' },
-  leader: { label: '龙头', chip: 'border-rose-500/25 bg-rose-500/[0.07] text-rose-600', dot: 'bg-rose-500' },
-  yaogu: { label: '妖股', chip: 'border-purple-500/25 bg-purple-500/[0.07] text-purple-600', dot: 'bg-purple-500' },
+  bluechip: { label: '蓝筹', chip: 'border-cat1/25 bg-cat1/10 text-cat1', dot: 'bg-cat1' },
+  whitehorse: { label: '白马', chip: 'border-cat3/25 bg-cat3/10 text-cat3', dot: 'bg-cat3' },
+  leader: { label: '龙头', chip: 'border-cat5/25 bg-cat5/10 text-cat5', dot: 'bg-cat5' },
+  yaogu: { label: '妖股', chip: 'border-cat2/25 bg-cat2/10 text-cat2', dot: 'bg-cat2' },
 }
 
 /** 视图键：all = 全市场；其余一次只看一个标签。互斥是**屏幕**互斥，不是分类互斥。 */
@@ -105,15 +105,15 @@ const VIEWS: { key: ViewKey; label: string; dot: string | null }[] = [
 const LEVEL_ORDER: ShortlineRadarLevel[] = ['core', 'active', 'background', 'silent']
 
 const LEVEL_META: Record<ShortlineRadarLevel, { label: string; chip: string; bar: string }> = {
-  core: { label: '核心', chip: 'border-amber-500/30 bg-amber-500/10 text-amber-700', bar: 'bg-amber-500' },
-  active: { label: '活跃', chip: 'border-sky-500/25 bg-sky-500/[0.08] text-sky-700', bar: 'bg-sky-500' },
-  background: { label: '背景', chip: 'border-border bg-elevated/60 text-muted', bar: 'bg-zinc-400' },
-  silent: { label: '沉默', chip: 'border-border/70 bg-elevated/30 text-muted/70', bar: 'bg-zinc-500' },
+  core: { label: '核心', chip: 'border-cat4/30 bg-cat4/10 text-cat4', bar: 'bg-cat4' },
+  active: { label: '活跃', chip: 'border-cat1/25 bg-cat1/10 text-cat1', bar: 'bg-cat1' },
+  background: { label: '背景', chip: 'border-border bg-elevated/60 text-muted', bar: 'bg-muted/60' },
+  silent: { label: '沉默', chip: 'border-border/70 bg-elevated/30 text-muted/70', bar: 'bg-muted/50' },
 }
 
 const RISK_META: Record<ShortlineRadarRisk, { label: string; chip: string; hint: string }> = {
-  high: { label: 'ST', chip: 'border-red-500/30 bg-red-500/10 text-red-600', hint: 'ST / *ST：下一站是退市整理期' },
-  watch: { label: '警示', chip: 'border-amber-500/25 bg-amber-500/[0.08] text-amber-700', hint: '流通市值 < 10 亿，或成交额 < 2000 万' },
+  high: { label: 'ST', chip: 'border-danger/30 bg-danger/10 text-danger', hint: 'ST / *ST：下一站是退市整理期' },
+  watch: { label: '警示', chip: 'border-amber-500/25 bg-cat4/[0.08] text-amber-700', hint: '流通市值 < 10 亿，或成交额 < 2000 万' },
   none: { label: '—', chip: 'text-muted/25', hint: '无风险标记' },
 }
 
@@ -131,10 +131,10 @@ const SORTS: { key: SortKey; label: string }[] = [
 // 色阶刻意与主场区分：阶段是「温度」，主场是「身份」。
 // 文案须与后端 STAGE_LABELS 一致（前端只负责配色）；口径定义见 /api/shortline-radar/levels。
 const STAGE_META: Record<ShortlineRadarStage, { label: string; chip: string; dot: string }> = {
-  cold: { label: '未启动', chip: 'border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-700', dot: 'bg-emerald-500' },
-  warming: { label: '已启动', chip: 'border-amber-500/30 bg-amber-500/[0.08] text-amber-700', dot: 'bg-amber-500' },
-  hot: { label: '正在炒', chip: 'border-orange-500/30 bg-orange-500/[0.08] text-orange-700', dot: 'bg-orange-500' },
-  fading: { label: '退潮', chip: 'border-zinc-500/25 bg-zinc-500/[0.06] text-zinc-500', dot: 'bg-zinc-400' },
+  cold: { label: '未启动', chip: 'border-cat3/30 bg-cat3/10 text-cat3', dot: 'bg-cat3' },
+  warming: { label: '已启动', chip: 'border-cat4/30 bg-cat4/10 text-cat4', dot: 'bg-cat4' },
+  hot: { label: '正在炒', chip: 'border-cat5/30 bg-cat5/10 text-cat5', dot: 'bg-cat5' },
+  fading: { label: '退潮', chip: 'border-border bg-elevated text-muted', dot: 'bg-muted/50' },
 }
 
 /** 单格默认渲染行数上限：四格全量 5,576 行 × 7 列 ≈ 4 万单元格，会明显卡顿。 */
@@ -163,8 +163,8 @@ function fmtPct(v: number, digits = 2): string {
 
 /** 左尾概率的读法：<3% 温和，3~7% 偏高，>7% 危险。只用于「左尾」这一列，不当涨跌色。 */
 function ddTone(dd: number): string {
-  if (dd >= 0.07) return 'text-red-600'
-  if (dd >= 0.03) return 'text-amber-600'
+  if (dd >= 0.07) return 'text-danger'
+  if (dd >= 0.03) return 'text-warning'
   return 'text-muted'
 }
 
@@ -177,7 +177,7 @@ function ddTone(dd: number): string {
  */
 function Delta({ value, base, lowerIsBetter }: { value: number; base: number; lowerIsBetter: boolean }) {
   const d = value - base
-  const tone = d === 0 ? 'text-muted' : (lowerIsBetter ? d < 0 : d > 0) ? 'text-emerald-600' : 'text-red-600'
+  const tone = d === 0 ? 'text-muted' : (lowerIsBetter ? d < 0 : d > 0) ? 'text-bear' : 'text-bull'
   return (
     <span className={cn('whitespace-nowrap font-mono text-[10px] tabular-nums', tone)}
       title="与全市场同口径的差值；颜色只表示好/差，不表示涨跌">
@@ -264,7 +264,7 @@ function MarketBand({
                 </span>
                 {wide && (
                   <>
-                    <span className="ml-1 text-[9px] text-muted/60">左尾</span>
+                    <span className="ml-1 text-[10px] text-muted/60">左尾</span>
                     <span className={cn('font-mono text-[10px] tabular-nums', ddTone(s.dd20))}>
                       {fmtPct(s.dd20)}
                     </span>
@@ -272,7 +272,7 @@ function MarketBand({
                 )}
               </div>
               {!wide && mid && (
-                <div className={cn('font-mono text-[9px] tabular-nums', ddTone(s.dd20))}>{fmtPct(s.dd20)}</div>
+                <div className={cn('font-mono text-[10px] tabular-nums', ddTone(s.dd20))}>{fmtPct(s.dd20)}</div>
               )}
               {/* 底部占比条：让「宽度」这件事有第二重编码 */}
               <div className="absolute inset-x-0 bottom-0 h-[2px] bg-elevated/60">
@@ -355,7 +355,7 @@ function ViewTabs({
                 v.dot, on ? 'opacity-100' : 'opacity-40')} />
             )}
             <span className={on ? 'font-medium' : undefined}>{v.label}</span>
-            <span className={cn('font-mono text-[9.5px] tabular-nums sm:text-[10px]', on ? 'text-muted' : 'text-muted/50')}>
+            <span className={cn('font-mono text-[11px] tabular-nums sm:text-[10px]', on ? 'text-muted' : 'text-muted/50')}>
               {counts[v.key].toLocaleString()}
             </span>
             {on && <span className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-accent" />}
@@ -392,7 +392,7 @@ function StatusBar({
   const rk = scope.rk
   const scoped = summary.total > 0 && scope.total !== summary.total
   const tone = emo.available ? (emo.state ?? 'amber') : null
-  const dot = tone === 'green' ? 'bg-emerald-500' : tone === 'red' ? 'bg-red-500' : 'bg-amber-500'
+  const dot = tone === 'green' ? 'bg-cat3' : tone === 'red' ? 'bg-red-500' : 'bg-cat4'
   return (
     <section className="overflow-hidden rounded-card border border-border bg-surface/50" aria-label="今日状态">
       <div className="grid grid-cols-1 divide-y divide-border/40 lg:grid-cols-[1.4fr_1fr_1.15fr] lg:divide-x lg:divide-y-0">
@@ -412,7 +412,7 @@ function StatusBar({
               <span className="text-[10px] text-muted">
                 晋级率 {fmtPct(emo.upgrade_rate ?? 0, 1)}
               </span>
-              <span className="text-[9.5px] text-muted">
+              <span className="text-[11px] text-muted">
                 今日涨停 {emo.n_lu_today ?? 0}（连板 {emo.n_lianban_today ?? 0}）
               </span>
             </>
@@ -423,7 +423,7 @@ function StatusBar({
 
         {/* 变化：点击 = 只看这批票 */}
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-2">
-          <span className="mr-0.5 text-[9px] tracking-wider text-muted/60">
+          <span className="mr-0.5 text-[10px] tracking-wider text-muted/60">
             今日变化{scoped ? '（本标签）' : ''}
           </span>
           <TinyToggle active={narrow.trend === 'up'} onClick={() => onTrend('up')}
@@ -442,7 +442,7 @@ function StatusBar({
 
         {/* 风险：前两个可筛明细；无成交 ST 不在表里，只作提示 */}
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-2">
-          <span className="mr-0.5 text-[9px] tracking-wider text-muted/60">
+          <span className="mr-0.5 text-[10px] tracking-wider text-muted/60">
             风险{scoped ? '（本标签）' : ''}
           </span>
           <TinyToggle active={narrow.risk === 'high'} onClick={() => onRisk('high')}
@@ -454,7 +454,7 @@ function StatusBar({
             警示 {rk.watch.toLocaleString()}
           </TinyToggle>
           {summary.risk_absent > 0 && (
-            <span className="text-[9.5px] text-amber-700/90"
+            <span className="text-[11px] text-amber-700/90"
               title="全量 ST 名单中当日无成交（停牌/退市整理）的票：不在下方表格里，持仓者需单独核对">
               全市场另有 {summary.risk_absent.toLocaleString()} 只 ST 今日无成交
             </span>
@@ -483,7 +483,7 @@ function FunnelStep({
         </span>
         <span className={cn('text-[10px]', last ? 'font-medium text-foreground' : 'text-muted')}>{label}</span>
       </div>
-      <div className="mt-1 min-h-[26px] text-[9px] leading-[1.35] text-muted/75">{drop}</div>
+      <div className="mt-1 min-h-[26px] text-[10px] leading-[1.35] text-muted/75">{drop}</div>
     </div>
   )
 }
@@ -541,7 +541,7 @@ function FocusBand({
     : 0
 
   return (
-    <section className="overflow-hidden rounded-card border border-emerald-500/20 bg-emerald-500/[0.02]">
+    <section className="overflow-hidden rounded-card border border-emerald-500/20 bg-cat3/[0.02]">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pb-2 pt-2.5">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="text-[13px] font-medium text-foreground">今日观察池</h2>
@@ -550,7 +550,7 @@ function FocusBand({
           </span>
         </div>
         {picks.length > 0 && (
-          <span className="text-[9.5px] text-muted/80">
+          <span className="text-[11px] text-muted/80">
             {allCold ? '全部未启动' : '含非未启动'} · 主场 {arenaText}
           </span>
         )}
@@ -581,13 +581,13 @@ function FocusBand({
               key={p.symbol}
               type="button"
               onClick={() => onOpenStock(p.symbol)}
-              className="rounded-btn border border-border/60 bg-surface/70 px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/[0.04]"
+              className="rounded-btn border border-border/60 bg-surface/70 px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 hover:bg-cat3/[0.04]"
             >
               <div className="flex items-baseline justify-between gap-1">
-                <span className="truncate text-[11.5px] font-medium text-foreground">{p.name ?? p.symbol}</span>
-                <span className="shrink-0 font-mono text-[9px] text-muted/60">{p.symbol.split('.')[0]}</span>
+                <span className="truncate text-[11px] font-medium text-foreground">{p.name ?? p.symbol}</span>
+                <span className="shrink-0 font-mono text-[10px] text-muted/60">{p.symbol.split('.')[0]}</span>
               </div>
-              <div className="mt-0.5 flex items-baseline justify-between gap-1 text-[9.5px] text-muted">
+              <div className="mt-0.5 flex items-baseline justify-between gap-1 text-[11px] text-muted">
                 <span className="truncate">{p.industry ?? '未分类'}</span>
                 <span className="shrink-0 font-mono tabular-nums text-secondary">{fmtBigNum(p.amount)}</span>
               </div>
@@ -596,14 +596,14 @@ function FocusBand({
                 <span title="20 日换手中位">换 {p.turn_med.toFixed(1)}%</span>
                 {/* 15 只里 14 只同主场，逐张写「游资」没有信息量；只标例外 */}
                 {p.arena !== dominantArena && (
-                  <span className="ml-auto flex items-center gap-0.5 text-[9px] text-muted">
+                  <span className="ml-auto flex items-center gap-0.5 text-[10px] text-muted">
                     <span className={cn('h-1.5 w-1.5 rounded-full', ARENA_META[p.arena].dot)} />
                     {ARENA_META[p.arena].short}
                   </span>
                 )}
               </div>
               {p.reasons.length > 0 && (
-                <div className="mt-0.5 truncate text-[9px] text-muted/60" title={p.reasons.join(' · ')}>
+                <div className="mt-0.5 truncate text-[10px] text-muted/60" title={p.reasons.join(' · ')}>
                   {p.reasons.slice(0, 2).join(' · ')}
                 </div>
               )}
@@ -635,14 +635,14 @@ function FocusBand({
                   key={s.symbol}
                   type="button"
                   onClick={() => onOpenStock(s.symbol)}
-                  className="rounded-btn border border-amber-500/20 bg-amber-500/[0.03] px-2 py-1.5 text-left transition-colors hover:border-amber-500/40"
+                  className="rounded-btn border border-amber-500/20 bg-cat4/[0.03] px-2 py-1.5 text-left transition-colors hover:border-amber-500/40"
                 >
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="truncate text-[11px] font-medium text-foreground">{s.name ?? s.symbol}</span>
-                    <span className="shrink-0 font-mono text-[9px] text-muted/60">{s.symbol.split('.')[0]}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-muted/60">{s.symbol.split('.')[0]}</span>
                   </div>
-                  <div className="mt-0.5 truncate text-[9px] text-muted/75" title={s.seat_name}>{s.seat_name}</div>
-                  <div className="mt-0.5 flex items-baseline gap-2 font-mono text-[9px] tabular-nums text-secondary">
+                  <div className="mt-0.5 truncate text-[10px] text-muted/75" title={s.seat_name}>{s.seat_name}</div>
+                  <div className="mt-0.5 flex items-baseline gap-2 font-mono text-[10px] tabular-nums text-secondary">
                     <span title="该席位过去 20 次上榜买入的平均未来 3 日收益；是席位的历史，不是本票的预期">
                       席位近20次 +{(s.rep20 * 100).toFixed(1)}%
                     </span>
@@ -655,7 +655,7 @@ function FocusBand({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-emerald-500/10 px-4 py-1.5 text-[9.5px] leading-relaxed text-muted/70">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-emerald-500/10 px-4 py-1.5 text-[11px] leading-relaxed text-muted/70">
         <span>热度分 = 振幅 / 换手 / 市值反向 / 成交额 四项分位等权，只排序，不是上涨概率。</span>
         <button type="button" onClick={onOpenMethod}
           className="text-accent underline underline-offset-2 hover:text-foreground">
@@ -701,7 +701,7 @@ function CrossYearCandidates({
   const density = hotCount > 0 ? budget.candidates / hotCount : 0
 
   return (
-    <section className="overflow-hidden rounded-card border border-purple-500/25 bg-purple-500/[0.02]">
+    <section className="overflow-hidden rounded-card border border-purple-500/25 bg-cat2/[0.02]">
       {/* 头部：标题 + 情绪温度计 */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pb-1.5 pt-2.5">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -710,7 +710,7 @@ function CrossYearCandidates({
             8 画像 → 4 门槛 + 1 排序 + 1 徽标 · 实时计算
           </span>
         </div>
-        <span className="flex items-center gap-1.5 text-[9.5px] tabular-nums text-muted/80">
+        <span className="flex items-center gap-1.5 text-[11px] tabular-nums text-muted/80">
           <span title="全市场 20 日内有涨停的票数：情绪温度（密度是退潮温度计，候选是热度样本）">
             市场温度 <b className="text-foreground/80">{hotCount.toLocaleString()}</b> 只正在炒
           </span>
@@ -726,7 +726,7 @@ function CrossYearCandidates({
         {CROSS_YEAR_SCREEN.map(s => (
           <span
             key={s.label}
-            className="rounded-btn border border-purple-500/20 bg-purple-500/[0.04] px-1.5 py-0.5 text-[9px] text-muted/80"
+            className="rounded-btn border border-purple-500/20 bg-cat2/[0.04] px-1.5 py-0.5 text-[10px] text-muted/80"
             title={`${s.label}：${s.hint}`}
           >
             <span className="text-muted/45">{s.kind === 'gate' ? '门槛' : s.kind === 'rank' ? '排序' : '徽标'} · </span>
@@ -737,7 +737,7 @@ function CrossYearCandidates({
       </div>
 
       {/* 前向检验：候选池整体为负，同门槛未启动为正 */}
-      <div className="mx-4 mb-1.5 rounded-btn border border-red-500/25 bg-red-500/[0.05] px-2.5 py-1.5 text-[10px] leading-relaxed text-red-700/90 dark:text-red-400/90">
+      <div className="mx-4 mb-1.5 rounded-btn border border-danger/25 bg-danger/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-danger">
         历史读数（{CROSS_YEAR_STATS.window}，{CROSS_YEAR_STATS.months} 月）：
         全池 <b>{sbp(CROSS_YEAR_STATS.all.ex20)}</b>/20日（t {st(CROSS_YEAR_STATS.all.t20)}）·
         同门槛「未启动」对照 <b>{sbp(CROSS_YEAR_STATS.ctrl.ex20)}</b>（t {st(CROSS_YEAR_STATS.ctrl.t20)}）。
@@ -748,7 +748,7 @@ function CrossYearCandidates({
       <div className="border-t border-purple-500/10">
         <div className="flex items-baseline gap-2 px-4 pb-1 pt-2">
           <span className="text-[11px] font-medium text-foreground">第一梯队 · 位置干净</span>
-          <span className="text-[9.5px] text-muted/70">
+          <span className="text-[11px] text-muted/70">
             60 日涨幅 &lt; {Math.round(criteria.ret60_clean * 100)}%，最近才启动 · {tier1.length} 只 ·
             历史 {sbp(CROSS_YEAR_STATS.tier1.ex20)}/20日
           </span>
@@ -759,7 +759,7 @@ function CrossYearCandidates({
         {tier1.length > TIER1_PREVIEW && (
           <div className="px-2.5 pb-2">
             <button type="button" onClick={() => setShowAllTier1(v => !v)}
-              className="w-full rounded-btn border border-purple-500/20 bg-purple-500/[0.03] px-2 py-1 text-[10px] text-muted hover:text-foreground">
+              className="w-full rounded-btn border border-purple-500/20 bg-cat2/[0.03] px-2 py-1 text-[10px] text-muted hover:text-foreground">
               {showAllTier1 ? `收起，只看前 ${TIER1_PREVIEW} 只` : `展开全部 ${tier1.length} 只（按 net_gain 排序，只用于浏览）`}
             </button>
           </div>
@@ -772,10 +772,10 @@ function CrossYearCandidates({
           type="button"
           aria-expanded={showTier2}
           onClick={() => setShowTier2(v => !v)}
-          className="flex w-full items-center gap-2 px-4 py-1.5 text-left transition-colors hover:bg-purple-500/[0.03]"
+          className="flex w-full items-center gap-2 px-4 py-1.5 text-left transition-colors hover:bg-cat2/[0.03]"
         >
           <span className="text-[11px] font-medium text-foreground">第二梯队 · 位置偏高</span>
-          <span className="text-[9.5px] text-muted/70">
+          <span className="text-[11px] text-muted/70">
             默认收起 · 60 日已涨过一轮 · {tier2.length} 只 ·
             历史 {sbp(CROSS_YEAR_STATS.tier2.ex20)}/20日（t {st(CROSS_YEAR_STATS.tier2.t20)}）
           </span>
@@ -789,7 +789,7 @@ function CrossYearCandidates({
       </div>
 
       {/* 底部：诚实说明 */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-purple-500/10 px-4 py-1.5 text-[9px] leading-relaxed text-muted/70">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-purple-500/10 px-4 py-1.5 text-[10px] leading-relaxed text-muted/70">
         <span>
           温度计，不是候选名单：net_gain top15 更差 {sbp(CROSS_YEAR_STATS.top15.ex20)}/20日
           （t {st(CROSS_YEAR_STATS.top15.t20)}）；项目 20 年全样本里，
@@ -807,33 +807,33 @@ function CrossYearCandidates({
 /** 单只候选卡片：点击弹日 K。涨幅涨红跌绿。 */
 function CandidateCard({ c, onOpen }: { c: CrossYearCandidate; onOpen: (s: string) => void }) {
   const chg = (v: number | null) => v == null ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(0)}%`
-  const chgTone = (v: number | null) => v == null ? 'text-muted' : v > 0 ? 'text-red-600' : v < 0 ? 'text-emerald-600' : 'text-muted'
+  const chgTone = (v: number | null) => v == null ? 'text-muted' : v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-muted'
   return (
     <button
       type="button"
       onClick={() => onOpen(c.symbol)}
-      className="rounded-btn border border-border/60 bg-surface/70 px-2 py-1.5 text-left transition-colors hover:border-purple-500/40 hover:bg-purple-500/[0.04]"
+      className="rounded-btn border border-border/60 bg-surface/70 px-2 py-1.5 text-left transition-colors hover:border-purple-500/40 hover:bg-cat2/[0.04]"
     >
       <div className="flex items-baseline justify-between gap-1">
         <span className="flex min-w-0 items-baseline gap-1">
-          <span className="truncate text-[11.5px] font-medium text-foreground">{c.name}</span>
+          <span className="truncate text-[11px] font-medium text-foreground">{c.name}</span>
           {c.mem && (
-            <span className="shrink-0 rounded border border-purple-500/25 bg-purple-500/[0.08] px-1 text-[8.5px] leading-[1.4] text-purple-600">
+            <span className="shrink-0 rounded border border-cat2/25 bg-cat2/10 px-1 text-[10px] leading-[1.4] text-cat2">
               记忆点
             </span>
           )}
         </span>
-        <span className="shrink-0 font-mono text-[9px] text-muted/60">{c.code}</span>
+        <span className="shrink-0 font-mono text-[10px] text-muted/60">{c.code}</span>
       </div>
 
-      <div className="mt-0.5 truncate text-[9px] text-muted/70">{c.industry ?? '未分类'}</div>
+      <div className="mt-0.5 truncate text-[10px] text-muted/70">{c.industry ?? '未分类'}</div>
 
       <div className="mt-1 flex items-baseline justify-between font-mono text-[10px] tabular-nums">
         <span className="text-foreground">¥{c.price.toFixed(2)}</span>
         <span className="text-muted/70">流通 {fmtBigNum(c.float_cap)}</span>
       </div>
 
-      <div className="mt-0.5 flex items-baseline gap-2 font-mono text-[9.5px] tabular-nums">
+      <div className="mt-0.5 flex items-baseline gap-2 font-mono text-[11px] tabular-nums">
         <span title="20 日涨幅" className={chgTone(c.ret20)}>20日 {chg(c.ret20)}</span>
         <span title="60 日涨幅（负/低 = 位置干净）" className={chgTone(c.ret60)}>60日 {chg(c.ret60)}</span>
         <span className="ml-auto text-muted/70" title="近 20 日涨停天数">涨停 {c.lu20} 天</span>
@@ -868,13 +868,13 @@ function SortAuditBanner({ audit, onOpen }: { audit: SortAudit | null | undefine
     <button type="button" onClick={onOpen}
       className={cn(
         'mx-4 mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-btn border px-3 py-1.5 text-left transition-colors hover:bg-elevated/30',
-        negative ? 'border-amber-500/35 bg-amber-500/[0.06]' : 'border-border/60 bg-surface/40',
+        negative ? 'border-amber-500/35 bg-cat4/[0.06]' : 'border-border/60 bg-surface/40',
       )}
       title="现行排序相对同日池内随机 15 只的前向读数；判据见 prereg-heat-sort.md">
       <span className={cn('text-[12px] font-medium', negative ? 'text-amber-700 dark:text-amber-400' : 'text-secondary')}>
         排序体检 · 现行排序{negative ? '跑输' : '跑赢'}池内随机 15 只 {bp(w.cur_lift_bp)}
       </span>
-      <span className="font-mono text-[10.5px] tabular-nums text-muted">
+      <span className="font-mono text-[10px] tabular-nums text-muted">
         t {w.cur_t?.toFixed(2) ?? '—'} · 候选 {bp(w.shadow_lift_bp)} · 配对 {bp(w.paired_delta_bp)}
       </span>
       <span className="text-[10px] text-muted/70">
@@ -890,17 +890,17 @@ function SortAuditBanner({ audit, onOpen }: { audit: SortAudit | null | undefine
 const LU_STATUS_LABEL: Record<DecisionLuStatus, { label: string; tone: string }> = {
   ready: { label: '清单就绪', tone: 'bg-accent/10 text-accent' },
   empty: { label: '当日 0 只', tone: 'bg-elevated text-muted' },
-  skipped_not_closed: { label: '数据未收盘', tone: 'bg-amber-500/10 text-amber-700' },
-  skipped_no_data: { label: '无行情分区', tone: 'bg-red-500/10 text-red-600' },
+  skipped_not_closed: { label: '数据未收盘', tone: 'bg-cat4/10 text-amber-700' },
+  skipped_no_data: { label: '无行情分区', tone: 'bg-danger/10 text-danger' },
 }
 
 /** 买点卡里的一格读数。与观察池的 FunnelStep 不同：这里只报「这笔交易的规格」。 */
 function Metric({ k, v, hint }: { k: string; v: string; hint?: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-[9px] tracking-wide text-muted/70">{k}</div>
+      <div className="text-[10px] tracking-wide text-muted/70">{k}</div>
       <div className="mt-0.5 font-mono text-[13px] font-medium leading-none tabular-nums text-foreground">{v}</div>
-      {hint && <div className="mt-1 text-[9px] leading-[1.4] text-muted/75">{hint}</div>}
+      {hint && <div className="mt-1 text-[10px] leading-[1.4] text-muted/75">{hint}</div>}
     </div>
   )
 }
@@ -947,10 +947,10 @@ function LuBuyPoint({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pb-1 pt-2.5">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="text-[13px] font-medium text-foreground">明日买点</h2>
-          <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[9px] font-medium tracking-wide text-accent">唯一</span>
+          <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-accent">唯一</span>
           <span className="text-[10px] text-muted">被砸的换手板 · 不赌形态，赌时点错配</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[9.5px] text-muted">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
           {data?.as_of && <span className="font-mono">{data.as_of} 收盘定稿</span>}
           {data && (
             <span className={cn('rounded px-1.5 py-0.5', LU_STATUS_LABEL[data.status].tone)}>
@@ -986,7 +986,7 @@ function LuBuyPoint({
               <div className="text-[13px] font-medium text-foreground">
                 {n > 0 ? '只挂单' : '只 · 次一交易日无买入'}
               </div>
-              <div className="mt-0.5 text-[10.5px] text-secondary">
+              <div className="mt-0.5 text-[10px] text-secondary">
                 {n > 0
                   ? `${entryLabel} ≤ 挂单限价才成交 · 当日收盘卖 · 不留隔夜`
                   : '全市场没有被砸的换手板 —— 0 只是结论，不是管道没跑'}
@@ -1020,7 +1020,7 @@ function LuBuyPoint({
                           >
                             {r.name ?? r.symbol}
                           </button>
-                          <span className="ml-1.5 font-mono text-[9.5px] text-muted">{r.symbol}</span>
+                          <span className="ml-1.5 font-mono text-[11px] text-muted">{r.symbol}</span>
                         </td>
                         {/* 跌幅保持中性色：这是入选条件，不是看空信号。染绿会让
                             「跌得越多越该买」读成「跌得越多越危险」。 */}
@@ -1058,7 +1058,7 @@ function LuBuyPoint({
                 />
               </div>
 
-              <p className="mt-1.5 px-4 text-[9.5px] leading-relaxed text-muted">
+              <p className="mt-1.5 px-4 text-[11px] leading-relaxed text-muted">
                 仓位（<b className="text-foreground/80">若沿用手册六格</b>）：一格 = 权益/6，均分 {n} 只 ⇒
                 单只 {slotPct.toFixed(1)}% 权益；按 p10 {LU_STUDY.mddP10} 计，单只最坏 ≈ {worstPct.toFixed(2)}% 权益。
                 本腿未单独验证仓位规则，别把这一行当成本腿的结论。
@@ -1086,14 +1086,14 @@ function LuBuyPoint({
                 因此 −5% 是<b className="text-foreground/80">触发条件</b>，不是排序键：这条腿不按「跌得深浅」选股，
                 只按成交额取容量。真正的约束只有三条：可成交（开盘没封板）、容量（成交额前 40）、
                 制度（T+1、涨跌停、ST/次新）。它也不能推广成「跌 5% 就买」—— 同样的 T+1 日内跌幅，
-                没有涨停的票只有 +0.05%（<code className="font-mono text-[9px]">_diag_board_shape.py</code> 的同跌幅对照），溢价来自
+                没有涨停的票只有 +0.05%（<code className="font-mono text-[10px]">_diag_board_shape.py</code> 的同跌幅对照），溢价来自
                 「涨停 + 次日砸盘」这个组合。
               </p>
               <p>
                 它是右尾交易：命中中位 52.7%，单笔中位很薄，均值靠分布右尾 ——
                 需要足够多的独立交易日，不能单票重仓。
               </p>
-              <ul className="list-disc space-y-0.5 pl-4 text-[9.5px] text-muted">
+              <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-muted">
                 {LU_EXCLUSIONS.map(x => (
                   <li key={x.action}><span className="text-secondary">{x.action}</span> — {x.read}</li>
                 ))}
@@ -1103,7 +1103,7 @@ function LuBuyPoint({
         </>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-accent/15 px-4 py-1.5 text-[9.5px] text-muted">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-accent/15 px-4 py-1.5 text-[11px] text-muted">
         <span>口径：换手板（非一字）→ T+1 日内 ≤ −5% → 成交额前 40 → 开盘 ≤ 限价</span>
         <span className="hidden sm:inline">剔除 ST / 次新 / 一字板</span>
         <Link to="/limit-ladder" className="text-accent underline underline-offset-2 hover:text-foreground">
@@ -1118,7 +1118,7 @@ function LuBuyPoint({
         </button>
       </div>
       {data?.warnings?.length ? (
-        <p className="border-t border-accent/10 px-4 py-1 text-[9px] text-muted/75">
+        <p className="border-t border-accent/10 px-4 py-1 text-[10px] text-muted/75">
           {data.warnings.slice(0, 2).join(' · ')}
         </p>
       ) : null}
@@ -1183,7 +1183,7 @@ function ArenaMix({
             <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dot)} />
             <span className="hidden truncate text-[10px] text-secondary sm:inline">{meta.short}</span>
             <span className="font-mono text-[11px] tabular-nums text-foreground">{count.toLocaleString()}</span>
-            <span className="ml-auto shrink-0 font-mono text-[9px] tabular-nums text-muted/70">
+            <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted/70">
               {Math.round(count / denom * 100)}%
             </span>
             {active === arena && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground/40" />}
@@ -1235,7 +1235,7 @@ function TagHeader({
         </div>
         <div className="flex w-full shrink-0 items-start justify-between gap-5 sm:w-auto sm:justify-start">
           <div>
-            <div className="text-[9px] tracking-wider text-muted/60">历史左尾 · fwd20 跌 &gt;20%</div>
+            <div className="text-[10px] tracking-wider text-muted/60">历史左尾 · fwd20 跌 &gt;20%</div>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               {dd === null ? (
                 <span className="text-[11px] text-muted/50">无历史背书</span>
@@ -1248,7 +1248,7 @@ function TagHeader({
             </div>
           </div>
           <div>
-            <div className="text-[9px] tracking-wider text-muted/60">fwd20 中位</div>
+            <div className="text-[10px] tracking-wider text-muted/60">fwd20 中位</div>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               {med === null ? (
                 <span className="text-[11px] text-muted/50">—</span>
@@ -1265,7 +1265,7 @@ function TagHeader({
 
       <ArenaMix counts={arenaCounts} total={summary.count} active={activeArena} onPick={onPickArena} />
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-elevated/20 px-4 py-1.5 text-[9.5px] leading-relaxed text-muted/75">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-elevated/20 px-4 py-1.5 text-[11px] leading-relaxed text-muted/75">
         <span>
           {!validated
             ? `无历史背书：该标签依赖财报${financialPeriod ? `（${financialPeriod}）` : ''}，只有单期数据，不做历史读数。`
@@ -1352,7 +1352,7 @@ function DetailToolbar({
             {activeTag ? '本标签命中' : '全市场命中'}
             <span className="ml-1 font-mono text-[13px] tabular-nums text-foreground">{hit.toLocaleString()}</span>
             <span className="text-muted/50"> / {base.toLocaleString()} 只</span>
-            {hit === 0 && <span className="ml-1 text-amber-600">· 这一屏没有命中</span>}
+            {hit === 0 && <span className="ml-1 text-warning">· 这一屏没有命中</span>}
           </span>
         )}
 
@@ -1406,12 +1406,12 @@ function Row({
       <td className="py-1.5 pl-3 pr-2">
         <div className="flex items-baseline gap-1.5">
           <span className="truncate font-medium text-foreground">{r.name ?? r.symbol}</span>
-          <span className="shrink-0 font-mono text-[9px] text-muted/70">{r.symbol}</span>
+          <span className="shrink-0 font-mono text-[10px] text-muted/70">{r.symbol}</span>
           {young && (
-            <span className="shrink-0 rounded border border-border/60 px-0.5 text-[9px] leading-tight text-muted/60"
+            <span className="shrink-0 rounded border border-border/60 px-0.5 text-[10px] leading-tight text-muted/60"
               title={`窗口内仅 ${r.n_days} 个交易日（次新）：主场用已有天数估计`}>次新</span>
           )}
-          <span className={cn('shrink-0 rounded border px-1 text-[9px] font-medium', STAGE_META[r.stage].chip)}
+          <span className={cn('shrink-0 rounded border px-1 text-[10px] font-medium', STAGE_META[r.stage].chip)}
             title={r.stage === 'hot'
               ? `近 20 日已涨停 ${r.lu20} 天：预测价值已被兑现，不在观察池里`
               : r.stage === 'cold'
@@ -1420,22 +1420,22 @@ function Row({
             {STAGE_META[r.stage].label}
           </span>
           {r.risk !== 'none' && (
-            <span className={cn('shrink-0 rounded border px-1 text-[9px] font-medium', RISK_META[r.risk].chip)}
+            <span className={cn('shrink-0 rounded border px-1 text-[10px] font-medium', RISK_META[r.risk].chip)}
               title={r.risk_reason ?? RISK_META[r.risk].hint}>
               {RISK_META[r.risk].label}
             </span>
           )}
         </div>
-        <div className="mt-0.5 truncate text-[9px] text-muted/60">{r.industry ?? '未分类'}</div>
+        <div className="mt-0.5 truncate text-[10px] text-muted/60">{r.industry ?? '未分类'}</div>
       </td>
       {activeTag && (
         <td className="px-2 py-1.5">
           <div className="flex flex-wrap items-center gap-1">
             {shownTags.length === 0 ? (
-              <span className="text-[9px] text-muted/25">—</span>
+              <span className="text-[10px] text-muted/25">—</span>
             ) : (
               shownTags.map(t => (
-                <span key={t} className={cn('rounded border px-1 py-px text-[9px] font-medium', TAG_META[t].chip)}>
+                <span key={t} className={cn('rounded border px-1 py-px text-[10px] font-medium', TAG_META[t].chip)}>
                   {TAG_META[t].label}
                 </span>
               ))
@@ -1447,17 +1447,17 @@ function Row({
       <td className="px-2 py-1.5 text-right font-mono tabular-nums text-secondary">{fmtBigNum(r.amount)}</td>
       <td className="px-2 py-1.5 text-right">
         <div className="font-mono tabular-nums text-secondary">{r.turnover_rate.toFixed(1)}%</div>
-        <div className={cn('font-mono text-[9px] tabular-nums',
-          hot ? 'text-orange-600' : cold ? 'text-muted/40' : 'text-muted/60')}
+        <div className={cn('font-mono text-[10px] tabular-nums',
+          hot ? 'text-cat5' : cold ? 'text-muted/40' : 'text-muted/60')}
           title={`当日换手 ${r.turnover_rate.toFixed(2)}% ÷ 20 日中位 ${r.turn_med.toFixed(2)}%`}>
           ×{r.turn_ratio.toFixed(1)}
         </div>
       </td>
       <td className="px-2 py-1.5 text-right">
         {r.ret20 == null ? (
-          <span className="text-[9px] text-muted/30">—</span>
+          <span className="text-[10px] text-muted/30">—</span>
         ) : (
-          <span className={cn('font-mono tabular-nums', r.ret20 >= 0 ? 'text-red-600' : 'text-emerald-600')}>
+          <span className={cn('font-mono tabular-nums', r.ret20 >= 0 ? 'text-bull' : 'text-bear')}>
             {r.ret20 > 0 ? '+' : ''}{fmtPct(r.ret20, 1)}
           </span>
         )}
@@ -1469,11 +1469,11 @@ function Row({
           ) : r.transition === 'down' ? (
             <ArrowDown className="h-3 w-3 shrink-0 text-muted/45" aria-label="位次较前一交易日下降" />
           ) : r.transition === 'new' ? (
-            <span className="shrink-0 text-[9px] text-accent" title="前一交易日无此票">新进</span>
+            <span className="shrink-0 text-[10px] text-accent" title="前一交易日无此票">新进</span>
           ) : (
             <span className="w-3 shrink-0" />
           )}
-          <span className={cn('rounded border px-1 py-px text-[9px] font-medium', LEVEL_META[r.level].chip)}>
+          <span className={cn('rounded border px-1 py-px text-[10px] font-medium', LEVEL_META[r.level].chip)}>
             {LEVEL_META[r.level].label}
           </span>
         </div>
@@ -1514,7 +1514,7 @@ function ArenaSection({
       >
         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dot)} />
         <span className="text-[12px] font-medium text-foreground">{meta.label}</span>
-        <span className="hidden text-[9.5px] text-muted/60 md:inline">
+        <span className="hidden text-[11px] text-muted/60 md:inline">
           {summary.hint.split('：')[0]}
         </span>
         <span className="font-mono text-[10px] text-muted/70">
@@ -1524,7 +1524,7 @@ function ArenaSection({
         <span className="ml-auto flex shrink-0 items-center gap-2.5">
           <LevelMix levels={levelCounts} total={rows.length} />
           {!activeTag && (
-            <span className="flex items-center gap-1 text-[9px]" title="历史 fwd20 收益中位">
+            <span className="flex items-center gap-1 text-[10px]" title="历史 fwd20 收益中位">
               <span className="text-muted/50">中位</span>
               <span className="font-mono tabular-nums text-secondary">{fmtPct(summary.med_ret20)}</span>
             </span>
@@ -1562,9 +1562,9 @@ function ArenaSection({
           </table>
           {rows.length > visible.length && (
             <div className="flex items-center justify-center gap-2 border-t border-border/40 py-1.5">
-              <span className="text-[9px] text-muted/60">已显示 {visible.length} / {rows.length} 只</span>
+              <span className="text-[10px] text-muted/60">已显示 {visible.length} / {rows.length} 只</span>
               <button type="button" onClick={() => setShowAll(true)}
-                className="rounded-btn border border-border bg-elevated px-1.5 py-0.5 text-[9px] text-secondary hover:text-foreground">
+                className="rounded-btn border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-secondary hover:text-foreground">
                 显示全部
               </button>
             </div>
@@ -1603,10 +1603,10 @@ function SortAuditBlock({ audit }: { audit: SortAudit | null | undefined }) {
   const cell = (label: string, v: number | null, opts?: { t?: number | null; hint?: string }) => (
     <div key={label} className="min-w-[104px]" title={opts?.hint}>
       <div className={cn('font-mono text-[13px] font-medium leading-none tabular-nums',
-        v == null ? 'text-muted' : v >= 0 ? 'text-emerald-700' : 'text-red-700')}>
+        v == null ? 'text-muted' : v >= 0 ? 'text-bull' : 'text-bear')}>
         {v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(1)}bp`}
       </div>
-      <div className="mt-1 text-[9.5px] text-muted">
+      <div className="mt-1 text-[11px] text-muted">
         {label}
         {opts?.t != null && <span className="ml-1 font-mono">t {opts.t}</span>}
       </div>
@@ -1616,8 +1616,8 @@ function SortAuditBlock({ audit }: { audit: SortAudit | null | undefined }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="text-[11px] font-medium text-foreground">排序体检</span>
-        <span className="font-mono text-[9px] text-muted/70">{audit.prereg_id}</span>
-        <span className="ml-auto text-[9.5px] text-muted">
+        <span className="font-mono text-[10px] text-muted/70">{audit.prereg_id}</span>
+        <span className="ml-auto text-[11px] text-muted">
           {pending
             ? `进行中 · 前向可评估 ${months}/${g.min_months} 月（不到裁决线，只看不判）`
             : `已到裁决线 · 前向 ${months} 个可评估月，按预注册判据人工裁决`}
@@ -1629,7 +1629,7 @@ function SortAuditBlock({ audit }: { audit: SortAudit | null | undefined }) {
         {cell('配对差（候选−现行）', w.paired_delta_bp, { t: w.paired_t, hint: '同一批月份逐月相减' })}
         {cell('候选净超额', w.shadow_net_bp, { hint: '选中−全市场，扣双边 12bp（红线 ≥0）' })}
       </div>
-      <p className="text-[9.5px] leading-relaxed text-muted/75">
+      <p className="text-[11px] leading-relaxed text-muted/75">
         {hasFwd ? `前向登记 ${audit.fwd_days} 天` : `回填对照 ${audit.backfill_days} 天（样本内，不参与裁决）`}
         {' · '}共登记 {audit.days_registered} 天 / 可评估 {audit.days_evaluated} 天
         {' · '}门槛：配对差 ≥ {g.lift_delta_bp}bp 且 t &gt; {g.t}，红线 net ≥ {g.net_bp}bp
@@ -1661,7 +1661,7 @@ function MethodDrawer({
       <button type="button" onClick={onToggle} aria-expanded={open}
         className="flex w-full items-center gap-2 px-4 py-2 text-left transition-colors hover:bg-elevated/30">
         <span className="text-[12px] font-medium text-foreground">口径 · 定义 · 研究依据</span>
-        <span className="hidden text-[9.5px] text-muted/70 sm:inline">
+        <span className="hidden text-[11px] text-muted/70 sm:inline">
           主场 = 20 日中位 · 标签 = 视图不是分类 · 历史读数 34 期
         </span>
         <ChevronDown className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-muted/60 transition-transform', open && 'rotate-180')} />
@@ -1690,7 +1690,7 @@ function MethodDrawer({
                   </DefRow>
                 ))}
               </div>
-              <p className="mt-1 text-[9.5px] text-muted/75">
+              <p className="mt-1 text-[11px] text-muted/75">
                 实测 {overlapText(data)} 只同时带 2 个以上标签 —— 四个标签页的计数不能相加，
                 同一只票会出现在多个视图里，但任何一屏只有一份。
               </p>
@@ -1717,7 +1717,7 @@ function MethodDrawer({
 
           <div>
             <div className="mb-1 text-[10px] font-medium text-foreground">观察池为什么不是买入名单</div>
-            <ul className="list-disc space-y-1 pl-4 text-[9.5px] text-muted/85">
+            <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted/85">
               <li>heat 最高 1/5 的 20 日超额 <b className="text-foreground/80">−1.50%（t −5.03，1,853 天，8/8 年负）</b>；控制市值后仍为负。观察池的 15 只正好来自这一格。</li>
               <li>去掉已涨停的票之后，前 20 名的未来 5 日打板率是基准的 6.98 倍（23.3bp → 162bp），但<b className="text-foreground/80">打板率不是收益</b>。</li>
               <li>热度分是四项分位等权（振幅 / 换手 / 市值反向 / 当日成交额），门槛 {heatCut}，按热度取前 {topN}；它只排序，没有校准，不能读成上涨概率。</li>
@@ -1727,7 +1727,7 @@ function MethodDrawer({
 
           <div>
             <div className="mb-1 text-[10px] font-medium text-foreground">跨年妖候选池（实时计算，不进观察池）</div>
-            <ul className="list-disc space-y-1 pl-4 text-[9.5px] text-muted/85">
+            <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted/85">
               <li>
                 把跨年妖股 8 条历史画像翻译成 6 个可量化条件：现价 3~15 元 · 流通市值 10~60 亿 ·
                 近 20 日有涨停 · 非 ST/北交所/次新 · 名字记忆点（东方·龙·羊·福·万事·长虹…），
@@ -1754,10 +1754,10 @@ function MethodDrawer({
 
           <div>
             <div className="mb-1 text-[10px] font-medium text-foreground">可执行规则（全市场换手板口径）</div>
-            <p className="mb-1.5 text-[9.5px] text-muted/75">
+            <p className="mb-1.5 text-[11px] text-muted/75">
               今日清单、代价与仓位在上方「明日买点」；这张表只做动作之间的对比，不重复清单。
             </p>
-            <div className="max-w-[860px] text-[9.5px]">
+            <div className="max-w-[860px] text-[11px]">
               <div className="grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1fr)] gap-x-3 border-b border-border/40 pb-1 text-muted/60">
                 <span>动作</span>
                 <span className="text-right">超额</span>
@@ -1776,7 +1776,7 @@ function MethodDrawer({
                 </div>
               ))}
             </div>
-            <p className="mt-1.5 text-[9.5px] text-muted/85">
+            <p className="mt-1.5 text-[11px] text-muted/85">
               <span className="text-foreground/80">不要做：</span>
               T+1 收盘买 → T+2 开盘卖（隔夜恒负）；追 4 板以上（溢价腰斩）；把缩量涨停当信号（价差 1.74pp → 0.41pp）；
               把观察池当买入名单。指数是给散户看的——这是<b>观点</b>，不是回测结论，页面上不当作数据使用。
@@ -1788,7 +1788,7 @@ function MethodDrawer({
             <SortAuditBlock audit={data.focus.sort_audit} />
           </div>
 
-          <div className="space-y-0.5 text-[9.5px] text-muted/75">
+          <div className="space-y-0.5 text-[11px] text-muted/75">
             <div>数据：{data.as_of ?? '—'}{data.prev_as_of ? ` · 对比 ${data.prev_as_of}` : ''} · 主场窗口 {data.window_days} 日 · 标签统计窗口 {data.stats_window} 日 · 财报期 {s.financial_period ?? '无'}。</div>
             <div>左尾与中位取自 2024-01–2026-10 共 34 个基期的 fwd20，是历史读数不是预测；白马缺 PIT 财报序列，故不给历史读数。</div>
             <div>未消除的偏差：行业分类用当前名称映射、ETF 池为在市基金；无逐笔委托，真实排队成交率不可测；未计冲击成本。</div>
@@ -1990,43 +1990,39 @@ export function ShortlineRadar() {
   const watchCount = watchInRadar
 
   return (
-    <div className="min-h-full bg-base pb-10">
-      <PageHeader
-        title={SHORTLINE_RADAR_PAGE_TITLE}
-        subtitle={`${SHORTLINE_RADAR_PAGE_SUBTITLE} · 数据截至 ${data?.as_of ?? '—'}`}
-        className="flex-wrap pl-12 sm:pl-5"
-        right={
-          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-            {asOf && (
-              <button
-                type="button"
-                onClick={() => patchParams({ as_of: null })}
-                className="rounded-btn border border-border bg-elevated px-2 py-1 text-[10px] text-muted transition-colors hover:text-foreground"
-                title="回到最新交易日"
-              >
-                回到最新
-              </button>
-            )}
-            <DateInput
-              value={asOf}
-              onChange={v => patchParams({ as_of: v })}
-              ariaLabel="回看日期"
-              placeholder="回看某天"
-              className="min-w-0 flex-1 rounded-btn border border-border bg-elevated px-2 py-1 text-[11px] text-secondary sm:flex-none"
-            />
-            <button
-              onClick={() => q.refetch()}
-              disabled={q.isFetching}
-              className="inline-flex items-center gap-1 rounded-btn border border-border bg-elevated px-2 py-1 text-[11px] text-secondary transition-colors hover:text-foreground disabled:opacity-50"
-              title="刷新"
-            >
-              <RefreshCw className={cn('h-3 w-3', q.isFetching && 'animate-spin')} />刷新
-            </button>
-          </div>
-        }
-      />
-
-      <div className="mx-auto max-w-[1400px] px-4 pb-4 sm:px-6">
+    <PageFrame
+      width="full"
+      title={SHORTLINE_RADAR_PAGE_TITLE}
+      eyebrow="短线雷达 · 明日买点 · 状态与位次"
+      subtitle={SHORTLINE_RADAR_PAGE_SUBTITLE}
+      meta={(
+        <>
+          <span className="font-mono tabular-nums">数据截至 {data?.as_of ?? '—'}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>全市场 {total.toLocaleString()} 只</span>
+        </>
+      )}
+      actions={(
+        <>
+          {asOf && (
+            <Button size="sm" variant="ghost" onClick={() => patchParams({ as_of: null })} title="回到最新交易日">
+              回到最新
+            </Button>
+          )}
+          <DateInput
+            value={asOf}
+            onChange={v => patchParams({ as_of: v })}
+            ariaLabel="回看日期"
+            placeholder="回看某天"
+            className="min-w-0 rounded-btn border border-border bg-elevated px-2 py-1 text-[11px] text-secondary"
+          />
+          <Button size="sm" icon={RefreshCw} variant="outline" onClick={() => q.refetch()}>
+            <span className={cn(q.isFetching && 'animate-pulse')}>刷新</span>
+          </Button>
+        </>
+      )}
+    >
+      <div>
         {q.isLoading && !data ? (
           <div className="flex h-48 items-center justify-center">
             <div className="flex items-center gap-2 text-sm text-muted">
@@ -2034,7 +2030,7 @@ export function ShortlineRadar() {
             </div>
           </div>
         ) : !data && q.isError ? (
-          <div className="mt-4 flex flex-col items-center justify-center gap-2 rounded-card border border-red-500/25 bg-red-500/[0.04] px-6 py-12">
+          <div className="mt-4 flex flex-col items-center justify-center gap-2 rounded-card border border-danger/25 bg-danger/[0.04] px-6 py-12">
             <div className="text-sm font-medium text-foreground">加载失败</div>
             <p className="text-xs text-muted">{q.error?.message ?? '未知错误'}</p>
             <button onClick={() => q.refetch()}
@@ -2050,11 +2046,11 @@ export function ShortlineRadar() {
         ) : (
           <>
             {/* ① 主轴：标签视图条。一次只显示一个标签，行不在同一屏里重复摆放。 */}
-            <div className="sticky top-0 z-20 -mx-4 border-b border-border/70 bg-base/95 backdrop-blur sm:-mx-6">
-              <div className="flex items-center gap-3 px-4 pt-1 sm:px-6">
+            <div className="-mx-4 border-b border-border/70 sm:-mx-4">
+              <div className="flex items-center gap-3 px-4 pt-1">
                 <ViewTabs counts={viewCounts} active={view} onChange={switchView} />
                 <span
-                  className="hidden shrink-0 pb-2 text-[9px] leading-tight text-muted/50 lg:block"
+                  className="hidden shrink-0 pb-2 text-[10px] leading-tight text-muted/50 lg:block"
                   title="同一个标签页里一只票只出现一次；不同标签页会重复计同一只票"
                 >
                   标签是视图，不是分类
@@ -2070,7 +2066,7 @@ export function ShortlineRadar() {
               className="scroll-mt-10 space-y-3 pt-3"
             >
               {q.isError && (
-                <div className="flex items-center gap-2 rounded-btn border border-amber-500/25 bg-amber-500/[0.06] px-3 py-1.5 text-[10px] text-amber-700">
+                <div className="flex items-center gap-2 rounded-btn border border-amber-500/25 bg-cat4/[0.06] px-3 py-1.5 text-[10px] text-amber-700">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   刷新失败（{q.error?.message ?? '未知错误'}），当前显示的是上一次成功的数据
                   <button onClick={() => q.refetch()} className="ml-auto underline underline-offset-2">重试</button>
@@ -2226,6 +2222,6 @@ export function ShortlineRadar() {
         triggerInfo={null}
         onClose={() => setPreview(null)}
       />
-    </div>
+    </PageFrame>
   )
 }

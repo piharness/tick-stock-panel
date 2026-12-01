@@ -19,10 +19,10 @@ import type { DelistingCountdown as DelistingCountdownData, DelistingCountdownRo
 /** 危险等级：离 20 日死线越近越红。 */
 function dangerTone(streak: number, limit: number): { text: string; bar: string; label: string } {
   const ratio = streak / limit
-  if (ratio >= 0.9) return { text: 'text-red-600', bar: 'bg-red-500', label: '濒临终止' }
-  if (ratio >= 0.5) return { text: 'text-orange-600', bar: 'bg-orange-500', label: '高危' }
-  if (ratio >= 0.25) return { text: 'text-amber-600', bar: 'bg-amber-500', label: '警戒' }
-  return { text: 'text-amber-600/80', bar: 'bg-amber-400', label: '刚入倒数' }
+  if (ratio >= 0.9) return { text: 'text-danger', bar: 'bg-danger', label: '濒临终止' }
+  if (ratio >= 0.5) return { text: 'text-warning', bar: 'bg-warning', label: '高危' }
+  if (ratio >= 0.25) return { text: 'text-warning', bar: 'bg-warning', label: '警戒' }
+  return { text: 'text-warning/80', bar: 'bg-warning/70', label: '刚入倒数' }
 }
 
 function CountdownBar({ streak, limit }: { streak: number; limit: number }) {
@@ -130,7 +130,7 @@ export function DelistingCountdown({
           正在连续破线的 <b className="text-foreground">{rows.length}</b> 只票（数据截至 {data?.as_of}）
         </span>
         <span>
-          最危险的一只已连续 <b className="text-red-600">{maxStreak}</b> / 20 日
+          最危险的一只已连续 <b className="text-danger">{maxStreak}</b> / 20 日
         </span>
       </div>
       <div className="space-y-1.5">

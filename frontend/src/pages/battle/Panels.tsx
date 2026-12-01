@@ -44,10 +44,12 @@ function SectionHead({ title, thesis, right }: {
   right?: React.ReactNode
 }) {
   return (
-    <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
-      <p className="min-w-0 flex-1 text-[10px] leading-relaxed text-muted">{thesis}</p>
-      {right}
+    <div className="mb-2 border-b border-border pb-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
+        {right && <div className="ml-auto shrink-0">{right}</div>}
+      </div>
+      <p className="mt-0.5 min-w-0 text-[10px] leading-[1.6] text-muted">{thesis}</p>
     </div>
   )
 }
@@ -186,7 +188,7 @@ export function Scan({
 
       <div className="overflow-hidden rounded-card border border-border bg-surface">
         {/* 表头 */}
-        <div className="hidden gap-2 border-b border-border px-3 py-1.5 text-[9px] text-muted sm:grid sm:grid-cols-[minmax(96px,1fr)_58px_62px_minmax(0,1.6fr)_44px]">
+        <div className="hidden gap-2 border-b border-border px-3 py-1.5 text-[10px] text-muted sm:grid sm:grid-cols-[minmax(96px,1fr)_70px_74px_minmax(0,1.6fr)_44px]">
           <span>标的 / 榜单日 {scan.trade_date}</span>
           <span className="text-right">T 日</span>
           <span className="text-right">净额</span>
@@ -207,7 +209,7 @@ export function Scan({
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(n.symbol) }
               }}
               className={cn(
-                'grid w-full cursor-pointer grid-cols-[minmax(96px,1fr)_58px_62px_44px] items-start gap-2 px-3 py-1.5 text-left transition-colors hover:bg-elevated/50 sm:grid-cols-[minmax(96px,1fr)_58px_62px_minmax(0,1.6fr)_44px]',
+                'grid w-full cursor-pointer grid-cols-[minmax(96px,1fr)_58px_62px_44px] items-start gap-2 px-3 py-1.5 text-left transition-colors hover:bg-elevated/50 sm:grid-cols-[minmax(96px,1fr)_70px_74px_minmax(0,1.6fr)_44px]',
                 active === n.symbol && 'bg-accent/5',
               )}
             >

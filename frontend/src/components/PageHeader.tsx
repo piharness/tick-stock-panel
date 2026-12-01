@@ -6,29 +6,58 @@ interface Props {
   /** 标题右侧、subtitle 之前的额外节点(如状态徽标) */
   titleExtra?: React.ReactNode
   right?: React.ReactNode
+  /** 标题上方的一行小字: 归属 / 更新频率 / 口径。10px + 字距, 全站统一。 */
+  eyebrow?: React.ReactNode
+  /** 标题下方的元信息行 (数据日 / 样本 / 口径)。比 subtitle 更"机器", 用等宽。 */
+  meta?: React.ReactNode
+  /** 允许副标题换行。默认单行截断 —— 密集页面的页头高度必须稳定。 */
+  wrapSubtitle?: boolean
   className?: string
 }
 
-export function PageHeader({ title, subtitle, titleExtra, right, className }: Props) {
+/**
+ * 页面头部 —— 全站唯一入口。
+ *
+ * 三种尺寸曾经并存 (20px 渐变标题 / 30px 无渐变标题 / 34px 大标题),
+ * 后果不是"不好看", 而是**换页时眼睛要重新对焦**: 侧栏没动, 标题却从 20 跳到 34,
+ * 读者会以为自己离开了这个应用。现在固定 18px; 层级靠 eyebrow / subtitle / meta 三行区分。
+ *
+ * 页头高度默认稳定 (副标题单行截断): 下方是密集表格时, 标题换行会让整页跳动。
+ * 长文页要完整副标题时传 wrapSubtitle。
+ */
+export function PageHeader({ title, subtitle, titleExtra, right, eyebrow, meta, wrapSubtitle, className }: Props) {
   return (
     <header
       className={cn(
-        'px-5 pt-3 pb-2 border-b border-border flex items-center justify-between gap-4',
+        'flex items-start justify-between gap-4 border-b border-border px-4 pb-2 pt-2.5',
         className,
       )}
     >
       <div className="flex min-w-0 flex-col justify-center gap-0.5">
-        <div className="flex items-center gap-2">
-          <h1 className="shrink-0 whitespace-nowrap bg-gradient-to-b from-foreground via-foreground to-accent/80 bg-clip-text text-xl font-semibold tracking-normal text-transparent">
+        {eyebrow && (
+          <div className="flex items-center gap-1.5 text-[10px] font-medium leading-4 tracking-[0.12em] text-muted">
+            {eyebrow}
+          </div>
+        )}
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="truncate bg-gradient-to-b from-foreground via-foreground to-accent/80 bg-clip-text text-[18px] font-semibold leading-6 tracking-[-0.01em] text-transparent">
             {title}
           </h1>
           {titleExtra}
         </div>
         {subtitle && (
-          <span className="truncate whitespace-nowrap text-[10px] leading-tight text-muted">{subtitle}</span>
+          <span className={cn(
+            'text-[10px] leading-[1.6] text-muted',
+            wrapSubtitle ? 'max-w-[92ch]' : 'max-w-[120ch] truncate whitespace-nowrap',
+          )}>
+            {subtitle}
+          </span>
+        )}
+        {meta && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] leading-4 text-muted">{meta}</div>
         )}
       </div>
-      {right}
+      {right && <div className="flex shrink-0 items-center gap-1.5 pt-0.5">{right}</div>}
     </header>
   )
 }

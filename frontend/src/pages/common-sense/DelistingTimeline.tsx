@@ -87,8 +87,8 @@ export function DelistingTimeline() {
                   className={cn(
                     'rounded px-1.5 py-0.5 text-[9px] font-medium',
                     s.reversible
-                      ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
-                      : 'border border-red-500/30 bg-red-500/10 text-red-600',
+                      ? 'border border-accent/30 bg-accent/10 text-accent'
+                      : 'border border-danger/30 bg-danger/10 text-danger',
                   )}
                 >
                   {s.reversible ? '可回头' : '不可逆'}

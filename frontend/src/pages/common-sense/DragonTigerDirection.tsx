@@ -111,7 +111,7 @@ export function DragonTigerDirection({
         </div>
         <div className="rounded border border-amber-500/20 bg-amber-500/[0.04] px-2.5 py-2">
           <div className="text-[10px] text-muted">机构 vs 游资 同向率</div>
-          <div className="mt-0.5 text-[18px] font-semibold text-amber-600">
+          <div className="mt-0.5 text-[18px] font-semibold text-warning">
             {oh.rate != null ? `${(oh.rate * 100).toFixed(1)}%` : '—'}
           </div>
           <div className="text-[9px] text-muted/70">{oh.same} / {oh.total} 次</div>
@@ -154,19 +154,19 @@ function DragonTigerVerdictPanel({ verdict }: { verdict: DragonTigerVerdict | un
       <div className="mt-1 grid grid-cols-3 gap-2">
         <div>
           <div className="text-[9px] text-muted/70">机构买 20日超额</div>
-          <div className={`text-[13px] font-semibold ${v.org_buy_ex20_bp >= 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+          <div className={`text-[13px] font-semibold ${v.org_buy_ex20_bp >= 0 ? 'text-bull' : 'text-bear'}`}>
             {v.org_buy_ex20_bp >= 0 ? '+' : ''}{v.org_buy_ex20_bp.toFixed(0)}bp
           </div>
         </div>
         <div>
           <div className="text-[9px] text-muted/70">机构卖 20日超额</div>
-          <div className={`text-[13px] font-semibold ${v.org_sell_ex20_bp >= 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+          <div className={`text-[13px] font-semibold ${v.org_sell_ex20_bp >= 0 ? 'text-bull' : 'text-bear'}`}>
             {v.org_sell_ex20_bp >= 0 ? '+' : ''}{v.org_sell_ex20_bp.toFixed(0)}bp
           </div>
         </div>
         <div>
           <div className="text-[9px] text-muted/70">上榜 20日超额中位</div>
-          <div className={`text-[13px] font-semibold ${v.all_ex20_median_bp >= 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+          <div className={`text-[13px] font-semibold ${v.all_ex20_median_bp >= 0 ? 'text-bull' : 'text-bear'}`}>
             {v.all_ex20_median_bp >= 0 ? '+' : ''}{v.all_ex20_median_bp.toFixed(0)}bp
           </div>
         </div>

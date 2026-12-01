@@ -40,7 +40,7 @@ import { api, type MarketSnapshotRow, type TableGameBoard } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { RULE_STATE } from '@/lib/ruleState'
-import { PageHeader } from '@/components/PageHeader'
+import { PageFrame, Tabs } from '@/components/ui'
 import { DelistingGuardPanel } from '@/components/stock-analysis/DelistingGuardPanel'
 import { DelistingLandscape, riskCount } from './common-sense/DelistingLandscape'
 import { DelistingCountdown } from './common-sense/DelistingCountdown'
@@ -187,44 +187,33 @@ export function CommonSense() {
   }, [gotoItem])
 
   return (
-    <div className="min-h-full bg-base pb-8">
-      <PageHeader
-        title="市场常识"
-        subtitle="把行业内常识、潜规则、法规与博弈逻辑做成可交互的因果链——不预测涨跌，只让「确定性」看得见、可核对。"
-        right={
-          <span className="hidden text-[10px] text-muted sm:inline">
-            {KNOWLEDGE.length} 条常识 · {LAYERS.length} 层因果 · 今日实测锚点 · {PROBES.length} 条个股判据
-          </span>
-        }
-      />
-
-      <div className="flex flex-wrap items-center gap-1 border-b border-border px-5 py-2">
-        {TABS.map(t => {
-          const Icon = t.icon
-          const on = tab === t.id
-          return (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              title={t.hint}
-              className={cn(
-                'flex items-center gap-1.5 rounded-btn border px-2.5 py-1 text-[11px] transition-colors',
-                on
-                  ? 'border-accent/40 bg-accent/10 text-accent'
-                  : 'border-transparent text-secondary hover:bg-elevated hover:text-foreground',
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          )
-        })}
-        <span className="ml-2 hidden text-[10px] text-muted lg:inline">
-          {TABS.find(t => t.id === tab)?.hint}
-        </span>
-      </div>
-
-      <div className="mx-auto max-w-[1180px] space-y-4 px-4 py-4 sm:px-6">
+    <PageFrame
+      width="wide"
+      title="市场常识"
+      eyebrow="市场常识 · 五层因果 · 规则与博弈"
+      subtitle="把行业内常识、潜规则、法规与博弈逻辑做成可交互的因果链——不预测涨跌，只让「确定性」看得见、可核对。"
+      meta={(
+        <>
+          <span className="font-mono tabular-nums">{KNOWLEDGE.length} 条常识</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>{LAYERS.length} 层因果</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>今日实测锚点</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>{PROBES.length} 条个股判据</span>
+        </>
+      )}
+      tabs={(
+        <Tabs
+          ariaLabel="市场常识视图"
+          items={TABS.map(t => ({ key: t.id, label: t.label, icon: t.icon, hint: t.hint }))}
+          value={tab}
+          onChange={setTab}
+          aside={TABS.find(t => t.id === tab)?.hint}
+        />
+      )}
+    >
+      <div className="space-y-3">
         {/* 今日市场事实 + 个股判据：市场级数字在上，个股级结论在下 */}
         {(tab === 'system' || tab === 'rules') && (
           <>
@@ -254,11 +243,11 @@ export function CommonSense() {
 
         {/* ===== ② 退市生死全景 ===== */}
         {tab === 'landscape' && (
-          <section className="rounded-card border border-border bg-surface/80 p-4">
+          <section className="rounded-card border border-border bg-surface/70 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-danger" />
-                <h2 className="text-sm font-medium text-foreground">退市生死全景</h2>
+                <h2 className="text-[13px] font-semibold text-foreground">退市生死全景</h2>
               </div>
               <div className="flex items-center gap-3 text-[10px] font-mono text-muted">
                 <span>
@@ -275,7 +264,7 @@ export function CommonSense() {
                 </span>
               </div>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+            <p className="mt-1 max-w-[86ch] text-[11px] leading-[1.7] text-muted">
               散户对退市股心存侥幸，是因为看不到「全市场有多少只票正压在死亡线上」。
               这张图把每一只票按「价格 × 市值」散布开，两条虚线就是硬红线——
               但「今天破线」和「连续 20 日破线」是两回事：规则要的是连续 20 个交易日，
@@ -312,12 +301,12 @@ export function CommonSense() {
 
         {/* ===== ③ 信息时间差 ===== */}
         {tab === 'cascade' && (
-          <section className="rounded-card border border-border bg-surface/80 p-4">
+          <section className="rounded-card border border-border bg-surface/70 p-3">
             <div className="flex items-center gap-2">
               <Info className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-medium text-foreground">信息时间差</h2>
+              <h2 className="text-[13px] font-semibold text-foreground">信息时间差</h2>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+            <p className="mt-1 max-w-[86ch] text-[11px] leading-[1.7] text-muted">
               「你看到消息时它已被定价」—— 这不是一句抱怨，而是信息层级的必然结果。
               一条利好从内幕到散户要经过至少五层，每往下一层，价格已反映的比例就高一分，
               确定性就低一分。看懂这张图，你就不会再「看到利好就追」。
@@ -341,12 +330,12 @@ export function CommonSense() {
 
         {/* ===== ④ 博弈动机推演 ===== */}
         {tab === 'game' && (
-          <section className="rounded-card border border-border bg-surface/80 p-4">
+          <section className="rounded-card border border-border bg-surface/70 p-3">
             <div className="flex items-center gap-2">
               <Brain className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-medium text-foreground">博弈动机推演</h2>
+              <h2 className="text-[13px] font-semibold text-foreground">博弈动机推演</h2>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+            <p className="mt-1 max-w-[86ch] text-[11px] leading-[1.7] text-muted">
               博弈里每个角色都不会故意犯错。所以「谁会心甘情愿在这个价位卖给我」这个反问，
               能批量排除掉经不起推敲的叙事。下面三个反问是思维框架——它们不预测股票，
               只帮你在下单前把「接盘」这件事想清楚。
@@ -370,12 +359,12 @@ export function CommonSense() {
 
         {/* ===== ⑤ 踩踏传导链 ===== */}
         {tab === 'crowding' && (
-          <section className="rounded-card border border-border bg-surface/80 p-4">
+          <section className="rounded-card border border-border bg-surface/70 p-3">
             <div className="flex items-center gap-2">
               <Flame className="h-4 w-4 text-warning" />
-              <h2 className="text-sm font-medium text-foreground">踩踏传导链</h2>
+              <h2 className="text-[13px] font-semibold text-foreground">踩踏传导链</h2>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+            <p className="mt-1 max-w-[86ch] text-[11px] leading-[1.7] text-muted">
               近些年量化越来越趋同，因子拥挤造成流动性逐渐枯竭——平时看不出，一点火星就会引发踩踏。
               这条链的关键在前两步是「隐性」的：因子曲线越平滑，越说明大家挤在一起、互为对手盘。
               平滑不是安全，是脆弱的前奏。
@@ -403,7 +392,7 @@ export function CommonSense() {
         )}
 
         {/* 边界声明 */}
-        <footer className="rounded-card border border-border bg-surface px-4 py-3 text-[10px] leading-relaxed text-muted">
+        <footer className="rounded-card border border-border bg-surface/70 px-3 py-2.5 text-[10px] leading-[1.7] text-muted">
           <b className="text-secondary">边界声明：</b>
           本页沉淀的是「公开可知的确定性」——规则条款、市场结构、博弈逻辑——不构成投资建议，
           也不预测任何个股涨跌。硬规则（退市红线、涨跌幅、交割）可以逐日核对，但
@@ -414,7 +403,7 @@ export function CommonSense() {
           而来自「公开规则会如何执行」这类可验证的事实。
         </footer>
       </div>
-    </div>
+    </PageFrame>
   )
 }
 
@@ -451,12 +440,12 @@ function RulesTab({
   return (
     <div className="space-y-4">
       {/* 退市流程时间轴 */}
-      <section className="rounded-card border border-border bg-surface/80 p-4">
+      <section className="rounded-card border border-border bg-surface/70 p-3">
         <div className="flex items-center gap-2">
           <ArrowDownToLine className="h-4 w-4 text-accent" />
-          <h2 className="text-sm font-medium text-foreground">退市流程：ST ≠ *ST ≠ 退市</h2>
+          <h2 className="text-[13px] font-semibold text-foreground">退市流程：ST ≠ *ST ≠ 退市</h2>
         </div>
-        <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+        <p className="mt-1 max-w-[86ch] text-[11px] leading-[1.7] text-muted">
           散户最容易把「ST」「*ST」「退市」混成一团。其实它们是不同阶段、不同触发、不同结局的递进链条。
           看这条时间轴，尤其注意「可回头」和「不可逆」的分界。
         </p>
@@ -466,9 +455,9 @@ function RulesTab({
       </section>
 
       {/* 条目检索 */}
-      <section className="rounded-card border border-border bg-surface/80 p-4">
+      <section className="rounded-card border border-border bg-surface/70 p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-medium text-foreground">全条目检索</h2>
+          <h2 className="text-[13px] font-semibold text-foreground">全条目检索</h2>
           <span className="text-[10px] text-muted">
             共 {KNOWLEDGE.length} 条 · 按五层筛选 · 与「认知体系」同一份内容
           </span>
@@ -481,7 +470,7 @@ function RulesTab({
               className="w-40 bg-transparent text-[10px] text-foreground outline-none placeholder:text-muted/50"
             />
             {q && (
-              <button onClick={() => setQ('')} className="text-[9px] text-muted hover:text-foreground">清除</button>
+              <button onClick={() => setQ('')} className="text-[10px] text-muted hover:text-foreground">清除</button>
             )}
           </div>
         </div>
@@ -539,21 +528,21 @@ function RulesTab({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[12px] font-medium text-foreground">{k.title}</span>
-                      <span className={cn('rounded px-1 py-0.5 text-[9px] font-medium', CERTAINTY_CHIP[k.certainty])}>
+                      <span className={cn('rounded px-1 py-0.5 text-[10px] font-medium', CERTAINTY_CHIP[k.certainty])}>
                         {CERTAINTY_META[k.certainty].label}
                       </span>
                       {a && (
-                        <span className="rounded bg-elevated px-1 py-0.5 font-mono text-[9px] text-secondary">
+                        <span className="rounded bg-elevated px-1 py-0.5 font-mono text-[10px] text-secondary">
                           {a.label} {a.value}{a.unit ? ` ${a.unit}` : ''}
                         </span>
                       )}
                       {probe && (
                         probe.kind === 'rule' ? (
-                          <span className={cn('rounded px-1 py-0.5 text-[9px]', RULE_STATE[probe.rule.state].cls)}>
+                          <span className={cn('rounded px-1 py-0.5 text-[10px]', RULE_STATE[probe.rule.state].cls)}>
                             个股 {RULE_STATE[probe.rule.state].label}
                           </span>
                         ) : (
-                          <span className="rounded bg-elevated px-1 py-0.5 text-[9px] text-muted">个股 无法判定</span>
+                          <span className="rounded bg-elevated px-1 py-0.5 text-[10px] text-muted">个股 无法判定</span>
                         )
                       )}
                     </div>

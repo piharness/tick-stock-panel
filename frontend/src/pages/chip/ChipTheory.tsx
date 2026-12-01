@@ -27,6 +27,7 @@ import { ChevronRight } from 'lucide-react'
 import { Section, DataTable, Callout, Tag, Tiles, Tile, StatGrid, useAxis, type Col } from '../structural-edge/ui'
 import { scrollToId } from '../structural-edge/Shell'
 import { cn } from '@/lib/cn'
+import { PageFrame } from '@/components/ui'
 import { useTheme } from '@/lib/theme'
 import {
   AGE_YEARS, AP_ATTR, AP_FIX, AP_LEDGER, AP_META, AP_MTM, AP_PRED, CC, CC_PATH, COND, FOUR_DEFS, KILL6, KILL6_NOTE, PRE2019, SHAPE6, STRESS, STRESS_META, P1, P2_TEST,
@@ -75,7 +76,7 @@ const fourCols: Col<FourDefRow>[] = [
     render: r => (
       <span className="whitespace-nowrap">
         <Bp v={r.bp} />
-        <span className="ml-1.5 font-mono text-[10.5px] tabular-nums text-muted">/ {fmtT(r.t)}</span>
+        <span className="ml-1.5 font-mono text-[10px] tabular-nums text-muted">/ {fmtT(r.t)}</span>
       </span>
     ),
   },
@@ -96,7 +97,7 @@ const stressCols: Col<StressRow>[] = [
     render: r => (
       <span className="whitespace-nowrap">
         <Bp v={r.delta} />
-        <span className="ml-1.5 font-mono text-[10.5px] tabular-nums text-muted">/ {fmtT(r.t)}</span>
+        <span className="ml-1.5 font-mono text-[10px] tabular-nums text-muted">/ {fmtT(r.t)}</span>
       </span>
     ),
   },
@@ -193,13 +194,13 @@ function CCFigure() {
           <path d={path(CC_PATH.voting)} fill="none" stroke="currentColor" strokeWidth={1.4} strokeDasharray="5 3" className="text-danger" />
           <path d={path(CC_PATH.cash)} fill="none" stroke="currentColor" strokeWidth={1.9} className="text-danger" />
 
-          <text x={x(120) - 4} y={y(11.6) - 9} textAnchor="end" className="fill-current text-[9.5px] text-accent">民营 +11.6</text>
-          <text x={x(120) - 2} y={y(-3.7) + 13} textAnchor="end" className="fill-current text-[9.5px] text-danger">现金 −3.7</text>
+          <text x={x(120) - 4} y={y(11.6) - 9} textAnchor="end" className="fill-current text-[10px] text-accent">民营 +11.6</text>
+          <text x={x(120) - 2} y={y(-3.7) + 13} textAnchor="end" className="fill-current text-[10px] text-danger">现金 −3.7</text>
 
           {[-60, -30, 0, 30, 60, 90, 120].map(d => (
             <text key={d} x={x(d)} y={A.y1 + 16} textAnchor="middle" className="fill-current font-mono text-[9px] text-muted">{d > 0 ? `+${d}` : d}</text>
           ))}
-          <text x={A.x0} y={A.y1 + 33} className="fill-current text-[9.5px] text-muted">交易日（相对公告日）</text>
+          <text x={A.x0} y={A.y1 + 33} className="fill-current text-[10px] text-muted">交易日（相对公告日）</text>
         </svg>
       </div>
       <figcaption className="mt-1.5 max-w-[48em] text-[11px] leading-[1.7] text-muted">
@@ -243,7 +244,7 @@ function APFixFigure() {
           {['<−25', '−25~−10', '−10~0', '0~+10', '>+10'].map((t, i) => (
             <text key={t} x={ax(i)} y={A.y1 + 15} textAnchor="middle" className="fill-current text-[9px] text-muted">{t}</text>
           ))}
-          <text x={A.x0} y={A.y1 + 32} className="fill-current text-[9.5px] text-muted">亏得越深，反弹越强：+756 → −72</text>
+          <text x={A.x0} y={A.y1 + 32} className="fill-current text-[10px] text-muted">亏得越深，反弹越强：+756 → −72</text>
 
           {[-300, -200, -100].map(v => (
             <g key={`by${v}`} className="text-muted">
@@ -261,13 +262,13 @@ function APFixFigure() {
           {P1.shift.map((r, i) => (
             <g key={r.k}>
               <circle cx={bx(i)} cy={by(r.slope)} r={2.8} fill="currentColor" className="text-accent" />
-              <text x={bx(i)} y={by(r.slope) - 7} textAnchor="middle" className="fill-current font-mono text-[8.5px] text-muted">{r.slope.toFixed(0)}</text>
+              <text x={bx(i)} y={by(r.slope) - 7} textAnchor="middle" className="fill-current font-mono text-[10px] text-muted">{r.slope.toFixed(0)}</text>
             </g>
           ))}
           {P1.shift.map((r, i) => (
             <text key={`k${r.k}`} x={bx(i)} y={B.y1 + 15} textAnchor="middle" className="fill-current font-mono text-[9px] text-muted">{r.k}</text>
           ))}
-          <text x={B.x0} y={B.y1 + 32} className="fill-current text-[9.5px] text-muted">平滑衰减，无悬崖；k=120 仍 t −3.3</text>
+          <text x={B.x0} y={B.y1 + 32} className="fill-current text-[10px] text-muted">平滑衰减，无悬崖；k=120 仍 t −3.3</text>
         </svg>
       </div>
       <figcaption className="mt-1.5 max-w-[48em] text-[11px] leading-[1.7] text-muted">
@@ -616,7 +617,7 @@ function FourDefFigure() {
         <svg viewBox="0 0 720 272" className="min-w-[620px] w-full" role="img" aria-label="四种贴线口径的压力斜率">
           <line x1={64} x2={706} y1={y(0)} y2={y(0)} stroke="currentColor" strokeDasharray="3 3" className="text-muted opacity-40" />
           {[-100, 0, 100, 200].map(v => (
-            <text key={v} x={56} y={y(v) + 3} textAnchor="end" className="fill-current text-[9.5px] text-muted">{v}</text>
+            <text key={v} x={56} y={y(v) + 3} textAnchor="end" className="fill-current text-[10px] text-muted">{v}</text>
           ))}
           <text x={x0} y={246} textAnchor="middle" className="fill-current text-[10px] text-muted">低压力 · 6.2%</text>
           <text x={x1} y={246} textAnchor="middle" className="fill-current text-[10px] text-muted">高压力 · 14.3%</text>
@@ -627,13 +628,13 @@ function FourDefFigure() {
               <circle cx={x1} cy={y(r.high)} r={3} fill="currentColor" />
             </g>
           ))}
-          <text x={540} y={54} className="fill-current text-[10.5px] text-muted">四条线的高度差 195bp</text>
-          <text x={540} y={70} className="fill-current text-[10.5px] text-muted">四条线的斜率同向 4/4</text>
+          <text x={540} y={54} className="fill-current text-[10px] text-muted">四条线的高度差 195bp</text>
+          <text x={540} y={70} className="fill-current text-[10px] text-muted">四条线的斜率同向 4/4</text>
         </svg>
       </div>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
         {FOUR_DEFS.map((r, i) => (
-          <span key={r.def} className="inline-flex items-center gap-1.5 text-[10.5px] text-muted">
+          <span key={r.def} className="inline-flex items-center gap-1.5 text-[10px] text-muted">
             <span className={cn('h-0 w-4 border-t-2 border-current', FOUR_TONES[i])} />
             {r.def}
             <span className="font-mono tabular-nums text-muted/70">{fmtSigned(r.bp, 0)}</span>
@@ -664,7 +665,7 @@ function ContrastFigure() {
     const x = px(r.beta, p)
     return (
       <g key={r.label} className={tone}>
-        <text x={labelX} y={y + 3.5} textAnchor="end" className="fill-current text-[10.5px]">{r.label}</text>
+        <text x={labelX} y={y + 3.5} textAnchor="end" className="fill-current text-[10px]">{r.label}</text>
         <line x1={px(lo, p)} x2={px(hi, p)} y1={y} y2={y} stroke="currentColor" strokeWidth={1.2} />
         <line x1={px(lo, p)} x2={px(lo, p)} y1={y - 3} y2={y + 3} stroke="currentColor" strokeWidth={1.2} />
         <line x1={px(hi, p)} x2={px(hi, p)} y1={y - 3} y2={y + 3} stroke="currentColor" strokeWidth={1.2} />
@@ -685,13 +686,13 @@ function ContrastFigure() {
         {[A.min, 0, A.max].map(v => (
           <g key={`a${v}`} className="text-muted">
             <line x1={px(v, A)} x2={px(v, A)} y1={190} y2={194} stroke="currentColor" />
-            <text x={px(v, A)} y={206} textAnchor="middle" className="fill-current text-[9.5px]">{v}</text>
+            <text x={px(v, A)} y={206} textAnchor="middle" className="fill-current text-[10px]">{v}</text>
           </g>
         ))}
         {[0, 300, 600].map(v => (
           <g key={`b${v}`} className="text-muted">
             <line x1={px(v, B)} x2={px(v, B)} y1={190} y2={194} stroke="currentColor" />
-            <text x={px(v, B)} y={206} textAnchor="middle" className="fill-current text-[9.5px]">{v}</text>
+            <text x={px(v, B)} y={206} textAnchor="middle" className="fill-current text-[10px]">{v}</text>
           </g>
         ))}
         <g className="text-muted">
@@ -748,15 +749,16 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
   const activeKey = SECTION_VOLUME[activeId] ?? VOLUMES[0].key
   const cur = VOLUMES.find(v => v.key === activeKey) ?? VOLUMES[0]
   return (
-    <nav
-      aria-label="章节"
-      data-testid="volume-nav"
-      className="sticky top-0 z-20 -mx-6 mt-5 border-b border-border bg-base/95 px-6 pb-2 pt-2 backdrop-blur supports-[backdrop-filter]:bg-base/85"
-    >
-      <div className="flex items-center gap-x-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span className="w-[40px] shrink-0 text-[10px] tracking-[0.16em] text-muted">卷</span>
+    <nav aria-label="章节" data-testid="volume-nav" className="border-b border-border">
+      {/* 第一行：卷。与全站 tab 同一条下划线语言 —— 它切换的是同一页的另一面。 */}
+      <div className="flex items-stretch gap-0.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {VOLUMES.map(v => {
           const on = v.key === activeKey
+          // tab 的写法是「序号 + 卷名」（data.ts 里同源），这里拆开排：
+          // 序号等宽、卷名正字、节数做计数 —— 否则一行下来全是数字，认不出哪个是名字。
+          const m = /^(\d+)\s+(.*)$/.exec(v.tab)
+          const no = m ? m[1] : null
+          const name = m ? m[2] : v.tab
           return (
             <button
               key={v.key}
@@ -764,18 +766,31 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
               onClick={() => onJump(v.sections[0].id)}
               aria-current={on ? 'true' : undefined}
               className={cn(
-                'inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded px-2 py-1 text-[12px] transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                on ? 'bg-elevated text-foreground' : 'text-muted hover:text-foreground',
+                'inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-[7px] text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40',
+                on
+                  ? 'border-accent font-medium text-foreground'
+                  : 'border-transparent text-muted hover:border-border hover:text-secondary',
               )}
             >
-              {v.tab}
-              <span className="font-mono text-[10px] tabular-nums text-muted/70">{v.sections.length}</span>
+              {/* 视觉上拆成「序号 / 卷名 / 节数」，但可读文本仍是 data.ts 的原串
+                  （「3 H1–H12」）——测试与读屏都按这个串找卷，不许视觉改写语义。 */}
+              <span className="sr-only">{v.tab}</span>
+              <span aria-hidden className="flex items-baseline gap-1.5">
+                {no && <span className="font-mono text-[10px] tabular-nums text-muted/80">{no}</span>}
+                <span>{name}</span>
+                <span className={cn(
+                  'rounded-[3px] px-1 font-mono text-[10px] leading-4 tabular-nums',
+                  on ? 'bg-accent/[0.12] text-accent' : 'bg-elevated text-muted',
+                )}>
+                  <span className="sr-only">{' '}</span>{v.sections.length}
+                </span>
+              </span>
             </button>
           )
         })}
       </div>
-      <div className="mt-1 flex items-center gap-x-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span className="w-[40px] shrink-0 text-[10px] tracking-[0.16em] text-muted/60">节</span>
+      {/* 第二行：本节内小节。这是页内跳转，不是换视图, 所以用 chip 而不是下划线。 */}
+      <div className="flex items-center gap-1 overflow-x-auto px-4 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {cur.sections.map(s => {
           const on = s.id === activeId
           return (
@@ -785,8 +800,8 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
               onClick={() => onJump(s.id)}
               aria-current={on ? 'true' : undefined}
               className={cn(
-                'shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                on ? 'bg-accent/15 text-accent' : 'text-muted hover:text-foreground',
+                'shrink-0 whitespace-nowrap rounded-chip px-1.5 py-0.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                on ? 'bg-accent/10 text-accent' : 'text-muted hover:bg-elevated hover:text-secondary',
               )}
             >
               {s.label}
@@ -859,7 +874,7 @@ function VolumeBlock({
       ref={ref}
       id={volDomId(def.key)}
       data-testid={`volume-${def.key}`}
-      className={cn('group scroll-mt-24', first ? 'mt-7' : 'mt-16 border-t-2 border-border pt-4')}
+      className={cn('group scroll-mt-24', first ? 'mt-7' : 'mt-10 border-t-2 border-border pt-4')}
     >
       <summary className="flex cursor-pointer select-none list-none flex-wrap items-start justify-between gap-x-5 gap-y-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 [&::-webkit-details-marker]:hidden">
         <div className="min-w-0">
@@ -908,33 +923,26 @@ export function ChipTheory() {
   const vol = (key: VolKey) => VOLUMES.find(v => v.key === key) as VolumeDef
 
   return (
-    <div className="mx-auto max-w-[1180px] px-6 pb-24 pt-8">
-      <header className="flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-            研究结论 · 筹码 · 收敛版（2026-11-28）
-          </div>
-          <h1 className="mt-3 text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
-            筹码<span className="mx-2.5 font-light text-muted/40">/</span>一张体检表，不是一个信号
-          </h1>
-          <p className="mt-3 max-w-[46em] text-[14px] leading-[1.8] text-secondary">
-            前四卷在持仓表（资产端）上找到的十六个读数里，十五条没有稳定的收益符号。卷五把唯一有余额的 H11
-            重读成应付表（负债端），只活下来一条相对值：贴线组未来 60 日比「同日、同跌幅、同波动/换手/规模」的同特征基准高
-            <span className="text-foreground"> +291bp</span>（t 5.28，6/7 年为正）。
-            它是候选，不是买点——纸面 holdout 过线（+293.7bp / t 1.80），但只在 0.5% 成本下；0.8% 即失守。
-            真前瞻 2026-11-30 → 2027-06-30，未裁决。
-            卷六再往下拆一层：连「贴线」这个词都没有唯一实现——四种簿口径的 60 日超额从 +141bp 到 −54bp；
-            能留下的是条件（低压力 × 少合约），不是水平。
-          </p>
-        </div>
-        <div className="shrink-0 text-[11px] leading-[1.9] text-muted lg:text-right">
-          <div className="font-mono tabular-nums">数据 {META.asOf}</div>
-          <div>{META.sample}</div>
-          <div className="text-warning">一个候选 · 其余排除 · 0 可执行</div>
-        </div>
-      </header>
+    <PageFrame
+      width="reading"
+      sticky
+      wrapSubtitle
+      title="筹码 / 一张体检表，不是一个信号"
+      eyebrow={`研究结论 · 筹码 · 收敛版（${META.asOf}）`}
+      subtitle="十六条读数里十五条没有稳定的收益符号。唯一活口是「贴线组未来 60 日 +291bp（t 5.28）」——它是候选，不是买点。"
+      meta={(
+        <>
+          <span className="font-mono tabular-nums">数据 {META.asOf}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span>{META.sample}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span className="text-warning">一个候选 · 其余排除 · 0 可执行</span>
+        </>
+      )}
+      tabs={<VolumeNav activeId={activeId} onJump={go} />}
+    >
+      <div className="max-w-[980px]">
 
-      <VolumeNav activeId={activeId} onJump={go} />
 
       {/* 结论带：整页只回答一个问题——现在能不能用。答案在左边，代价在右边。 */}
       <div className="mt-6 border-y border-border py-5">
@@ -998,7 +1006,7 @@ export function ChipTheory() {
       <div className="mt-6" data-testid="evidence">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 className="text-[13px] font-medium text-foreground">证据分级</h2>
-          <span className="font-mono text-[10.5px] text-muted">A 可复算 · B 探索性 · C 不可识别</span>
+          <span className="font-mono text-[10px] text-muted">A 可复算 · B 探索性 · C 不可识别</span>
         </div>
         <DataTable
           cols={evidenceCols}
@@ -2577,13 +2585,14 @@ export function ChipTheory() {
       </Section>
       </VolumeBlock>
 
-      <footer className="mt-20 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-border pt-4 text-[11px] leading-[1.7] text-muted">
-        <span className="max-w-[52em]">
+      <footer className="mt-12 flex flex-wrap items-start justify-between gap-x-8 gap-y-2 border-t border-border pt-3 text-[10px] leading-[1.7] text-muted">
+        <span className="max-w-[74ch]">
           本页只记录研究结论，不构成投资建议。旧页数字冻结于 2026-11-26；新对象数字来自{' '}
           <code className="font-mono text-secondary">pages/chip/data.ts</code>；口径：{META.convention}。
         </span>
         <span className="font-mono tabular-nums">{META.window}</span>
       </footer>
-    </div>
+      </div>
+    </PageFrame>
   )
 }

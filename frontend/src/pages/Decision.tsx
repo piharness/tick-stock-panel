@@ -14,7 +14,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
   RefreshCw, Loader2, ShieldCheck, ShieldAlert, ShieldQuestion,
-  ScrollText, Target, ArrowRight, Bot, AlertTriangle, ChevronDown, ChevronRight,
+  Target, ArrowRight, Bot, AlertTriangle, ChevronDown, ChevronRight,
 } from 'lucide-react'
 import {
   api,
@@ -35,6 +35,7 @@ import {
 import { toast } from '@/components/Toast'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
+import { Button, PageFrame } from '@/components/ui'
 
 const GATE_META: Record<DecisionGateDecision, { label: string; hint: string; tone: string }> = {
   GO: {
@@ -313,31 +314,29 @@ export function Decision() {
   }
 
   return (
-    <div className="min-h-full bg-base p-4">
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ScrollText className="h-4 w-4 text-accent" />
-          <h1 className="text-[15px] font-semibold text-foreground">决策账本</h1>
-          <span className="font-mono text-[11px] text-muted">
-            决策日 {data?.as_of ?? '—'} · {data?.cards ?? 0} 张卡 · {data?.settlements ?? 0} 条结算
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => { void overview.refetch(); void score.refetch(); void slateQ.refetch() }}
-            className="flex items-center gap-1 rounded-btn border border-border bg-surface px-2.5 py-1.5 text-xs text-secondary transition-colors hover:bg-elevated hover:text-foreground"
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', overview.isFetching && 'animate-spin')} /> 刷新
-          </button>
-          <button
-            onClick={() => { void settleNow() }}
-            className="flex items-center gap-1 rounded-btn bg-accent px-2.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-          >
-            <Target className="h-3.5 w-3.5" /> 结算到期
-          </button>
-        </div>
-      </header>
-
+    <PageFrame
+      width="full"
+      title="决策账本"
+      eyebrow="决策账本 · 三态门禁 · 可结算的判断"
+      subtitle="把「我下过的判断」变成可结算、可计分的样本。PASS 是未触发，UNKNOWN 是读不到——两者必须分开显示，否则「读不到」会被读成「没问题」。"
+      meta={(
+        <>
+          <span className="font-mono tabular-nums">决策日 {data?.as_of ?? '—'}</span>
+          <span aria-hidden className="text-border">·</span>
+          <span className="font-mono tabular-nums">{data?.cards ?? 0} 张卡</span>
+          <span aria-hidden className="text-border">·</span>
+          <span className="font-mono tabular-nums">{data?.settlements ?? 0} 条结算</span>
+        </>
+      )}
+      actions={(
+        <>
+          <Button icon={RefreshCw} variant="outline" onClick={() => { void overview.refetch(); void score.refetch(); void slateQ.refetch() }}>
+            <span className={cn(overview.isFetching && 'animate-pulse')}>刷新</span>
+          </Button>
+          <Button icon={Target} variant="solid" onClick={() => { void settleNow() }}>结算到期</Button>
+        </>
+      )}
+    >
       {/* 判决横幅 */}
       {gate && meta && (
         <div className={cn('mb-3 rounded-card border px-3 py-2.5', meta.tone)}>
@@ -635,7 +634,7 @@ export function Decision() {
           </div>
         )}
       </section>
-    </div>
+    </PageFrame>
   )
 }
 
