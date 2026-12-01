@@ -74,10 +74,13 @@ def test_finalize_persists_depth5_and_touch_log(
 
 
 def test_boot_finalize_without_trading_round_writes_no_touch_log(
-    svc: DepthService, tmp_path: Path
+    svc: DepthService, tmp_path: Path, monkeypatch
 ):
     # 周末/盘后 boot_check 补跑定版: depth5 照常落盘, 触板轨迹必须不落盘
     # (否则补跑时刻会污染「首次触板时间」)
+    # 必须显式钉住「非交易时段」: 判据是 cn_now(), 不钉的话这条用例在 09:25–11:35
+    # 与 12:55–15:05 跑必红 —— 2026-12-01 10:05 实跑复现, 看起来像回归其实是时钟。
+    monkeypatch.setattr(DepthService, "_is_trading_hours", staticmethod(lambda: False))
     d = date(2026, 11, 22)
     assert svc._touch_saw_trading_round is False
     _seal(svc, "000001.SZ", 0, 12345, d, persist=True)

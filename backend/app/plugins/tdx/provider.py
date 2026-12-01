@@ -302,8 +302,14 @@ def _quote_record(symbol: str, row: dict, fetch_ms: int) -> dict | None:
 def _depth_record(row: dict, fetch_ms: int) -> dict | None:
     bids = [(_f(row.get(f"bid{i}")), _f(row.get(f"bid_vol{i}"))) for i in range(1, 6)]
     asks = [(_f(row.get(f"ask{i}")), _f(row.get(f"ask_vol{i}"))) for i in range(1, 6)]
-    if all(p is None or p <= 0 for p, _ in bids) or all(p is None or p <= 0 for p, _ in asks):
-        return None  # 停牌/指数/无盘口
+    # 只有**两侧都空**才是「无盘口」(停牌/指数)。单侧为空是合法且最贵的状态:
+    # 封死涨停时卖一..卖五全 0、封死跌停时买一..买五全 0 —— 而 `depth_service`
+    # 判「真封」用的正是 `ask1 == 0` / `bid1 == 0`。
+    # 2026-12-01 实测: 这里原来是 `or`，于是把涨停股整条丢掉，覆盖率 0–2/45，
+    # 封单状态恒为 None、触板轨迹永远记不到「封住」，日志里只剩
+    # 「五档覆盖率异常」—— 生产者把消费者唯一需要的那一行过滤掉了。
+    if all(p is None or p <= 0 for p, _ in bids) and all(p is None or p <= 0 for p, _ in asks):
+        return None
     return {
         "bid_prices": [p or 0.0 for p, _ in bids],
         "bid_volumes": [int(v or 0) for _, v in bids],

@@ -122,6 +122,36 @@ def test_depth_record_drops_no_book():
     assert tdx._depth_record(flat, 1) is None
 
 
+def test_depth_record_keeps_one_sided_book():
+    """单侧为空是合法状态，不是「无盘口」。
+
+    封死涨停时卖一..卖五全 0，而 `depth_service` 判「真封」用的正是 `ask1 == 0`。
+    2026-12-01 实测：原来这里用 `or`，把涨停股整条丢掉 ⇒ 覆盖率 0–2/45、
+    封单状态恒为 None、触板轨迹永远记不到「封住」，「五档覆盖率异常」刷了整天的
+    日志 —— 生产者过滤掉了消费者唯一需要的那一行。
+    """
+    sealed_up = {"code": "600519", "price": 10.0}
+    for i in range(1, 6):
+        sealed_up[f"bid{i}"] = 10.0
+        sealed_up[f"bid_vol{i}"] = 100 * i
+        sealed_up[f"ask{i}"] = 0.0
+        sealed_up[f"ask_vol{i}"] = 0.0
+    rec = tdx._depth_record(sealed_up, 1)
+    assert rec is not None
+    assert rec["ask_volumes"][0] == 0, "封单判定看的就是这个 0"
+    assert rec["bid_volumes"][0] == 100
+
+    sealed_down = {**sealed_up}
+    for i in range(1, 6):
+        sealed_down[f"bid{i}"] = 0.0
+        sealed_down[f"bid_vol{i}"] = 0.0
+        sealed_down[f"ask{i}"] = 10.0
+        sealed_down[f"ask_vol{i}"] = 100 * i
+    rec = tdx._depth_record(sealed_down, 1)
+    assert rec is not None
+    assert rec["bid_volumes"][0] == 0
+
+
 def test_depth_drops_foreign_code():
     """串票防护: 请求 430047 服务端回 600839, 必须整条丢弃而不是按位置对齐。"""
     p = tdx.TdxProvider()
