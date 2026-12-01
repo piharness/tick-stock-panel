@@ -24,10 +24,30 @@ type Ev = EtfWatchPayload['ledger']['events'][number]
 
 const fmtMoney = (v: number) => Math.round(v).toLocaleString('zh-CN')
 
-export function AccountCard({ account, err, symbolNames }: {
+/** 标的代码：可点击，点击打开个股预览。title 带上名称，便于一眼辨认。 */
+export function SymbolButton({ symbol, name, onClick }: {
+  symbol: string
+  name?: string | null
+  onClick?: () => void
+}) {
+  return (
+    <button
+      type="button"
+      title={name ? `${symbol} ${name}` : symbol}
+      aria-label={`查看 ${symbol}${name ? ` ${name}` : ''} 的 K 线`}
+      onClick={e => { e.stopPropagation(); onClick?.() }}
+      className="font-mono text-[11px] tabular-nums text-muted underline-offset-2 transition-colors hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+    >
+      {symbol}
+    </button>
+  )
+}
+
+export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
   account: EtfWatchAccount | null
   err: string
   symbolNames?: ReadonlyMap<string, string>
+  onOpenSymbol?: (symbol: string, name: string | null) => void
 }) {
   if (!account) {
     return <Empty text={`先跑 python analysis/etf_watch_account.py 生成账户快照${err ? `（${err}）` : ''}。`} />
@@ -62,7 +82,9 @@ export function AccountCard({ account, err, symbolNames }: {
                 <li key={`${p.industry}-${p.symbol}`} className="border-b border-border/60 py-3">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]">
                     <span className="font-medium text-foreground">{p.industry} · {name}</span>
-                    <span className="font-mono text-[12px] tabular-nums text-muted">{p.symbol}</span>
+                    {p.symbol && (
+                      <SymbolButton symbol={p.symbol} name={name} onClick={onOpenSymbol ? () => onOpenSymbol(p.symbol, name) : undefined} />
+                    )}
                     <span className="text-[12px] text-muted">{p.entry.slice(5)} 入场</span>
                     <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
                   </div>
@@ -126,7 +148,11 @@ export function AccountCard({ account, err, symbolNames }: {
  * 同一笔单在页面、CLI、账户脚本三处各取整一次，就会得到三个答案（整手、佣金下限、
  * 权益取最近收盘还是成交时），这类分歧不会报错，只会在对账时变成几十元的缺口。
  */
-export function CashLegCard({ leg, err }: { leg: EtfWatchCashLeg | null; err: string }) {
+export function CashLegCard({ leg, err, onOpenSymbol }: {
+  leg: EtfWatchCashLeg | null
+  err: string
+  onOpenSymbol?: (symbol: string, name: string | null) => void
+}) {
   if (!leg) {
     return (
       <Empty
@@ -161,6 +187,9 @@ export function CashLegCard({ leg, err }: { leg: EtfWatchCashLeg | null; err: st
                 {o.action === 'BUY' ? '买入' : '卖出'}
               </span>
               <span className="font-medium text-foreground">{o.name}</span>
+              {o.symbol && (
+                <SymbolButton symbol={o.symbol} name={o.name} onClick={onOpenSymbol ? () => onOpenSymbol(o.symbol, o.name) : undefined} />
+              )}
               <span className="font-mono tabular-nums text-secondary">
                 {o.shares.toLocaleString('zh-CN')} 份 × {o.price.toFixed(3)} = ≈{fmtMoney(o.amount)}
               </span>
@@ -276,7 +305,10 @@ export function RegisterCard({ art, err }: { art: PositionArtPayload | null; err
 
 // ---------------------------------------------------------------- 03 账本
 
-export function Ledger({ payload }: { payload: EtfWatchPayload }) {
+export function Ledger({ payload, onOpenSymbol }: {
+  payload: EtfWatchPayload
+  onOpenSymbol?: (symbol: string, name: string | null) => void
+}) {
   const settles = payload.ledger.settles
   const pending = new Map((payload.ledger.pending ?? []).map(p => [p.id, p]))
   const events = [...payload.ledger.events].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.industry.localeCompare(b.industry)))
@@ -289,8 +321,22 @@ export function Ledger({ payload }: { payload: EtfWatchPayload }) {
       head: '当时 ETF',
       render: e => (
         <span>
-          <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
-          <span className="font-mono text-[11px] tabular-nums text-muted">{e.best_symbol ?? ''}</span>
+          {e.best_symbol && onOpenSymbol ? (
+            <button
+              type="button"
+              onClick={() => onOpenSymbol(e.best_symbol!, e.best_name)}
+              aria-label={`查看 ${e.best_symbol}${e.best_name ? ` ${e.best_name}` : ''} 的 K 线`}
+              className="text-left hover:text-accent"
+            >
+              <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
+              <span className="block font-mono text-[11px] tabular-nums text-muted underline-offset-2 group-hover:underline">{e.best_symbol}</span>
+            </button>
+          ) : (
+            <>
+              <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
+              <span className="font-mono text-[11px] tabular-nums text-muted">{e.best_symbol ?? ''}</span>
+            </>
+          )}
         </span>
       ),
       w: '180px',

@@ -114,6 +114,26 @@ it('持仓直接列出行业、ETF名称代码、入场日和市值', async () =
   expect(text).toContain('继续持有')
 })
 
+it('持仓代码可点击并回调 symbol/name', async () => {
+  const withPositions: EtfWatchAccount = {
+    ...account,
+    instructions: [],
+    state: {
+      ...account.state,
+      leg1: {
+        value: 100_000,
+        positions: [{ industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 100_000, entry_px: 1.0, entry_price: 1.0, last_price: 1.1, cost: 90_000 }],
+      },
+    },
+  }
+  const onOpenSymbol = vi.fn()
+  const el = await render(<AccountCard account={withPositions} err="" onOpenSymbol={onOpenSymbol} />)
+  const btn = el.querySelector('[aria-label*="159530.SZ"]') as HTMLButtonElement | null
+  expect(btn).not.toBeNull()
+  act(() => btn!.click())
+  expect(onOpenSymbol).toHaveBeenCalledWith('159530.SZ', '行业 ETF')
+})
+
 it('快照缺失时不炸页面，给出下一步命令', async () => {
   const el = await render(<AccountCard account={null} err="404 Not Found" />)
   const text = el.textContent!

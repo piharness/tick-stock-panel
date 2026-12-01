@@ -29,7 +29,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
-import { AccountCard, CashLegCard, Ledger, NextSteps, RegisterCard } from './Execution'
+import { AccountCard, CashLegCard, Ledger, NextSteps, RegisterCard, SymbolButton } from './Execution'
 import { ScanTable } from './ScanTable'
 import { coverageGap, lagSessions } from './live'
 import { Callout, Empty, Fold } from './ui'
@@ -58,6 +58,7 @@ export function Daily() {
   const qc = useQueryClient()
   // 预览与加自选：候选卡的两条「不用离开本页就能做」的动线。
   const [preview, setPreview] = useState<{ symbol: string; name: string | null; industry?: EtfWatchIndustry } | null>(null)
+  const openSymbol = (symbol: string, name: string | null) => setPreview({ symbol, name })
   const [added, setAdded] = useState<Record<string, boolean>>({})
   // 「观察池」是加自选的默认分组（规则章的候选本来就该先观察再下单）。
   // 分组不存在时首次点击会自动创建 —— 一次点击完成，不再弹二级菜单；
@@ -173,7 +174,7 @@ export function Daily() {
       {/* ------------------------------------------------ 01 今天 */}
       <section id="today" className="mt-10 scroll-mt-24">
         {payload
-          ? <Today payload={payload} segFirst={segKnown ? segFirst.length : null} />
+          ? <Today payload={payload} segFirst={segKnown ? segFirst.length : null} onOpenSymbol={openSymbol} />
           : <Offline err={err} />}
       </section>
 
@@ -216,7 +217,7 @@ export function Daily() {
 
       {/* ------------------------------------------------ 03 明日待办 */}
       <DailySection id="account" title="明日待办" note="仅列下一交易日的动作">
-        <AccountCard account={account} err={accountErr} symbolNames={symbolNames} />
+        <AccountCard account={account} err={accountErr} symbolNames={symbolNames} onOpenSymbol={openSymbol} />
       </DailySection>
 
       {/* ------------------------------------------------ 04 反例登记 */}
@@ -232,14 +233,14 @@ export function Daily() {
             : <Empty text="扫描结果未就绪，判定表暂不可用。先看上方命令。" />}
         </Fold>
         <Fold id="ledger" title="事件账本" hint="触发日、当时 ETF 与 20 日持有/结算进度">
-          {payload ? <Ledger payload={payload} /> : <Empty text="还没有账本记录。第一条信号会在触发日写入。" />}
+          {payload ? <Ledger payload={payload} onOpenSymbol={openSymbol} /> : <Empty text="还没有账本记录。第一条信号会在触发日写入。" />}
         </Fold>
         <Fold id="cash" title="现金腿：短融打底 + 国债锚（影子方案）" hint="腿 1 空仓时钱放在哪 · 不构成 02 的下单依据">
           <Callout tone="warn" label="政策关系">
             02 的账户曲线在跑 JB0（债券 = 权益 − 腿 1）；本节是影子方案 R1/R2/R3，尚未进入账户曲线。
             同一天两者给出不同金额时，以 02 为准。
           </Callout>
-          <div className="mt-5"><CashLegCard leg={cashLeg} err={cashErr} /></div>
+          <div className="mt-5"><CashLegCard leg={cashLeg} err={cashErr} onOpenSymbol={openSymbol} /></div>
         </Fold>
         <Fold id="next" title="如果今天触发：按这四步做完" hint="执行顺序，不产生新判定">
           <NextSteps />
@@ -285,7 +286,11 @@ function DailySection({ id, title, note, children }: { id: string; title: string
 }
 
 /** 01 今天：先回答「下一交易日做什么」，候选与入账只作次级证据，不抢注意力。 */
-function Today({ payload, segFirst }: { payload: EtfWatchPayload; segFirst: number | null }) {
+function Today({ payload, segFirst, onOpenSymbol }: {
+  payload: EtfWatchPayload
+  segFirst: number | null
+  onOpenSymbol: (symbol: string, name: string | null) => void
+}) {
   const { candidate } = payload.counts
   const todayEvents = [...payload.ledger.events].filter(e => e.date === payload.meta.asof)
   const headline = segFirst == null
@@ -311,19 +316,33 @@ function Today({ payload, segFirst }: { payload: EtfWatchPayload; segFirst: numb
         <Figure
           k="今日新入账"
           v={`${todayEvents.length} 个`}
-          d={todayEvents.length ? `${todayEvents.map(e => `${e.industry} · ${e.best_symbol ?? '—'}`).join('、')}（账本位置，非买点）` : '账本无新增事件'}
+          d={todayEvents.length
+            ? (
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {todayEvents.map(e => (
+                    <span key={e.id} className="inline-flex items-center gap-1.5">
+                      <span>{e.industry}</span>
+                      {e.best_symbol
+                        ? <SymbolButton symbol={e.best_symbol} name={e.best_name} onClick={() => onOpenSymbol(e.best_symbol!, e.best_name)} />
+                        : <span className="text-muted">—</span>}
+                    </span>
+                  ))}
+                  <span className="text-muted">（账本位置，非买点）</span>
+                </span>
+              )
+            : '账本无新增事件'}
         />
       </div>
     </div>
   )
 }
 
-function Figure({ k, v, d, tone, hint }: { k: string; v: string; d?: string; tone?: 'accent'; hint?: string }) {
+function Figure({ k, v, d, tone, hint }: { k: string; v: string; d?: ReactNode; tone?: 'accent'; hint?: string }) {
   return (
     <div className="border-t border-border/70 pt-2.5">
       <div className="text-[11px] text-muted" title={hint}>{k}</div>
       <div className={cn('mt-1.5 font-mono text-[18px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
-      {d && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
+      {d != null && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
     </div>
   )
 }
@@ -359,7 +378,11 @@ function CandidateCard({
           <div className="mt-1 truncate text-[12px] text-secondary" title={c.best_name ?? undefined}>
             {c.best_name ?? '—'}
           </div>
-          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-muted">{c.best_symbol ?? '无载体'}</div>
+          <div className="mt-0.5">
+            {c.best_symbol
+              ? <SymbolButton symbol={c.best_symbol} name={c.best_name} onClick={() => onOpen({ symbol: c.best_symbol!, name: c.best_name, industry: c })} />
+              : <span className="font-mono text-[11px] tabular-nums text-muted">无载体</span>}
+          </div>
         </div>
         <button
           type="button"
