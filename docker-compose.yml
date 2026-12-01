@@ -36,3 +36,20 @@ services:
     # SSE 行情流会让 uvicorn 等连接自然结束, Docker 默认 10s 就到 SIGKILL ——
     # 那几条终态写不下去, 下次启动只能靠 TTL 兜底(页面最长卡 90s)。留足窗口。
     stop_grace_period: 30s
+
+  # 进程外每日数据体检探针: 独立于 app 容器, 每天 21:30 跑审计并在违约时推 IM。
+  # 唯一能发现「app 容器没起来 / 今天该跑的全没跑」的机制 (docs/data-maintenance.md G7)。
+  # 只读挂载 scripts/analysis/data 到 /app/... 镜像 app 布局, 探针不 import 后端、
+  # 只依赖 stdlib, 因此 app 镜像坏了它照样能报。启用: docker compose --profile ops up -d。
+  ops:
+    image: python:3.12-slim
+    container_name: TickFlow_Ops_Probe
+    profiles: ["ops"]
+    restart: unless-stopped
+    environment:
+      - TICKFLOW_ROOT=/app
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./analysis:/app/analysis:ro
+      - ./data:/app/data:ro
+    command: ["python", "/app/scripts/ops/maintenance_probe.py", "--at", "21:30"]

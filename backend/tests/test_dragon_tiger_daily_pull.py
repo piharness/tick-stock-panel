@@ -219,6 +219,7 @@ def test_job_escalates_when_unpublished(data_dir, trading, monkeypatch):
     assert ev["source"] == "dragon_tiger"
     assert ev["type"] == "pull_miss"
     assert ev["severity"] == "warning"
+    assert ev.get("notify") is True
     assert "未发布" in ev["message"]
     assert "2026-08-27" in ev["message"]  # 服务端返回的旧日
     assert "backfill_dragon_tiger.py --today" in ev["message"]
@@ -235,6 +236,7 @@ def test_job_escalates_on_fetch_failure(data_dir, trading, monkeypatch):
     assert len(captured) == 1
     ev = captured[0][1]
     assert ev["type"] == "pull_miss"
+    assert ev.get("notify") is True
     assert "no_data" in ev["message"]
     assert "backfill_dragon_tiger.py --today" in ev["message"]
 

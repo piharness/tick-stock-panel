@@ -1868,6 +1868,7 @@ def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
             "source": "dragon_tiger",
             "type": "pull_miss",
             "severity": "warning",
+            "notify": True,  # 维护类缺口要离屏可见 (alert_store._maybe_dispatch 的唯一入口)
             "ts": int(time.time() * 1000),
             "message": (
                 f"龙虎榜 {today} 未入库（{reason}）。补采："

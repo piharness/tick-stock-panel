@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,14 @@ PRUNE_EVERY = 20
 
 _lock = threading.Lock()
 _write_count = 0
+
+# 离屏推送: 把「显式声明 notify 的维护类告警」推到外部 IM。只推 opt-in 事件, 理由见
+# _maybe_dispatch 的注释 —— 监控规则/模拟盘成交已有各自的 webhook 路径, 这里再按
+# severity 一刀切会二次推送。单线程池足够(维护告警低频), 网络慢/重试不阻塞写盘与 SSE。
+_DISPATCH_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="alert-dispatch")
+_dispatch_lock = threading.Lock()
+_last_dispatch: dict[tuple, float] = {}
+_DEDUP_WINDOW_S = 600
 
 
 def _path(data_dir: Path) -> Path:
@@ -48,6 +58,7 @@ def append(data_dir: Path, event: dict) -> None:
             _write_count = 0
             _prune_locked(p)
     _publish_events([event])
+    _maybe_dispatch([event])
 
 
 def append_many(data_dir: Path, events: list[dict]) -> None:
@@ -65,6 +76,7 @@ def append_many(data_dir: Path, events: list[dict]) -> None:
             _write_count = 0
             _prune_locked(p)
     _publish_events(events)
+    _maybe_dispatch(events)
 
 
 def _publish_events(events: list[dict]) -> None:
@@ -76,6 +88,68 @@ def _publish_events(events: list[dict]) -> None:
             bus.publish("alert", ev, scope="read:analysis")
     except Exception:  # noqa: BLE001 — 事件通道绝不反噬主流程
         logger.debug("alert 事件广播失败 (忽略)", exc_info=True)
+
+
+def _dedup_allow(ev: dict) -> bool:
+    """同 (source, type, symbol) 在去重窗口内只放行一次, 防止补跑阶梯连续刷屏。"""
+    now = time.time()
+    key = (ev.get("source", ""), ev.get("type", ""), ev.get("symbol") or "")
+    with _dispatch_lock:
+        last = _last_dispatch.get(key)
+        if last is not None and now - last < _DEDUP_WINDOW_S:
+            return False
+        _last_dispatch[key] = now
+    return True
+
+
+def _dispatch(events: list[dict]) -> None:
+    """把 opt-in 的维护告警投递到已配置的 IM 渠道 (飞书/企业微信/自定义)。
+
+    复用 preferences 里全局的 webhook 配置, 与模拟盘成交的投递口径一致: 渠道地址
+    已配置即投递, 不走监控规则的 per-rule 勾选。失败静默, 绝不反噬写盘主流程。
+    """
+    try:
+        from app import secrets_store
+        from app.services import preferences, webhook_adapter
+
+        feishu_url = preferences.get_feishu_webhook_url()
+        feishu_secret = preferences.get_feishu_webhook_secret()
+        wecom_url = preferences.get_wecom_webhook_url()
+        custom_url = preferences.get_custom_webhook_url()
+        custom_secret = secrets_store.get_custom_webhook_secret()
+        if not any((feishu_url, wecom_url, custom_url)):
+            return
+
+        for ev in events:
+            if not ev.get("notify") or not _dedup_allow(ev):
+                continue
+            title = f"TickFlow 维护告警 · {ev.get('source') or '维护'}"
+            body = (ev.get("message") or "").strip() or json.dumps(ev, ensure_ascii=False)
+            if feishu_url:
+                webhook_adapter.send_feishu(feishu_url, title, body, feishu_secret)
+            if wecom_url:
+                webhook_adapter.send_wecom(wecom_url, title, body)
+            if custom_url:
+                webhook_adapter.send_custom(
+                    custom_url, title, body, "maintenance_alert", ev, custom_secret)
+    except Exception:  # noqa: BLE001 — 离屏推送绝不阻断落盘主流程
+        logger.warning("维护告警离屏推送失败 (不影响落盘)", exc_info=True)
+
+
+def _maybe_dispatch(events: list[dict]) -> None:
+    """仅当存在 notify=True 的事件时才提交离屏推送 (在专用线程池异步执行)。
+
+    为什么是显式 opt-in 而不是按 severity 一刀切: 监控规则 (source=ladder/strategy)
+    与模拟盘成交已有 quote_service._maybe_send_webhook / _maybe_send_paper_webhook
+    两条独立投递路径, 在这里再按 severity 分发会二次推送。notify 把「谁要离屏」钉在
+    生产者那一侧, 与「采集/校验/自愈/回收」的登记表思路一致 —— 声明与执行分离。
+    """
+    if not any(ev.get("notify") for ev in events):
+        return
+    try:
+        _DISPATCH_EXECUTOR.submit(_dispatch, list(events))
+    except RuntimeError:  # 解释器关闭时 executor 已 shutdown
+        pass
 
 
 def list_recent(
