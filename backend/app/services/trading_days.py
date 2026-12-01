@@ -59,6 +59,7 @@ from app.tickflow.partitions import (
     MONTHLY_DAILY_TABLES,
     iter_partition_dirs,
     list_partition_dates,
+    parse_partition_range,
     partition_dates,
 )
 
@@ -227,14 +228,23 @@ def note_partition_dates(data_dir: Path | str, table: str, days: Iterable[date])
 def _refresh_tail(parts: list[Path], known: list[date]) -> list[date]:
     """只补读最新月分区（一个文件，~50ms），不整表重扫（591 个分区，19s）。
 
-    进入条件：目录集合没变 —— 说明没有新月、没有新增日分区，月内追加的日期只
-    可能落在最新月分区里。并集而不是替换：补差只能加，不能因为一个分区读失败
-    就把已有日期丢掉。
+    进入条件：目录集合没变 —— 说明没有新月、没有新增日分区，月内变化只可能落在
+    最新月分区里。**最新月以分区内容为准**（替换该月区间，不是无脑并集）：
+    修复脚本删掉一个脏日期、重写当月时，日历必须跟着少一天。旧月份一律冻结，
+    因为发现不了它们的变化，也就不该假装知道。
+
+    读不出日期时保持原样：分区空/损坏与「这个月真的没有数据」在 `partition_dates`
+    里无法区分，宁可留着旧日期（最多多报一天），也不能把一个整月抹掉。
     """
     newest = _newest_month(parts)
     if newest is None:
         return list(known)
-    return sorted(set(known) | partition_dates(newest))
+    fresh = partition_dates(newest)
+    rng = parse_partition_range(newest.name)
+    if rng is None or not fresh:
+        return list(known)
+    start, end = rng
+    return sorted({d for d in known if not (start <= d <= end)} | fresh)
 
 
 def kline_trading_days(data_dir: Path) -> list[date]:

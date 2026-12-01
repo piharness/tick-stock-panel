@@ -266,6 +266,26 @@ def test_note_with_no_new_days_is_noop(tmp_path: Path):
     assert td.note_partition_dates(tmp_path, "kline_daily", [date(2026, 11, 19)]) is False
 
 
+def test_tail_refresh_drops_dates_removed_from_newest_month(tmp_path: Path):
+    """最新月以分区内容为准：修复脚本删掉脏日期后，日历也必须少一天。
+
+    只并集不替换的话，被删掉的日期会永远留在日历里（目录没变、mtime 也会变，
+    但补差只看最新月 —— 并集会把「变少」吃掉）。旧月份冻结，不在此列。
+    """
+    _write_month(tmp_path, "2026-10", ["2026-10-30"])
+    _write_month(tmp_path, "2026-11", ["2026-11-19", "2026-11-24"])
+    assert td.kline_trading_days(tmp_path) == [
+        date(2026, 10, 30), date(2026, 11, 19), date(2026, 11, 24),
+    ]
+
+    # 重写当月分区，去掉 11-24（模拟修掉一个脏日期）
+    _write_month(tmp_path, "2026-11", ["2026-11-19"])
+    days = td.kline_trading_days(tmp_path)
+
+    assert days == [date(2026, 10, 30), date(2026, 11, 19)], "当月被删的日期必须消失"
+    assert date(2026, 10, 30) in days, "旧月份不受影响"
+
+
 def test_note_without_new_days_still_refreshes_fingerprint(tmp_path: Path, monkeypatch):
     """当日重写（集合不变、mtime 变）不得让下一次读重扫 19s。
 
