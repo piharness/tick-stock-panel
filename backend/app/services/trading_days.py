@@ -156,9 +156,18 @@ def note_partition_dates(data_dir: Path | str, table: str, days: Iterable[date])
         return False  # 无底稿，交给正常路径
 
     merged = sorted(set(hit[1]) | fresh)
-    if merged == hit[1]:
-        return False  # 没有新日期，指纹也不用动
     fp = _fingerprint(parts)
+    if merged == hit[1]:
+        # 日期集合没变，**但指纹里的 mtime 变了**：盘中 QuoteService 每 6s 重写一次
+        # 当月分区（当日日 K 快照），集合不变而目录 mtime 变。以前这里直接 return，
+        # 缓存里的指纹停留在写入前 ⇒ 下一次读必失配 ⇒ 全表重扫 19s，而且 19s 里
+        # 还会再被写 3 次 ⇒ 命中率结构性为 0（2026-12-01 实测
+        # `/api/market-recap/dragon-tiger` 每次都 20.2s，连打两次也一样）。
+        # 只刷内存指纹、不重写快照：快照 ~75KB，每 6s 重写一次不划算；重启后由
+        # 启动预热重扫一次即可。
+        with _DAYS_LOCK:
+            _DAYS_CACHE[key] = (fp, hit[1])
+        return False  # 没有新日期
     with _DAYS_LOCK:
         _DAYS_CACHE[key] = (fp, merged)
     # 同步落盘：这是一次 ~75KB 的**原子替换**（os.replace），不是全量扫描，

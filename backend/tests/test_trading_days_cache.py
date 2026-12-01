@@ -321,3 +321,49 @@ def test_note_with_no_new_days_is_noop(tmp_path: Path):
     _write_month(tmp_path, "2026-11", ["2026-11-19"])
     td.kline_trading_days(tmp_path)
     assert td.note_partition_dates(tmp_path, "kline_daily", [date(2026, 11, 19)]) is False
+
+
+def test_note_without_new_days_still_refreshes_fingerprint(tmp_path: Path, monkeypatch):
+    """当日重写（集合不变、mtime 变）不得让下一次读重扫 19s。
+
+    回归动机（2026-12-01 盘中实测）：QuoteService 每 6s 重写当月分区的当日日 K，
+    日期集合不变而目录 mtime 变。旧实现在「无新日期」分支直接 return，缓存指纹
+    停留在写入前 ⇒ 下一次读必失配 ⇒ 全表重扫 19s；而 19s 里还会再被写 3 次
+    ⇒ 命中率结构性为 0。现场：`/api/market-recap/dragon-tiger` 连打两次都是
+    20.2s / 20.4s，`/api/data/status` 每次 38s（daily 与 adj_factor 各扫一遍）。
+    """
+    _write_month(tmp_path, "2026-11", ["2026-11-19"])
+    assert td.kline_trading_days(tmp_path) == [date(2026, 11, 19)]
+    fp_before = td._DAYS_CACHE[str(tmp_path)][0]
+
+    calls = _spy(monkeypatch)
+    _write_month(tmp_path, "2026-11", ["2026-11-19"])  # 同一集合，仅目录 mtime 变
+    assert td.note_partition_dates(tmp_path, "kline_daily", [date(2026, 11, 19)]) is False
+
+    fp_after = td._DAYS_CACHE[str(tmp_path)][0]
+    assert fp_after != fp_before, "本用例要求 mtime 真的变了，否则测不到指纹刷新"
+    assert td.kline_trading_days(tmp_path) == [date(2026, 11, 19)]
+    assert calls == [], "集合没变但 mtime 变了，必须刷指纹，不得重扫"
+
+
+def test_note_without_new_days_still_refreshes_fingerprint(tmp_path: Path, monkeypatch):
+    """当日重写（集合不变、mtime 变）不得让下一次读重扫 19s。
+
+    回归动机（2026-12-01 盘中实测）：QuoteService 每 6s 重写当月分区的当日日 K，
+    日期集合不变而目录 mtime 变。旧实现在「无新日期」分支直接 return，缓存指纹
+    停留在写入前 ⇒ 下一次读必失配 ⇒ 全表重扫 19s；而 19s 里还会再被写 3 次
+    ⇒ 命中率结构性为 0。现场：`/api/market-recap/dragon-tiger` 连打两次都是
+    20.2s / 20.4s，`/api/data/status` 每次 38s（daily 与 adj_factor 各扫一遍）。
+    """
+    _write_month(tmp_path, "2026-11", ["2026-11-19"])
+    assert td.kline_trading_days(tmp_path) == [date(2026, 11, 19)]
+    fp_before = td._DAYS_CACHE[str(tmp_path)][0]
+
+    calls = _spy(monkeypatch)
+    _write_month(tmp_path, "2026-11", ["2026-11-19"])  # 同一集合，仅目录 mtime 变
+    assert td.note_partition_dates(tmp_path, "kline_daily", [date(2026, 11, 19)]) is False
+
+    fp_after = td._DAYS_CACHE[str(tmp_path)][0]
+    assert fp_after != fp_before, "本用例要求 mtime 真的变了，否则测不到指纹刷新"
+    assert td.kline_trading_days(tmp_path) == [date(2026, 11, 19)]
+    assert calls == [], "集合没变但 mtime 变了，必须刷指纹，不得重扫"
