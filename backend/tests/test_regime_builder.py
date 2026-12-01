@@ -768,3 +768,28 @@ def test_compute_batch_recomputes_when_persisted_cols_missing(tmp_path):
     assert "change_pct" in df.columns
 
 
+
+def test_enriched_date_set_reads_catalog_not_glob(tmp_path, monkeypatch):
+    """覆盖日期集合走目录, 不再每批 glob 5,343 个分区 (7s → 11ms)。
+
+    regime 的慢路径 `_scan_enriched_fallback` 每批调一次 `enriched_date_set`,
+    今天 45 批 = 5 分钟纯数日期。目录存在时必须读清单, 一旦走 glob 就让用例失败。
+    """
+    from pathlib import Path
+
+    from app import catalog
+
+    for day in ("2026-01-02", "2026-01-05", "2026-01-06"):
+        _write_enriched(tmp_path, day, [1.0, 2.0, 3.0])
+    catalog.invalidate()
+    try:
+        catalog.rebuild(tmp_path, ["enriched"])
+
+        def _boom(*args, **kwargs):
+            raise AssertionError("enriched_date_set 走了 glob —— 应该读表目录")
+
+        monkeypatch.setattr(Path, "glob", _boom)
+        got = regime_builder.enriched_date_set(_RepoWithDir(tmp_path))
+        assert got == {date(2026, 1, 2), date(2026, 1, 5), date(2026, 1, 6)}
+    finally:
+        catalog.invalidate()
