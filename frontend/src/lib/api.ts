@@ -7985,6 +7985,17 @@ export interface EtfWatchSettle {
   mfe: number
 }
 
+export interface EtfWatchPending {
+  id: string
+  status: 'WAITING_ENTRY' | 'PENDING' | 'UNAVAILABLE'
+  /** t+1 进场日；尚未观察到下一交易日时为 null。 */
+  entry: string | null
+  /** 从 t+1 收盘进场起已经走过的交易日数，不用自然日推算。 */
+  elapsed: number
+  hold: number
+  reason?: string
+}
+
 export interface EtfWatchVerdict {
   rule: string
   counting: string
@@ -8016,7 +8027,7 @@ export interface EtfWatchPayload {
   market: { state: string; hs300_close: number; ma60: number; vol_pct: number | null; trend_up: boolean; f3_active: boolean }
   counts: { industries: number; in_band: number; signal: number; candidate: number; deep: number; clusters_today: number; note: string }
   industries: EtfWatchIndustry[]
-  ledger: { events: EtfWatchEvent[]; settles: EtfWatchSettle[]; v1: EtfWatchVerdict; low_vol_band_entries: number }
+  ledger: { events: EtfWatchEvent[]; settles: EtfWatchSettle[]; pending?: EtfWatchPending[]; v1: EtfWatchVerdict; low_vol_band_entries: number }
   data: {
     etf: { base: string; base_last: string; part_days_added: string[]; last: string; rows: number }
     index: { base: string; base_last: string; part_days_added: string[]; last: string }

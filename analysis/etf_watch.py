@@ -190,6 +190,12 @@ def run_starts(flag: pd.DataFrame) -> pd.DataFrame:
     return flag & ~flag.shift(1, fill_value=False)
 
 
+def cluster_today(asof, events: list[dict]) -> int:
+    """当天是否真实入账了高波事件；同日重跑时必须保持同一答案。"""
+    day = str(pd.Timestamp(asof).date())
+    return int(any(e.get("date") == day and e.get("signal") for e in events))
+
+
 def industry_etf_snapshot(d: pd.DataFrame, asof: pd.Timestamp) -> pd.DataFrame:
     """asof 当日每行业的可选标的：取 20 日均额最大的一只（F6 用）。"""
     x = d[(d["date"] == asof) & d["industry"].notna() & d["amt20"].notna()].copy()
@@ -275,6 +281,43 @@ def settle_events(events: list[dict], settles: list[dict], nav: pd.DataFrame) ->
             "mae": round(float(win.min() / col.loc[entry] - 1), 6),
             "mfe": round(float(win.max() / col.loc[entry] - 1), 6),
         })
+    return out
+
+
+def pending_settlements(events: list[dict], settles: list[dict], nav: pd.DataFrame) -> list[dict]:
+    """未结算事件的真实进度，全部按行业净值索引的交易日位置计算。
+
+    未来到期日不在已观察索引里，因此不编造日期；页面只展示已发生的持有进度。
+    """
+    done = {s["id"] for s in settles}
+    idx = nav.index
+    latest = len(idx) - 1
+    out: list[dict] = []
+    for e in events:
+        if e["id"] in done:
+            continue
+        rec = {"id": e["id"], "status": "UNAVAILABLE", "entry": None,
+               "elapsed": 0, "hold": HOLD, "reason": "触发日或行业净值缺失"}
+        t = pd.Timestamp(e["date"])
+        if t not in idx or e["industry"] not in nav.columns:
+            out.append(rec)
+            continue
+        i = int(idx.get_loc(t))
+        if i + 1 >= len(idx):
+            rec.update(status="WAITING_ENTRY", reason="")
+            out.append(rec)
+            continue
+        entry_i = i + 1
+        exit_i = entry_i + HOLD
+        rec.update(entry=str(idx[entry_i].date()),
+                   elapsed=max(0, min(latest - entry_i, HOLD)), reason="")
+        if exit_i < len(idx):
+            # 已到最后结算位置却仍无 settle，只可能是进场/退出净值缺口；不能写成「待到期」。
+            rec["status"] = "UNAVAILABLE"
+            rec["reason"] = "到期行业净值缺失"
+        else:
+            rec["status"] = "PENDING"
+        out.append(rec)
     return out
 
 
@@ -483,9 +526,9 @@ def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
             "signal": sum(1 for x in band if x["r2"]),
             "candidate": sum(1 for x in rows if x["status"] == "CANDIDATE"),
             "deep": sum(1 for x in rows if x["dd"] <= DEEP),
-            # 同一天触发的多个行业是一笔赌注（同一波行情），V1 按「事件簇」计数，不按行
-            "clusters_today": 1 if any(x["r2"] for x in band) else 0,
-            "note": "当日多个行业同时触发 = 1 个事件簇；V1 数簇不数行业",
+            # 只认当天真实入账的高波事件；不能用“当前仍在区间内”冒充新事件。
+            "clusters_today": cluster_today(asof, [*ledger_events, *new_events]),
+            "note": "当日有真实高波事件入账记 1；V1 再按自然月聚簇，不按行业行数",
         },
         "industries": sorted(rows, key=lambda x: x["dd"]),
         "new_events": new_events,
@@ -524,6 +567,7 @@ def main() -> None:
     payload["ledger"] = {
         "events": sorted(all_events, key=lambda x: (x["date"], x["industry"])),
         "settles": all_settles,
+        "pending": pending_settlements(all_events, all_settles, nav),
         "v1": v1,
         "low_vol_band_entries": sum(1 for e in all_events if not e["signal"]),
     }

@@ -42,3 +42,46 @@ def test_void_consumes_one_event_and_keeps_the_corrected_rerecord(tmp_path, monk
 
     assert [e["id"] for e in events] == ["2026-11-20|机械"]
     assert settles == []
+
+
+def test_today_cluster_comes_from_real_signal_events_not_current_band_membership():
+    events = [{"date": "2026-11-30", "signal": True}, {"date": "2026-12-01", "signal": False}]
+
+    assert etf_watch.cluster_today("2026-12-01", events) == 0
+    events.append({"date": "2026-12-01", "signal": True})
+    assert etf_watch.cluster_today("2026-12-01", events) == 1
+    # 同日重跑、原事件已在账本里时答案不变；不能再由“当前仍在区间内”冒充新事件。
+    assert etf_watch.cluster_today("2026-12-01", events) == 1
+
+
+def test_pending_settlements_distinguish_holding_from_waiting_entry():
+    idx = pd.bdate_range("2026-11-20", periods=4)
+    nav = pd.DataFrame({"机械": [100.0, 101.0, 102.0, 103.0]}, index=idx)
+    events = [
+        {"id": "settled", "date": str(idx[0].date()), "industry": "机械"},
+        {"id": "holding", "date": str(idx[1].date()), "industry": "机械"},
+        {"id": "waiting", "date": str(idx[-1].date()), "industry": "机械"},
+    ]
+
+    rows = {r["id"]: r for r in etf_watch.pending_settlements(events, [{"id": "settled"}], nav)}
+
+    assert set(rows) == {"holding", "waiting"}
+    assert rows["holding"]["status"] == "PENDING"
+    assert rows["holding"]["entry"] == str(idx[2].date())
+    assert rows["holding"]["elapsed"] == 1
+    assert rows["holding"]["hold"] == etf_watch.HOLD
+    assert rows["waiting"]["status"] == "WAITING_ENTRY"
+    assert rows["waiting"]["elapsed"] == 0
+
+
+def test_pending_settlement_does_not_call_missing_expiry_data_pending():
+    idx = pd.bdate_range("2026-01-05", periods=etf_watch.HOLD + 3)
+    values = [100.0] * len(idx)
+    values[etf_watch.HOLD + 1] = float("nan")
+    nav = pd.DataFrame({"机械": values}, index=idx)
+    events = [{"id": "gap", "date": str(idx[0].date()), "industry": "机械"}]
+
+    row = etf_watch.pending_settlements(events, [], nav)[0]
+
+    assert row["status"] == "UNAVAILABLE"
+    assert "净值" in row["reason"]

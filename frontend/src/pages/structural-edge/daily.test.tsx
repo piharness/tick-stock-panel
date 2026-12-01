@@ -76,6 +76,7 @@ const payload = vi.hoisted(() => ({
       },
     ],
     settles: [],
+    pending: [{ id: 'e1', status: 'PENDING' as const, entry: '2026-11-23', elapsed: 6, hold: 20 }],
     v1: { rule: '', counting: '', left_tail_mapping: '', required: 3, state: 'WAITING', progress: '0/3' },
     low_vol_band_entries: 0,
   },
@@ -185,40 +186,41 @@ it('判定表把被拦的理由原样带出，而不是只留一个状态标签'
   expect(text).toContain('理由')
 })
 
-it('账本口径写明「数簇不数行」，折叠收起时也在 DOM 里', async () => {
+it('账本写清触发日、当时ETF与真实持有进度，不再泛称待到期', async () => {
   const el = await render()
   const text = el.textContent ?? ''
   expect(text).toContain('数簇不数行')
   expect(text).toContain('同月多行业记为 1 簇')
+  expect(text).toContain('触发日')
+  expect(text).toContain('当时 ETF')
+  expect(text).toContain('159363')
+  expect(text).toContain('2026-11-23 进场 · 6/20 日')
+  expect(text).not.toContain('待到期')
 })
 
-it('有数据时：日期 + 判定数 + 候选卡 + 三项微指标', async () => {
+it('首屏先回答明日动作，候选卡给载体代码且不重复账户级仓位金额', async () => {
   const el = await render()
   const text = el.textContent ?? ''
   expect(text).toContain('11 月 20 日')
-  expect(text).toContain('个行业四条全过')
-  expect(text).toContain('候选行业')
-  // 候选卡按回撤深度排：更深的军工在前
-  const cards = Array.from(el.querySelectorAll('section')).find(s => s.textContent?.includes('候选行业'))
+  expect(text).toContain('明日买入 1 个行业')
+  expect(text).toContain('当前候选')
+  expect(text).toContain('今日新入账')
+  expect(text).toContain('电子 · 159363')
+  expect(text).not.toContain('今日事件簇')
+  expect(text).not.toContain('高波信号')
+  const cards = Array.from(el.querySelectorAll('section')).find(s => s.textContent?.includes('候选观察'))
   expect(cards?.textContent).toContain('军工')
+  expect(cards?.textContent).toContain('512710.SH')
   expect(cards?.textContent).toContain('创业板人工智能ETF华宝')
-  // 交互与金额：加自选默认指向「观察池」分组、六格金额占位（账户未就绪时显示 —）
   const addBtn = cards?.querySelector('[aria-label*="加入自选观察池"]') as HTMLButtonElement | null
   expect(addBtn).not.toBeNull()
   expect(addBtn!.title).toContain('观察池')
-  expect(text).toContain('一格(权益/6)')
-  // 段首/延续分组：段首来自账户快照（电子），军工是延续 —— 两组都要标出来
+  expect(text).not.toContain('一格(权益/6)')
+  expect(text).not.toContain('账本内首次触发')
   expect(text).toContain('段首 · 今日首次满足四条')
   expect(text).toContain('延续 · 已在候选段内')
-  expect(text).toContain('账本内首次触发')
-  // 「明天要干什么」必须一眼可答：hero 结论句 + 明日待办清单 + 触发预案
-  expect(text).toContain('段首 1 个 —— 明日开盘按限价买入')
   expect(text).toContain('明日待办')
   expect(text).toContain('明日无操作')
-  expect(text).toContain('触发预案')
-  expect(text).toContain('今天段首 1 个（电子）')
-  expect(text).toContain('区间内')
-  expect(text).toContain('12/30')
 })
 
 // 2026-11-27 的真实分叉：账本记电子（回撤重回区间），账户段首是有色。
@@ -227,8 +229,8 @@ it('段首只认账户口径：账本里的位置事件不能把行业顶进可�
   account.seg_first = ['军工']
   const el = await render()
   const text = el.textContent ?? ''
-  expect(text).toContain('今天段首 1 个（军工）')
-  const section = Array.from(el.querySelectorAll('section')).find(s => s.textContent?.includes('候选行业'))!
+  expect(text).toContain('明日买入 1 个行业')
+  const section = Array.from(el.querySelectorAll('section')).find(s => s.textContent?.includes('候选观察'))!
   const grids = Array.from(section.children).filter(
     n => typeof (n as HTMLElement).className === 'string' && (n as HTMLElement).className.includes('grid'),
   ) as HTMLElement[]
@@ -241,8 +243,7 @@ it('账户快照没有段首字段时，宁可不分组也不退回账本口径'
   account.seg_first = undefined
   const el = await render()
   const text = el.textContent ?? ''
-  expect(text).toContain('段首待账户脚本确认')
-  expect(text).toContain('账户快照未就绪')
+  expect(text).toContain('段首待账户快照确认')
   expect(text).not.toContain('延续 · 已在候选段内')
 })
 

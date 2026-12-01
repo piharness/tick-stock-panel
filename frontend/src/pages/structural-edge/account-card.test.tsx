@@ -74,7 +74,40 @@ it('渲染四项状态与全部指令', async () => {
   expect(text).toContain('500,000')
   expect(text).toContain('买入')
   expect(text).toContain('限价 1.145')
-  expect(text).toContain('执行层与 V1 判定层独立')
+  expect(text).toContain('纸面账户')
+  expect(text).not.toContain('_probe_entry_timing.json')
+})
+
+it('持仓直接列出行业、ETF名称代码、入场日和市值', async () => {
+  const withPositions: EtfWatchAccount = {
+    ...account,
+    instructions: [],
+    state: {
+      ...account.state,
+      leg1: {
+        value: 224_245,
+        positions: [
+          { industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 118_318.72 },
+          { industry: '有色', symbol: '512400.SH', entry: '2026-11-30', exit: null, value: 105_926.51 },
+        ],
+      },
+    },
+  }
+  const names = new Map([
+    ['159530.SZ', '机器人ETF易方达'],
+    ['512400.SH', '有色金属ETF南方'],
+  ])
+  const el = await render(<AccountCard account={withPositions} err="" symbolNames={names} />)
+  const text = el.textContent!
+
+  expect(text).toContain('当前持仓 · 2 只')
+  expect(text).toContain('机械 · 机器人ETF易方达')
+  expect(text).toContain('159530.SZ')
+  expect(text).toContain('2026-11-23 入场')
+  expect(text).toContain('118,319')
+  expect(text).toContain('有色 · 有色金属ETF南方')
+  expect(text).toContain('512400.SH')
+  expect(text).toContain('继续持有')
 })
 
 it('快照缺失时不炸页面，给出下一步命令', async () => {
