@@ -330,13 +330,22 @@ _MARKET_PART_LABELS = {"daily": "日K", "enriched": "增强", "etf": "ETF", "ind
 
 
 def _compute_market_parts(data_dir: Path) -> dict[str, str | None]:
-    """行情链每张产物的数据日。ETF / 指数按拉取开关决定是否纳入。"""
-    from app.services import preferences
-    from app.services.trading_days import kline_trading_days
+    """行情链每张产物的数据日。ETF / 指数按拉取开关决定是否纳入。
 
-    days: list[date] = kline_trading_days(data_dir)
-    parts: dict[str, str | None] = {"daily": days[-1].isoformat() if days else None}
+    这里只要「最新一天」，**不要整份交易日历**：`kline_trading_days` 的指纹含
+    最新月分区的 mtime，而盘中每次写入当日数据都会改它 ⇒ 指纹失配 ⇒ 全扫 590 个
+    月分区。2026-12-01 09:38 容器内实测 **19.96s/次**，而本函数被 `status()`
+    以 20s TTL 调用 —— 计算时间等于缓存时间，等于没有缓存：每个请求都在付这笔钱，
+    2s 轮询的客户端把等待者堆成一列（当时 18 个在飞全是 `/api/maintenance`，
+    线程池 100 个位置空着 97 个）。换成 `_partition_table_asof`（按日探测 + 兜底
+    扫最新分区）实测 **0.73s**，结果一致（同为 2026-12-01）。
+    """
+    from app.services import preferences
+
     # 顺序即页面展示顺序: 先个股, 再派生, 最后 ETF/指数
+    parts: dict[str, str | None] = {
+        "daily": _partition_table_asof(data_dir, "kline_daily")
+    }
     parts["enriched"] = _partition_table_asof(data_dir, "kline_daily_enriched")
     if preferences.get_pipeline_pull_etf():
         parts["etf"] = _partition_table_asof(data_dir, "kline_etf_daily")

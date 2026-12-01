@@ -519,3 +519,33 @@ def test_probe_slot_force_reports_busy_instead_of_blocking(monkeypatch):
 
     gate.set()
     leader.join(5)
+
+
+def test_market_parts_never_scans_the_whole_calendar(tmp_path, monkeypatch):
+    """`_compute_market_parts` 只许取「最新一天」，不许调 `kline_trading_days`。
+
+    2026-12-01 09:38 实测：`kline_trading_days` 19.96s/次（盘中写入改最新月分区
+    mtime ⇒ 指纹失配 ⇒ 全扫 590 个分区），而 status 的 TTL 也是 20s —— 计算时间
+    等于缓存时间，等于没有缓存，于是每 2s 一次的轮询把等待者堆成一列
+    （18 个在飞全是 /api/maintenance，线程池 100 个位置空着 97 个）。
+    这里直接把「回去扫日历」钉成失败。
+    """
+    from app.services import preferences, trading_days
+
+    def _boom(_data_dir):
+        raise AssertionError("_compute_market_parts 不许全扫交易日历")
+
+    monkeypatch.setattr(trading_days, "kline_trading_days", _boom)
+    monkeypatch.setattr(preferences, "get_pipeline_pull_etf", lambda: True)
+    monkeypatch.setattr(preferences, "get_pipeline_pull_index", lambda: True)
+    monkeypatch.setattr(
+        svc, "_partition_table_asof", lambda _d, table: f"{table}-asof",
+    )
+
+    parts = svc._compute_market_parts(tmp_path)
+    assert parts == {
+        "daily": "kline_daily-asof",
+        "enriched": "kline_daily_enriched-asof",
+        "etf": "kline_etf_daily-asof",
+        "index": "kline_index_daily-asof",
+    }
