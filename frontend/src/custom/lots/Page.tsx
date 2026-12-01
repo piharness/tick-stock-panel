@@ -8,6 +8,7 @@ import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { fmtPct, fmtPrice, priceColorClass } from '@/lib/format'
 import { PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { DatePicker } from '@/components/DatePicker'
 import { DateShortcuts } from '@/components/DateShortcuts'
@@ -169,21 +170,20 @@ export function Lots() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="持仓提醒" subtitle="记录个股 / ETF 买入批次, 自动生成止盈止损 / 到期监控规则" />
+      <PageHeader
+        title="持仓提醒"
+        eyebrow="持仓提醒 · 批次账簿 · 止盈止损"
+        subtitle="记录个股 / ETF 的买入批次，自动生成止盈止损与到期监控规则；改这里等于改监控中心的触发条件。"
+      />
       <div className="flex-1 min-h-0 px-5 py-4">
         <div className="mx-auto max-w-5xl space-y-4">
           <div className="flex items-center justify-between">
             <div className="text-xs text-secondary">{lots.length} 个批次</div>
-            <button
-              onClick={() => setEditing(emptyDraft())}
-              className="inline-flex h-9 items-center gap-1.5 rounded-btn border border-accent/30 bg-accent/10 px-3 text-xs font-medium text-accent transition-colors hover:bg-accent/15 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />新增批次
-            </button>
+            <Button icon={Plus} variant="solid" onClick={() => setEditing(emptyDraft())}>新增批次</Button>
           </div>
 
           {reviewLots.length > 0 && (
-            <div className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-3">
+            <div className="rounded-card border border-danger/30 bg-danger/5 px-4 py-3">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" />
                 <div className="min-w-0 space-y-1">
@@ -202,9 +202,9 @@ export function Lots() {
           )}
 
           {lotsQuery.isLoading ? (
-            <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center text-xs text-muted">加载中…</div>
+            <div className="rounded-card border border-dashed border-border px-6 py-12 text-center text-xs text-muted">加载中…</div>
           ) : lotsQuery.isError ? (
-            <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center">
+            <div className="rounded-card border border-dashed border-border px-6 py-12 text-center">
               <div className="text-xs text-danger">批次加载失败</div>
               <button
                 onClick={() => lotsQuery.refetch()}
@@ -214,12 +214,12 @@ export function Lots() {
               </button>
             </div>
           ) : lots.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center">
+            <div className="rounded-card border border-dashed border-border px-6 py-12 text-center">
               <div className="text-sm text-muted">还没有批次</div>
               <div className="mt-1 text-[11px] text-muted/70">记录一笔买入后, 系统会按成本价 ± 止盈/止损% 生成价格监控; 填了到期日则自动生成到期提醒。这里只用于生成提醒, 不是持仓记账。</div>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-surface/40 shadow-sm">
+            <div className="overflow-hidden rounded-card border border-border bg-surface/40 shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -248,7 +248,7 @@ export function Lots() {
                             className="inline-flex items-center gap-1.5 min-w-0 hover:bg-elevated/50 rounded px-0.5 py-0.5 transition-colors cursor-pointer"
                           >
                             <span className="font-mono font-medium text-foreground">{lot.symbol}</span>
-                            {(() => { const b = boardTag(lot.symbol); return b && <span className={`inline-flex items-center justify-center rounded px-1 text-[9px] font-bold leading-tight border ${b.color}`}>{b.label}</span> })()}
+                            {(() => { const b = boardTag(lot.symbol); return b && <span className={`inline-flex items-center justify-center rounded px-1 text-[10px] font-bold leading-tight border ${b.color}`}>{b.label}</span> })()}
                             {symbolNames[lot.symbol] && <span className="text-secondary truncate max-w-28">{symbolNames[lot.symbol]}</span>}
                           </button>
                         </td>
@@ -263,7 +263,7 @@ export function Lots() {
                         <td className="px-2 py-2.5 text-right"><RemainingDays remind={lot.remind_date} /></td>
                         <td className="px-2 py-2.5">
                           {lot.remind_date ? (
-                            <span className="inline-flex items-center gap-1 text-rose-400">
+                            <span className="inline-flex items-center gap-1 text-warning">
                               <CalendarClock className="h-3 w-3" />
                               {lot.remind_date}
                               {lot.lead_days > 0 && <span className="text-muted">· 提前{lot.lead_days}天</span>}
@@ -283,7 +283,7 @@ export function Lots() {
                               <button
                                 onClick={() => handleClickDelete(lot.id)}
                                 title="再次点击确认删除"
-                                className="inline-flex items-center gap-1 rounded-md bg-danger/15 px-1.5 py-0.5 text-[9px] font-medium text-danger border border-danger/30 animate-pulse cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-md bg-danger/15 px-1.5 py-0.5 text-[10px] font-medium text-danger border border-danger/30 animate-pulse cursor-pointer"
                               >
                                 <Trash2 className="h-2.5 w-2.5" />确认
                               </button>

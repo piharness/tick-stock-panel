@@ -161,7 +161,16 @@ miter 转角 / 方括号与 K 线 DNA）。**不再从 lucide 引图标进侧栏
 - 栏在 `xl` 以下落到正文之后（`border-t` 分隔），不做抽屉：它承载的是「复核用的元信息」，
   窄屏上读者先读结论、再核对时效，顺序与宽屏一致。
 
-## 8. 分页面的既定选择（不要重做）
+## 8. 自管滚动容器的页面（不要套 PageFrame）
+
+有几页是「页头固定 + 表体自己滚」：`flex h-full flex-col` 里嵌 `overflow-y-auto`。
+这类页面**不要**换成 `PageFrame`——外壳自带 `min-h-full` + 内边距，套进去会出现
+双滚动条与高度塌陷。统一的是 `PageHeader`（本来同一个组件）+ eyebrow + 按钮与色板，
+视觉等价，行为不变。
+
+已适用：abnormal / financials / lots / monitor / paper / review / signals（limit-ladder 同）。
+
+## 9. 分页面的既定选择（不要重做）
 
 - `/library`：左目录 176px + 正文 720px；节标题的 hairline 与正文同宽。
 - `/chip`：卷（下划线）+ 节（chip）两级导航；正文 980px；结论带用 `border-y`。

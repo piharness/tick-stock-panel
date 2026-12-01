@@ -35,15 +35,17 @@ const SEVERITY_CONFIG: Record<string, { bar: string; icon: any; iconCls: string 
   warn:     { bar: 'bg-warning',          icon: TrendingUp,  iconCls: 'text-warning' },
   critical: { bar: 'bg-danger',           icon: Flame,       iconCls: 'text-danger' },
 }
+// 来源是「互斥类别」，不是状态：一律走分类色 cat1–6，配色不暗示好坏。
+// 同一类在深/浅主题下必须同一个 token —— 此前用 dark: 双写，两边经常不同步。
 const SOURCE_BADGE_STYLE: Record<string, string> = {
-  strategy: 'bg-amber-400/10 text-amber-400 border-amber-400/20',
-  signal:   'bg-accent/10 text-accent border-accent/20',
-  price:    'bg-emerald-400/10 text-emerald-400 border-emerald-400/20',
-  market:   'bg-purple-500/10 text-purple-400 border-purple-500/20',
-  sector:   'bg-cyan-500/10 text-cyan-700 border-cyan-500/20 dark:text-cyan-300',
-  abnormal: 'bg-orange-500/10 text-orange-500 border-orange-500/20 dark:text-orange-400',
-  volume_delta: 'bg-rose-500/10 text-rose-400 border-rose-500/20 dark:text-rose-300',
-  date:     'bg-violet-500/10 text-violet-500 border-violet-500/20 dark:text-violet-300',
+  strategy: 'bg-cat4/10 text-cat4 border-cat4/25',
+  signal:   'bg-cat1/10 text-cat1 border-cat1/25',
+  price:    'bg-cat3/10 text-cat3 border-cat3/25',
+  market:   'bg-cat2/10 text-cat2 border-cat2/25',
+  sector:   'bg-cat6/10 text-cat6 border-cat6/25',
+  abnormal: 'bg-cat5/10 text-cat5 border-cat5/25',
+  volume_delta: 'bg-cat5/10 text-cat5 border-cat5/25',
+  date:     'bg-elevated text-muted border-border',
 }
 
 /**
@@ -59,7 +61,7 @@ function renderMessage(source: string, message: string) {
   return (
     <>
       <span className="text-foreground/80">{pre}</span>
-      <span className="text-amber-400 font-medium">{strategyName}</span>
+      <span className="text-cat4 font-medium">{strategyName}</span>
       <span className="text-foreground/80">{mid}</span>
       <span className={direction === '移出' ? 'text-bear font-medium' : 'text-danger font-medium'}>{direction}</span>
       <span className="text-foreground/80">{post}</span>
@@ -100,7 +102,7 @@ function AlertExtTags({ ev, fields, onTagClick }: {
         <button
           key={`i${i}`}
           onClick={event => { event.stopPropagation(); onTagClick('industry', t, fields.industry?.field) }}
-          className="rounded bg-sky-500/10 px-1 py-px text-[9px] leading-tight text-sky-700 hover:brightness-95 dark:text-sky-400"
+          className="rounded bg-cat1/10 px-1 py-px text-[10px] leading-tight text-cat1 hover:brightness-95 dark:text-cat1"
         >
           {t}
         </button>
@@ -109,7 +111,7 @@ function AlertExtTags({ ev, fields, onTagClick }: {
         <button
           key={`c${i}`}
           onClick={event => { event.stopPropagation(); onTagClick('concept', t, fields.concept?.field) }}
-          className="rounded bg-orange-500/10 px-1 py-px text-[9px] leading-tight text-orange-700 hover:brightness-95 dark:text-orange-400"
+          className="rounded bg-cat5/10 px-1 py-px text-[10px] leading-tight text-cat5 hover:brightness-95 dark:text-cat5"
         >
           {t}
         </button>
@@ -199,10 +201,14 @@ export function Monitor() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="监控中心" subtitle="实时信号与规则管理" />
+      <PageHeader
+        title="监控中心"
+        eyebrow="监控中心 · 实时信号 · 规则"
+        subtitle="后台持续评估规则；触发后写入触发记录，并按你配置的渠道推送。本页只看，不改变已有持仓。"
+      />
       {realtimeUnavailable && (
         <div className="px-5 pb-1">
-          <div className="mx-auto flex max-w-7xl items-center gap-2.5 rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-2.5">
+          <div className="mx-auto flex max-w-7xl items-center gap-2.5 rounded-card border border-warning/30 bg-warning/[0.06] px-4 py-2.5">
             <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
             <span className="text-xs leading-relaxed text-secondary">
               实时行情当前不可用 — 监控与预警收不到最新价。可接入提供实时行情的数据源。
@@ -219,7 +225,7 @@ export function Monitor() {
       <div className="flex-1 min-h-0 px-5 py-4">
         <div className="mx-auto flex h-full max-w-7xl flex-col gap-4 lg:flex-row">
           {/* 左栏: 触发记录 */}
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface/40 shadow-lg shadow-black/5">
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-border bg-surface/40 shadow-lg shadow-black/5">
             <div className="flex items-center gap-3 border-b border-border/60 bg-surface/60 px-4 py-2.5">
               <SectionHeader icon={BellRing} title="触发记录" />
               {/* 过滤标签 — 单行横向滚动, 不折行 (缩放/窄窗口下保持一行) */}
@@ -266,7 +272,7 @@ export function Monitor() {
           </section>
 
           {/* 右栏: 监控规则 */}
-          <section className="flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-surface/40 shadow-lg shadow-black/5 lg:w-[400px] lg:shrink-0">
+          <section className="flex min-h-0 w-full flex-col overflow-hidden rounded-card border border-border bg-surface/40 shadow-lg shadow-black/5 lg:w-[400px] lg:shrink-0">
             <div className="flex items-center gap-3 border-b border-border/60 bg-surface/60 px-4 py-2.5">
               <SectionHeader icon={ListChecks} title="监控规则" />
               <span className="rounded-md bg-elevated/50 px-1.5 py-0.5 text-[10px] font-medium text-muted">{rulesCount}</span>
@@ -459,7 +465,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                               >
                                 <span className="font-mono text-xs font-medium text-foreground hover:text-accent">{ev.symbol}</span>
                                 {board && (
-                                  <span className={`inline-flex items-center justify-center h-3.5 w-3.5 rounded text-[8px] font-bold leading-none border ${board.color}`}>
+                                  <span className={`inline-flex items-center justify-center h-3.5 w-3.5 rounded text-[10px] font-bold leading-none border ${board.color}`}>
                                     {board.label}
                                   </span>
                                 )}
@@ -478,7 +484,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                               {fmtPct(_pct)}
                             </span>
                           )}
-                          <span className={cn('rounded border px-1.5 py-0.5 text-[9px] font-medium', SOURCE_BADGE_STYLE.strategy)}>
+                          <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', SOURCE_BADGE_STYLE.strategy)}>
                             {sname}
                           </span>
                         </div>
@@ -488,7 +494,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                               {eventMeta.action}
                             </span>
                             {sname
-                              ? <span className="text-[11px] font-medium text-amber-400">「{sname}」</span>
+                              ? <span className="text-[11px] font-medium text-cat4">「{sname}」</span>
                               : ev.message && <span className="truncate text-[10px] text-muted">{ev.message}</span>}
                           </div>
                         ) : (
@@ -497,7 +503,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                         {ev.signals && ev.signals.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {ev.signals.map((signal: string) => (
-                              <span key={signal} className="rounded bg-accent/8 px-1.5 py-0.5 text-[9px] text-accent/70">{cnSignal(signal, customNames)}</span>
+                              <span key={signal} className="rounded bg-accent/8 px-1.5 py-0.5 text-[10px] text-accent/70">{cnSignal(signal, customNames)}</span>
                             ))}
                           </div>
                         )}
@@ -522,7 +528,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                             className="inline-flex items-center gap-1.5 rounded px-1 -mx-1 text-xs font-medium text-foreground transition-colors hover:bg-elevated/50 hover:text-accent cursor-pointer"
                             title={ev.sector_kind === 'index' ? '打开指数详情' : '查看成分股'}
                           >
-                            <Tags className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" />
+                            <Tags className="h-3.5 w-3.5 text-cat6 dark:text-cat6" />
                             <span>{ev.sector_name ?? ev.name}</span>
                             {ev.symbol && <span className="font-mono text-[10px] text-muted">{ev.symbol}</span>}
                           </button>
@@ -537,7 +543,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                             >
                               <span className="font-mono text-xs font-medium text-foreground hover:text-accent">{ev.symbol}</span>
                               {board && (
-                                <span className={`inline-flex items-center justify-center h-3.5 w-3.5 rounded text-[8px] font-bold leading-none border ${board.color}`}>
+                                <span className={`inline-flex items-center justify-center h-3.5 w-3.5 rounded text-[10px] font-bold leading-none border ${board.color}`}>
                                   {board.label}
                                 </span>
                               )}
@@ -556,7 +562,7 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                             {fmtPct(ev.change_pct)}
                           </span>
                         )}
-                        <span className={cn('rounded border px-1.5 py-0.5 text-[9px] font-medium', SOURCE_BADGE_STYLE[ev.source] ?? 'bg-elevated text-muted border-border')}>
+                        <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', SOURCE_BADGE_STYLE[ev.source] ?? 'bg-elevated text-muted border-border')}>
                           {(() => {
                             // 优先用规则名 (如 "策略监控 · 空中加油" → "空中加油"); 退回到 type 标签
                             const rn = ev.rule_name ?? ''
@@ -832,18 +838,18 @@ function RulesList({ rulesQuery, onEdit }: {
               {/* 第一行: 分类标签 + 名称 + 操作按钮 */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold', SOURCE_BADGE_STYLE[r.type] ?? 'bg-elevated text-muted')}>
+                  <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold', SOURCE_BADGE_STYLE[r.type] ?? 'bg-elevated text-muted')}>
                     {TYPE_LABEL[r.type]}
                   </span>
                   {r.lot_id && (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-emerald-400/10 text-emerald-500" title="由「持仓提醒」页托管, 请在持仓提醒页修改或删除">批次</span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-cat3/10 text-cat3" title="由「持仓提醒」页托管, 请在持仓提醒页修改或删除">批次</span>
                   )}
                   {r.asset_type === 'index' && (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-sky-500/10 text-sky-400">指数</span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-cat1/10 text-cat1">指数</span>
                   )}
                   {r.type === 'strategy' && r.runnable === false && (
                     <span
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-warning/10 text-warning"
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-warning/10 text-warning"
                       title={r.unsupported_reason || '当前策略类型不支持实时监控'}
                     >
                       不支持实时监控
@@ -874,19 +880,19 @@ function RulesList({ rulesQuery, onEdit }: {
                           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${resolveWatchlistGroupColor(meta.color).dot}`} />
                           <span className="truncate text-xs font-medium text-foreground hover:text-accent">{meta.name}</span>
                           <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">{meta.count}只</span>
-                          <span className="shrink-0 text-[9px] text-muted/60">· 分组作用域</span>
+                          <span className="shrink-0 text-[10px] text-muted/60">· 分组作用域</span>
                         </Link>
                       )
                     })()
                   ) : (
                     <h3 className={cn('text-xs font-medium truncate', r.enabled ? 'text-foreground' : 'text-muted')}>{displayName}</h3>
                   )}
-                  {!r.enabled && <span className="shrink-0 text-[9px] text-secondary">· 停用</span>}
+                  {!r.enabled && <span className="shrink-0 text-[10px] text-secondary">· 停用</span>}
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0">
                   {r.lot_id ? (
                     <span
-                      className="inline-flex items-center rounded-md border border-border/60 bg-elevated/60 px-1.5 py-0.5 text-[9px] text-secondary"
+                      className="inline-flex items-center rounded-md border border-border/60 bg-elevated/60 px-1.5 py-0.5 text-[10px] text-secondary"
                       title="由「持仓提醒」页生成的规则, 该页托管; 启停/修改/删除请到持仓提醒页"
                     >
                       批次托管
@@ -923,7 +929,7 @@ function RulesList({ rulesQuery, onEdit }: {
                         <button
                           onClick={() => handleClickDelete(r.id)}
                           title="再次点击确认删除"
-                          className="inline-flex items-center gap-1 rounded-md bg-danger/15 px-1.5 py-0.5 text-[9px] font-medium text-danger border border-danger/30 animate-pulse cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-md bg-danger/15 px-1.5 py-0.5 text-[10px] font-medium text-danger border border-danger/30 animate-pulse cursor-pointer"
                         >
                           <Trash2 className="h-2.5 w-2.5" />确认
                         </button>
@@ -943,7 +949,7 @@ function RulesList({ rulesQuery, onEdit }: {
               </div>
 
               {(r.runtime_warning || (r.type === 'strategy' && r.runnable === false && r.unsupported_reason)) && (
-                <div className="mt-1 flex items-center gap-1 text-[9px] text-warning">
+                <div className="mt-1 flex items-center gap-1 text-[10px] text-warning">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span
                     className="truncate"
@@ -958,49 +964,49 @@ function RulesList({ rulesQuery, onEdit }: {
               {r.type === 'sector' ? (
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 pl-0.5">
                   {(r.sector_targets ?? []).slice(0, 3).map(target => (
-                    <span key={target.key} className="max-w-28 truncate rounded bg-cyan-500/8 px-1.5 py-0.5 text-[9px] text-cyan-700 dark:text-cyan-300">
+                    <span key={target.key} className="max-w-28 truncate rounded bg-cat6/10 px-1.5 py-0.5 text-[10px] text-cat6 dark:text-cat6">
                       {target.name}
                     </span>
                   ))}
                   {(r.sector_targets?.length ?? 0) > 3 && (
-                    <span className="text-[9px] text-muted">+{(r.sector_targets?.length ?? 0) - 3}</span>
+                    <span className="text-[10px] text-muted">+{(r.sector_targets?.length ?? 0) - 3}</span>
                   )}
-                  <span className="text-[9px] text-secondary">·</span>
-                  <span className="text-[9px] text-secondary">
+                  <span className="text-[10px] text-secondary">·</span>
+                  <span className="text-[10px] text-secondary">
                     {r.sector_trigger === 'momentum' ? `${r.window_minutes ?? 5}分钟异动` : '涨跌幅'}
                     {r.direction === 'down' ? ' ≤ -' : ' ≥ '}{r.threshold_pct ?? 1}%
                   </span>
                 </div>
               ) : r.type === 'abnormal' ? (
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 pl-0.5">
-                  <span className="rounded bg-orange-500/8 px-1.5 py-0.5 text-[9px] text-orange-500 dark:text-orange-400">
+                  <span className="rounded bg-cat5/10 px-1.5 py-0.5 text-[10px] text-cat5 dark:text-cat5">
                     接近度 ≥ {r.threshold_pct ?? 70}%
                   </span>
-                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[9px] text-secondary">
+                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-secondary">
                     {r.abnormal_window && r.abnormal_window !== 'any' ? `${r.abnormal_window.toUpperCase()} 窗口` : '全部窗口'}
                   </span>
-                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[9px] text-secondary">
+                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-secondary">
                     {r.direction === 'up' ? '涨势偏离' : r.direction === 'down' ? '跌势偏离' : '涨跌双向'}
                   </span>
                 </div>
               ) : r.type === 'date' ? (
-                <div className="mt-1 flex items-center gap-1 pl-0.5 text-[9px] text-secondary">
+                <div className="mt-1 flex items-center gap-1 pl-0.5 text-[10px] text-secondary">
                   <span>提醒 {r.remind_date ?? ''}</span>
                   {(r.lead_days ?? 0) > 0 && <span>· 提前{r.lead_days}天</span>}
                   <span>· 仅交易日盘中评估</span>
                 </div>
               ) : r.type === 'volume_delta' ? (
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 pl-0.5">
-                  <span className="rounded bg-rose-500/8 px-1.5 py-0.5 text-[9px] font-mono text-rose-500 dark:text-rose-300">
+                  <span className="rounded bg-cat5/10 px-1.5 py-0.5 text-[10px] font-mono text-cat5 dark:text-cat5">
                     {r.metric === 'amount'
                       ? `单轮增量 ≥ ${Math.round((r.threshold_amount ?? 1e6) / 1e4).toLocaleString()} 万元`
                       : `单轮增量 ≥ ${(r.threshold_volume ?? 9000).toLocaleString()} 手`}
                   </span>
-                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[9px] text-secondary">
+                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-secondary">
                     冷却 {Math.round((r.cooldown_seconds ?? 300) / 60)} 分钟
                   </span>
                   {r.basic_filter && Object.values(r.basic_filter).some(v => v !== null && v !== false) && (
-                    <span className="rounded bg-elevated px-1.5 py-0.5 text-[9px] text-secondary">
+                    <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-secondary">
                       基础过滤{r.basic_filter.exclude_st ? ' · 剔除ST' : ''}
                     </span>
                   )}
@@ -1008,14 +1014,14 @@ function RulesList({ rulesQuery, onEdit }: {
               ) : r.type === 'strategy' && r.strategy_id ? (
                 <div className="mt-1 flex flex-wrap items-center gap-1 pl-0.5">
                   {(r.score_min != null || r.score_max != null) && (
-                    <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-mono text-amber-500 dark:text-amber-300">
+                    <span className="rounded bg-cat4/10 px-1.5 py-0.5 text-[10px] font-mono text-cat4 dark:text-cat4">
                       评分 {r.score_min ?? 0}–{r.score_max ?? 100}
                     </span>
                   )}
                   {(r.notify_events ?? LEGACY_STRATEGY_NOTIFY_EVENTS).map(event => {
                     const option = STRATEGY_NOTIFY_EVENT_OPTIONS.find(item => item.key === event)
                     return option ? (
-                      <span key={event} className="rounded bg-elevated px-1.5 py-0.5 text-[9px] text-secondary">
+                      <span key={event} className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-secondary">
                         {option.label}
                       </span>
                     ) : null
@@ -1023,8 +1029,8 @@ function RulesList({ rulesQuery, onEdit }: {
                 </div>
               ) : r.conditions.length > 0 && (
                 <div className="mt-0.5 flex items-center gap-1 pl-0.5">
-                  <span className="text-[9px] text-secondary shrink-0">条件</span>
-                  <span className="min-w-0 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[9px]">
+                  <span className="text-[10px] text-secondary shrink-0">条件</span>
+                  <span className="min-w-0 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px]">
                     {r.conditions.slice(0, 3).map((c, i) => (
                       <span key={i} className="inline-flex items-center gap-0.5">
                         {i > 0 && <span className="text-secondary">{r.logic === 'and' ? '且' : '或'}</span>}

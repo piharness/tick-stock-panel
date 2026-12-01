@@ -143,9 +143,9 @@ function fmtSealAmount(v: number): string {
 // ===== 板块标识 =====
 
 function boardTag(symbol: string): { label: string; cls: string } | null {
-  if (/^(300|301)/.test(symbol)) return { label: '创', cls: 'text-[#f97316] bg-[#f97316]/12 border-[#f97316]/25' }
-  if (/^688/.test(symbol))       return { label: '科', cls: 'text-cyan-400 bg-cyan-400/12 border-cyan-400/25' }
-  if (/\.BJ$/.test(symbol))      return { label: '北', cls: 'text-purple-400 bg-purple-400/12 border-purple-400/25' }
+  if (/^(300|301)/.test(symbol)) return { label: '创', cls: 'text-cat4 bg-cat4/10 border-cat4/25' }
+  if (/^688/.test(symbol))       return { label: '科', cls: 'text-cat6 bg-cat6/10 border-cat6/25' }
+  if (/\.BJ$/.test(symbol))      return { label: '北', cls: 'text-cat2 bg-cat2/10 border-cat2/25' }
   return null
 }
 
@@ -156,7 +156,7 @@ const STATUS_STYLE: Record<string, { bg: string; bar: string; nameCls: string; c
     bg: '',
     bar: 'border-l-2 border-bull/50',
     // 亮色用深酒红, 暗色保持近白 — 卡片底是淡红渐变, 双主题都要有对比度
-    nameCls: 'text-rose-900 dark:text-rose-50 text-[13px]',
+    nameCls: 'text-foreground text-[13px] font-semibold',
     codeCls: 'text-muted/80',
     badge: '',
     badgeText: '',
@@ -169,7 +169,7 @@ const STATUS_STYLE: Record<string, { bg: string; bar: string; nameCls: string; c
   limit_down: {
     bg: '',
     bar: 'border-l-2 border-bear/50',
-    nameCls: 'text-emerald-900 dark:text-green-50 text-[13px]',
+    nameCls: 'text-foreground text-[13px] font-semibold',
     codeCls: 'text-muted/80',
     badge: '',
     badgeText: '',
@@ -181,18 +181,18 @@ const STATUS_STYLE: Record<string, { bg: string; bar: string; nameCls: string; c
   },
   broken: {
     bg: 'opacity-75',
-    bar: 'border-l border-purple-400/30',
+    bar: 'border-l-2 border-cat5/40',
     nameCls: 'text-foreground/70 text-xs',
     codeCls: 'text-muted/60',
-    badge: 'text-purple-400',
+    badge: 'text-cat5',
     badgeText: d => d === 'down' ? '撬' : '炸',
   },
   recovery: {
     bg: 'opacity-75',
-    bar: 'border-l border-purple-400/30',
+    bar: 'border-l-2 border-cat5/40',
     nameCls: 'text-foreground/70 text-xs',
     codeCls: 'text-muted/60',
-    badge: 'text-purple-400',
+    badge: 'text-cat5',
     badgeText: '撬',
   },
   failed: {
@@ -256,8 +256,8 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
   // badgeText 可能是函数(涨跌停共用 status 如 failed/broken)
   const badgeText = typeof style.badgeText === 'function' ? style.badgeText(direction) : style.badgeText
 
-  const tagCls = 'text-[9px] leading-none px-1 py-px rounded-sm'
-  const conceptCls = 'text-[10px] leading-none px-1.5 py-0.5 rounded-sm text-orange-800 bg-orange-100/80 dark:text-orange-200/60 dark:bg-orange-400/[0.05]'
+  const tagCls = 'text-[10px] leading-none px-1 py-px rounded-sm'
+  const conceptCls = 'text-[10px] leading-none px-1.5 py-0.5 rounded-chip bg-cat4/10 text-cat4'
   const industryCls = 'text-[10px] leading-none px-1.5 py-0.5 rounded-sm text-sky-800 bg-sky-100/80 dark:text-sky-300/90 dark:bg-sky-400/10'
   const textCls = `${tagCls} text-secondary bg-elevated/60 dark:text-secondary/60`
 
@@ -276,7 +276,7 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
         }}
         title={monitored ? '封单监控已开启' : '开启封单监控'}
         className={`absolute top-1 right-1 z-20 p-0.5 rounded transition-opacity cursor-pointer ${
-          monitored ? 'opacity-100 text-amber-400' : 'opacity-0 group-hover:opacity-70 text-muted hover:!opacity-100'
+          monitored ? 'opacity-100 text-accent' : 'opacity-0 group-hover:opacity-70 text-muted hover:!opacity-100'
         }`}
       >
         {monitored ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
@@ -303,7 +303,7 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
         event.preventDefault()
         onClick(stock.symbol, stock.name ?? undefined)
       }}
-      className={`w-full flex flex-col items-start gap-1 px-2.5 py-2 rounded-md transition-all duration-200 cursor-pointer hover:opacity-100 ${style.bg} ${style.bar} ${monitored ? 'ring-1 ring-amber-400/50 ring-inset' : ''} ${active ? 'ring-1 ring-accent/60 ring-inset' : ''}`}
+      className={`w-full flex flex-col items-start gap-1 px-2.5 py-2 rounded-md transition-all duration-200 cursor-pointer hover:opacity-100 ${style.bg} ${style.bar} ${monitored ? 'ring-1 ring-accent/40 ring-inset' : ''} ${active ? 'ring-1 ring-accent/60 ring-inset' : ''}`}
       style={style.cardStyle ? { ...style.cardStyle } : undefined}
       onMouseEnter={e => {
         if (!style.cardStyle || !style.hoverShadow) return
@@ -318,14 +318,14 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
       <div className="flex items-center gap-1.5 w-full min-w-0 pr-4">
         <span className={`${style.nameCls} font-medium truncate`}>{stock.name}</span>
         {stock.is_one_word && (
-          <span className={`shrink-0 rounded-sm border px-1 py-px text-[9px] font-medium leading-none ${
+          <span className={`shrink-0 rounded-sm border px-1 py-px text-[10px] font-medium leading-none ${
             direction === 'down'
               ? 'border-bear/25 bg-bear/10 text-bear'
               : 'border-bull/25 bg-bull/10 text-bull'
           }`}>一字</span>
         )}
         {tag && (
-          <span className={`shrink-0 text-[9px] px-1 py-px rounded-full border leading-none ${tag.cls}`}>{tag.label}</span>
+          <span className={`shrink-0 text-[10px] px-1 py-px rounded-full border leading-none ${tag.cls}`}>{tag.label}</span>
         )}
       </div>
       {/* 代码 + 数字行 */}
@@ -345,7 +345,7 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
                 : fmtSealVol(stock.sealed_vol)}
             </span>
           ) : stock.sealed_status === 'pending' ? (
-            <span className="text-[9px] text-yellow-500/60 leading-none">待确认</span>
+            <span className="text-[10px] text-muted/70 leading-none">待确认</span>
           ) : (
             /* 未修正: 显示连板数 */
             <span className="text-[10px] font-semibold tabular-nums text-accent/80">
@@ -353,7 +353,7 @@ const StockCard = React.memo(function StockCard({ stock, extFields, direction, s
             </span>
           )}
           {badgeText && (
-            <span className={`text-[9px] font-medium ${style.badge}`}>{badgeText}</span>
+            <span className={`text-[10px] font-medium ${style.badge}`}>{badgeText}</span>
           )}
         </span>
       </div>
@@ -524,7 +524,7 @@ function MonitorMenu({ stock, direction, sealMode, monitorRule, anchorRect, hasD
         {/* 标题栏: 股票名 + 预警类型 */}
         <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-elevated/40">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Bell className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <Bell className="h-3.5 w-3.5 text-accent shrink-0" />
             <span className="font-medium text-foreground truncate">{stock.name ?? stock.symbol}</span>
           </div>
           <button onClick={onClose} className="text-muted hover:text-foreground shrink-0"><X className="h-3.5 w-3.5" /></button>
@@ -607,7 +607,7 @@ function MonitorMenu({ stock, direction, sealMode, monitorRule, anchorRect, hasD
 
           {/* 权限提示 (免费用户) */}
           {!hasDepth && (
-            <div className="flex items-start gap-1.5 rounded border border-amber-400/30 bg-amber-400/5 px-2 py-1.5 text-[10px] leading-relaxed text-amber-400/90">
+            <div className="flex items-start gap-1.5 rounded border border-accent/30 bg-accent/[0.06] px-2 py-1.5 text-[10px] leading-relaxed text-accent">
               <AlertCircle className="h-3 w-3 shrink-0 mt-px" />
               <span>当前 Key 权限无法获取五档行情,后续会适配免费数据源</span>
             </div>
@@ -743,14 +743,14 @@ function loadFilterKeys(): Set<FilterKey> {
 
 const TIER_COLORS: Record<number, string> = {
   1: 'border-border',
-  2: 'border-yellow-600/40',
-  3: 'border-orange-500/50',
+  2: 'border-cat4/40',
+  3: 'border-cat4/60',
 }
 
 const TIER_TEXT: Record<number, string> = {
   1: 'text-muted',
-  2: 'text-yellow-500',
-  3: 'text-orange-400',
+  2: 'text-cat4/85',
+  3: 'text-cat4',
 }
 
 function tierBorder(n: number): string {
@@ -817,10 +817,10 @@ function OverviewBar({ tiers, dateValue, onDateChange, filterKeys, bf, direction
           )
         })}
         {showBroken && totalBroken > 0 && (
-          <span className="text-purple-400 font-medium">{brokenLabel} {totalBroken}</span>
+          <span className="text-cat5 font-medium">{brokenLabel} {totalBroken}</span>
         )}
         {showFailed && totalFailed > 0 && (
-          <span className="text-yellow-500 font-medium">{failedLabel} {totalFailed}</span>
+          <span className="text-warning font-medium">{failedLabel} {totalFailed}</span>
         )}
       </div>
       <div className="ml-auto">
@@ -1052,11 +1052,11 @@ function TierGroup({ tier, defaultOpen, extFields, filterKeys, bf, onStockClick,
         onClick={() => setOpen(v => !v)}
         className="w-full flex items-center gap-2 px-3 py-2 hover:bg-surface/80 transition-colors"
       >
-        <Flame className={`h-3.5 w-3.5 ${tier.boards >= 5 ? 'text-orange-500' : tier.boards >= 3 ? 'text-yellow-500' : 'text-muted'}`} />
+        <Flame className={`h-3.5 w-3.5 ${tier.boards >= 5 ? 'text-cat4' : tier.boards >= 3 ? 'text-warning' : 'text-muted'}`} />
         <span className={`text-sm font-bold tabular-nums ${tierTextCls(tier.boards)}`}>{tierLabel(tier.boards, direction)}<span className="text-muted/40 mx-1">·</span>{luCount}</span>
         {(showBroken && brCount > 0) || (showFailed && faCount > 0) ? (
           <span className="text-[11px] text-muted/60">
-            {showBroken && brCount > 0 && <span className="text-purple-400">{brCount}{brokenBadge}</span>}
+            {showBroken && brCount > 0 && <span className="text-cat5">{brCount}{brokenBadge}</span>}
             {showBroken && brCount > 0 && showFailed && faCount > 0 && <span className="text-muted/40"> · </span>}
             {showFailed && faCount > 0 && <span className="text-muted/80">{faCount}{failedBadge}</span>}
           </span>
@@ -1081,7 +1081,7 @@ function TierGroup({ tier, defaultOpen, extFields, filterKeys, bf, onStockClick,
               <div className="px-3 pt-1 pb-2 space-y-1">
                 {groupConceptStats.length > 0 && (
                   <div className="flex flex-wrap gap-1 items-center">
-                    <span className="text-[9px] tracking-wider text-yellow-700/80 dark:text-yellow-400/70 mr-0.5">概念</span>
+                    <span className="text-[10px] tracking-[0.1em] text-muted mr-0.5">概念</span>
                     {groupConceptStats.slice(0, 20).map(([name, count]) => {
                       const isSelected = selectedTag?.fieldKey === 'concept' && selectedTag?.tag === name
                       return (
@@ -1111,7 +1111,7 @@ function TierGroup({ tier, defaultOpen, extFields, filterKeys, bf, onStockClick,
                 )}
                 {groupIndustryStats.length > 0 && (
                   <div className="flex flex-wrap gap-1 items-center">
-                    <span className="text-[9px] tracking-wider text-blue-700/80 dark:text-blue-400/70 mr-0.5">行业</span>
+                    <span className="text-[10px] tracking-wider text-blue-700/80 dark:text-blue-400/70 mr-0.5">行业</span>
                     {groupIndustryStats.slice(0, 20).map(([name, count]) => {
                       const isSelected = selectedTag?.fieldKey === 'industry' && selectedTag?.tag === name
                       return (
@@ -1357,7 +1357,7 @@ function BrokenFailedSection({ bf, onChange }: {
     <div className="space-y-3">
       {/* 炸板 */}
       <div className="space-y-2">
-        <span className="text-[10px] font-semibold text-purple-400 uppercase tracking-wider">炸板</span>
+        <span className="text-[10px] font-semibold text-cat5 uppercase tracking-wider">炸板</span>
         <Toggle label="显示炸板股票" checked={bf.brokenShow ?? true} onChange={v => update({ brokenShow: v })} />
         <Toggle label="计入炸板数量" checked={bf.brokenCount ?? true} onChange={v => update({ brokenCount: v })} />
         <NumInput label="最低板数（含）" value={bf.brokenMinBoards ?? 0} onChange={v => update({ brokenMinBoards: v ?? 0 })} min={0} max={50} placeholder="0=不限" />
@@ -1368,7 +1368,7 @@ function BrokenFailedSection({ bf, onChange }: {
       <div className="h-px bg-border" />
       {/* 断板 */}
       <div className="space-y-2">
-        <span className="text-[10px] font-semibold text-yellow-500 uppercase tracking-wider">断板</span>
+        <span className="text-[10px] font-semibold text-warning uppercase tracking-wider">断板</span>
         <Toggle label="显示断板股票" checked={bf.failedShow ?? true} onChange={v => update({ failedShow: v })} />
         <Toggle label="计入断板数量" checked={bf.failedCount ?? true} onChange={v => update({ failedCount: v })} />
         <NumInput label="最低板数（含）" value={bf.failedMinBoards ?? 0} onChange={v => update({ failedMinBoards: v ?? 0 })} min={0} max={50} placeholder="0=不限" />
@@ -1606,7 +1606,11 @@ export function LimitUpLadder() {
   if (isError) {
     return (
       <div className="flex flex-col h-full">
-        <PageHeader title={direction === 'down' ? '连跌梯队' : '连板梯队'} />
+        <PageHeader
+          title={direction === 'down' ? '连跌梯队' : '连板梯队'}
+          eyebrow="连板梯队 · 涨停/跌停 · 层级结构"
+          subtitle="按连板数分层看今天的高度、封单与炸板；点卡片看个股。"
+        />
         <ErrorState
           title={direction === 'down' ? '连跌数据加载失败' : '连板数据加载失败'}
           hint="行情接口暂时不可用，请重试；多次失败可检查数据源配置与网络"
@@ -1620,7 +1624,11 @@ export function LimitUpLadder() {
   if (!data || rawTiers.length === 0) {
     return (
       <div className="flex flex-col h-full">
-        <PageHeader title={direction === 'down' ? '连跌梯队' : '连板梯队'} />
+        <PageHeader
+          title={direction === 'down' ? '连跌梯队' : '连板梯队'}
+          eyebrow="连板梯队 · 涨停/跌停 · 层级结构"
+          subtitle="按连板数分层看今天的高度、封单与炸板；点卡片看个股。"
+        />
         <EmptyState icon={Flame} title={direction === 'down' ? '暂无连跌数据' : '暂无连板数据'} hint={direction === 'down' ? '该日期无跌停股或 enriched 数据未就绪' : '该日期无涨停股或 enriched 数据未就绪'} />
       </div>
     )
@@ -1630,6 +1638,7 @@ export function LimitUpLadder() {
     <div className="flex flex-col h-full">
       <PageHeader
         title={direction === 'down' ? '连跌梯队' : '连板梯队'}
+        eyebrow="连板梯队 · 涨停/跌停 · 层级结构"
         titleExtra={
           <div className="flex items-center gap-2">
             <SealedBadge
@@ -1718,7 +1727,7 @@ export function LimitUpLadder() {
               onClick={toggleConcept}
               className={`px-2 py-1 text-xs transition-colors ${
                 showConcept
-                  ? 'bg-yellow-500/15 text-yellow-400 font-medium'
+                  ? 'bg-accent/10 text-accent font-medium'
                   : 'text-secondary hover:text-foreground hover:bg-surface'
               }`}
             >

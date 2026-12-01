@@ -26,6 +26,7 @@ import { fmtPct, priceColorClass } from '@/lib/format'
 import { cnToday } from '@/lib/kline'
 import { boardTag } from '@/components/stock-table/primitives'
 import { PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { StrategyExecutionPanel } from './StrategyExecutionPanel'
 import { executionApi, executionListKey } from './executionClient'
@@ -563,7 +564,7 @@ function SuggestInput({
         <div
           data-suggest-drop
           style={dropStyle}
-          className="z-[70] flex animate-[sg-drop-in_120ms_ease-out] flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl shadow-black/60 ring-1 ring-black/30"
+          className="z-[70] flex animate-[sg-drop-in_120ms_ease-out] flex-col overflow-hidden rounded-card border border-border bg-surface shadow-2xl shadow-black/60 ring-1 ring-black/30"
         >
           {/* 结果计数 + 键盘操作提示 */}
           <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-elevated/40 px-3 py-1.5 text-[10px] text-muted">
@@ -596,14 +597,14 @@ function SuggestInput({
                     {opt.left && <span className="shrink-0 font-mono text-[11px] text-secondary">{opt.left}</span>}
                     <span className={cn('min-w-0 truncate text-xs', i === activeIdx ? 'text-accent' : 'text-foreground')}>{opt.label}</span>
                     {(opt.badges ?? []).slice(0, 3).map(b => (
-                      <span key={b} className="shrink-0 rounded bg-elevated px-1 py-px text-[9px] leading-4 text-muted">{b}</span>
+                      <span key={b} className="shrink-0 rounded bg-elevated px-1 py-px text-[10px] leading-4 text-muted">{b}</span>
                     ))}
                     {opt.hint}
                   </div>
                   {(opt.desc || opt.value !== opt.label) && (
                     <div className="flex min-w-0 items-baseline gap-2">
                       {opt.desc && <span className="min-w-0 flex-1 truncate text-[10px] leading-4 text-muted">{opt.desc}</span>}
-                      <span className="ml-auto shrink-0 font-mono text-[9px] text-muted/70">{opt.value}</span>
+                      <span className="ml-auto shrink-0 font-mono text-[10px] text-muted/70">{opt.value}</span>
                     </div>
                   )}
                 </button>
@@ -660,7 +661,7 @@ function OrderForm({ acc, holdings = [], onDone }: { acc: string; holdings?: Pap
       value: r.symbol,
       label: r.name || r.code || r.symbol,
       left: r.symbol,
-      hint: b ? <span className={cn('shrink-0 rounded border px-1 py-px text-[9px] leading-none', b.color)}>{b.label}</span> : null,
+      hint: b ? <span className={cn('shrink-0 rounded border px-1 py-px text-[10px] leading-none', b.color)}>{b.label}</span> : null,
     }
   })
 
@@ -1554,40 +1555,30 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="模拟盘"
-        subtitle="多账户并行对比 — 同本金 · 同费率 · 点表头排序, 点行展开完整账户操作"
+        eyebrow="模拟盘 · 多账户对比 · 同本金同费率"
+        subtitle="同本金、同费率、同滑点下跑多条策略：点表头排序，点行展开完整账户操作。它是口径对照，不是收益承诺。"
         right={
           <div className="flex items-center gap-2">
-            <button
+            <Button
+              icon={Plus}
+              variant="solid"
               onClick={() => setCreateOpen(true)}
-              className="flex items-center gap-1 rounded-btn bg-accent px-2.5 py-1 text-[11px] font-medium text-white transition-opacity hover:bg-accent/90"
               title="同本金同费率批量创建一批账户, 各绑一条策略/监控规则跟单, 保证对比口径一致"
             >
-              <Plus className="h-3 w-3" />
-              批量创建账户
-            </button>
-            <button
-              onClick={onCreateSingle}
-              className="flex items-center gap-0.5 rounded-btn border border-border px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
-              title="新建单个虚拟账户 (原流程)"
-            >
-              <Plus className="h-3 w-3" />
+              批量创建
+            </Button>
+            <Button icon={Plus} variant="outline" onClick={onCreateSingle} title="新建单个虚拟账户 (原流程)">
               单账户
-            </button>
-            <button
+            </Button>
+            <Button
+              icon={SlidersHorizontal}
+              variant="ghost"
               onClick={() => setBaseOpen(true)}
-              className="flex items-center gap-1 rounded-btn border border-border px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
               title="新建账户的默认初始资金与费率 (佣金/印花税/滑点), 创建时自动加载"
             >
-              <SlidersHorizontal className="h-3 w-3" />
               基础配置
-            </button>
-            <button
-              onClick={() => cmpQ.refetch()}
-              className="flex items-center gap-1 rounded-btn border border-border px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
-            >
-              <RefreshCw className={cn('h-3 w-3', cmpQ.isFetching && 'animate-spin')} />
-              刷新
-            </button>
+            </Button>
+            <Button icon={RefreshCw} variant="ghost" onClick={() => cmpQ.refetch()}>刷新</Button>
           </div>
         }
       />
@@ -1699,21 +1690,21 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
                             <td className="py-2">
                               <div className="flex items-center gap-1.5">
                                 <span className="max-w-44 truncate text-xs font-medium">{r.name}</span>
-                                {executionByAccount.has(r.account) && <span className="max-w-36 truncate rounded-full bg-accent/10 px-1.5 py-px text-[9px] leading-4 text-accent" title={executionByAccount.get(r.account)!.message}>
+                                {executionByAccount.has(r.account) && <span className="max-w-36 truncate rounded-full bg-accent/10 px-1.5 py-px text-[10px] leading-4 text-accent" title={executionByAccount.get(r.account)!.message}>
                                   {executionByAccount.get(r.account)!.name} · {executionByAccount.get(r.account)!.enabled ? '参数跟单' : '已暂停'}
                                 </span>}
-                                {r.status === 'frozen' && <span className="rounded-full bg-warning/15 px-1.5 py-px text-[9px] leading-4 text-warning">冻结</span>}
+                                {r.status === 'frozen' && <span className="rounded-full bg-warning/15 px-1.5 py-px text-[10px] leading-4 text-warning">冻结</span>}
                                 {(r.auto_rules ?? []).slice(0, 2).map((ar, j) => (
                                   <span
                                     key={`${ar.match_id}-${j}`}
-                                    className={cn('max-w-32 truncate rounded-full px-1.5 py-px text-[9px] leading-4', ar.enabled ? 'bg-accent/10 text-accent' : 'bg-elevated text-muted')}
+                                    className={cn('max-w-32 truncate rounded-full px-1.5 py-px text-[10px] leading-4', ar.enabled ? 'bg-accent/10 text-accent' : 'bg-elevated text-muted')}
                                     title={`${ar.name} · ${ar.match_kind === 'strategy' ? '跟策略' : '跟规则'} ${ar.match_id}${ar.side === 'sell' ? ' · 卖出方向' : ''}`}
                                   >
                                     {ar.name}{ar.side === 'sell' ? '·卖' : ''}
                                   </span>
                                 ))}
                                 {(r.auto_rules?.length ?? 0) > 2 && (
-                                  <span className="shrink-0 text-[9px] text-muted" title={r.auto_rules!.slice(2).map(a => a.name).join(' / ')}>+{r.auto_rules!.length - 2}</span>
+                                  <span className="shrink-0 text-[10px] text-muted" title={r.auto_rules!.slice(2).map(a => a.name).join(' / ')}>+{r.auto_rules!.length - 2}</span>
                                 )}
                               </div>
                               <div className="font-mono text-[10px] text-muted">{r.account}</div>
@@ -1721,7 +1712,7 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
                             <td className="py-2 text-right font-mono tabular">
                               <span className="inline-flex items-baseline justify-end gap-1">
                                 {fmtMoney(r.estimating ? (r.live_total ?? r.total) : r.total, 0)}
-                                {r.estimating && <span className="text-[9px] font-sans text-accent" title="盘中快照价实时估算, 收盘后定版">估</span>}
+                                {r.estimating && <span className="text-[10px] font-sans text-accent" title="盘中快照价实时估算, 收盘后定版">估</span>}
                               </span>
                             </td>
                             <td className="py-2 text-right font-mono font-semibold tabular">

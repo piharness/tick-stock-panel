@@ -65,12 +65,12 @@ const SIGNAL_KEYS: IntradaySignalKey[] = ['limit_up', 'broken', 'recovery', 'lim
 
 const SIGNAL_META: Record<IntradaySignalKey, { label: string; cls: string }> = {
   limit_up: { label: '涨停', cls: 'text-bull bg-bull/10 border-bull/25' },
-  broken: { label: '炸板', cls: 'text-orange-400 bg-orange-400/10 border-orange-400/25' },
-  recovery: { label: '翘板', cls: 'text-cyan-400 bg-cyan-400/10 border-cyan-400/25' },
+  broken: { label: '炸板', cls: 'text-cat5 bg-cat5/10 border-cat5/25' },
+  recovery: { label: '翘板', cls: 'text-cat3 bg-cat3/10 border-cat3/25' },
   limit_down: { label: '跌停', cls: 'text-bear bg-bear/10 border-bear/25' },
-  new_high: { label: '60日新高', cls: 'text-amber-400 bg-amber-400/10 border-amber-400/25' },
-  new_low: { label: '60日新低', cls: 'text-sky-400 bg-sky-400/10 border-sky-400/25' },
-  volume_surge: { label: '放量', cls: 'text-violet-400 bg-violet-400/10 border-violet-400/25' },
+  new_high: { label: '60日新高', cls: 'text-bull bg-bull/10 border-bull/25' },
+  new_low: { label: '60日新低', cls: 'text-bear bg-bear/10 border-bear/25' },
+  volume_surge: { label: '放量', cls: 'text-cat2 bg-cat2/10 border-cat2/25' },
 }
 
 export function AbnormalMoves() {
@@ -93,14 +93,15 @@ export function AbnormalMoves() {
       <div className="shrink-0">
         <PageHeader
           title="异动监控"
-          subtitle="竞价 · 盘中 · 偏移 · 全时段异动中心"
+          eyebrow="异动监控 · 竞价 · 盘中 · 偏移"
+          subtitle="三个时段的异动都在这一页：竞价看盘前风向标，盘中看信号触发，偏移看多日累计偏离。想让它后台盯着，去监控中心建规则。"
           right={
             <Link
               to="/monitor"
-              className="inline-flex h-7 items-center gap-1 rounded border border-border bg-base px-2 text-[11px] text-secondary transition-colors hover:text-foreground"
+              className="inline-flex h-7 items-center gap-1.5 rounded-btn border border-border bg-surface px-2.5 text-[11px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
               title="在监控中心创建「异动监控」规则: 后台持续评估, 触发时统一走触发记录/站内通知/外部渠道推送, 无需保持本页打开"
             >
-              <Settings2 className="h-3 w-3" />
+              <Settings2 className="h-3.5 w-3.5" />
               告警规则
             </Link>
           }
@@ -108,8 +109,8 @@ export function AbnormalMoves() {
       </div>
 
       {/* tab 条: 交易时间线 竞价(盘前) → 盘中 → 偏移(多日) — 单行, 描述超宽截断 */}
-      <div className="flex shrink-0 flex-nowrap items-center gap-3 px-5 pt-3">
-        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/50 bg-base/70 p-0.5">
+      <div className="flex shrink-0 flex-nowrap items-center gap-3 border-b border-border px-5 pb-1.5 pt-2">
+        <div className="flex shrink-0 items-center gap-0.5" role="tablist" aria-label="异动时段">
           {TAB_META.map(t => {
             const Icon = t.icon
             const active = tab === t.key
@@ -117,15 +118,16 @@ export function AbnormalMoves() {
               <button
                 key={t.key}
                 type="button"
-                aria-pressed={active}
+                role="tab"
+                aria-selected={active}
                 onClick={() => setTab(t.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs transition-all ${
+                className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 pb-1.5 pt-1 text-[12px] transition-colors ${
                   active
-                    ? 'bg-accent/15 font-medium text-accent shadow-sm'
-                    : 'text-secondary hover:text-foreground'
+                    ? 'border-accent font-medium text-foreground'
+                    : 'border-transparent text-muted hover:border-border hover:text-secondary'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className={`h-3.5 w-3.5 ${active ? 'text-accent' : 'text-muted/80'}`} />
                 {t.label}
               </button>
             )
@@ -180,7 +182,7 @@ function AuctionView({ onOpenStock }: {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="m-auto rounded-card border border-border bg-surface p-8 text-center">
-          <span className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-cyan-500/10 text-cyan-500 ring-1 ring-cyan-500/20">
+          <span className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-accent/10 text-accent ring-1 ring-accent/20">
             <Compass className="h-5 w-5" />
           </span>
           <div className="mt-3 text-sm font-medium text-foreground">竞价数据源未配置</div>
@@ -213,7 +215,7 @@ function AuctionView({ onOpenStock }: {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-foreground">全市场竞价扫描</span>
-              <span className="rounded-full border border-border bg-elevated px-2 py-px text-[9px] leading-tight text-muted">
+              <span className="rounded-full border border-border bg-elevated px-2 py-px text-[10px] leading-tight text-muted">
                 待采集任务启用
               </span>
             </div>
@@ -282,7 +284,7 @@ function BenchmarkCard({ q, onOpenStock }: {
     <div className="rounded-card border border-border bg-surface/80">
       {/* 头部 */}
       <div className="flex items-center gap-3 px-4 py-3">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-cyan-500/15 text-cyan-500 ring-1 ring-cyan-500/20">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-accent/10 text-accent ring-1 ring-accent/20">
           <Compass className="h-4 w-4" />
         </span>
         <span className="leading-tight">
@@ -290,7 +292,7 @@ function BenchmarkCard({ q, onOpenStock }: {
             <span className="text-[13px] font-semibold text-foreground">盘前风向标</span>
             {isFallback && (
               <span
-                className="rounded border border-warning/30 bg-warning/10 px-1.5 py-px text-[9px] leading-tight text-warning"
+                className="rounded border border-warning/30 bg-warning/10 px-1.5 py-px text-[10px] leading-tight text-warning"
                 title="目标日名单不可用, 已自动显示上一期"
               >
                 显示上一期
@@ -304,7 +306,7 @@ function BenchmarkCard({ q, onOpenStock }: {
             )}
           </span>
         </span>
-        <span className="ml-auto text-right text-[9px] leading-tight text-muted/70">
+        <span className="ml-auto text-right text-[10px] leading-tight text-muted/70">
           次日无优势<br />仅当日观察
         </span>
       </div>
@@ -314,7 +316,7 @@ function BenchmarkCard({ q, onOpenStock }: {
         <p className="border-t border-border/60 px-4 py-3 text-center text-[11px] text-muted">本期无名单数据</p>
       ) : (
         <div>
-          <div className="flex items-center gap-2 border-t border-border/60 bg-elevated/50 px-4 py-1.5 text-[9px] font-medium uppercase tracking-wider text-muted/70">
+          <div className="flex items-center gap-2 border-t border-border/60 bg-elevated/50 px-4 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted/70">
             <span className="w-14 shrink-0">竞价</span>
             <span className="min-w-0 flex-1">股票</span>
             <span className="w-16 shrink-0 text-right">当日</span>
@@ -336,22 +338,22 @@ function BenchmarkCard({ q, onOpenStock }: {
                 </span>
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span className="truncate text-foreground">{i.name ?? i.thscode}</span>
-                  <span className="shrink-0 font-mono text-[9px] text-muted">{i.ticker ?? i.thscode}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-muted">{i.ticker ?? i.thscode}</span>
                   {(() => { const b = boardTag(i.thscode); return b && (
-                    <span className={`shrink-0 inline-flex items-center rounded border px-1 text-[8px] font-bold leading-tight ${b.color}`}>
+                    <span className={`shrink-0 inline-flex items-center rounded border px-1 text-[10px] font-bold leading-tight ${b.color}`}>
                       {b.label}
                     </span>
                   ) })()}
                   {chase && (
                     <span
-                      className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-[8px] font-medium leading-tight text-danger"
+                      className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-[10px] font-medium leading-tight text-danger"
                       title="60日回测: 高开≥5%子集当日开盘买入平均 -1.97% (次日 +1.79%) — 追高陷阱"
                     >
                       追高风险
                     </span>
                   )}
                   {(i.tags ?? []).slice(0, 2).map(t => (
-                    <span key={t} className="max-w-24 truncate rounded-full bg-base/70 px-1.5 py-px text-[9px] text-muted" title={t}>
+                    <span key={t} className="max-w-24 truncate rounded-full bg-base/70 px-1.5 py-px text-[10px] text-muted" title={t}>
                       {t}
                     </span>
                   ))}
@@ -568,12 +570,12 @@ const IntradayRowView = memo(function IntradayRowView({ row, rank, onPreview }: 
           <span className="shrink-0 font-mono text-xs text-foreground transition-colors duration-150 group-hover:text-accent">{row.symbol}</span>
           <span className="min-w-0 max-w-40 truncate text-xs text-secondary transition-colors duration-150 group-hover:text-foreground">{row.name ?? '—'}</span>
           {board && (
-            <span className={`shrink-0 rounded border px-1 text-[9px] font-bold leading-tight ${board.color}`}>
+            <span className={`shrink-0 rounded border px-1 text-[10px] font-bold leading-tight ${board.color}`}>
               {board.label}
             </span>
           )}
           {clu > 1 && (
-            <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] font-bold leading-tight text-amber-500" title={`连续 ${clu} 日涨停`}>
+            <span className="shrink-0 rounded border border-border bg-elevated px-1 font-mono text-[10px] font-semibold leading-tight text-secondary" title={`连续 ${clu} 日涨停`}>
               {clu}连板
             </span>
           )}
@@ -586,7 +588,7 @@ const IntradayRowView = memo(function IntradayRowView({ row, rank, onPreview }: 
       <td className="px-2 py-1.5">
         <div className="flex flex-wrap items-center gap-1">
           {row.signals.map(s => (
-            <span key={s} className={`rounded border px-1 text-[9px] font-medium leading-tight ${SIGNAL_META[s].cls}`}>
+            <span key={s} className={`rounded border px-1 text-[10px] font-medium leading-tight ${SIGNAL_META[s].cls}`}>
               {SIGNAL_META[s].label}
             </span>
           ))}
@@ -1036,12 +1038,12 @@ const AbnormalRowView = memo(function AbnormalRowView({ row, rank, onPreview }: 
           <span className="shrink-0 font-mono text-xs text-foreground group-hover:text-accent transition-colors duration-150">{row.symbol}</span>
           <span className="min-w-0 max-w-40 truncate text-xs text-secondary group-hover:text-foreground transition-colors duration-150">{row.name ?? '—'}</span>
           {board && (
-            <span className={`shrink-0 rounded px-1 text-[9px] font-bold leading-tight border ${board.color}`}>
+            <span className={`shrink-0 rounded px-1 text-[10px] font-bold leading-tight border ${board.color}`}>
               {board.label}
             </span>
           )}
           {row.st && (
-            <span className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-[9px] font-bold text-danger">
+            <span className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-[10px] font-bold text-danger">
               ST
             </span>
           )}
@@ -1065,7 +1067,7 @@ const AbnormalRowView = memo(function AbnormalRowView({ row, rank, onPreview }: 
                 title={`阈值 ${sign}${fmtThreshold(info.threshold)} · 接近度 ${(info.closeness * 100).toFixed(0)}%${isDominant ? ' · 本行接近度来源' : ''}`}
               >
                 {fmtPct(info.value)}
-                <span className="ml-1 text-[9px] text-muted/60">/{sign}{fmtThreshold(info.threshold)}</span>
+                <span className="ml-1 text-[10px] text-muted/60">/{sign}{fmtThreshold(info.threshold)}</span>
               </span>
             ) : (
               <span className="text-muted/40">—</span>

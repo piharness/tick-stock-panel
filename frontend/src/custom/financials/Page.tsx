@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { RefreshCw, Download, Lock, Loader2, X, Search, FileText, Database, Clock, CheckCircle2, Hourglass, Lightbulb, ExternalLink, ChartPie } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui'
 import { EmptyState } from '@/components/EmptyState'
 import { useCapabilities, useCapabilityMatrix } from '@/lib/useSharedQueries'
 import { routeCapUsable } from '@/lib/capability-labels'
@@ -68,8 +69,12 @@ export function Financials() {
   if (!hasFinancial) {
     return (
       <>
-        <PageHeader title="财务概况" subtitle="利润表 / 资负表 / 现金流 / 关键指标 / 股本 / AI分析" />
-        <div className="px-8 py-10">
+        <PageHeader
+          title="财务概况"
+          eyebrow="财务概况 · 利润表 · 资负表 · 现金流"
+          subtitle="选择一只股票后展示利润表 / 资负表 / 现金流 / 关键指标 / 股本与 AI 分析。"
+        />
+        <div className="px-5 py-6">
           <div className="mx-auto max-w-md rounded-card border border-warning/30 bg-warning/[0.04] p-8 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-warning/10">
               <Lock className="h-6 w-6 text-warning" />
@@ -80,7 +85,7 @@ export function Financials() {
             </p>
             <Link
               to="/settings?tab=data-sources"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-btn bg-accent/90 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent transition-colors"
+              className="mt-4 inline-flex h-7 items-center gap-1.5 rounded-btn bg-accent px-3 text-[11px] font-medium text-white transition-opacity hover:opacity-90"
             >
               前往数据源配置
             </Link>
@@ -171,7 +176,8 @@ export function Financials() {
     <>
       <PageHeader
         title="财务概况"
-        subtitle="利润表 / 资负表 / 现金流 / 关键指标 / 股本 / AI分析"
+        eyebrow="财务概况 · 利润表 · 资负表 · 现金流"
+        subtitle="五张表按本地落盘口径对齐；同步只拉缺的表，不覆盖已落盘的季度。"
         right={
           <div className="flex items-center gap-2">
             <LastStockChip stock={lastStock} onSelect={pick} />
@@ -185,22 +191,20 @@ export function Financials() {
                     : '同步中…'}
               </span>
             )}
-            <button
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-accent/25 to-accent/10 border border-accent/30 text-accent text-xs font-medium hover:from-accent/35 hover:to-accent/20 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+            <Button
+              icon={syncing ? Loader2 : RefreshCw}
+              variant="solid"
               onClick={() => handleSync('all')}
               disabled={syncing}
               title={syncing ? '正在同步，请稍候…' : '同步全部财务表'}
             >
-              {syncing
-                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                : <RefreshCw className="h-3.5 w-3.5" />}
               {syncing ? '同步中…' : '全部同步'}
-            </button>
+            </Button>
           </div>
         }
       />
 
-      <div className="px-3 sm:px-8 py-6 space-y-6 max-w-7xl">
+      <div className="max-w-[1400px] space-y-5 px-5 py-4">
         {syncing && (
           <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -237,7 +241,7 @@ export function Financials() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         {doneThisRound ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-accent" />
                         ) : isThisSyncing ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                         ) : isWaiting ? (

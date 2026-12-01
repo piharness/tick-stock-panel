@@ -8,6 +8,7 @@ import { type SignalKind } from '@/lib/signals'
 import { CustomSignalDialog } from '@/components/signals/CustomSignalDialog'
 import { Skeleton } from '@/components/data/Skeleton'
 import { PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui'
 import { AnchorWrap } from '@/lib/useCardFlash'
 import { ResourceTransferButton } from '@/components/ResourceTransferDialog'
 
@@ -25,7 +26,12 @@ export function Signals() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="信号库" subtitle="条件信号定义, 供策略 / 回测 / 监控统一使用" right={<ResourceTransferButton kind="signal" />} />
+      <PageHeader
+        title="信号库"
+        eyebrow="信号库 · 条件定义 · 全站共用"
+        subtitle="条件信号定义，供策略 / 回测 / 监控统一使用；保存为 csg_* 列，条件字段可用行情指标、涨跌停价格与全部注册因子。"
+        right={<ResourceTransferButton kind="signal" />}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto max-w-6xl">
           <SignalsBody highlight={highlight} />
@@ -108,13 +114,7 @@ function SignalsBody({ highlight }: { highlight: string }) {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[11px] text-muted">信号保存为 <span className="font-mono text-secondary">csg_*</span> 列，条件字段可用行情指标、涨跌停判定价与全部注册因子</span>
-          <button
-            onClick={openNew}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-btn border border-amber-400/30 bg-amber-400/5 px-3 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-400/10"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新建信号
-          </button>
+          <Button icon={Plus} variant="solid" onClick={openNew}>新建信号</Button>
         </div>
       </div>
 
@@ -135,7 +135,7 @@ function SignalsBody({ highlight }: { highlight: string }) {
                     <p className="mt-1 truncate font-mono text-[11px] text-muted">{sig.column ?? `csg_${sig.id}`}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <button onClick={() => toggleEnabled(sig)} title={sig.enabled ? '停用' : '启用'} className={`cursor-pointer rounded p-1 ${sig.enabled ? 'text-emerald-400 hover:bg-emerald-400/10' : 'text-muted hover:bg-elevated'}`}>
+                    <button onClick={() => toggleEnabled(sig)} title={sig.enabled ? '停用' : '启用'} className={`cursor-pointer rounded p-1 transition-colors ${sig.enabled ? 'text-accent hover:bg-accent/10' : 'text-muted hover:bg-elevated'}`}>
                       <Zap className="h-3.5 w-3.5" />
                     </button>
                     <button onClick={() => openEdit(sig)} className="cursor-pointer rounded p-1 text-muted hover:bg-accent/10 hover:text-accent" title="编辑">
