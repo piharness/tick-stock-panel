@@ -54,14 +54,14 @@
      "mdd_pct": -5.22
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 5.39,
-     "days": 349
+     "date": "2026-12-01",
+     "ret_pct": 4.57,
+     "days": 350
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2025-06-27",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2026-04-08",
@@ -115,14 +115,14 @@
      "mdd_pct": -7.79
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -10.47,
-     "days": 158
+     "date": "2026-12-01",
+     "ret_pct": -11.17,
+     "days": 159
     }
    },
    "verdict": "failed",
    "verdict_at": "2026-04-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2026-11-27",
@@ -159,14 +159,14 @@
      "low_pct": -0.89
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 1.26,
-     "days": 1
+     "date": "2026-12-01",
+     "ret_pct": 0.47,
+     "days": 2
     }
    },
    "verdict": "open",
    "verdict_at": null,
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-02-02",
@@ -205,7 +205,7 @@
     "t3": {
      "date": "2005-02-16",
      "ret_pct": 1.66,
-     "above20_pct": 42.7,
+     "above20_pct": 42.8,
      "above20_need_pct": 37.6,
      "amt_keep": 0.9,
      "confirmed": true
@@ -220,14 +220,14 @@
      "mdd_pct": -5.32
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 308.61,
-     "days": 5298
+     "date": "2026-12-01",
+     "ret_pct": 305.43,
+     "days": 5299
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2005-02-16",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-02-22",
@@ -267,7 +267,7 @@
      "date": "2005-02-25",
      "ret_pct": 0.0,
      "above20_pct": 95.2,
-     "above20_need_pct": 93.8,
+     "above20_need_pct": 93.7,
      "amt_keep": 0.99,
      "confirmed": false
     },
@@ -281,14 +281,14 @@
      "mdd_pct": -8.1
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 293.06,
-     "days": 5291
+     "date": "2026-12-01",
+     "ret_pct": 290.0,
+     "days": 5292
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-02-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-04-08",
@@ -342,14 +342,14 @@
      "mdd_pct": -11.72
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 310.02,
-     "days": 5258
+     "date": "2026-12-01",
+     "ret_pct": 306.82,
+     "days": 5259
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-04-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-04-13",
@@ -403,14 +403,14 @@
      "mdd_pct": -12.55
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 311.06,
-     "days": 5255
+     "date": "2026-12-01",
+     "ret_pct": 307.86,
+     "days": 5256
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-04-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-06-08",
@@ -464,14 +464,14 @@
      "mdd_pct": -8.02
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 354.23,
-     "days": 5220
+     "date": "2026-12-01",
+     "ret_pct": 350.7,
+     "days": 5221
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-06-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-06-20",
@@ -525,14 +525,14 @@
      "mdd_pct": -10.04
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 353.99,
-     "days": 5212
+     "date": "2026-12-01",
+     "ret_pct": 350.45,
+     "days": 5213
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-06-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-06-27",
@@ -586,14 +586,14 @@
      "mdd_pct": -10.04
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 349.14,
-     "days": 5207
+     "date": "2026-12-01",
+     "ret_pct": 345.64,
+     "days": 5208
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-06-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-07-26",
@@ -647,14 +647,14 @@
      "mdd_pct": -8.17
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 369.41,
-     "days": 5186
+     "date": "2026-12-01",
+     "ret_pct": 365.76,
+     "days": 5187
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2005-07-29",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-07-27",
@@ -708,14 +708,14 @@
      "mdd_pct": -6.95
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 360.21,
-     "days": 5185
+     "date": "2026-12-01",
+     "ret_pct": 356.62,
+     "days": 5186
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-08-01",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-11-18",
@@ -754,8 +754,8 @@
     "t3": {
      "date": "2005-11-23",
      "ret_pct": -0.68,
-     "above20_pct": 59.3,
-     "above20_need_pct": 70.3,
+     "above20_pct": 59.4,
+     "above20_need_pct": 70.4,
      "amt_keep": 0.56,
      "confirmed": false
     },
@@ -769,14 +769,14 @@
      "mdd_pct": -4.76
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 366.35,
-     "days": 5108
+     "date": "2026-12-01",
+     "ret_pct": 362.72,
+     "days": 5109
     }
    },
    "verdict": "failed",
    "verdict_at": "2005-11-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2005-12-23",
@@ -815,7 +815,7 @@
     "t3": {
      "date": "2005-12-28",
      "ret_pct": 0.55,
-     "above20_pct": 90.5,
+     "above20_pct": 90.6,
      "above20_need_pct": 84.3,
      "amt_keep": 1.12,
      "confirmed": true
@@ -830,14 +830,14 @@
      "mdd_pct": -8.33
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 349.22,
-     "days": 5083
+     "date": "2026-12-01",
+     "ret_pct": 345.72,
+     "days": 5084
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2005-12-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2006-05-15",
@@ -876,8 +876,8 @@
     "t3": {
      "date": "2006-05-18",
      "ret_pct": -1.55,
-     "above20_pct": 95.5,
-     "above20_need_pct": 99.8,
+     "above20_pct": 94.3,
+     "above20_need_pct": 99.7,
      "amt_keep": 0.87,
      "confirmed": false
     },
@@ -891,14 +891,14 @@
      "mdd_pct": -7.77
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 204.28,
-     "days": 4996
+     "date": "2026-12-01",
+     "ret_pct": 201.91,
+     "days": 4997
     }
    },
    "verdict": "failed",
    "verdict_at": "2006-05-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2006-06-29",
@@ -937,8 +937,8 @@
     "t3": {
      "date": "2006-07-04",
      "ret_pct": 1.14,
-     "above20_pct": 93.1,
-     "above20_need_pct": 99.1,
+     "above20_pct": 93.2,
+     "above20_need_pct": 99.2,
      "amt_keep": 1.01,
      "confirmed": false
     },
@@ -952,14 +952,14 @@
      "mdd_pct": -5.89
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 194.91,
-     "days": 4963
+     "date": "2026-12-01",
+     "ret_pct": 192.61,
+     "days": 4964
     }
    },
    "verdict": "failed",
    "verdict_at": "2006-07-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2006-08-28",
@@ -1013,14 +1013,14 @@
      "mdd_pct": -4.99
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 210.31,
-     "days": 4921
+     "date": "2026-12-01",
+     "ret_pct": 207.89,
+     "days": 4922
     }
    },
    "verdict": "failed",
    "verdict_at": "2006-08-31",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2006-11-27",
@@ -1059,8 +1059,8 @@
     "t3": {
      "date": "2006-11-30",
      "ret_pct": 3.79,
-     "above20_pct": 93.7,
-     "above20_need_pct": 80.5,
+     "above20_pct": 93.4,
+     "above20_need_pct": 80.0,
      "amt_keep": 1.08,
      "confirmed": true
     },
@@ -1074,14 +1074,14 @@
      "mdd_pct": -15.22
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 149.08,
-     "days": 4861
+     "date": "2026-12-01",
+     "ret_pct": 147.14,
+     "days": 4862
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2006-11-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-01-15",
@@ -1120,8 +1120,8 @@
     "t3": {
      "date": "2007-01-18",
      "ret_pct": 1.3,
-     "above20_pct": 95.8,
-     "above20_need_pct": 103.4,
+     "above20_pct": 95.3,
+     "above20_need_pct": 102.5,
      "amt_keep": 1.29,
      "confirmed": false
     },
@@ -1135,14 +1135,14 @@
      "mdd_pct": -11.84
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 79.87,
-     "days": 4829
+     "date": "2026-12-01",
+     "ret_pct": 78.47,
+     "days": 4830
     }
    },
    "verdict": "failed",
    "verdict_at": "2007-01-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-04-20",
@@ -1196,14 +1196,14 @@
      "mdd_pct": -17.46
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 25.08,
-     "days": 4765
+     "date": "2026-12-01",
+     "ret_pct": 24.11,
+     "days": 4766
     }
    },
    "verdict": "failed",
    "verdict_at": "2007-04-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-04-23",
@@ -1257,14 +1257,14 @@
      "mdd_pct": -15.75
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 19.9,
-     "days": 4764
+     "date": "2026-12-01",
+     "ret_pct": 18.97,
+     "days": 4765
     }
    },
    "verdict": "failed",
    "verdict_at": "2007-04-26",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-07-20",
@@ -1318,14 +1318,14 @@
      "mdd_pct": -17.23
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 3.59,
-     "days": 4705
+     "date": "2026-12-01",
+     "ret_pct": 2.78,
+     "days": 4706
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2007-07-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-07-23",
@@ -1379,14 +1379,14 @@
      "mdd_pct": -14.92
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -1.02,
-     "days": 4704
+     "date": "2026-12-01",
+     "ret_pct": -1.79,
+     "days": 4705
     }
    },
    "verdict": "failed",
    "verdict_at": "2007-07-26",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2007-12-05",
@@ -1425,8 +1425,8 @@
     "t3": {
      "date": "2007-12-10",
      "ret_pct": 3.38,
-     "above20_pct": 95.4,
-     "above20_need_pct": 77.9,
+     "above20_pct": 95.1,
+     "above20_need_pct": 77.7,
      "amt_keep": 1.04,
      "confirmed": true
     },
@@ -1440,14 +1440,14 @@
      "mdd_pct": -11.92
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -17.15,
-     "days": 4612
+     "date": "2026-12-01",
+     "ret_pct": -17.79,
+     "days": 4613
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2007-12-10",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-04-23",
@@ -1486,7 +1486,7 @@
     "t3": {
      "date": "2008-04-28",
      "ret_pct": 7.97,
-     "above20_pct": 51.5,
+     "above20_pct": 51.4,
      "above20_need_pct": 30.0,
      "amt_keep": 1.88,
      "confirmed": true
@@ -1501,14 +1501,14 @@
      "mdd_pct": -14.84
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 19.13,
-     "days": 4520
+     "date": "2026-12-01",
+     "ret_pct": 18.2,
+     "days": 4521
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-04-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-04-24",
@@ -1547,8 +1547,8 @@
     "t3": {
      "date": "2008-04-29",
      "ret_pct": 0.06,
-     "above20_pct": 62.7,
-     "above20_need_pct": 52.0,
+     "above20_pct": 62.6,
+     "above20_need_pct": 51.9,
      "amt_keep": 0.71,
      "confirmed": false
     },
@@ -1562,14 +1562,14 @@
      "mdd_pct": -12.24
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 9.0,
-     "days": 4519
+     "date": "2026-12-01",
+     "ret_pct": 8.15,
+     "days": 4520
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-04-29",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-04-30",
@@ -1608,8 +1608,8 @@
     "t3": {
      "date": "2008-05-07",
      "ret_pct": -3.48,
-     "above20_pct": 72.3,
-     "above20_need_pct": 88.2,
+     "above20_pct": 71.8,
+     "above20_need_pct": 87.9,
      "amt_keep": 0.92,
      "confirmed": false
     },
@@ -1623,14 +1623,14 @@
      "mdd_pct": -12.24
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 3.92,
-     "days": 4515
+     "date": "2026-12-01",
+     "ret_pct": 3.11,
+     "days": 4516
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-05-07",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-05-08",
@@ -1669,8 +1669,8 @@
     "t3": {
      "date": "2008-05-13",
      "ret_pct": -1.87,
-     "above20_pct": 84.6,
-     "above20_need_pct": 93.9,
+     "above20_pct": 83.8,
+     "above20_need_pct": 93.4,
      "amt_keep": 1.18,
      "confirmed": false
     },
@@ -1684,14 +1684,14 @@
      "mdd_pct": -11.66
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 4.82,
-     "days": 4511
+     "date": "2026-12-01",
+     "ret_pct": 4.01,
+     "days": 4512
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-05-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-06-18",
@@ -1745,14 +1745,14 @@
      "mdd_pct": -10.51
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 37.54,
-     "days": 4483
+     "date": "2026-12-01",
+     "ret_pct": 36.47,
+     "days": 4484
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-06-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-06-25",
@@ -1806,14 +1806,14 @@
      "mdd_pct": -10.51
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 38.55,
-     "days": 4478
+     "date": "2026-12-01",
+     "ret_pct": 37.47,
+     "days": 4479
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-06-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-07-03",
@@ -1852,7 +1852,7 @@
     "t3": {
      "date": "2008-07-08",
      "ret_pct": 5.12,
-     "above20_pct": 85.4,
+     "above20_pct": 84.8,
      "above20_need_pct": 30.0,
      "amt_keep": 1.04,
      "confirmed": true
@@ -1867,14 +1867,14 @@
      "mdd_pct": -9.85
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 49.04,
-     "days": 4472
+     "date": "2026-12-01",
+     "ret_pct": 47.88,
+     "days": 4473
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-07-08",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-07-07",
@@ -1913,8 +1913,8 @@
     "t3": {
      "date": "2008-07-10",
      "ret_pct": 3.16,
-     "above20_pct": 93.2,
-     "above20_need_pct": 79.4,
+     "above20_pct": 92.8,
+     "above20_need_pct": 78.8,
      "amt_keep": 1.19,
      "confirmed": true
     },
@@ -1928,14 +1928,14 @@
      "mdd_pct": -9.85
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 42.72,
-     "days": 4470
+     "date": "2026-12-01",
+     "ret_pct": 41.61,
+     "days": 4471
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-07-10",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-07-21",
@@ -1974,8 +1974,8 @@
     "t3": {
      "date": "2008-07-24",
      "ret_pct": 2.28,
-     "above20_pct": 91.7,
-     "above20_need_pct": 90.4,
+     "above20_pct": 91.5,
+     "above20_need_pct": 90.1,
      "amt_keep": 0.97,
      "confirmed": true
     },
@@ -1989,14 +1989,14 @@
      "mdd_pct": -22.3
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 41.33,
-     "days": 4460
+     "date": "2026-12-01",
+     "ret_pct": 40.23,
+     "days": 4461
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-07-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-08-20",
@@ -2050,14 +2050,14 @@
      "mdd_pct": -25.15
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 62.43,
-     "days": 4438
+     "date": "2026-12-01",
+     "ret_pct": 61.17,
+     "days": 4439
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-08-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-09-19",
@@ -2111,14 +2111,14 @@
      "mdd_pct": -20.59
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 98.46,
-     "days": 4417
+     "date": "2026-12-01",
+     "ret_pct": 96.92,
+     "days": 4418
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-09-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-09-22",
@@ -2157,8 +2157,8 @@
     "t3": {
      "date": "2008-09-25",
      "ret_pct": 0.72,
-     "above20_pct": 46.9,
-     "above20_need_pct": 61.3,
+     "above20_pct": 46.8,
+     "above20_need_pct": 61.1,
      "amt_keep": 0.6,
      "confirmed": false
     },
@@ -2172,14 +2172,14 @@
      "mdd_pct": -26.25
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 86.37,
-     "days": 4416
+     "date": "2026-12-01",
+     "ret_pct": 84.92,
+     "days": 4417
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-09-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-09-25",
@@ -2218,8 +2218,8 @@
     "t3": {
      "date": "2008-10-07",
      "ret_pct": -5.45,
-     "above20_pct": 29.0,
-     "above20_need_pct": 51.9,
+     "above20_pct": 28.8,
+     "above20_need_pct": 51.8,
      "amt_keep": 0.65,
      "confirmed": false
     },
@@ -2233,14 +2233,14 @@
      "mdd_pct": -26.25
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 85.04,
-     "days": 4413
+     "date": "2026-12-01",
+     "ret_pct": 83.59,
+     "days": 4414
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-10-07",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-10",
@@ -2279,8 +2279,8 @@
     "t3": {
      "date": "2008-11-13",
      "ret_pct": 4.02,
-     "above20_pct": 92.0,
-     "above20_need_pct": 69.3,
+     "above20_pct": 91.5,
+     "above20_need_pct": 69.0,
      "amt_keep": 1.07,
      "confirmed": true
     },
@@ -2294,14 +2294,14 @@
      "mdd_pct": -14.97
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 128.36,
-     "days": 4386
+     "date": "2026-12-01",
+     "ret_pct": 126.58,
+     "days": 4387
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-11-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-12",
@@ -2340,8 +2340,8 @@
     "t3": {
      "date": "2008-11-17",
      "ret_pct": 10.29,
-     "above20_pct": 99.6,
-     "above20_need_pct": 82.5,
+     "above20_pct": 99.2,
+     "above20_need_pct": 82.1,
      "amt_keep": 2.09,
      "confirmed": true
     },
@@ -2355,14 +2355,14 @@
      "mdd_pct": -14.05
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 128.34,
-     "days": 4384
+     "date": "2026-12-01",
+     "ret_pct": 126.56,
+     "days": 4385
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2008-11-17",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-13",
@@ -2401,8 +2401,8 @@
     "t3": {
      "date": "2008-11-18",
      "ret_pct": -1.83,
-     "above20_pct": 93.9,
-     "above20_need_pct": 97.0,
+     "above20_pct": 93.5,
+     "above20_need_pct": 96.5,
      "amt_keep": 1.19,
      "confirmed": false
     },
@@ -2416,14 +2416,14 @@
      "mdd_pct": -12.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 119.54,
-     "days": 4383
+     "date": "2026-12-01",
+     "ret_pct": 117.83,
+     "days": 4384
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-11-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-14",
@@ -2462,8 +2462,8 @@
     "t3": {
      "date": "2008-11-19",
      "ret_pct": 0.49,
-     "above20_pct": 99.5,
-     "above20_need_pct": 103.3,
+     "above20_pct": 99.1,
+     "above20_need_pct": 102.8,
      "amt_keep": 1.04,
      "confirmed": false
     },
@@ -2477,14 +2477,14 @@
      "mdd_pct": -12.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 111.68,
-     "days": 4382
+     "date": "2026-12-01",
+     "ret_pct": 110.03,
+     "days": 4383
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-11-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-17",
@@ -2523,8 +2523,8 @@
     "t3": {
      "date": "2008-11-20",
      "ret_pct": -2.76,
-     "above20_pct": 98.7,
-     "above20_need_pct": 104.6,
+     "above20_pct": 98.2,
+     "above20_need_pct": 104.2,
      "amt_keep": 1.0,
      "confirmed": false
     },
@@ -2538,14 +2538,14 @@
      "mdd_pct": -12.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 107.04,
-     "days": 4381
+     "date": "2026-12-01",
+     "ret_pct": 105.43,
+     "days": 4382
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-11-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-11-19",
@@ -2584,8 +2584,8 @@
     "t3": {
      "date": "2008-11-24",
      "ret_pct": -5.91,
-     "above20_pct": 92.1,
-     "above20_need_pct": 104.5,
+     "above20_pct": 91.6,
+     "above20_need_pct": 104.1,
      "amt_keep": 0.9,
      "confirmed": false
     },
@@ -2599,14 +2599,14 @@
      "mdd_pct": -12.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 110.65,
-     "days": 4379
+     "date": "2026-12-01",
+     "ret_pct": 109.01,
+     "days": 4380
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-11-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-12-03",
@@ -2645,8 +2645,8 @@
     "t3": {
      "date": "2008-12-08",
      "ret_pct": 7.29,
-     "above20_pct": 99.4,
-     "above20_need_pct": 102.3,
+     "above20_pct": 99.2,
+     "above20_need_pct": 101.9,
      "amt_keep": 1.2,
      "confirmed": false
     },
@@ -2660,14 +2660,14 @@
      "mdd_pct": -13.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 110.7,
-     "days": 4369
+     "date": "2026-12-01",
+     "ret_pct": 109.06,
+     "days": 4370
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-12-08",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2008-12-08",
@@ -2706,8 +2706,8 @@
     "t3": {
      "date": "2008-12-11",
      "ret_pct": -2.32,
-     "above20_pct": 97.0,
-     "above20_need_pct": 104.4,
+     "above20_pct": 96.9,
+     "above20_need_pct": 104.2,
      "amt_keep": 0.8,
      "confirmed": false
     },
@@ -2721,14 +2721,14 @@
      "mdd_pct": -13.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 96.38,
-     "days": 4366
+     "date": "2026-12-01",
+     "ret_pct": 94.85,
+     "days": 4367
     }
    },
    "verdict": "failed",
    "verdict_at": "2008-12-11",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-01-06",
@@ -2767,8 +2767,8 @@
     "t3": {
      "date": "2009-01-09",
      "ret_pct": -1.26,
-     "above20_pct": 60.7,
-     "above20_need_pct": 57.4,
+     "above20_pct": 60.8,
+     "above20_need_pct": 57.7,
      "amt_keep": 0.85,
      "confirmed": false
     },
@@ -2782,14 +2782,14 @@
      "mdd_pct": -19.36
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 111.77,
-     "days": 4347
+     "date": "2026-12-01",
+     "ret_pct": 110.12,
+     "days": 4348
     }
    },
    "verdict": "failed",
    "verdict_at": "2009-01-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-01-14",
@@ -2828,8 +2828,8 @@
     "t3": {
      "date": "2009-01-19",
      "ret_pct": 2.93,
-     "above20_pct": 91.2,
-     "above20_need_pct": 86.5,
+     "above20_pct": 90.8,
+     "above20_need_pct": 86.3,
      "amt_keep": 1.35,
      "confirmed": true
     },
@@ -2843,14 +2843,14 @@
      "mdd_pct": -20.61
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 110.43,
-     "days": 4341
+     "date": "2026-12-01",
+     "ret_pct": 108.79,
+     "days": 4342
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2009-01-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-02-06",
@@ -2904,14 +2904,14 @@
      "mdd_pct": -13.07
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 83.9,
-     "days": 4329
+     "date": "2026-12-01",
+     "ret_pct": 82.47,
+     "days": 4330
     }
    },
    "verdict": "failed",
    "verdict_at": "2009-02-11",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-04-10",
@@ -2965,14 +2965,14 @@
      "mdd_pct": -9.89
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 58.52,
-     "days": 4285
+     "date": "2026-12-01",
+     "ret_pct": 57.28,
+     "days": 4286
     }
    },
    "verdict": "failed",
    "verdict_at": "2009-04-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-07-31",
@@ -3026,14 +3026,14 @@
      "mdd_pct": -20.4
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 10.17,
-     "days": 4208
+     "date": "2026-12-01",
+     "ret_pct": 9.31,
+     "days": 4209
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2009-08-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-09-08",
@@ -3087,14 +3087,14 @@
      "mdd_pct": -10.48
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 29.75,
-     "days": 4181
+     "date": "2026-12-01",
+     "ret_pct": 28.74,
+     "days": 4182
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2009-09-11",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-10-19",
@@ -3133,8 +3133,8 @@
     "t3": {
      "date": "2009-10-22",
      "ret_pct": 0.55,
-     "above20_pct": 91.5,
-     "above20_need_pct": 90.4,
+     "above20_pct": 91.4,
+     "above20_need_pct": 90.1,
      "amt_keep": 1.03,
      "confirmed": true
     },
@@ -3148,14 +3148,14 @@
      "mdd_pct": -10.45
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 23.58,
-     "days": 4158
+     "date": "2026-12-01",
+     "ret_pct": 22.62,
+     "days": 4159
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2009-10-22",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2009-11-02",
@@ -3195,7 +3195,7 @@
      "date": "2009-11-05",
      "ret_pct": 2.11,
      "above20_pct": 97.1,
-     "above20_need_pct": 91.2,
+     "above20_need_pct": 91.1,
      "amt_keep": 1.06,
      "confirmed": true
     },
@@ -3209,14 +3209,14 @@
      "mdd_pct": -7.72
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 21.27,
-     "days": 4148
+     "date": "2026-12-01",
+     "ret_pct": 20.32,
+     "days": 4149
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2009-11-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-01-12",
@@ -3256,7 +3256,7 @@
      "date": "2010-01-15",
      "ret_pct": -1.48,
      "above20_pct": 88.0,
-     "above20_need_pct": 83.3,
+     "above20_need_pct": 83.2,
      "amt_keep": 0.99,
      "confirmed": false
     },
@@ -3270,14 +3270,14 @@
      "mdd_pct": -11.0
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 16.39,
-     "days": 4098
+     "date": "2026-12-01",
+     "ret_pct": 15.48,
+     "days": 4099
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-01-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-01-14",
@@ -3331,14 +3331,14 @@
      "mdd_pct": -10.3
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 18.6,
-     "days": 4096
+     "date": "2026-12-01",
+     "ret_pct": 17.68,
+     "days": 4097
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2010-01-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-02-24",
@@ -3392,14 +3392,14 @@
      "mdd_pct": -4.55
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 26.81,
-     "days": 4072
+     "date": "2026-12-01",
+     "ret_pct": 25.82,
+     "days": 4073
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2010-03-01",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-05-24",
@@ -3453,14 +3453,14 @@
      "mdd_pct": -6.19
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 43.18,
-     "days": 4011
+     "date": "2026-12-01",
+     "ret_pct": 42.07,
+     "days": 4012
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-05-27",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-06-09",
@@ -3499,8 +3499,8 @@
     "t3": {
      "date": "2010-06-17",
      "ret_pct": -1.42,
-     "above20_pct": 68.5,
-     "above20_need_pct": 80.9,
+     "above20_pct": 68.0,
+     "above20_need_pct": 80.8,
      "amt_keep": 0.77,
      "confirmed": false
     },
@@ -3514,14 +3514,14 @@
      "mdd_pct": -9.74
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 47.88,
-     "days": 3999
+     "date": "2026-12-01",
+     "ret_pct": 46.73,
+     "days": 4000
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-06-17",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-07-19",
@@ -3560,8 +3560,8 @@
     "t3": {
      "date": "2010-07-22",
      "ret_pct": 3.68,
-     "above20_pct": 97.5,
-     "above20_need_pct": 59.3,
+     "above20_pct": 97.4,
+     "above20_need_pct": 59.2,
      "amt_keep": 1.35,
      "confirmed": true
     },
@@ -3575,14 +3575,14 @@
      "mdd_pct": -8.2
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 53.38,
-     "days": 3974
+     "date": "2026-12-01",
+     "ret_pct": 52.18,
+     "days": 3975
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2010-07-22",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-07-20",
@@ -3621,8 +3621,8 @@
     "t3": {
      "date": "2010-07-23",
      "ret_pct": 1.88,
-     "above20_pct": 98.6,
-     "above20_need_pct": 93.4,
+     "above20_pct": 98.5,
+     "above20_need_pct": 93.3,
      "amt_keep": 0.89,
      "confirmed": true
     },
@@ -3636,14 +3636,14 @@
      "mdd_pct": -6.82
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 50.08,
-     "days": 3973
+     "date": "2026-12-01",
+     "ret_pct": 48.91,
+     "days": 3974
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2010-07-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-08-30",
@@ -3697,14 +3697,14 @@
      "mdd_pct": -4.47
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 41.14,
-     "days": 3944
+     "date": "2026-12-01",
+     "ret_pct": 40.04,
+     "days": 3945
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-09-02",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-10-08",
@@ -3743,8 +3743,8 @@
     "t3": {
      "date": "2010-10-13",
      "ret_pct": 5.69,
-     "above20_pct": 66.2,
-     "above20_need_pct": 62.3,
+     "above20_pct": 66.5,
+     "above20_need_pct": 62.9,
      "amt_keep": 1.4,
      "confirmed": true
     },
@@ -3758,14 +3758,14 @@
      "mdd_pct": -13.54
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 35.15,
-     "days": 3923
+     "date": "2026-12-01",
+     "ret_pct": 34.1,
+     "days": 3924
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2010-10-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-10-25",
@@ -3804,8 +3804,8 @@
     "t3": {
      "date": "2010-10-28",
      "ret_pct": -2.4,
-     "above20_pct": 81.7,
-     "above20_need_pct": 89.7,
+     "above20_pct": 81.6,
+     "above20_need_pct": 89.5,
      "amt_keep": 0.9,
      "confirmed": false
     },
@@ -3819,14 +3819,14 @@
      "mdd_pct": -12.53
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 18.19,
-     "days": 3912
+     "date": "2026-12-01",
+     "ret_pct": 17.27,
+     "days": 3913
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-10-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2010-12-13",
@@ -3880,14 +3880,14 @@
      "mdd_pct": -6.87
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 26.17,
-     "days": 3877
+     "date": "2026-12-01",
+     "ret_pct": 25.18,
+     "days": 3878
     }
    },
    "verdict": "failed",
    "verdict_at": "2010-12-16",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-02-10",
@@ -3926,7 +3926,7 @@
     "t3": {
      "date": "2011-02-15",
      "ret_pct": 3.66,
-     "above20_pct": 96.5,
+     "above20_pct": 96.4,
      "above20_need_pct": 68.8,
      "amt_keep": 1.44,
      "confirmed": true
@@ -3941,14 +3941,14 @@
      "mdd_pct": -7.03
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 32.54,
-     "days": 3840
+     "date": "2026-12-01",
+     "ret_pct": 31.51,
+     "days": 3841
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2011-02-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-06-23",
@@ -4002,14 +4002,14 @@
      "mdd_pct": -5.47
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 39.11,
-     "days": 3749
+     "date": "2026-12-01",
+     "ret_pct": 38.02,
+     "days": 3750
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2011-06-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-06-24",
@@ -4063,14 +4063,14 @@
      "mdd_pct": -4.11
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 35.9,
-     "days": 3748
+     "date": "2026-12-01",
+     "ret_pct": 34.84,
+     "days": 3749
     }
    },
    "verdict": "failed",
    "verdict_at": "2011-06-29",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-06-30",
@@ -4124,14 +4124,14 @@
      "mdd_pct": -5.13
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 35.16,
-     "days": 3744
+     "date": "2026-12-01",
+     "ret_pct": 34.1,
+     "days": 3745
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2011-07-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-08-25",
@@ -4170,7 +4170,7 @@
     "t3": {
      "date": "2011-08-30",
      "ret_pct": -2.14,
-     "above20_pct": 48.0,
+     "above20_pct": 48.1,
      "above20_need_pct": 67.4,
      "amt_keep": 0.82,
      "confirmed": false
@@ -4185,14 +4185,14 @@
      "mdd_pct": -8.07
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 41.69,
-     "days": 3704
+     "date": "2026-12-01",
+     "ret_pct": 40.58,
+     "days": 3705
     }
    },
    "verdict": "failed",
    "verdict_at": "2011-08-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-09-21",
@@ -4232,7 +4232,7 @@
      "date": "2011-09-26",
      "ret_pct": -5.78,
      "above20_pct": 11.9,
-     "above20_need_pct": 40.9,
+     "above20_need_pct": 41.0,
      "amt_keep": 0.76,
      "confirmed": false
     },
@@ -4246,14 +4246,14 @@
      "mdd_pct": -9.5
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 48.48,
-     "days": 3686
+     "date": "2026-12-01",
+     "ret_pct": 47.32,
+     "days": 3687
     }
    },
    "verdict": "failed",
    "verdict_at": "2011-09-26",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-10-25",
@@ -4292,8 +4292,8 @@
     "t3": {
      "date": "2011-10-28",
      "ret_pct": 3.18,
-     "above20_pct": 67.0,
-     "above20_need_pct": 36.2,
+     "above20_pct": 66.9,
+     "above20_need_pct": 36.3,
      "amt_keep": 1.09,
      "confirmed": true
     },
@@ -4307,14 +4307,14 @@
      "mdd_pct": -5.69
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 56.71,
-     "days": 3667
+     "date": "2026-12-01",
+     "ret_pct": 55.49,
+     "days": 3668
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2011-10-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-10-28",
@@ -4353,8 +4353,8 @@
     "t3": {
      "date": "2011-11-02",
      "ret_pct": 1.23,
-     "above20_pct": 86.5,
-     "above20_need_pct": 72.0,
+     "above20_pct": 86.2,
+     "above20_need_pct": 71.9,
      "amt_keep": 0.92,
      "confirmed": true
     },
@@ -4368,14 +4368,14 @@
      "mdd_pct": -7.01
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 51.87,
-     "days": 3664
+     "date": "2026-12-01",
+     "ret_pct": 50.69,
+     "days": 3665
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2011-11-02",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2011-11-14",
@@ -4414,8 +4414,8 @@
     "t3": {
      "date": "2011-11-17",
      "ret_pct": -3.21,
-     "above20_pct": 72.6,
-     "above20_need_pct": 99.6,
+     "above20_pct": 72.5,
+     "above20_need_pct": 99.4,
      "amt_keep": 0.93,
      "confirmed": false
     },
@@ -4429,14 +4429,14 @@
      "mdd_pct": -9.91
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 49.6,
-     "days": 3653
+     "date": "2026-12-01",
+     "ret_pct": 48.44,
+     "days": 3654
     }
    },
    "verdict": "failed",
    "verdict_at": "2011-11-17",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-01-09",
@@ -4475,7 +4475,7 @@
     "t3": {
      "date": "2012-01-12",
      "ret_pct": 2.81,
-     "above20_pct": 55.4,
+     "above20_pct": 55.1,
      "above20_need_pct": 30.0,
      "amt_keep": 1.24,
      "confirmed": true
@@ -4490,14 +4490,14 @@
      "mdd_pct": -7.42
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 73.7,
-     "days": 3615
+     "date": "2026-12-01",
+     "ret_pct": 72.35,
+     "days": 3616
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2012-01-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-01-10",
@@ -4536,8 +4536,8 @@
     "t3": {
      "date": "2012-01-13",
      "ret_pct": -2.17,
-     "above20_pct": 29.5,
-     "above20_need_pct": 52.1,
+     "above20_pct": 29.4,
+     "above20_need_pct": 51.9,
      "amt_keep": 0.75,
      "confirmed": false
     },
@@ -4551,14 +4551,14 @@
      "mdd_pct": -7.42
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 68.11,
-     "days": 3614
+     "date": "2026-12-01",
+     "ret_pct": 66.8,
+     "days": 3615
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-01-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-01-17",
@@ -4597,8 +4597,8 @@
     "t3": {
      "date": "2012-01-20",
      "ret_pct": 1.77,
-     "above20_pct": 58.8,
-     "above20_need_pct": 54.6,
+     "above20_pct": 58.6,
+     "above20_need_pct": 54.4,
      "amt_keep": 0.91,
      "confirmed": true
     },
@@ -4612,14 +4612,14 @@
      "mdd_pct": -5.47
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 67.21,
-     "days": 3609
+     "date": "2026-12-01",
+     "ret_pct": 65.91,
+     "days": 3610
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2012-01-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-04-18",
@@ -4658,8 +4658,8 @@
     "t3": {
      "date": "2012-04-23",
      "ret_pct": 0.24,
-     "above20_pct": 58.0,
-     "above20_need_pct": 73.4,
+     "above20_pct": 58.2,
+     "above20_need_pct": 73.6,
      "amt_keep": 1.05,
      "confirmed": false
     },
@@ -4673,14 +4673,14 @@
      "mdd_pct": -5.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 58.25,
-     "days": 3551
+     "date": "2026-12-01",
+     "ret_pct": 57.02,
+     "days": 3552
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-04-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-08-06",
@@ -4720,7 +4720,7 @@
      "date": "2012-08-09",
      "ret_pct": 1.09,
      "above20_pct": 78.5,
-     "above20_need_pct": 56.6,
+     "above20_need_pct": 56.7,
      "amt_keep": 1.02,
      "confirmed": true
     },
@@ -4734,14 +4734,14 @@
      "mdd_pct": -8.58
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 72.46,
-     "days": 3476
+     "date": "2026-12-01",
+     "ret_pct": 71.12,
+     "days": 3477
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2012-08-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-08-09",
@@ -4795,14 +4795,14 @@
      "mdd_pct": -8.78
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 70.6,
-     "days": 3473
+     "date": "2026-12-01",
+     "ret_pct": 69.27,
+     "days": 3474
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-08-14",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-08-21",
@@ -4842,7 +4842,7 @@
      "date": "2012-08-24",
      "ret_pct": -1.64,
      "above20_pct": 48.5,
-     "above20_need_pct": 74.0,
+     "above20_need_pct": 73.9,
      "amt_keep": 0.96,
      "confirmed": false
     },
@@ -4856,14 +4856,14 @@
      "mdd_pct": -5.45
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 77.82,
-     "days": 3465
+     "date": "2026-12-01",
+     "ret_pct": 76.44,
+     "days": 3466
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-08-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-09-07",
@@ -4917,14 +4917,14 @@
      "mdd_pct": -6.09
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 77.56,
-     "days": 3452
+     "date": "2026-12-01",
+     "ret_pct": 76.17,
+     "days": 3453
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-09-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-10-09",
@@ -4963,8 +4963,8 @@
     "t3": {
      "date": "2012-10-12",
      "ret_pct": -0.67,
-     "above20_pct": 43.9,
-     "above20_need_pct": 56.6,
+     "above20_pct": 44.2,
+     "above20_need_pct": 56.8,
      "amt_keep": 0.89,
      "confirmed": false
     },
@@ -4978,14 +4978,14 @@
      "mdd_pct": -4.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 77.33,
-     "days": 3435
+     "date": "2026-12-01",
+     "ret_pct": 75.95,
+     "days": 3436
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-10-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-10-18",
@@ -5024,7 +5024,7 @@
     "t3": {
      "date": "2012-10-23",
      "ret_pct": -1.03,
-     "above20_pct": 69.7,
+     "above20_pct": 69.8,
      "above20_need_pct": 81.0,
      "amt_keep": 0.81,
      "confirmed": false
@@ -5039,14 +5039,14 @@
      "mdd_pct": -6.32
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 76.12,
-     "days": 3428
+     "date": "2026-12-01",
+     "ret_pct": 74.75,
+     "days": 3429
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-10-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-11-01",
@@ -5085,8 +5085,8 @@
     "t3": {
      "date": "2012-11-06",
      "ret_pct": -0.25,
-     "above20_pct": 35.5,
-     "above20_need_pct": 47.6,
+     "above20_pct": 35.6,
+     "above20_need_pct": 47.7,
      "amt_keep": 0.88,
      "confirmed": false
     },
@@ -5100,14 +5100,14 @@
      "mdd_pct": -8.28
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 79.05,
-     "days": 3418
+     "date": "2026-12-01",
+     "ret_pct": 77.65,
+     "days": 3419
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-11-06",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-12-07",
@@ -5147,7 +5147,7 @@
      "date": "2012-12-12",
      "ret_pct": 0.94,
      "above20_pct": 59.5,
-     "above20_need_pct": 44.3,
+     "above20_need_pct": 44.2,
      "amt_keep": 0.86,
      "confirmed": true
     },
@@ -5161,14 +5161,14 @@
      "mdd_pct": -11.57
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 83.12,
-     "days": 3392
+     "date": "2026-12-01",
+     "ret_pct": 81.7,
+     "days": 3393
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2012-12-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-12-10",
@@ -5222,14 +5222,14 @@
      "mdd_pct": -11.57
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 81.16,
-     "days": 3391
+     "date": "2026-12-01",
+     "ret_pct": 79.75,
+     "days": 3392
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-12-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2012-12-14",
@@ -5268,7 +5268,7 @@
     "t3": {
      "date": "2012-12-19",
      "ret_pct": 0.65,
-     "above20_pct": 96.0,
+     "above20_pct": 95.9,
      "above20_need_pct": 96.4,
      "amt_keep": 0.83,
      "confirmed": false
@@ -5283,14 +5283,14 @@
      "mdd_pct": -9.25
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 74.64,
-     "days": 3387
+     "date": "2026-12-01",
+     "ret_pct": 73.28,
+     "days": 3388
     }
    },
    "verdict": "failed",
    "verdict_at": "2012-12-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-02-28",
@@ -5329,8 +5329,8 @@
     "t3": {
      "date": "2013-03-05",
      "ret_pct": -1.89,
-     "above20_pct": 56.0,
-     "above20_need_pct": 66.7,
+     "above20_pct": 56.2,
+     "above20_need_pct": 66.9,
      "amt_keep": 1.11,
      "confirmed": false
     },
@@ -5344,14 +5344,14 @@
      "mdd_pct": -6.51
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 53.9,
-     "days": 3341
+     "date": "2026-12-01",
+     "ret_pct": 52.7,
+     "days": 3342
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-03-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-03-20",
@@ -5390,8 +5390,8 @@
     "t3": {
      "date": "2013-03-25",
      "ret_pct": 0.11,
-     "above20_pct": 51.8,
-     "above20_need_pct": 43.0,
+     "above20_pct": 52.0,
+     "above20_need_pct": 43.3,
      "amt_keep": 0.87,
      "confirmed": true
     },
@@ -5405,14 +5405,14 @@
      "mdd_pct": -6.93
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 57.63,
-     "days": 3327
+     "date": "2026-12-01",
+     "ret_pct": 56.4,
+     "days": 3328
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2013-03-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-04-19",
@@ -5452,7 +5452,7 @@
      "date": "2013-04-24",
      "ret_pct": -1.51,
      "above20_pct": 44.9,
-     "above20_need_pct": 50.7,
+     "above20_need_pct": 50.6,
      "amt_keep": 0.93,
      "confirmed": false
     },
@@ -5466,14 +5466,14 @@
      "mdd_pct": -6.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 62.38,
-     "days": 3307
+     "date": "2026-12-01",
+     "ret_pct": 61.11,
+     "days": 3308
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-04-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-04-24",
@@ -5512,7 +5512,7 @@
     "t3": {
      "date": "2013-05-02",
      "ret_pct": -1.84,
-     "above20_pct": 31.3,
+     "above20_pct": 31.4,
      "above20_need_pct": 49.9,
      "amt_keep": 0.86,
      "confirmed": false
@@ -5527,14 +5527,14 @@
      "mdd_pct": -6.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 64.86,
-     "days": 3304
+     "date": "2026-12-01",
+     "ret_pct": 63.58,
+     "days": 3305
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-05-02",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-07-11",
@@ -5573,8 +5573,8 @@
     "t3": {
      "date": "2013-07-16",
      "ret_pct": -0.38,
-     "above20_pct": 87.2,
-     "above20_need_pct": 62.5,
+     "above20_pct": 87.1,
+     "above20_need_pct": 62.4,
      "amt_keep": 0.8,
      "confirmed": false
     },
@@ -5588,14 +5588,14 @@
      "mdd_pct": -6.48
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 76.83,
-     "days": 3254
+     "date": "2026-12-01",
+     "ret_pct": 75.45,
+     "days": 3255
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-07-16",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-07-15",
@@ -5649,14 +5649,14 @@
      "mdd_pct": -7.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 78.32,
-     "days": 3252
+     "date": "2026-12-01",
+     "ret_pct": 76.93,
+     "days": 3253
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-07-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-07-23",
@@ -5695,8 +5695,8 @@
     "t3": {
      "date": "2013-07-26",
      "ret_pct": -1.85,
-     "above20_pct": 61.1,
-     "above20_need_pct": 87.2,
+     "above20_pct": 61.2,
+     "above20_need_pct": 87.1,
      "amt_keep": 0.91,
      "confirmed": false
     },
@@ -5710,14 +5710,14 @@
      "mdd_pct": -7.76
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 81.58,
-     "days": 3246
+     "date": "2026-12-01",
+     "ret_pct": 80.17,
+     "days": 3247
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-07-26",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-08-26",
@@ -5756,8 +5756,8 @@
     "t3": {
      "date": "2013-08-29",
      "ret_pct": -0.74,
-     "above20_pct": 64.4,
-     "above20_need_pct": 84.1,
+     "above20_pct": 64.3,
+     "above20_need_pct": 84.0,
      "amt_keep": 1.09,
      "confirmed": false
     },
@@ -5771,14 +5771,14 @@
      "mdd_pct": -7.72
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 76.16,
-     "days": 3222
+     "date": "2026-12-01",
+     "ret_pct": 74.78,
+     "days": 3223
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-08-29",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-10-21",
@@ -5817,8 +5817,8 @@
     "t3": {
      "date": "2013-10-24",
      "ret_pct": -2.87,
-     "above20_pct": 37.5,
-     "above20_need_pct": 76.2,
+     "above20_pct": 37.9,
+     "above20_need_pct": 76.4,
      "amt_keep": 0.95,
      "confirmed": false
     },
@@ -5832,14 +5832,14 @@
      "mdd_pct": -7.41
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 66.48,
-     "days": 3189
+     "date": "2026-12-01",
+     "ret_pct": 65.19,
+     "days": 3190
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-10-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-11-15",
@@ -5878,8 +5878,8 @@
     "t3": {
      "date": "2013-11-20",
      "ret_pct": 3.15,
-     "above20_pct": 87.1,
-     "above20_need_pct": 49.1,
+     "above20_pct": 86.9,
+     "above20_need_pct": 49.0,
      "amt_keep": 1.05,
      "confirmed": true
     },
@@ -5893,14 +5893,14 @@
      "mdd_pct": -5.03
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 75.02,
-     "days": 3170
+     "date": "2026-12-01",
+     "ret_pct": 73.66,
+     "days": 3171
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2013-11-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2013-11-18",
@@ -5939,8 +5939,8 @@
     "t3": {
      "date": "2013-11-21",
      "ret_pct": -0.78,
-     "above20_pct": 83.4,
-     "above20_need_pct": 79.1,
+     "above20_pct": 83.2,
+     "above20_need_pct": 78.9,
      "amt_keep": 0.84,
      "confirmed": false
     },
@@ -5954,14 +5954,14 @@
      "mdd_pct": -4.33
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 69.39,
-     "days": 3169
+     "date": "2026-12-01",
+     "ret_pct": 68.07,
+     "days": 3170
     }
    },
    "verdict": "failed",
    "verdict_at": "2013-11-21",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2014-01-22",
@@ -6000,7 +6000,7 @@
     "t3": {
      "date": "2014-01-27",
      "ret_pct": -1.24,
-     "above20_pct": 66.2,
+     "above20_pct": 66.1,
      "above20_need_pct": 61.9,
      "amt_keep": 1.02,
      "confirmed": false
@@ -6015,14 +6015,14 @@
      "mdd_pct": -6.65
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 83.36,
-     "days": 3123
+     "date": "2026-12-01",
+     "ret_pct": 81.94,
+     "days": 3124
     }
    },
    "verdict": "failed",
    "verdict_at": "2014-01-27",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2014-05-12",
@@ -6061,7 +6061,7 @@
     "t3": {
      "date": "2014-05-15",
      "ret_pct": -1.65,
-     "above20_pct": 24.7,
+     "above20_pct": 24.8,
      "above20_need_pct": 40.3,
      "amt_keep": 0.78,
      "confirmed": false
@@ -6076,14 +6076,14 @@
      "mdd_pct": -2.98
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 88.73,
-     "days": 3053
+     "date": "2026-12-01",
+     "ret_pct": 87.26,
+     "days": 3054
     }
    },
    "verdict": "failed",
    "verdict_at": "2014-05-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2014-06-26",
@@ -6122,8 +6122,8 @@
     "t3": {
      "date": "2014-07-01",
      "ret_pct": 0.72,
-     "above20_pct": 84.4,
-     "above20_need_pct": 68.3,
+     "above20_pct": 83.8,
+     "above20_need_pct": 68.2,
      "amt_keep": 1.15,
      "confirmed": true
     },
@@ -6137,14 +6137,14 @@
      "mdd_pct": -4.21
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 91.45,
-     "days": 3021
+     "date": "2026-12-01",
+     "ret_pct": 89.95,
+     "days": 3022
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2014-07-01",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2014-10-29",
@@ -6183,8 +6183,8 @@
     "t3": {
      "date": "2014-11-03",
      "ret_pct": 2.5,
-     "above20_pct": 69.5,
-     "above20_need_pct": 62.1,
+     "above20_pct": 69.8,
+     "above20_need_pct": 62.9,
      "amt_keep": 0.98,
      "confirmed": true
     },
@@ -6198,14 +6198,14 @@
      "mdd_pct": -9.98
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 67.84,
-     "days": 2938
+     "date": "2026-12-01",
+     "ret_pct": 66.53,
+     "days": 2939
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2014-11-03",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-04-21",
@@ -6244,8 +6244,8 @@
     "t3": {
      "date": "2015-04-24",
      "ret_pct": 1.81,
-     "above20_pct": 86.9,
-     "above20_need_pct": 85.4,
+     "above20_pct": 87.1,
+     "above20_need_pct": 85.8,
      "amt_keep": 1.13,
      "confirmed": true
     },
@@ -6259,14 +6259,14 @@
      "mdd_pct": -7.02
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -10.93,
-     "days": 2822
+     "date": "2026-12-01",
+     "ret_pct": -11.62,
+     "days": 2823
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2015-04-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-06-01",
@@ -6320,14 +6320,14 @@
      "mdd_pct": -21.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -18.95,
-     "days": 2794
+     "date": "2026-12-01",
+     "ret_pct": -19.58,
+     "days": 2795
     }
    },
    "verdict": "failed",
    "verdict_at": "2015-06-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-06-02",
@@ -6366,7 +6366,7 @@
     "t3": {
      "date": "2015-06-05",
      "ret_pct": 1.33,
-     "above20_pct": 95.9,
+     "above20_pct": 96.0,
      "above20_need_pct": 102.8,
      "amt_keep": 1.08,
      "confirmed": false
@@ -6381,14 +6381,14 @@
      "mdd_pct": -21.71
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -20.29,
-     "days": 2793
+     "date": "2026-12-01",
+     "ret_pct": -20.91,
+     "days": 2794
     }
    },
    "verdict": "failed",
    "verdict_at": "2015-06-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-07-23",
@@ -6427,8 +6427,8 @@
     "t3": {
      "date": "2015-07-28",
      "ret_pct": -10.34,
-     "above20_pct": 22.7,
-     "above20_need_pct": 81.3,
+     "above20_pct": 22.9,
+     "above20_need_pct": 81.4,
      "amt_keep": 1.02,
      "confirmed": false
     },
@@ -6442,14 +6442,14 @@
      "mdd_pct": -11.51
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -3.21,
-     "days": 2757
+     "date": "2026-12-01",
+     "ret_pct": -3.96,
+     "days": 2758
     }
    },
    "verdict": "failed",
    "verdict_at": "2015-07-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-08-10",
@@ -6488,7 +6488,7 @@
     "t3": {
      "date": "2015-08-13",
      "ret_pct": -0.22,
-     "above20_pct": 87.0,
+     "above20_pct": 87.1,
      "above20_need_pct": 92.5,
      "amt_keep": 0.95,
      "confirmed": false
@@ -6503,14 +6503,14 @@
      "mdd_pct": -25.92
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 0.73,
-     "days": 2745
+     "date": "2026-12-01",
+     "ret_pct": -0.05,
+     "days": 2746
     }
    },
    "verdict": "failed",
    "verdict_at": "2015-08-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-10-12",
@@ -6549,8 +6549,8 @@
     "t3": {
      "date": "2015-10-15",
      "ret_pct": 1.13,
-     "above20_pct": 99.4,
-     "above20_need_pct": 103.8,
+     "above20_pct": 96.4,
+     "above20_need_pct": 100.7,
      "amt_keep": 0.85,
      "confirmed": false
     },
@@ -6564,14 +6564,14 @@
      "mdd_pct": -11.31
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 19.34,
-     "days": 2707
+     "date": "2026-12-01",
+     "ret_pct": 18.41,
+     "days": 2708
     }
    },
    "verdict": "failed",
    "verdict_at": "2015-10-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-11-04",
@@ -6610,8 +6610,8 @@
     "t3": {
      "date": "2015-11-09",
      "ret_pct": 5.84,
-     "above20_pct": 97.8,
-     "above20_need_pct": 96.4,
+     "above20_pct": 96.2,
+     "above20_need_pct": 94.4,
      "amt_keep": 1.32,
      "confirmed": true
     },
@@ -6625,14 +6625,14 @@
      "mdd_pct": -7.38
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 13.39,
-     "days": 2690
+     "date": "2026-12-01",
+     "ret_pct": 12.5,
+     "days": 2691
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2015-11-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2015-12-17",
@@ -6671,8 +6671,8 @@
     "t3": {
      "date": "2015-12-22",
      "ret_pct": 3.22,
-     "above20_pct": 86.3,
-     "above20_need_pct": 81.3,
+     "above20_pct": 85.5,
+     "above20_need_pct": 80.6,
      "amt_keep": 0.94,
      "confirmed": true
     },
@@ -6686,14 +6686,14 @@
      "mdd_pct": -19.55
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 9.54,
-     "days": 2659
+     "date": "2026-12-01",
+     "ret_pct": 8.69,
+     "days": 2660
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2015-12-22",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-02-16",
@@ -6732,8 +6732,8 @@
     "t3": {
      "date": "2016-02-19",
      "ret_pct": 0.48,
-     "above20_pct": 88.1,
-     "above20_need_pct": 78.9,
+     "above20_pct": 86.7,
+     "above20_need_pct": 77.7,
      "amt_keep": 1.09,
      "confirmed": true
     },
@@ -6747,14 +6747,14 @@
      "mdd_pct": -7.74
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 35.47,
-     "days": 2622
+     "date": "2026-12-01",
+     "ret_pct": 34.42,
+     "days": 2623
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-02-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-03-02",
@@ -6793,8 +6793,8 @@
     "t3": {
      "date": "2016-03-07",
      "ret_pct": 1.75,
-     "above20_pct": 40.0,
-     "above20_need_pct": 47.7,
+     "above20_pct": 39.8,
+     "above20_need_pct": 47.2,
      "amt_keep": 0.97,
      "confirmed": false
     },
@@ -6808,14 +6808,14 @@
      "mdd_pct": -7.27
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 34.84,
-     "days": 2611
+     "date": "2026-12-01",
+     "ret_pct": 33.79,
+     "days": 2612
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-03-07",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-03-17",
@@ -6854,8 +6854,8 @@
     "t3": {
      "date": "2016-03-22",
      "ret_pct": 3.25,
-     "above20_pct": 98.0,
-     "above20_need_pct": 68.9,
+     "above20_pct": 97.5,
+     "above20_need_pct": 68.0,
      "amt_keep": 1.44,
      "confirmed": true
     },
@@ -6869,14 +6869,14 @@
      "mdd_pct": -4.63
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 31.69,
-     "days": 2600
+     "date": "2026-12-01",
+     "ret_pct": 30.67,
+     "days": 2601
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-03-22",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-03-18",
@@ -6915,8 +6915,8 @@
     "t3": {
      "date": "2016-03-23",
      "ret_pct": 2.02,
-     "above20_pct": 98.4,
-     "above20_need_pct": 100.1,
+     "above20_pct": 97.7,
+     "above20_need_pct": 99.1,
      "amt_keep": 0.95,
      "confirmed": false
     },
@@ -6930,14 +6930,14 @@
      "mdd_pct": -4.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 29.71,
-     "days": 2599
+     "date": "2026-12-01",
+     "ret_pct": 28.7,
+     "days": 2600
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-03-23",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-03-30",
@@ -6976,8 +6976,8 @@
     "t3": {
      "date": "2016-04-05",
      "ret_pct": 1.5,
-     "above20_pct": 98.0,
-     "above20_need_pct": 97.5,
+     "above20_pct": 97.4,
+     "above20_need_pct": 97.0,
      "amt_keep": 1.06,
      "confirmed": true
     },
@@ -6991,14 +6991,14 @@
      "mdd_pct": -3.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 27.92,
-     "days": 2591
+     "date": "2026-12-01",
+     "ret_pct": 26.93,
+     "days": 2592
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-04-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-05-31",
@@ -7037,8 +7037,8 @@
     "t3": {
      "date": "2016-06-03",
      "ret_pct": 0.62,
-     "above20_pct": 94.9,
-     "above20_need_pct": 83.7,
+     "above20_pct": 94.7,
+     "above20_need_pct": 83.4,
      "amt_keep": 0.97,
      "confirmed": true
     },
@@ -7052,14 +7052,14 @@
      "mdd_pct": -3.86
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 29.81,
-     "days": 2549
+     "date": "2026-12-01",
+     "ret_pct": 28.8,
+     "days": 2550
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-06-03",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-06-15",
@@ -7098,8 +7098,8 @@
     "t3": {
      "date": "2016-06-20",
      "ret_pct": -0.12,
-     "above20_pct": 63.8,
-     "above20_need_pct": 69.0,
+     "above20_pct": 63.5,
+     "above20_need_pct": 68.6,
      "amt_keep": 0.97,
      "confirmed": false
     },
@@ -7113,14 +7113,14 @@
      "mdd_pct": -6.27
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 32.02,
-     "days": 2540
+     "date": "2026-12-01",
+     "ret_pct": 30.99,
+     "days": 2541
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-06-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-06-27",
@@ -7159,8 +7159,8 @@
     "t3": {
      "date": "2016-06-30",
      "ret_pct": 1.07,
-     "above20_pct": 80.9,
-     "above20_need_pct": 73.9,
+     "above20_pct": 80.8,
+     "above20_need_pct": 73.7,
      "amt_keep": 1.06,
      "confirmed": true
     },
@@ -7174,14 +7174,14 @@
      "mdd_pct": -4.94
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 31.85,
-     "days": 2532
+     "date": "2026-12-01",
+     "ret_pct": 30.82,
+     "days": 2533
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-06-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-08-15",
@@ -7221,7 +7221,7 @@
      "date": "2016-08-18",
      "ret_pct": -0.85,
      "above20_pct": 82.8,
-     "above20_need_pct": 70.7,
+     "above20_need_pct": 70.9,
      "amt_keep": 0.86,
      "confirmed": false
     },
@@ -7235,14 +7235,14 @@
      "mdd_pct": -3.86
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 21.24,
-     "days": 2497
+     "date": "2026-12-01",
+     "ret_pct": 20.3,
+     "days": 2498
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-08-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-09-06",
@@ -7281,8 +7281,8 @@
     "t3": {
      "date": "2016-09-09",
      "ret_pct": -0.74,
-     "above20_pct": 49.7,
-     "above20_need_pct": 66.2,
+     "above20_pct": 50.0,
+     "above20_need_pct": 66.1,
      "amt_keep": 0.92,
      "confirmed": false
     },
@@ -7296,14 +7296,14 @@
      "mdd_pct": -3.66
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 23.09,
-     "days": 2481
+     "date": "2026-12-01",
+     "ret_pct": 22.13,
+     "days": 2482
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-09-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-10-10",
@@ -7342,8 +7342,8 @@
     "t3": {
      "date": "2016-10-13",
      "ret_pct": 0.27,
-     "above20_pct": 75.6,
-     "above20_need_pct": 70.4,
+     "above20_pct": 75.5,
+     "above20_need_pct": 70.2,
      "amt_keep": 0.96,
      "confirmed": true
     },
@@ -7357,14 +7357,14 @@
      "mdd_pct": -2.66
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 24.91,
-     "days": 2464
+     "date": "2026-12-01",
+     "ret_pct": 23.94,
+     "days": 2465
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-10-13",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-10-18",
@@ -7403,8 +7403,8 @@
     "t3": {
      "date": "2016-10-21",
      "ret_pct": 0.19,
-     "above20_pct": 73.6,
-     "above20_need_pct": 87.6,
+     "above20_pct": 73.5,
+     "above20_need_pct": 87.4,
      "amt_keep": 1.02,
      "confirmed": false
     },
@@ -7418,14 +7418,14 @@
      "mdd_pct": -3.32
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 23.88,
-     "days": 2458
+     "date": "2026-12-01",
+     "ret_pct": 22.91,
+     "days": 2459
     }
    },
    "verdict": "failed",
    "verdict_at": "2016-10-21",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2016-11-10",
@@ -7465,7 +7465,7 @@
      "date": "2016-11-15",
      "ret_pct": 1.16,
      "above20_pct": 79.2,
-     "above20_need_pct": 69.5,
+     "above20_need_pct": 69.9,
      "amt_keep": 1.1,
      "confirmed": true
     },
@@ -7479,14 +7479,14 @@
      "mdd_pct": -4.89
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 21.34,
-     "days": 2441
+     "date": "2026-12-01",
+     "ret_pct": 20.4,
+     "days": 2442
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2016-11-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2017-01-04",
@@ -7526,7 +7526,7 @@
      "date": "2017-01-09",
      "ret_pct": -0.13,
      "above20_pct": 66.0,
-     "above20_need_pct": 70.2,
+     "above20_need_pct": 70.3,
      "amt_keep": 0.97,
      "confirmed": false
     },
@@ -7540,14 +7540,14 @@
      "mdd_pct": -2.08
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 22.15,
-     "days": 2403
+     "date": "2026-12-01",
+     "ret_pct": 21.2,
+     "days": 2404
     }
    },
    "verdict": "failed",
    "verdict_at": "2017-01-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2017-06-07",
@@ -7586,8 +7586,8 @@
     "t3": {
      "date": "2017-06-12",
      "ret_pct": 1.15,
-     "above20_pct": 40.7,
-     "above20_need_pct": 62.0,
+     "above20_pct": 40.4,
+     "above20_need_pct": 61.6,
      "amt_keep": 0.89,
      "confirmed": false
     },
@@ -7601,14 +7601,14 @@
      "mdd_pct": -4.24
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 16.43,
-     "days": 2303
+     "date": "2026-12-01",
+     "ret_pct": 15.52,
+     "days": 2304
     }
    },
    "verdict": "failed",
    "verdict_at": "2017-06-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2017-06-15",
@@ -7647,8 +7647,8 @@
     "t3": {
      "date": "2017-06-20",
      "ret_pct": 0.5,
-     "above20_pct": 85.5,
-     "above20_need_pct": 85.1,
+     "above20_pct": 84.8,
+     "above20_need_pct": 84.4,
      "amt_keep": 0.9,
      "confirmed": true
     },
@@ -7662,14 +7662,14 @@
      "mdd_pct": -4.56
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 16.59,
-     "days": 2297
+     "date": "2026-12-01",
+     "ret_pct": 15.68,
+     "days": 2298
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2017-06-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2017-06-26",
@@ -7708,8 +7708,8 @@
     "t3": {
      "date": "2017-06-29",
      "ret_pct": 0.02,
-     "above20_pct": 63.7,
-     "above20_need_pct": 76.4,
+     "above20_pct": 63.3,
+     "above20_need_pct": 75.8,
      "amt_keep": 0.84,
      "confirmed": false
     },
@@ -7723,14 +7723,14 @@
      "mdd_pct": -3.41
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 12.17,
-     "days": 2290
+     "date": "2026-12-01",
+     "ret_pct": 11.29,
+     "days": 2291
     }
    },
    "verdict": "failed",
    "verdict_at": "2017-06-29",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-03-27",
@@ -7769,8 +7769,8 @@
     "t3": {
      "date": "2018-03-30",
      "ret_pct": -0.38,
-     "above20_pct": 54.5,
-     "above20_need_pct": 42.4,
+     "above20_pct": 54.2,
+     "above20_need_pct": 42.3,
      "amt_keep": 0.91,
      "confirmed": false
     },
@@ -7784,14 +7784,14 @@
      "mdd_pct": -4.82
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 5.14,
-     "days": 2105
+     "date": "2026-12-01",
+     "ret_pct": 4.32,
+     "days": 2106
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-03-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-07-12",
@@ -7830,8 +7830,8 @@
     "t3": {
      "date": "2018-07-17",
      "ret_pct": -0.91,
-     "above20_pct": 64.5,
-     "above20_need_pct": 56.1,
+     "above20_pct": 64.0,
+     "above20_need_pct": 55.7,
      "amt_keep": 0.8,
      "confirmed": false
     },
@@ -7845,14 +7845,14 @@
      "mdd_pct": -8.61
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 18.19,
-     "days": 2033
+     "date": "2026-12-01",
+     "ret_pct": 17.27,
+     "days": 2034
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-07-17",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-08-27",
@@ -7906,14 +7906,14 @@
      "mdd_pct": -6.11
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 20.78,
-     "days": 2001
+     "date": "2026-12-01",
+     "ret_pct": 19.84,
+     "days": 2002
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-08-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-09-21",
@@ -7952,8 +7952,8 @@
     "t3": {
      "date": "2018-09-27",
      "ret_pct": -0.2,
-     "above20_pct": 38.1,
-     "above20_need_pct": 61.1,
+     "above20_pct": 38.0,
+     "above20_need_pct": 60.9,
      "amt_keep": 0.86,
      "confirmed": false
     },
@@ -7967,14 +7967,14 @@
      "mdd_pct": -11.47
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 20.64,
-     "days": 1982
+     "date": "2026-12-01",
+     "ret_pct": 19.7,
+     "days": 1983
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-09-27",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-10-22",
@@ -8013,7 +8013,7 @@
     "t3": {
      "date": "2018-10-25",
      "ret_pct": -2.32,
-     "above20_pct": 16.7,
+     "above20_pct": 16.6,
      "above20_need_pct": 30.0,
      "amt_keep": 0.74,
      "confirmed": false
@@ -8028,14 +8028,14 @@
      "mdd_pct": -6.61
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 25.81,
-     "days": 1967
+     "date": "2026-12-01",
+     "ret_pct": 24.83,
+     "days": 1968
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-10-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-10-31",
@@ -8074,8 +8074,8 @@
     "t3": {
      "date": "2018-11-05",
      "ret_pct": 3.46,
-     "above20_pct": 89.8,
-     "above20_need_pct": 49.3,
+     "above20_pct": 89.5,
+     "above20_need_pct": 49.0,
      "amt_keep": 1.3,
      "confirmed": true
     },
@@ -8089,14 +8089,14 @@
      "mdd_pct": -4.78
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 30.46,
-     "days": 1960
+     "date": "2026-12-01",
+     "ret_pct": 29.44,
+     "days": 1961
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2018-11-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-11-02",
@@ -8135,8 +8135,8 @@
     "t3": {
      "date": "2018-11-07",
      "ret_pct": -2.08,
-     "above20_pct": 88.6,
-     "above20_need_pct": 91.2,
+     "above20_pct": 88.2,
+     "above20_need_pct": 90.7,
      "amt_keep": 0.76,
      "confirmed": false
     },
@@ -8150,14 +8150,14 @@
      "mdd_pct": -4.78
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 25.05,
-     "days": 1958
+     "date": "2026-12-01",
+     "ret_pct": 24.07,
+     "days": 1959
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-11-07",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2018-12-03",
@@ -8196,7 +8196,7 @@
     "t3": {
      "date": "2018-12-06",
      "ret_pct": -2.43,
-     "above20_pct": 32.1,
+     "above20_pct": 32.0,
      "above20_need_pct": 67.5,
      "amt_keep": 0.74,
      "confirmed": false
@@ -8211,14 +8211,14 @@
      "mdd_pct": -9.12
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 26.17,
-     "days": 1937
+     "date": "2026-12-01",
+     "ret_pct": 25.19,
+     "days": 1938
     }
    },
    "verdict": "failed",
    "verdict_at": "2018-12-06",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-01-04",
@@ -8272,14 +8272,14 @@
      "mdd_pct": -6.51
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 35.52,
-     "days": 1915
+     "date": "2026-12-01",
+     "ret_pct": 34.47,
+     "days": 1916
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-01-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-01-07",
@@ -8319,7 +8319,7 @@
      "date": "2019-01-10",
      "ret_pct": 0.6,
      "above20_pct": 59.8,
-     "above20_need_pct": 57.8,
+     "above20_need_pct": 57.7,
      "amt_keep": 0.94,
      "confirmed": true
     },
@@ -8333,14 +8333,14 @@
      "mdd_pct": -7.83
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 34.71,
-     "days": 1914
+     "date": "2026-12-01",
+     "ret_pct": 33.66,
+     "days": 1915
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-01-10",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-02-11",
@@ -8379,7 +8379,7 @@
     "t3": {
      "date": "2019-02-14",
      "ret_pct": 2.89,
-     "above20_pct": 81.4,
+     "above20_pct": 81.5,
      "above20_need_pct": 53.1,
      "amt_keep": 1.3,
      "confirmed": true
@@ -8394,14 +8394,14 @@
      "mdd_pct": -14.08
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 24.43,
-     "days": 1894
+     "date": "2026-12-01",
+     "ret_pct": 23.46,
+     "days": 1895
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-02-14",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-02-13",
@@ -8440,7 +8440,7 @@
     "t3": {
      "date": "2019-02-18",
      "ret_pct": 1.43,
-     "above20_pct": 95.8,
+     "above20_pct": 95.9,
      "above20_need_pct": 83.1,
      "amt_keep": 0.97,
      "confirmed": true
@@ -8455,14 +8455,14 @@
      "mdd_pct": -13.24
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 21.12,
-     "days": 1892
+     "date": "2026-12-01",
+     "ret_pct": 20.17,
+     "days": 1893
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-02-18",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-02-25",
@@ -8516,14 +8516,14 @@
      "mdd_pct": -5.04
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 10.32,
-     "days": 1884
+     "date": "2026-12-01",
+     "ret_pct": 9.46,
+     "days": 1885
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-02-28",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-04-01",
@@ -8577,14 +8577,14 @@
      "mdd_pct": -5.61
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 3.53,
-     "days": 1859
+     "date": "2026-12-01",
+     "ret_pct": 2.73,
+     "days": 1860
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-04-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-06-11",
@@ -8624,7 +8624,7 @@
      "date": "2019-06-14",
      "ret_pct": -1.73,
      "above20_pct": 32.4,
-     "above20_need_pct": 52.5,
+     "above20_need_pct": 52.4,
      "amt_keep": 0.82,
      "confirmed": false
     },
@@ -8638,14 +8638,14 @@
      "mdd_pct": -7.17
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 10.62,
-     "days": 1813
+     "date": "2026-12-01",
+     "ret_pct": 9.76,
+     "days": 1814
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-06-14",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-06-19",
@@ -8684,7 +8684,7 @@
     "t3": {
      "date": "2019-06-24",
      "ret_pct": 3.37,
-     "above20_pct": 84.0,
+     "above20_pct": 84.1,
      "above20_need_pct": 58.0,
      "amt_keep": 1.13,
      "confirmed": true
@@ -8699,14 +8699,14 @@
      "mdd_pct": -5.62
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 10.72,
-     "days": 1807
+     "date": "2026-12-01",
+     "ret_pct": 9.86,
+     "days": 1808
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-06-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-06-20",
@@ -8745,7 +8745,7 @@
     "t3": {
      "date": "2019-06-25",
      "ret_pct": -0.71,
-     "above20_pct": 73.3,
+     "above20_pct": 73.4,
      "above20_need_pct": 77.6,
      "amt_keep": 0.9,
      "confirmed": false
@@ -8760,14 +8760,14 @@
      "mdd_pct": -4.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 7.46,
-     "days": 1806
+     "date": "2026-12-01",
+     "ret_pct": 6.63,
+     "days": 1807
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-06-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-07-01",
@@ -8821,14 +8821,14 @@
      "mdd_pct": -4.29
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 4.54,
-     "days": 1799
+     "date": "2026-12-01",
+     "ret_pct": 3.72,
+     "days": 1800
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-07-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-08-19",
@@ -8882,14 +8882,14 @@
      "mdd_pct": -5.21
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 8.53,
-     "days": 1764
+     "date": "2026-12-01",
+     "ret_pct": 7.68,
+     "days": 1765
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-08-22",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-08-27",
@@ -8928,7 +8928,7 @@
     "t3": {
      "date": "2019-08-30",
      "ret_pct": -0.45,
-     "above20_pct": 60.3,
+     "above20_pct": 60.2,
      "above20_need_pct": 82.5,
      "amt_keep": 0.9,
      "confirmed": false
@@ -8943,14 +8943,14 @@
      "mdd_pct": -4.6
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 7.79,
-     "days": 1758
+     "date": "2026-12-01",
+     "ret_pct": 6.95,
+     "days": 1759
     }
    },
    "verdict": "failed",
    "verdict_at": "2019-08-30",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2019-09-02",
@@ -9004,14 +9004,14 @@
      "mdd_pct": -3.99
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 6.91,
-     "days": 1754
+     "date": "2026-12-01",
+     "ret_pct": 6.08,
+     "days": 1755
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2019-09-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-02-17",
@@ -9065,14 +9065,14 @@
      "mdd_pct": -11.38
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 0.9,
-     "days": 1647
+     "date": "2026-12-01",
+     "ret_pct": 0.12,
+     "days": 1648
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2020-02-20",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-02-20",
@@ -9126,14 +9126,14 @@
      "mdd_pct": -14.68
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -0.73,
-     "days": 1644
+     "date": "2026-12-01",
+     "ret_pct": -1.51,
+     "days": 1645
     }
    },
    "verdict": "failed",
    "verdict_at": "2020-02-25",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-06-01",
@@ -9187,14 +9187,14 @@
      "mdd_pct": -6.89
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 3.6,
-     "days": 1576
+     "date": "2026-12-01",
+     "ret_pct": 2.79,
+     "days": 1577
     }
    },
    "verdict": "failed",
    "verdict_at": "2020-06-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-06-16",
@@ -9248,14 +9248,14 @@
      "mdd_pct": -17.28
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 2.48,
-     "days": 1565
+     "date": "2026-12-01",
+     "ret_pct": 1.69,
+     "days": 1566
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2020-06-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-10-12",
@@ -9309,14 +9309,14 @@
      "mdd_pct": -5.82
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -14.7,
-     "days": 1489
+     "date": "2026-12-01",
+     "ret_pct": -15.36,
+     "days": 1490
     }
    },
    "verdict": "failed",
    "verdict_at": "2020-10-15",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2020-11-09",
@@ -9370,14 +9370,14 @@
      "mdd_pct": -4.15
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -17.41,
-     "days": 1469
+     "date": "2026-12-01",
+     "ret_pct": -18.05,
+     "days": 1470
     }
    },
    "verdict": "failed",
    "verdict_at": "2020-11-12",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2021-02-19",
@@ -9417,7 +9417,7 @@
      "date": "2021-02-24",
      "ret_pct": -5.91,
      "above20_pct": 70.4,
-     "above20_need_pct": 69.2,
+     "above20_need_pct": 69.1,
      "amt_keep": 1.08,
      "confirmed": false
     },
@@ -9431,14 +9431,14 @@
      "mdd_pct": -13.98
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -28.8,
-     "days": 1401
+     "date": "2026-12-01",
+     "ret_pct": -29.36,
+     "days": 1402
     }
    },
    "verdict": "failed",
    "verdict_at": "2021-02-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2022-04-29",
@@ -9477,7 +9477,7 @@
     "t3": {
      "date": "2022-05-09",
      "ret_pct": -3.46,
-     "above20_pct": 23.0,
+     "above20_pct": 23.1,
      "above20_need_pct": 30.0,
      "amt_keep": 0.8,
      "confirmed": false
@@ -9492,14 +9492,14 @@
      "mdd_pct": -5.23
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 2.44,
-     "days": 1111
+     "date": "2026-12-01",
+     "ret_pct": 1.64,
+     "days": 1112
     }
    },
    "verdict": "failed",
    "verdict_at": "2022-05-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2022-10-14",
@@ -9553,14 +9553,14 @@
      "mdd_pct": -8.78
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 7.07,
-     "days": 1001
+     "date": "2026-12-01",
+     "ret_pct": 6.24,
+     "days": 1002
     }
    },
    "verdict": "failed",
    "verdict_at": "2022-10-19",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2022-11-01",
@@ -9614,14 +9614,14 @@
      "mdd_pct": -6.0
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 13.21,
-     "days": 989
+     "date": "2026-12-01",
+     "ret_pct": 12.33,
+     "days": 990
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2022-11-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2023-08-29",
@@ -9675,14 +9675,14 @@
      "mdd_pct": -4.59
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 8.55,
-     "days": 786
+     "date": "2026-12-01",
+     "ret_pct": 7.71,
+     "days": 787
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2023-09-01",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2023-11-06",
@@ -9736,14 +9736,14 @@
      "mdd_pct": -4.75
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 13.26,
-     "days": 743
+     "date": "2026-12-01",
+     "ret_pct": 12.38,
+     "days": 744
     }
    },
    "verdict": "failed",
    "verdict_at": "2023-11-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-02-08",
@@ -9797,14 +9797,14 @@
      "mdd_pct": -6.46
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 22.27,
-     "days": 676
+     "date": "2026-12-01",
+     "ret_pct": 21.32,
+     "days": 677
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2024-02-21",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-02-29",
@@ -9858,14 +9858,14 @@
      "mdd_pct": -2.8
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 17.01,
-     "days": 667
+     "date": "2026-12-01",
+     "ret_pct": 16.1,
+     "days": 668
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-03-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-04-29",
@@ -9919,14 +9919,14 @@
      "mdd_pct": -2.62
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 13.53,
-     "days": 627
+     "date": "2026-12-01",
+     "ret_pct": 12.65,
+     "days": 628
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2024-05-07",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-07-11",
@@ -9980,14 +9980,14 @@
      "mdd_pct": -5.58
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 18.63,
-     "days": 578
+     "date": "2026-12-01",
+     "ret_pct": 17.71,
+     "days": 579
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-07-16",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-07-31",
@@ -10041,14 +10041,14 @@
      "mdd_pct": -4.52
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 19.53,
-     "days": 564
+     "date": "2026-12-01",
+     "ret_pct": 18.6,
+     "days": 565
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-08-05",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-08-30",
@@ -10102,14 +10102,14 @@
      "mdd_pct": -25.77
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 23.87,
-     "days": 542
+     "date": "2026-12-01",
+     "ret_pct": 22.91,
+     "days": 543
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-09-04",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-09-19",
@@ -10163,14 +10163,14 @@
      "mdd_pct": -24.91
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 28.73,
-     "days": 530
+     "date": "2026-12-01",
+     "ret_pct": 27.73,
+     "days": 531
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2024-09-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-09-24",
@@ -10224,14 +10224,14 @@
      "mdd_pct": -21.24
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 22.75,
-     "days": 527
+     "date": "2026-12-01",
+     "ret_pct": 21.79,
+     "days": 528
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2024-09-27",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-09-27",
@@ -10285,14 +10285,14 @@
      "mdd_pct": -12.98
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 11.09,
-     "days": 524
+     "date": "2026-12-01",
+     "ret_pct": 10.22,
+     "days": 525
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-10-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-09-30",
@@ -10346,14 +10346,14 @@
      "mdd_pct": -10.99
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 2.4,
-     "days": 523
+     "date": "2026-12-01",
+     "ret_pct": 1.6,
+     "days": 524
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-10-10",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-10-08",
@@ -10407,14 +10407,14 @@
      "mdd_pct": -10.99
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": -3.33,
-     "days": 522
+     "date": "2026-12-01",
+     "ret_pct": -4.08,
+     "days": 523
     }
    },
    "verdict": "failed",
    "verdict_at": "2024-10-11",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2024-11-05",
@@ -10468,14 +10468,14 @@
      "mdd_pct": -7.37
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 1.72,
-     "days": 502
+     "date": "2026-12-01",
+     "ret_pct": 0.93,
+     "days": 503
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2024-11-08",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2025-02-06",
@@ -10514,7 +10514,7 @@
     "t3": {
      "date": "2025-02-11",
      "ret_pct": 1.05,
-     "above20_pct": 88.1,
+     "above20_pct": 88.0,
      "above20_need_pct": 84.0,
      "amt_keep": 1.16,
      "confirmed": true
@@ -10529,14 +10529,14 @@
      "mdd_pct": -3.41
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 7.06,
-     "days": 442
+     "date": "2026-12-01",
+     "ret_pct": 6.23,
+     "days": 443
     }
    },
    "verdict": "confirmed",
    "verdict_at": "2025-02-11",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2025-02-19",
@@ -10576,7 +10576,7 @@
      "date": "2025-02-24",
      "ret_pct": 0.75,
      "above20_pct": 78.9,
-     "above20_need_pct": 79.5,
+     "above20_need_pct": 79.4,
      "amt_keep": 1.17,
      "confirmed": false
     },
@@ -10590,14 +10590,14 @@
      "mdd_pct": -3.12
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 4.42,
-     "days": 433
+     "date": "2026-12-01",
+     "ret_pct": 3.61,
+     "days": 434
     }
    },
    "verdict": "failed",
    "verdict_at": "2025-02-24",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2025-05-06",
@@ -10637,7 +10637,7 @@
      "date": "2025-05-09",
      "ret_pct": 0.99,
      "above20_pct": 79.5,
-     "above20_need_pct": 86.0,
+     "above20_need_pct": 85.9,
      "amt_keep": 0.99,
      "confirmed": false
     },
@@ -10651,14 +10651,14 @@
      "mdd_pct": -3.42
     },
     "latest": {
-     "date": "2026-11-30",
-     "ret_pct": 8.03,
-     "days": 383
+     "date": "2026-12-01",
+     "ret_pct": 7.19,
+     "days": 384
     }
    },
    "verdict": "failed",
    "verdict_at": "2025-05-09",
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   },
   {
    "date": "2026-11-30",
@@ -10688,17 +10688,28 @@
     "stop_below": 4026.77,
     "stop_pct": -2.13
    },
-   "settle": {},
+   "settle": {
+    "t1": {
+     "date": "2026-12-01",
+     "ret_pct": -0.78,
+     "low_pct": -1.16
+    },
+    "latest": {
+     "date": "2026-12-01",
+     "ret_pct": -0.78,
+     "days": 1
+    }
+   },
    "verdict": "open",
    "verdict_at": null,
-   "settled_through": "2026-11-30"
+   "settled_through": "2026-12-01"
   }
  ],
  "coverage": {
   "start": "2005-01-04",
-  "end": "2026-11-30",
-  "days": 5320
+  "end": "2026-12-01",
+  "days": 5321
  },
- "updated_at": "2026-11-30",
+ "updated_at": "2026-12-01",
  "engine_version": 2
 }

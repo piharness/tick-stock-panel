@@ -348,7 +348,24 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
 
     from app.indicators.pipeline import compute_indicators, compute_limit_signals
     warmup_start = batch_start - timedelta(days=warmup_days)
-    df = pl.scan_parquet(enriched_dir / "**" / "*.parquet").filter(
+
+    # 取数必须裁剪到区间触及的分区。原来这里是整表 glob ——
+    # `scan_parquet(dir/"**"/"*.parquet").filter(date 区间)`: DuckDB 会为 5,321 个
+    # 分区各开一次 footer 才发现日期不匹配。实测单批 **18,990ms**, 而 60 天窗口
+    # 只有 59 个文件 (枚举 150ms + 扫描 182ms) ⇒ **332ms, 57×**。
+    # 外层 45 批 ⇒ 这一项就是那 19 分钟里的 14 分钟。
+    prune = getattr(repo, "_partition_files_in_range", None)
+    files = prune(enriched_dir.name, warmup_start, batch_end) if prune else None
+    if files is None:
+        # 目录读不到 (或调用方是只实现了 data_dir 的最小桩):
+        # 退回整表 glob, 行为与裁剪前完全一致。
+        lazy = pl.scan_parquet(enriched_dir / "**" / "*.parquet")
+    elif not files:
+        return pl.DataFrame()   # 区间内确实没有分区, 正确答案就是空
+    else:
+        lazy = pl.scan_parquet(files)
+
+    df = lazy.filter(
         (pl.col("date") >= warmup_start) & (pl.col("date") <= batch_end)
     ).collect()
     if df.is_empty():
@@ -949,7 +966,23 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
 
 
 def enriched_date_set(repo) -> set[date]:
-    """扫描 kline_daily_enriched 分区目录, 返回所有已有日期集合。"""
+    """enriched 覆盖的交易日集合。
+
+    首选表目录: 原来这里 `glob("date=*/part.parquet")` 要遍历 5,343 个分区,
+    实测 **6,969ms**, 而它被 `_scan_enriched_fallback` **每批调一次**
+    (今天 45 批 ⇒ 5 分钟只用来数日期)。目录读一次 11ms。
+
+    目录缺失时保留原 glob, 行为不变。
+    """
+    from app import catalog
+
+    try:
+        days = catalog.read_days(repo.store.data_dir, "enriched")
+    except Exception:  # noqa: BLE001 —— 目录不可用只降级为慢路径
+        days = None
+    if days is not None:
+        return set(days)
+
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
     dates: set[date] = set()
     if not enriched_dir.exists():
