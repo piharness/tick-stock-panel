@@ -90,9 +90,13 @@ export function Daily() {
     ? [...payload.industries].filter(i => i.status === 'CANDIDATE').sort((a, b) => a.dd - b.dd)
     : []
   const asof = payload?.meta.asof
-  // 六格仓位（规则章预注册）：每笔 = 当时权益 / 6 ≈ 16.7%。候选卡把它带到手边，
-  // 金额以「最近收盘估算」，实际按成交时权益计算 —— 与账户指令同一口径。
-  const slot = account ? account.state.equity / 6 : null
+  const symbolNames = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const c of payload?.industries ?? []) {
+      if (c.best_symbol && c.best_name) m.set(c.best_symbol, c.best_name)
+    }
+    return m
+  }, [payload])
   // 段首口径只有一份：账户脚本的「候选段首」（status 首过四条 + 60 日冷却），
   // 与「明日待办」的 BUY 指令同集合。账本事件是「回撤首次进入区间」的位置证据，
   // 2026-11-27 两者分叉过（账本=电子、可执行=有色）—— 所以这里不读账本。
@@ -131,7 +135,7 @@ export function Daily() {
               <span aria-hidden className="text-border">·</span>
               <span>沪深300 {payload.market.hs300_close}</span>
               <span aria-hidden className="text-border">·</span>
-              <span>V1 已结算 {payload.ledger.v1.progress ?? '—'}</span>
+              <span>V1 结算 {payload.ledger.v1.progress ?? '—'}</span>
             </p>
           )}
         </div>
@@ -167,7 +171,7 @@ export function Daily() {
       )}
 
       {/* ------------------------------------------------ 01 今天 */}
-      <section id="today" className="mt-14 scroll-mt-24">
+      <section id="today" className="mt-10 scroll-mt-24">
         {payload
           ? <Today payload={payload} segFirst={segKnown ? segFirst.length : null} />
           : <Offline err={err} />}
@@ -175,15 +179,15 @@ export function Daily() {
 
       {/* ------------------------------------------------ 02 候选卡 */}
       {payload && candidates.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-10">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="flex items-baseline gap-2.5 text-[17px] font-semibold tracking-[-0.01em] text-foreground">
-              候选行业
+              候选观察
               <span className="rounded-full bg-accent/[0.08] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-accent">
                 {candidates.length}
               </span>
             </h2>
-            <span className="text-[11px] text-muted">段首优先 · 组内按回撤深度排 · 点卡片看载体 K 线</span>
+            <span className="text-[11px] text-muted">候选 ≠ 买入 · 只有段首会生成指令 · 点卡片看 K 线</span>
           </div>
           {segFirst.length > 0 && (
             <div className="mt-5 text-[11px] font-medium tracking-[0.1em] text-accent">段首 · 今日首次满足四条，账户按此买入</div>
@@ -191,7 +195,7 @@ export function Daily() {
           {segFirst.length > 0 && (
             <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {segFirst.map(c => (
-                <CandidateCard key={c.industry} c={c} payload={payload} slot={slot} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
+                <CandidateCard key={c.industry} c={c} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
               ))}
             </div>
           )}
@@ -203,7 +207,7 @@ export function Daily() {
           {ongoing.length > 0 && (
             <div className={cn('grid gap-4 sm:grid-cols-2 lg:grid-cols-3', segKnown ? 'mt-3' : 'mt-5')}>
               {ongoing.map(c => (
-                <CandidateCard key={c.industry} c={c} payload={payload} slot={slot} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
+                <CandidateCard key={c.industry} c={c} onOpen={setPreview} onAdd={() => c.best_symbol && addWatch.mutate({ symbol: c.best_symbol })} added={c.best_symbol ? !!added[c.best_symbol] : false} />
               ))}
             </div>
           )}
@@ -211,30 +215,8 @@ export function Daily() {
       )}
 
       {/* ------------------------------------------------ 03 明日待办 */}
-      <DailySection id="account" title="明日待办" note="账户指令由脚本生成；无指令时，下面每一条都是「不操作」">
-        <AccountCard account={account} err={accountErr} />
-        {payload && payload.counts.candidate > 0 && (
-          <div className="mt-7 border-t border-border pt-4">
-            <div className="text-[11px] font-medium tracking-[0.1em] text-muted">触发预案</div>
-            <p className="mt-2 max-w-[46em] text-[13px] leading-[1.8] text-secondary">
-              {segFirst.length > 0
-                ? `今天段首 ${segFirst.length} 个（${segFirst.map(c => c.industry).join('、')}），上方指令已按此下买入；其余 ${ongoing.length} 个候选属于延续段，账户不重复买入。`
-                : segKnown
-                  ? `候选 ${payload.counts.candidate} 个全是延续信号：明日无买入。明天收盘若确认新增段首（四条全过且当日未触发），按`
-                  : '账户快照未就绪，暂时分不清段首与延续 —— 先运行 etf_watch_account.py，再核对上面的指令。'}
-              {segFirst.length === 0 && segKnown && (
-                <button
-                  type="button"
-                  onClick={() => openFold('next')}
-                  className="mx-1 inline-flex items-baseline text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                >
-                  「触发后的四步」
-                </button>
-              )}
-              {segFirst.length === 0 && segKnown && '执行：确认载体 → 复核不买清单 → 按六格定仓 → 次日开盘限价。'}
-            </p>
-          </div>
-        )}
+      <DailySection id="account" title="明日待办" note="仅列下一交易日的动作">
+        <AccountCard account={account} err={accountErr} symbolNames={symbolNames} />
       </DailySection>
 
       {/* ------------------------------------------------ 04 反例登记 */}
@@ -243,13 +225,13 @@ export function Daily() {
       </DailySection>
 
       {/* ------------------------------------------------ 05 参考区（默认收起） */}
-      <div className="mt-14 border-t border-border pt-2">
+      <div className="mt-10 border-t border-border pt-2">
         <Fold id="scan" title="判定明细：四条判据逐行业" hint="按判定优先级排，同档按回撤深度">
           {payload
             ? <ScanTable payload={payload} swipeHint />
             : <Empty text="扫描结果未就绪，判定表暂不可用。先看上方命令。" />}
         </Fold>
-        <Fold id="ledger" title="历史信号 · 事件账本" hint="回看历史候选 · 只增不改 · 同月多行业记为 1 簇">
+        <Fold id="ledger" title="事件账本" hint="触发日、当时 ETF 与 20 日持有/结算进度">
           {payload ? <Ledger payload={payload} /> : <Empty text="还没有账本记录。第一条信号会在触发日写入。" />}
         </Fold>
         <Fold id="cash" title="现金腿：短融打底 + 国债锚（影子方案）" hint="腿 1 空仓时钱放在哪 · 不构成 02 的下单依据">
@@ -302,68 +284,60 @@ function DailySection({ id, title, note, children }: { id: string; title: string
   )
 }
 
-/** 01 今天：一个数字回答一个问题。0 也是答案，而且是常见的答案。 */
+/** 01 今天：先回答「下一交易日做什么」，候选与入账只作次级证据，不抢注意力。 */
 function Today({ payload, segFirst }: { payload: EtfWatchPayload; segFirst: number | null }) {
-  const { candidate, in_band, industries, signal, clusters_today } = payload.counts
-  const has = candidate > 0
+  const { candidate } = payload.counts
+  const todayEvents = [...payload.ledger.events].filter(e => e.date === payload.meta.asof)
+  const headline = segFirst == null
+    ? '等待账户确认'
+    : segFirst > 0
+      ? `明日买入 ${segFirst} 个行业`
+      : '明日无新买入'
+  const sub = segFirst == null
+    ? '账户快照未就绪，段首暂分不清；明日买不买以下方「明日待办」为准。'
+    : segFirst > 0
+      ? '段首首次满足四条，按限价买入，详见「明日待办」。'
+      : candidate > 0
+        ? `${candidate} 个候选都是延续段：只观察、不重复买入，等下一个段首。`
+        : '当前无四条全过行业，保持空仓等待。'
 
   return (
-    <div>
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
-        <span
-          className={cn(
-            'font-mono text-[72px] font-semibold leading-none tracking-[-0.04em] tabular-nums',
-            has ? 'text-accent' : 'text-muted/50',
-          )}
-        >
-          {candidate}
-        </span>
-        <div className="pb-2">
-          <div className="text-[17px] font-medium text-foreground">
-            {has ? '个行业四条全过' : '今日无四条全过'}
-          </div>
-          <div className="mt-1.5 text-[13px] leading-[1.6] text-secondary">
-            {has
-              ? (segFirst == null
-                  ? '段首待账户脚本确认 —— 明日买不买只看「明日待办」的指令'
-                  : segFirst > 0
-                    ? `段首 ${segFirst} 个 —— 明日开盘按限价买入，见「明日待办」`
-                    : '全是延续信号 —— 明日无买入，等下一个段首')
-              : '明日无买入。区间内不等于可下注 —— 形态或容量不过就不做。'}
-          </div>
-        </div>
-      </div>
-      <div className="mt-7 grid grid-cols-3 gap-x-7 gap-y-4 sm:max-w-[520px]">
-        <Figure k="区间内" v={`${in_band}/${industries}`} />
-        <Figure k="高波信号" v={String(signal)} />
-        <Figure k="今日事件簇" v={String(clusters_today)} />
+    <div className="border-y border-border py-6">
+      <div className="text-[11px] font-medium tracking-[0.14em] text-muted">下一交易日</div>
+      <div className="mt-2 text-[30px] font-semibold leading-[1.1] tracking-[-0.02em] text-foreground">{headline}</div>
+      <p className="mt-2 max-w-[46em] text-[13px] leading-[1.7] text-secondary">{sub}</p>
+      <div className="mt-6 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[400px]">
+        <Figure k="当前候选" v={`${candidate} 个`} d={candidate > 0 ? '四条全过，非买入清单' : '今日无四条全过'} />
+        <Figure
+          k="今日新入账"
+          v={`${todayEvents.length} 个`}
+          d={todayEvents.length ? todayEvents.map(e => `${e.industry} · ${e.best_symbol ?? '—'}`).join('、') : '账本无新增事件'}
+        />
       </div>
     </div>
   )
 }
 
-function Figure({ k, v, tone, hint }: { k: string; v: string; tone?: 'accent'; hint?: string }) {
+function Figure({ k, v, d, tone, hint }: { k: string; v: string; d?: string; tone?: 'accent'; hint?: string }) {
   return (
     <div className="border-t border-border/70 pt-2.5">
       <div className="text-[11px] text-muted" title={hint}>{k}</div>
-      <div className={cn('mt-1.5 font-mono text-[17px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
+      <div className={cn('mt-1.5 font-mono text-[18px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
+      {d && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
     </div>
   )
 }
 
-/** 02 候选卡：一卡一个行业，可点开载体 K 线、可加自选 —— 看和存都不用离开本页。 */
+/** 02 候选卡：一卡一个行业，写明载体代码与名称，可点开 K 线、可加自选。 */
 function CandidateCard({
-  c, payload, slot, onOpen, onAdd, added,
+  c, onOpen, onAdd, added,
 }: {
   c: EtfWatchIndustry
-  payload: EtfWatchPayload
-  slot: number | null
   onOpen: (v: { symbol: string; name: string | null; industry: EtfWatchIndustry }) => void
   onAdd: () => void
   added: boolean
 }) {
   const amt = c.amt20 >= 1e8 ? `${(c.amt20 / 1e8).toFixed(1)} 亿` : `${(c.amt20 / 1e4).toFixed(0)} 万`
-  const trig = lastTrigger(payload, c.industry)
   return (
     <div
       role="button"
@@ -382,9 +356,10 @@ function CandidateCard({
             {/* 回撤 = 已跌到的位置：A 股语义里「跌」用绿，这一页红绿只表示涨跌 */}
             <span className="font-mono text-[13px] tabular-nums text-bear">{(c.dd * 100).toFixed(1)}%</span>
           </div>
-          <div className="mt-1 truncate text-[12px] text-muted" title={c.best_name ?? undefined}>
+          <div className="mt-1 truncate text-[12px] text-secondary" title={c.best_name ?? undefined}>
             {c.best_name ?? '—'}
           </div>
+          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-muted">{c.best_symbol ?? '无载体'}</div>
         </div>
         <button
           type="button"
@@ -403,21 +378,7 @@ function CandidateCard({
         </button>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[11.5px]">
-        {trig ? (
-          <>
-            {/* 账本口径：位置证据，不是买入口径（买不买看上面的段首分组）。 */}
-            <span className="text-muted" title="账本记的是该行业最近一次「四条全过」事件；它证明位置与资格曾经同时成立，不代表今天可以买">账本触发 {trig.date}</span>
-            {trig.rel != null
-              ? <span className={cn('font-mono tabular-nums', trig.rel >= 0 ? 'text-bull' : 'text-bear')}>{fmtSigned(trig.rel)}bp</span>
-              : <span className="text-muted">待到期</span>}
-          </>
-        ) : (
-          <span className="text-muted">账本内首次触发</span>
-        )}
-      </div>
-
-      <div className="mt-4 grid grid-cols-3 gap-x-3 border-t border-border/60 pt-3">
+      <div className="mt-4 grid grid-cols-2 gap-x-3 border-t border-border/60 pt-3">
         <Figure
           k="波动分位"
           v={c.vol_pct != null ? `${Math.round(c.vol_pct * 100)}%` : '—'}
@@ -425,11 +386,6 @@ function CandidateCard({
           hint="20 日已实现波动的 500 日分位；蓝色 = 满足形态闸（>66%）"
         />
         <Figure k="20日均额" v={amt} />
-        <Figure
-          k="一格(权益/6)"
-          v={slot != null ? fmtWan(slot) : '—'}
-          hint="规则章预注册的六格仓位：每笔 = 当时权益 ÷ 6 ≈ 16.7%；金额按最近收盘估算，实际按成交时权益计算"
-        />
       </div>
       {c.reasons.length > 0 && (
         <p className="mt-3 line-clamp-2 text-[11px] leading-[1.6] text-muted" title={c.reasons.join('；')}>
@@ -438,26 +394,6 @@ function CandidateCard({
       )}
     </div>
   )
-}
-
-/** 该行业最近一次「四条全过」的事件与其 20 日相对结算。 */
-function lastTrigger(payload: EtfWatchPayload, industry: string): { date: string; rel: number | null } | null {
-  const ev = [...payload.ledger.events]
-    .filter(e => e.industry === industry && e.qualified)
-    .sort((a, b) => (a.date < b.date ? 1 : -1))[0]
-  if (!ev) return null
-  const s = payload.ledger.settles.find(x => x.id === ev.id)
-  return { date: ev.date.slice(5), rel: s ? Math.round(s.rel20 * 1e4) : null }
-}
-
-/** 数字带符号：正数显式 +，负数用真减号 U+2212（与图书馆 fmtBp 同一视觉约定）。 */
-function fmtSigned(v: number): string {
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}`
-}
-
-/** 元 → 万元显示；不足 1 万保持元。 */
-function fmtWan(v: number): string {
-  return v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : `${Math.round(v).toLocaleString('zh-CN')} 元`
 }
 
 /** 接口未就绪：给命令，不给空白（与图书馆的空态同一原则）。 */
@@ -483,19 +419,10 @@ function Offline({ err }: { err: string }) {
           </p>
         </>
       )}
-      <div className="mt-7 grid grid-cols-3 gap-x-7 gap-y-4 sm:max-w-[520px]">
-        <Figure k="区间内" v="—" />
-        <Figure k="高波信号" v="—" />
-        <Figure k="今日事件簇" v="—" />
+      <div className="mt-7 grid grid-cols-2 gap-x-7 gap-y-4 sm:max-w-[400px]">
+        <Figure k="当前候选" v="—" />
+        <Figure k="今日新入账" v="—" />
       </div>
     </div>
   )
-}
-
-/** 打开本页折叠并滚动到位（触发预案 → 触发四步）。 */
-function openFold(id: string) {
-  const el = document.getElementById(id) as HTMLDetailsElement | null
-  if (!el) return
-  el.open = true
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }

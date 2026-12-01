@@ -174,7 +174,7 @@ it('接口未就绪时给命令与占位数字，不空白也不报错', async (
   expect(text).toContain('python analysis/etf_watch.py')
   // 空态必须顺手说清「不要回测」——否则读者会用回测去填这 3 个坑
   expect(text).toContain('不要回测')
-  expect(text).toContain('账户指令')
+  expect(text).toContain('明日待办')
 })
 
 // 这两条从 StructuralEdge.test.tsx 搬来（2026-11-27）：拆页后判定表与账本口径归雷达，
@@ -189,12 +189,11 @@ it('判定表把被拦的理由原样带出，而不是只留一个状态标签'
 it('账本写清触发日、当时ETF与真实持有进度，不再泛称待到期', async () => {
   const el = await render()
   const text = el.textContent ?? ''
-  expect(text).toContain('数簇不数行')
-  expect(text).toContain('同月多行业记为 1 簇')
+  expect(text).toContain('按自然月聚簇、不按行业行数')
   expect(text).toContain('触发日')
   expect(text).toContain('当时 ETF')
   expect(text).toContain('159363')
-  expect(text).toContain('2026-11-23 进场 · 6/20 日')
+  expect(text).toContain('11-23 进场 · 6/20 日')
   expect(text).not.toContain('待到期')
 })
 
@@ -210,7 +209,7 @@ it('首屏先回答明日动作，候选卡给载体代码且不重复账户级�
   expect(text).not.toContain('高波信号')
   const cards = Array.from(el.querySelectorAll('section')).find(s => s.textContent?.includes('候选观察'))
   expect(cards?.textContent).toContain('军工')
-  expect(cards?.textContent).toContain('512710.SH')
+  expect(cards?.textContent).toContain('512710')
   expect(cards?.textContent).toContain('创业板人工智能ETF华宝')
   const addBtn = cards?.querySelector('[aria-label*="加入自选观察池"]') as HTMLButtonElement | null
   expect(addBtn).not.toBeNull()
@@ -220,7 +219,7 @@ it('首屏先回答明日动作，候选卡给载体代码且不重复账户级�
   expect(text).toContain('段首 · 今日首次满足四条')
   expect(text).toContain('延续 · 已在候选段内')
   expect(text).toContain('明日待办')
-  expect(text).toContain('明日无操作')
+  expect(text).toContain('继续持有')
 })
 
 // 2026-11-27 的真实分叉：账本记电子（回撤重回区间），账户段首是有色。
@@ -243,7 +242,7 @@ it('账户快照没有段首字段时，宁可不分组也不退回账本口径'
   account.seg_first = undefined
   const el = await render()
   const text = el.textContent ?? ''
-  expect(text).toContain('段首待账户快照确认')
+  expect(text).toContain('账户快照未就绪，段首暂分不清')
   expect(text).not.toContain('延续 · 已在候选段内')
 })
 

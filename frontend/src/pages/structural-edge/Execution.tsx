@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 import type { EtfWatchAccount, EtfWatchCashLeg, EtfWatchPayload, PositionArtPayload } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { CrossLink } from './Shell'
-import { Callout, DataTable, type Col, Empty, StatGrid, Tag, Tile } from './ui'
+import { Callout, DataTable, type Col, Empty, fmtBp, StatGrid, Tag, Tile } from './ui'
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 
@@ -24,24 +24,47 @@ type Ev = EtfWatchPayload['ledger']['events'][number]
 
 const fmtMoney = (v: number) => Math.round(v).toLocaleString('zh-CN')
 
-export function AccountCard({ account, err }: { account: EtfWatchAccount | null; err: string }) {
+export function AccountCard({ account, err, symbolNames }: {
+  account: EtfWatchAccount | null
+  err: string
+  symbolNames?: ReadonlyMap<string, string>
+}) {
   if (!account) {
     return <Empty text={`先跑 python analysis/etf_watch_account.py 生成账户快照${err ? `（${err}）` : ''}。`} />
   }
   const s = account.state
+  const positions = s.leg1.positions
   const stats = [
     { k: '权益', v: fmtMoney(s.equity), d: `纸面 · 初始 ${fmtMoney(account.meta.init)}` },
+    { k: '策略 ETF', v: positions.length ? `${positions.length} 只` : '空仓', d: positions.length ? fmtMoney(s.leg1.value) : '等待下一个段首信号' },
     { k: '债券 511010', v: fmtMoney(s.defensive.value), d: `占比 ${(s.defensive.weight * 100).toFixed(1)}%` },
-    {
-      k: '腿 1 持仓',
-      v: s.leg1.positions.length ? `${s.leg1.positions.length} 只` : '空仓',
-      d: s.leg1.positions.length ? fmtMoney(s.leg1.value) : '等待下一个段首信号',
-    },
     { k: '现金', v: fmtMoney(s.cash), d: '货币基金口径计息' },
   ]
   return (
     <div>
       <StatGrid items={stats} />
+
+      {positions.length > 0 && (
+        <>
+          <div className="mt-7 border-t border-border pt-3 text-[11px] font-medium tracking-[0.1em] text-muted">
+            当前持仓 · {positions.length} 只
+          </div>
+          <ol className="border-b border-border/60">
+            {positions.map(p => {
+              const name = (p.symbol && symbolNames?.get(p.symbol)) || '行业 ETF'
+              return (
+                <li key={`${p.industry}-${p.symbol}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border/60 py-2.5 text-[13px]">
+                  <span className="font-medium text-foreground">{p.industry} · {name}</span>
+                  <span className="font-mono text-[12px] tabular-nums text-muted">{p.symbol}</span>
+                  <span className="text-[12px] text-muted">{p.entry} 入场</span>
+                  <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
+                </li>
+              )
+            })}
+          </ol>
+        </>
+      )}
+
       {account.instructions.length ? (
         <ol className="mt-7 border-t border-border">
           {account.instructions.map((i: EtfWatchAccount['instructions'][number]) => (
@@ -66,15 +89,13 @@ export function AccountCard({ account, err }: { account: EtfWatchAccount | null;
         /* 无指令 ≠ 没有答案。每天要回答的正是「明天什么都不做对不对」，
          * 所以无指令时把三条腿的「不操作」逐条列出来，而不是一句带过。 */
         <div className="mt-7 border-t border-border">
-          <TodoRow label="腿 1" action="明日无操作" why={s.leg1.positions.length ? `持仓 ${s.leg1.positions.length} 只，未收到卖出指令` : '空仓 · 无新信号'} />
-          <TodoRow label="债券" action="明日无操作" why={`占比 ${(s.defensive.weight * 100).toFixed(1)}%，已对齐目标`} />
+          <TodoRow label="策略 ETF" action="继续持有" why={positions.length ? `${positions.length} 只 · 明日无卖出指令` : '空仓 · 无新信号'} />
+          <TodoRow label="债券" action="不调整" why={`占比 ${(s.defensive.weight * 100).toFixed(1)}%，已对齐目标`} />
           <TodoRow label="现金" action="不动" why="货币基金口径计息" />
         </div>
       )}
       <p className="mt-4 max-w-[46em] text-[12px] leading-[1.7] text-muted">
-        {account.meta.entry?.note ?? '买入是次日开盘限价（信号收盘 ×1.03 封顶），未成交即放弃；回测仍按 t+1 收盘（保守口径）。'}
-        {' '}{account.asof} 收盘 · 执行层与 V1 判定层独立 · 金额按最近收盘估算，实际按成交时权益计算 ·
-        流程见 docs/structural-edge/account-runbook.md
+        {account.asof} 收盘 · 纸面账户 · 指令金额为估算，实际按成交时权益计算
       </p>
     </div>
   )
@@ -238,34 +259,61 @@ export function RegisterCard({ art, err }: { art: PositionArtPayload | null; err
 // ---------------------------------------------------------------- 03 账本
 
 export function Ledger({ payload }: { payload: EtfWatchPayload }) {
+  const settles = payload.ledger.settles
+  const pending = new Map((payload.ledger.pending ?? []).map(p => [p.id, p]))
+  const events = [...payload.ledger.events].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.industry.localeCompare(b.industry)))
+
   const evCols: Col<Ev>[] = [
-    { head: '日期', render: e => <span className="font-mono text-[11px] tabular-nums">{e.date}</span> },
-    { head: '行业', render: e => e.industry },
-    { head: 'dd', render: e => <span className="font-mono tabular-nums">{pct(e.dd)}</span> },
+    { head: '触发日', render: e => <span className="font-mono text-[11px] tabular-nums">{e.date}</span>, w: '96px' },
+    { head: '行业', render: e => e.industry, w: '64px' },
+    { head: '回撤', render: e => <span className="font-mono tabular-nums">{pct(e.dd)}</span>, align: 'right', w: '68px' },
     {
-      head: '信号',
+      head: '当时 ETF',
       render: e => (
-        <Tag tone={e.signal ? (e.qualified ? 'ok' : 'warn') : 'muted'}>
-          {e.signal ? (e.qualified ? '高波·可下注' : '高波·被排除') : '低波·已弃'}
-        </Tag>
+        <span>
+          <span className="block text-[12.5px] text-foreground">{e.best_name ?? '—'}</span>
+          <span className="font-mono text-[11px] tabular-nums text-muted">{e.best_symbol ?? ''}</span>
+        </span>
       ),
+      w: '180px',
     },
     {
-      head: '20 日相对',
+      head: '记录',
+      render: e => (
+        <Tag tone={e.qualified ? 'ok' : e.signal ? 'warn' : 'muted'}>
+          {e.qualified ? '四条全过' : e.signal ? '高波 · 未全过' : '低波 · 不计数'}
+        </Tag>
+      ),
+      w: '110px',
+    },
+    {
+      head: '20 日 · 行业净值',
       render: e => {
-        const s = payload.ledger.settles.find(x => x.id === e.id)
-        return (
-          <span className={cn('font-mono tabular-nums', s ? (s.rel20 >= 0 ? 'text-bull' : 'text-bear') : 'text-muted')}>
-            {s ? `${(s.rel20 * 1e4).toFixed(0)}bp` : '待到期'}
-          </span>
-        )
+        const s = settles.find(x => x.id === e.id)
+        if (s) {
+          return (
+            <span>
+              <span className={cn('font-mono tabular-nums', s.rel20 >= 0 ? 'text-bull' : 'text-bear')}>{fmtBp(Math.round(s.rel20 * 1e4))}bp</span>
+              <span className="block font-mono text-[11px] tabular-nums text-muted">{s.exit} 结算</span>
+            </span>
+          )
+        }
+        const p = pending.get(e.id)
+        const state = p?.status === 'WAITING_ENTRY'
+          ? <span className="font-mono text-[11px] tabular-nums text-muted">等待 t+1 进场</span>
+          : p?.status === 'UNAVAILABLE'
+            ? <span className="font-mono text-[11px] tabular-nums text-muted">暂不可结算</span>
+            : p?.status === 'PENDING'
+              ? <span className="font-mono text-[11px] tabular-nums text-muted">{p.entry?.slice(5)} 进场 · {p.elapsed}/{p.hold} 日</span>
+              : <span className="font-mono text-[11px] tabular-nums text-muted">进度待更新</span>
+        return <span><span className="text-secondary">未结算</span><span className="block">{state}</span></span>
       },
+      w: '150px',
     },
   ]
 
-  const th = payload.meta.thresholds
   const v1 = payload.ledger.v1
-  const events = payload.ledger.events
+  const required = v1.required ?? 3
 
   return (
     <div>
@@ -277,23 +325,13 @@ export function Ledger({ payload }: { payload: EtfWatchPayload }) {
           rows={events}
           rowKey={e => e.id}
           dense
-          reason={`${events.length} 条 · 只增不改 · 同月多行业记为 1 簇`}
+          minWidth={840}
+          reason={`${events.length} 条 · 日期均为触发日；t+1 收盘进场，20 个交易日后按行业净值结算。`}
         />
       )}
 
-      <div className="mt-6 grid gap-x-8 gap-y-3 text-[12px] leading-[1.75] text-muted sm:grid-cols-2">
-        <div>
-          <b className="font-medium text-secondary">① 数簇不数行</b>：同一天多个行业一起跌破，是一波行情里的多个标签，
-          不是多次机会。研究段的独立月数远少于事件行数，正是这个坑；按行计数会把 1 次显示成「N/N 达成」。
-        </div>
-        <div>
-          <b className="font-medium text-secondary">② p10 换成 MAE</b>：{v1.left_tail_mapping || '样本太少估不出 10% 分位，V1 改用每簇持有期最差收盘浮亏。'}
-        </div>
-        <div className="sm:col-span-2">
-          <b className="font-medium text-secondary">阈值</b>：dd ∈ ({pct(th.deep)}, {pct(th.low)}]、{payload.meta.vol_convention} &gt;{' '}
-          {(th.vol_hi * 100).toFixed(0)}%、市场状态 ≠ 上行·低波、载体 20 日均额 ≥ {(th.min_amt20 / 1e4).toFixed(0)} 万。
-          口径与研究段同源，<span className="font-mono">--verify</span> 可机械核对。
-        </div>
+      <div className="mt-5 text-[12px] leading-[1.7] text-muted">
+        V1 已结算 {v1.settled_clusters ?? 0}/{required} 簇 · 按自然月聚簇、不按行业行数，同一波下跌里多个行业只算一次。完整判据见图书馆规则章。
       </div>
     </div>
   )
@@ -349,12 +387,11 @@ export function NextSteps() {
   )
 }
 
-/** 明日待办行：空复选框 = 明天收盘后逐条核对过的「不做」，不是装饰。 */
+/** 明日待办行：无指令时逐条写明「不做」的原因，而不是留一个空复选框当装饰。 */
 function TodoRow({ label, action, why }: { label: string; action: string; why: string }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border/60 py-2.5 text-[13px]">
-      <span aria-hidden className="mt-[0.3em] h-3.5 w-3.5 shrink-0 rounded-[3px] border border-border" />
-      <span className="w-8 shrink-0 text-[11px] font-medium tracking-[0.06em] text-muted">{label}</span>
+      <span className="w-14 shrink-0 text-[11px] font-medium tracking-[0.06em] text-muted">{label}</span>
       <span className="font-medium text-foreground">{action}</span>
       <span className="text-[12px] text-muted">{why}</span>
     </div>
