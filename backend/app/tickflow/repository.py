@@ -625,11 +625,21 @@ class KlineRepository:
         # DuckDB 读并发: cursor() 即同一内存库实例的独立连接 (MVCC 快照隔离,
         # 1.5.3 实测并发读+换视图零异常)。用信号量限制同时进行的扫描数, 取代
         # 原全局互斥 —— 同步期的长查询 (全视图扫描) 不再把交互读堵到超时。
-        self._read_limiter = threading.Semaphore(_read_concurrency_env())
+        self._read_capacity = _read_concurrency_env()
+        self._read_limiter = threading.Semaphore(self._read_capacity)
         self._read_wait_s = _read_wait_env()
         #: 当前越额读者数 (见 `_read_slot`)。只在超时分支里增减, 由同一把锁保护。
         self._read_bypass = 0
         self._read_bypass_lock = threading.Lock()
+        # 排队深度仪表 (见 app/pressure.py): 只有"几个在等"能把「1 个 40s」和
+        # 「200 个 200ms」分开, 而两者的修法相反。计数本身是一次 +=, 不进热路径。
+        self._read_gauge_lock = threading.Lock()
+        self._read_waiting = 0        # 正在等额度的读者
+        self._read_active = 0         # 已持有额度(含越额)的读者
+        self._read_bypass_total = 0   # 累计越额次数 (不是当前数)
+        self._read_reject = 0         # 累计 ReadQueueBusyError 次数
+        self._read_last_wait_ms = 0.0
+        self._read_max_wait_ms = 0.0
         # DDL (视图重建) 互斥: 并发 CREATE OR REPLACE VIEW 同名视图会抛
         # Catalog write-write conflict (1.5.3 实测), 必须串行; 与读不互斥。
         self._ddl_lock = threading.RLock()
@@ -733,9 +743,9 @@ class KlineRepository:
 
         为什么要有上限: 信号量只保护内存 (#516)，不是公平队列。原来 `with
         semaphore:` 会在一个长扫描后面无限期阻塞，而调用方全在 FastAPI 线程池
-        (40 个 token) 里 —— 一个 40s 的聚合就能把池子占死，此后所有同步端点
-        (包括每 2s 一次的 /api/maintenance) 一起排队，账本上表现为 p99 183s、
-        max 47min，而各自的 p50 只有几十毫秒。
+        (容量 `settings.api_sync_thread_pool`，默认 100) 里 —— 一段 40s 的聚合
+        就能把池子占死，此后所有同步端点 (包括每 2s 一次的 /api/maintenance)
+        一起排队，账本上表现为 p99 183s、max 47min，而各自的 p50 只有几十毫秒。
 
         三段行为:
           1. 等待 `_read_wait_s` 拿到额度 → 正常；
@@ -744,7 +754,20 @@ class KlineRepository:
           3. 超时且越额已满 → 抛 `ReadQueueBusyError`，调用方按各自降级分支处理。
         任何一条路径都不会无限等。
         """
+        started = time.perf_counter()
+        with self._read_gauge_lock:
+            self._read_waiting += 1
         acquired = self._read_limiter.acquire(timeout=self._read_wait_s)
+        waited_ms = (time.perf_counter() - started) * 1000.0
+        with self._read_gauge_lock:
+            self._read_waiting -= 1
+            self._read_last_wait_ms = waited_ms
+            if waited_ms > self._read_max_wait_ms:
+                self._read_max_wait_ms = waited_ms
+                # 只在刷新纪录且已排掉半个等待预算时打一行: 正常读等 0.1ms,
+                # 每次刷新都打会把日志本身变成 I/O 负担。
+                if waited_ms >= self._read_wait_s * 500.0:  # 毫秒: 半程
+                    logger.warning("DuckDB 读额度排队 %.0fms (新纪录)", waited_ms)
         bypassed = False
         if not acquired:
             with self._read_bypass_lock:
@@ -757,21 +780,47 @@ class KlineRepository:
                     "DuckDB 读额度等待超过 %.1fs 且越额已满，拒绝本次查询",
                     self._read_wait_s,
                 )
+                with self._read_gauge_lock:
+                    self._read_reject += 1
                 raise ReadQueueBusyError(
                     f"DuckDB 读并发已满，等待超过 {self._read_wait_s:.0f}s"
                 )
+            with self._read_gauge_lock:
+                self._read_bypass_total += 1
             logger.warning(
                 "DuckDB 读额度等待超过 %.1fs，越额执行 (%d/%d)",
                 self._read_wait_s, concurrent, _READ_BYPASS_MAX,
             )
+        with self._read_gauge_lock:
+            self._read_active += 1
         try:
             yield
         finally:
+            with self._read_gauge_lock:
+                self._read_active -= 1
             if acquired:
                 self._read_limiter.release()
             elif bypassed:
                 with self._read_bypass_lock:
                     self._read_bypass -= 1
+
+    def queue_stats(self) -> dict[str, float | int]:
+        """读额度的排队深度 —— 给 `app.pressure` 与 `/health`。无 I/O、无锁等待。
+
+        这是「1 个 40s」与「200 个 200ms」的唯一分界: 前者 `read_wait` 长期为 0
+        而 `read_busy` 顶满, 后者两者一起涨。没有它, 尾延迟归因只能靠猜。
+        """
+        with self._read_gauge_lock:
+            return {
+                "read_busy": self._read_active,
+                "read_cap": self._read_capacity,
+                "read_wait": self._read_waiting,
+                "read_bypass": self._read_bypass,
+                "read_bypass_total": self._read_bypass_total,
+                "read_reject": self._read_reject,
+                "read_last_wait_ms": round(self._read_last_wait_ms, 3),
+                "read_max_wait_ms": round(self._read_max_wait_ms, 3),
+            }
 
     def refresh_view(self, name: str, glob: str) -> bool:
         """重建指向 parquet glob 的视图 (视图懒扫描, 创建本身 O(1))。

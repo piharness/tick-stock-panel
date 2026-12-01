@@ -87,6 +87,29 @@ def _should_record(path: str) -> bool:
     return path in _RECORD_EXACT or any(path.startswith(p) for p in _RECORD_PREFIXES)
 
 
+_gate_fn = None
+
+
+def _queue_gate() -> tuple[int, int] | None:
+    """(线程池等待数, 读额度等待数)。未采样时 None —— 0 与「不知道」不是一回事。
+
+    懒绑定: 本模块要能脱离 HTTP 栈单独跑（`python -m app.request_metrics`），
+    而 pressure 会去问 anyio 的 limiter。
+    """
+    global _gate_fn
+    if _gate_fn is None:
+        try:
+            from app.pressure import monitor as pressure
+
+            _gate_fn = pressure.read_gate
+        except Exception:  # noqa: BLE001 — 观测失败不许影响请求
+            return None
+    try:
+        return _gate_fn()  # type: ignore[operator]
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _route_template(scope: dict[str, Any]) -> str:
     route = scope.get("route")
     template = getattr(route, "path", None)
@@ -147,25 +170,31 @@ def record(
     duration_ms: float,
     bytes_out: int = 0,
     stream: bool = False,
+    queue: tuple[int, int] | None = None,
 ) -> None:
-    """入缓冲。任何异常都吞掉 —— 计时器不许把请求弄红。"""
+    """入缓冲。任何异常都吞掉 —— 计时器不许把请求弄红。
+
+    ``queue`` = 请求**进入时**的 (线程池等待数, 读额度等待数)。只有耗时没有深度
+    时, 同一个 40s 有两种成因且修法相反 (削方差 vs 降 λ), 见 app/pressure.py。
+    没采到样本时写 null 而不是 0 —— 没测过和没排队必须能区分。
+    """
     if not _ENABLED:
         return
     try:
         now = datetime.now().astimezone()
-        line = json.dumps(
-            {
-                "ts": now.isoformat(timespec="milliseconds"),
-                "method": method,
-                "route": route,
-                "path": path,
-                "status": status,
-                "ms": round(duration_ms, 3),
-                "bytes": bytes_out,
-                "stream": stream,
-            },
-            ensure_ascii=False,
-        )
+        row = {
+            "ts": now.isoformat(timespec="milliseconds"),
+            "method": method,
+            "route": route,
+            "path": path,
+            "status": status,
+            "ms": round(duration_ms, 3),
+            "bytes": bytes_out,
+            "stream": stream,
+        }
+        if queue is not None:
+            row["qt"], row["qr"] = int(queue[0]), int(queue[1])
+        line = json.dumps(row, ensure_ascii=False)
         day = now.strftime("%Y-%m-%d")
         over = False
         with _pending_lock:
@@ -194,6 +223,9 @@ class RequestMetricsMiddleware:
             return await self.app(scope, receive, send)
 
         started = perf_counter()
+        # 进入时取一次队列深度, 退出时不再取: 返回那一刻队列可能已排空,
+        # 那正是「等完了」的假象。这个数回答的是「我进来时前面还有几个」。
+        gate = _queue_gate()
         state: dict[str, Any] = {"status": 0, "bytes": 0, "stream": False}
 
         async def _send(message):  # noqa: ANN001
@@ -220,6 +252,7 @@ class RequestMetricsMiddleware:
                 duration_ms=(perf_counter() - started) * 1000.0,
                 bytes_out=state["bytes"],
                 stream=state["stream"],
+                queue=gate,
             )
 
 

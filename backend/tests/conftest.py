@@ -22,3 +22,22 @@ def _isolate_stall_capture(tmp_path):
     stall_capture.configure(tmp_path / "stalls")
     yield
     stall_capture.configure(None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pressure(tmp_path):
+    """压力采样同样不许写进 `data/logs/`。
+
+    这个仪表的价值全在「事故当时的原始序列」—— `pressure-YYYY-MM-DD.jsonl`
+    里混进 pytest 桩点, 等于把证据本身弄脏 (与 stalls/ 同一个教训)。
+    顺带清空环形缓冲与节流闸, 用例之间不会互相吞掉落盘。
+    """
+    from app.pressure import monitor as pressure
+
+    pressure.configure(tmp_path / "pressure")
+    pressure._samples.clear()  # noqa: SLF001 — 环形缓冲是模块级状态, 必须重置
+    pressure._last_written = None  # noqa: SLF001
+    pressure._last_append_at = 0.0  # noqa: SLF001
+    yield
+    pressure.flush()
+    pressure.configure(None)

@@ -236,6 +236,16 @@ async def _application_lifespan(app: FastAPI):
     repo = KlineRepository(store)
     app.state.datastore = store
     app.state.repo = repo
+    # 排队深度仪表: 账本只记「多慢」, 这里补「前面有几个」。必须在 repo 建好后
+    # attach —— 读额度计数在 repo 实例里, 采样线程只读它, 不参与调度。
+    try:
+        from app.pressure import monitor as pressure
+
+        pressure.attach(repo.queue_stats)
+        pressure.start()
+        logger.info("pressure sampler started (interval=250ms)")
+    except Exception as e:  # noqa: BLE001 — 观测失败不许挡住启动
+        logger.warning("pressure sampler failed (ignored): %s", e)
     # 分区 dtype 自检: 一个分区把列写成别的类型, 整张表的 glob 扫描就永久抛
     # SchemaError, 而读路径会把它吞成"改从上游拉数"(2026-11-13 实测: 冷启动
     # 第一张图 9s、source=live、turnover_rate 缺失, 账本上只表现为"慢")。
