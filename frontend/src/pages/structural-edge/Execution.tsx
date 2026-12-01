@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 import type { EtfWatchAccount, EtfWatchCashLeg, EtfWatchPayload, PositionArtPayload } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { CrossLink } from './Shell'
-import { Callout, DataTable, type Col, Empty, fmtBp, StatGrid, Tag, Tile } from './ui'
+import { Note, DataTable, type Col, Empty, fmtBp, StatGrid, Tag, Tile } from './ui'
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 
@@ -283,7 +283,7 @@ export function RegisterCard({ art, err }: { art: PositionArtPayload | null; err
         </div>
       </div>
 
-      <Callout tone="danger" label="反例 · 不构成指令">
+      <Note tone="danger" label="反例 · 不构成指令">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <Tag tone="danger">未通过验收</Tag>
           <span>
@@ -295,7 +295,7 @@ export function RegisterCard({ art, err }: { art: PositionArtPayload | null; err
           它今天说「{today.advice}」，理由是一个状态标签。扫描器也可能说「不可下注」，理由是位置 × 形态 × 容量。
           两句话看起来一样，来源不同 —— 不能相加，也不能互相替代。想空仓躲一躲的时候，先看这张卡。
         </p>
-      </Callout>
+      </Note>
     </div>
   )
 }

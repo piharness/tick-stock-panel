@@ -165,12 +165,16 @@ const TONE_RULE: Record<Tone, string> = {
 }
 
 /**
- * 结论条。label 写「这句话是什么性质」（结论/边界/口径），避免读者把它当又一段论述。
+ * 结论条（本页专用，正文级 13px）。名字不叫 Callout：全局 `components/ui` 里也有一个
+ * Callout，是 11px 的提示级元件。同名不同义会让人按错的那份写页面——
+ * 这里用 Note 区分「这一段是结论/边界」，那里用 Callout 标注「这一条要当心」。
+ *
+ * label 写「这句话是什么性质」（结论/边界/口径），避免读者把它当又一段论述。
  *
  * 视觉上用 2px 左边线而不是四边描边：一页里出现四五次时，色块会把版面切碎。
  * 只有 warn（数据/执行风险）带一层 5% 底色 —— 它是操作性的，需要比结论更早被看到。
  */
-export function Callout({
+export function Note({
   tone, label, children, className,
 }: {
   tone: Tone

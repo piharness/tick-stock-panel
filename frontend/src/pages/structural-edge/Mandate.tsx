@@ -17,7 +17,7 @@ import { QK } from '@/lib/queryKeys'
 import { boundary, ENV_LABEL, envGate, envVerdicts, mandate, refusals, type Refusal } from './data'
 import { accountReading, v1Reading } from './live'
 import { CrossLink, TabLayout } from './Shell'
-import { Cadence, Callout, DataTable, type Col, Section, StatGrid, Tag } from './ui'
+import { Cadence, Note, DataTable, type Col, Section, StatGrid, Tag } from './ui'
 
 export function MandatePanel({ payload, account }: { payload: EtfWatchPayload | null; account: EtfWatchAccount | null }) {
   return (
@@ -54,9 +54,9 @@ function ThesisBlock() {
       actions={<Cadence kind="frozen" />}
     >
       <StatGrid items={mandate.cards} />
-      <Callout tone={mandate.edgeTone} label="结论">
+      <Note tone={mandate.edgeTone} label="结论">
         {mandate.edge}
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -107,10 +107,10 @@ function RefusalBlock() {
       actions={<Cadence kind="frozen" />}
     >
       <DataTable cols={cols} rows={refusals} rowKey={r => r.no} minWidth={820} />
-      <Callout tone="muted" label="读这一节的方法">
+      <Note tone="muted" label="读这一节的方法">
         先看你今天最想破哪一条，再点进证据 —— 这六条里任何一条被推翻，都会先以「重跑实验 + 改 data.ts + 同 commit 改 md」的形式出现，
         不会以「这次不一样」的形式出现。
-      </Callout>
+      </Note>
       <p className="mt-4 max-w-[46em] text-[12px] leading-[1.7] text-muted">
         「环境」列不是难度，是适用域：<b className="font-medium text-foreground">制度无关</b> 的可以无条件带走；
         <b className="font-medium text-foreground">依赖托底</b> 的收益里含制度租金，托底失效时可能翻转 ——
@@ -172,12 +172,12 @@ function EnvBlock() {
         reason="顺序按依赖强度排：依赖托底的四条先列，反向增强与制度无关的放后面作对照。"
       />
 
-      <Callout tone="danger" label="承保的真实空头">
+      <Note tone="danger" label="承保的真实空头">
         {envGate.underwrite}
-      </Callout>
-      <Callout tone="muted" label="为什么「再多跑几年」在这里无效">
+      </Note>
+      <Note tone="muted" label="为什么「再多跑几年」在这里无效">
         {envGate.ident}
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -313,11 +313,11 @@ function CompositionBlock() {
         </div>
       </div>
 
-      <Callout tone="danger" label="所以仓位择时错在哪">
+      <Note tone="danger" label="所以仓位择时错在哪">
         它把「跌」当成一个可以用状态标签提前识别的对象，于是反复在「最危险的那一格」离场、又在修复后回场。
         真正能把左尾概率拉开一个数量级的是持有结构（换手 × 市值），不是仓位开关 —— 完整验收在{' '}
         <CrossLink to="evidence" anchor="sizing-audit" className="align-baseline">证据 · 仓位择时的验收</CrossLink>。
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -351,10 +351,10 @@ function BoundaryBlock({ payload, account }: { payload: EtfWatchPayload | null; 
       actions={<Cadence kind="frozen" />}
     >
       <DataTable cols={cols} rows={rows} rowKey={r => r.k} minWidth={680} />
-      <Callout tone="warn" label="如果这几条你不接受，这套策略不适合你">
+      <Note tone="warn" label="如果这几条你不接受，这套策略不适合你">
         它会让你大多数交易日什么都不做，可能连续几年没有信号；它的证据只够说「不是噪声」，不够说「可以上规模」；
         账户现在是纸面的；而唯一候选规则还要等样本。接受这些之后，剩下的才是收益。
-      </Callout>
+      </Note>
     </Section>
   )
 }

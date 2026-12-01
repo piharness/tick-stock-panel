@@ -10,7 +10,7 @@
  */
 import { buyQuestions, exits, sizing, stopRules, thesis } from './data'
 import { CrossLink, TabLayout } from './Shell'
-import { Cadence, Callout, DataTable, type Col, Section, StatGrid, Tag, Tile, Tiles } from './ui'
+import { Cadence, Note, DataTable, type Col, Section, StatGrid, Tag, Tile, Tiles } from './ui'
 
 export function RulesPanel() {
   return (
@@ -53,9 +53,9 @@ function BuySection() {
         每条的依据在「证据」视图；第 6 条的完整清单在下一节。
       </p>
 
-      <Callout tone="muted" label="这个视图不回答什么">
+      <Note tone="muted" label="这个视图不回答什么">
         {thesis.two}
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -91,10 +91,10 @@ function StopSection() {
       actions={<Cadence kind="frozen" note="预注册" />}
     >
       <DataTable cols={cols} rows={stopRules} rowKey={r => r.cond} />
-      <Callout tone="warn" label="为什么第 1 条不是规则">
+      <Note tone="warn" label="为什么第 1 条不是规则">
         回撤 &gt;50% 看着最像「跌透了」，但它修复份额折算后只剩 7 个样本 —— 估不出来的东西不能写成规则。
         更好的做法不是给深跌加一条买入条件，而是把它移出可下注区间（扫描器里标 <span className="font-mono text-xs">BLOCKED_F1</span>）。
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -132,9 +132,9 @@ function SizingSection() {
       source="docs/structural-edge/theme-etf-entry.md · analysis/_diag_theme_etf_entry.py"
       actions={<Cadence kind="frozen" note="预注册" />}
     >
-      <Callout tone="ok" label="现行政策：六格（每笔 = 当时权益/6）">
+      <Note tone="ok" label="现行政策：六格（每笔 = 当时权益/6）">
         {sizing.policy}
-      </Callout>
+      </Note>
       <StatGrid items={sizing.cards} />
       <DataTable
         cols={cols}
@@ -144,10 +144,10 @@ function SizingSection() {
         minWidth={880}
         reason="六只所在行业均满足位置与形态条件（行业净值口径）；下表「距 250 日高点」是单只 ETF 口径，只用于衡量同一笔钱承担多少波动，不用于判定买点。「风险平价权重」= 1/年化波动 归一化 —— 这是已被淘汰的「满仓逆波动」政策，现行账户用六格（每笔 = 当时权益/6 ≈ 16.7%），本列只用于复现 A/B 差异，不是下单比例。这张表是仓位表，不是推荐表。"
       />
-      <Callout tone="warn" label="第二个仓位约束，来自另一个层">
+      <Note tone="warn" label="第二个仓位约束，来自另一个层">
         仓位上限还受个股久期约束：久期决定你能拿多大仓位，不决定你买什么。
         <CrossLink to="evidence" anchor="duration" className="ml-1 align-baseline">看久期证据</CrossLink>
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -192,9 +192,9 @@ function ExitSection() {
     >
       <StatGrid items={exits.cards} />
       <DataTable cols={cols} rows={exits.rows} rowKey={r => r.rule} reason={exits.pairNote} minWidth={720} />
-      <Callout tone="danger" label="裁决">
+      <Note tone="danger" label="裁决">
         {exits.verdict}
-      </Callout>
+      </Note>
 
       <div className="mt-10 text-[11px] font-medium tracking-[0.1em] text-muted">延迟进场：晚 8 天，alpha 就不显著了</div>
       <DataTable

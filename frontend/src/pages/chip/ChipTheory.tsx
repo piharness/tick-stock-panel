@@ -24,7 +24,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { Section, DataTable, Callout, Tag, Tiles, Tile, StatGrid, useAxis, type Col } from '../structural-edge/ui'
+import { Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, useAxis, type Col } from '../structural-edge/ui'
 import { scrollToId } from '../structural-edge/Shell'
 import { cn } from '@/lib/cn'
 import { PageFrame } from '@/components/ui'
@@ -757,7 +757,6 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
           // tab 的写法是「序号 + 卷名」（data.ts 里同源），这里拆开排：
           // 序号等宽、卷名正字、节数做计数 —— 否则一行下来全是数字，认不出哪个是名字。
           const m = /^(\d+)\s+(.*)$/.exec(v.tab)
-          const no = m ? m[1] : null
           const name = m ? m[2] : v.tab
           return (
             <button
@@ -776,7 +775,8 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
                   （「3 H1–H12」）——测试与读屏都按这个串找卷，不许视觉改写语义。 */}
               <span className="sr-only">{v.tab}</span>
               <span aria-hidden className="flex items-baseline gap-1.5">
-                {no && <span className="font-mono text-[10px] tabular-nums text-muted/80">{no}</span>}
+                {/* 卷号（data.ts 里的 "0 审计"）不显示在标签上：一行五个数字会把
+                    卷名挤成脚注。序号只在完整串里（sr-only）与卷内小节里保留。 */}
                 <span>{name}</span>
                 <span className={cn(
                   'rounded-[3px] px-1 font-mono text-[10px] leading-4 tabular-nums',
@@ -1054,20 +1054,20 @@ export function ChipTheory() {
             </span>
           ))}
         </div>
-        <Callout tone="danger" label="作废范围">
+        <Note tone="danger" label="作废范围">
           {AUDIT_SCOPE.invalid}
           <br />
           <span className="text-muted">不受影响：{AUDIT_SCOPE.valid}</span>
-        </Callout>
-        <Callout tone="warn" label="修正后的读法">
+        </Note>
+        <Note tone="warn" label="修正后的读法">
           {AUDIT_READ}
-        </Callout>
-        <Callout tone="muted" label="为什么旧 P1 跑不了">
+        </Note>
+        <Note tone="muted" label="为什么旧 P1 跑不了">
           锚定安慰剂要求信号在事件日可观测。旧 drift 的终点是提取日，它在事件日根本不存在——
           P1 检验的是一个未来函数，跑出来的任何分位数都没有意义。换成 drift_c（公告日 / 质押日 − 1）之后，
           P1 才成立；但它要检验的已经不是「未付账单」，而是「同一段跌幅，锚在合约上为什么比锚在固定窗口上更强」。
           修正版 P1 已跑，见 §5D。
-        </Callout>
+        </Note>
       </Section>
       </VolumeBlock>
 
@@ -1081,10 +1081,10 @@ export function ChipTheory() {
         first
         className="mt-10"
       >
-        <Callout tone="warn" label="本卷已按修正版重写（2026-11-27）">
+        <Note tone="warn" label="本卷已按修正版重写（2026-11-27）">
           结构没变：两张表、盯市频率、余额。变的是符号——替这张账单付钱的是<span className="text-foreground">救助</span>，
           不是清算；所以贴线不是跑输，是跑赢（长腿对同特征基准 +291bp；多空 +525bp）。审计证据见 §0。
-        </Callout>
+        </Note>
         <DataTable
           cols={ledgerCols}
           rows={AP_LEDGER}
@@ -1092,20 +1092,20 @@ export function ChipTheory() {
           minWidth={760}
           reason="这不是类比。持仓是资产（按市价），质押是负债（按面值）；资产端没有未定价的量，负债端有。"
         />
-        <Callout tone="danger" label="一句话">
+        <Note tone="danger" label="一句话">
           资产按市价卖，负债按面值还。alpha 在面值与市价的差里；筹码图只画了资产端。
-        </Callout>
-        <Callout tone="warn" label="为什么前四卷的零是默认值">
+        </Note>
+        <Note tone="warn" label="为什么前四卷的零是默认值">
           分布、年龄、密度、网络、伽马，都是过去成交在价格轴上的投影。过去成交按当时的市价完成，
           不留下按面值计价的欠款——它可以有信息（知情交易），但没有 gap；而 H1–H9 的零说明，
           这点信息已经被换手/波动/规模吸收。同一只股票，<span className="text-foreground">价格路径可以完全相同，
           而应付表完全不同</span>；价格路径相同、账单不同，才是可定价的差。
-        </Callout>
-        <Callout tone="muted" label="卷四已经摸到了，但读成了信号">
+        </Note>
+        <Note tone="muted" label="卷四已经摸到了，但读成了信号">
           H11 的平仓线是负债端的第一个对象。卷四把它读成「谁刚发起」——一个信号，问的是发送者；
           卷五读成「还欠多少」——一笔余额，问的是金额。同一个事件，两种坐标；
           这也解释了卷四的杀死条件为什么围绕「测量、动量、发送者、迁移」，而卷五的第一条围绕「锚定与支付」。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1127,24 +1127,24 @@ export function ChipTheory() {
             </div>
           ))}
         </Tiles>
-        <Callout tone="danger" label="定律">
+        <Note tone="danger" label="定律">
           <span className="font-mono text-[12px] text-foreground">
             drift ≈ (面值 − 市价) / 流通市值 × 解除概率(账龄, 质押比例) × 解除方向
           </span>
           <br />
           盯市频率决定 gap 存不存在；解除方式决定符号；账龄与质押比例决定解除概率。
           A 股的解除以救助为主，所以符号为正。
-        </Callout>
-        <Callout tone="danger" label="H9 与 H11 是同一件事">
+        </Note>
+        <Note tone="danger" label="H9 与 H11 是同一件事">
           融资不预测、质押预测，不是「杠杆有效 / 无效」，是同一笔杠杆被盯市的频率不同：
           两融每天追保，质押只在平仓线才动。<span className="text-foreground">定价的不是杠杆，是没被追保的那部分杠杆。</span>
           这也解释了 H9 的 ρ_D −0.442：融资余额不是杠杆变量，是换手变量的第 9 次复读。
-        </Callout>
-        <Callout tone="warn" label="对「雪崩」的重新解释">
+        </Note>
+        <Note tone="warn" label="对「雪崩」的重新解释">
           如果账单的解除方式是救助，就不会有强制卖压。H3（下穿反弹）、H8（放量对称）、
           H12（修正后是反弹而非阴跌）三处独立读数，指向同一件事：<span className="text-foreground">A 股的约束不是被强平解决的，
           是被救助/展期/重组解决的</span>。所以「雪崩」在价格量里找不到——它被救助替代了。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1163,12 +1163,12 @@ export function ChipTheory() {
           reason="H9（融资/质押）与 H12（折算/涨幅）各拆两半，大宗在「已支付」与「制度」两处各用一次读数；所以七种状态不是十六行的机械分组，是七种「有没有账单、付没付」的位置。"
           swipeHint
         />
-        <Callout tone="danger" label="读法">
+        <Note tone="danger" label="读法">
           前四类（分布、周转、身份、位置）是资产端的四种画法，全部零或半活；第五类是唯一有余额的账单，半活（候选）；
           第六类「支付后是否结清」没测出来——C2 只有 5 只/月且内生，<span className="text-foreground">不是零，是不可识别</span>；
           第七类制度变了：清算技术缺失时为负，救助技术普及后归零——符号由解除方式给，余额还在。
           <span className="text-foreground">这不是十六次失败，是一次计价错误：所有人都在资产端做技术分析，而价差在负债端。</span>
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1232,32 +1232,32 @@ export function ChipTheory() {
           reason={`${MATCH.note} 对照是同日同事件池横截面回归，不是 near−far 的另一种算法。`}
           swipeHint
         />
-        <Callout tone="danger" label="这不是纯反转">
+        <Note tone="danger" label="这不是纯反转">
           同日同事件池、同一条 ret250 三次曲线之上，near 仍 +229bp（t 3.63）；再加 ret60/波动/换手/规模，
           仍 +291bp（t 5.28）。可见「贴线」不是「跌得多」的线性影子。但也不是干净因果：
           对照是同期横截面拟合、含未来信息；未控行业、未剔 ST、未处理退市缺口，且 2021 年为负。
-        </Callout>
-        <Callout tone="warn" label="+525 不是你能拿到的">
+        </Note>
+        <Note tone="warn" label="+525 不是你能拿到的">
           +525bp 是 near−far 的多空差；+1011bp 是 near 的绝对收益，大部分是 beta。只做多的人，
           能被记成 alpha 的只有<span className="text-foreground"> +291bp</span>——相对同特征基准，不是相对现金。
           把这三个数混着报，是这一页上一版最大的口径错误。
-        </Callout>
-        <Callout tone="warn" label="三条轴的正确读法">
+        </Note>
+        <Note tone="warn" label="三条轴的正确读法">
           账龄与质押比例的表，读的是「该分组内跌幅斜率有多陡」，不是「老合约/高质押本身更强」。
           老合约组斜率更陡（−401 → −716），只能说明跌幅在这个分组里更区分收益；
           年龄与质押比例的主效应，前面的 H1–H9 已经测过，零或不稳。把交互读成主效应，是第二次误读。
-        </Callout>
-        <Callout tone="warn" label="P1：没有悬崖，但有残差">
+        </Note>
+        <Note tone="warn" label="P1：没有悬崖，但有残差">
           窗口整体往回挪 5 天，系数只掉 11%；挪 120 天仍 −127（t −3.3）。没有悬崖 → 合约锚不是一个锐利的点。
           但把 drift_c 对通用锚（高点 + ret20/60/120/250）正交后，残差仍有 −147 / t −3.25，通用锚只解释 48.3%。
           所以合约是<span className="text-foreground">更好的测量点，不是魔法点</span>——它把「浮亏」测得更干净，而不是创造了一个新维度。
-        </Callout>
-        <Callout tone="muted" label="边界">
+        </Note>
+        <Note tone="muted" label="边界">
           1）UNFREEZE_DATE 是结果不是条款（股价恢复会被提前解押），主表不用它。2）能力只有一个粗代理
           （已质押 / 总股本），换成「剩余可质押 / 流通市值」可能更强。3）全部为探索性：H11/H12 已看过全样本，
           P1 是同一批数据上的结构检验，不是样本外。4）H13 的对照未控行业、未剔 ST、未处理退市缺口，
           且是同期拟合（含未来信息），只能当归因基准，不能当可实施基准。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1307,18 +1307,18 @@ export function ChipTheory() {
           reason="事件层：月内 drift_c 三分位 Q2−Q0；存量簿层：has_book 股票-月，wdist 五分位 Q5−Q1；全市场：f60 ~ z(ret60) × 国资 + 控制。产权 = 第一大流通股东（2024–2026 最新一期）。"
           swipeHint
         />
-        <Callout tone="danger" label="P2 首测（2026-11-27）：不可识别，不是杀死">
+        <Note tone="danger" label="P2 首测（2026-11-27）：不可识别，不是杀死">
           预注册判据是 Δ &lt; 0 且 t ≤ −2。事件层 Δ = +1,269（t 5.27）——方向相反；但国资只有 268 个事件、
           43 只、11 个月，每月桶里只有 2–3 个事件，池化后 deep +303.5 / shallow +346.7（差 −43bp），
           所谓「方向相反」是小组噪声，不可读。存量簿层（1,882 行 / 46 只）：
           国资 +447（t 2.10）vs 民企 +176（t 1.37），Δ +271（t 1.05），方向与假设一致但不过阈。
           全市场 ret60 交互 −23（t −0.57）。<span className="text-foreground">不是救助解释被证伪，是质押渠道选不到国资质押样本——
           能救助的公司很少质押。</span>下一步不是再跑分组，是换数据：国资入股 / 纾困 / 重组事件。
-        </Callout>
-        <Callout tone="muted" label="最低验收">
+        </Note>
+        <Note tone="muted" label="最低验收">
           P1 + P3。P1 过 = 锚定不是任意长期收益；P3 过 = 支付会结清账单。两条全灭，卷五退回「一个更抽象的说法」，
           不留在页面上。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1347,28 +1347,28 @@ export function ChipTheory() {
           reason="公告次日开盘入场，第 k 个交易日收盘出场；超额 = 个股 − 全市场等权；t 为按月聚簇的 Newey-West。对照组是同一批控制权变更公告里买方为民营的事件。"
           swipeHint
         />
-        <Callout tone="danger" label="现金 vs 表决权：不成立">
+        <Note tone="danger" label="现金 vs 表决权：不成立">
           这是本节最该记下的否定结果。原假设是「付钱的人承担余额，所以现金组反弹更强」——
           实测现金 −12.3%、表决权 −8.7%，差 −5.0pp，t −0.87。<span className="text-foreground">分不开的不是「付不付钱」，是「谁在接」</span>：
           国资 −10.3% vs 民营 +0.1%，差 −11.1pp，t −2.22。
-        </Callout>
-        <Callout tone="warn" label="消失的是右尾，不是左尾">
+        </Note>
+        <Note tone="warn" label="消失的是右尾，不是左尾">
           国资 p10 −34.2 / 中位 −12.8 / p90 +21.0；民营 p10 −30.7 / 中位 −6.2 / p90 +47.0。
           下行两端几乎一样（−34 vs −31），差别全在上方：民营买方有 10% 概率涨 47%，国资只有 21%。
           国资接盘没有把左尾压得更狠，它把右尾削掉了——这正是「12 个月内不注入资产」的制度形状。
-        </Callout>
-        <Callout tone="muted" label="为什么与质押贴线 +525bp 不矛盾">
+        </Note>
+        <Note tone="muted" label="为什么与质押贴线 +525bp 不矛盾">
           质押贴线的事前 60 日是<span className="text-foreground">跌</span>（drift_c 越深，反弹越强）；
           控制权转移的事前 60 日是<span className="text-foreground">涨</span>（+8.2%，表决权组 +15.5%）。
           前者是浮亏修复，后者是利好出尽。同一个「未付账单」，买单的人不同，符号就不同。
-        </Callout>
-        <Callout tone="muted" label="「未到兑现时点」已检验：拿不到支持">
+        </Note>
+        <Note tone="muted" label="「未到兑现时点」已检验：拿不到支持">
           如果右尾消失只是「国资还没来得及注入资产」，那么 12 个月内发生注入的子样本应当为正。
           实测（东财并购库，ZRFS=发行股份购买）：24 个月内只命中 6 个，f60 全为负
           （−0.5 / −6.9 / −16.6 / −16.8 / −24.6 / 缺失）；放宽到「任何股权收购」106 个，
           f60 −10.8%，与无收购组 −10.2% 无差异。<span className="text-foreground">严格口径样本只有 2 个，是数据覆盖不足，
           不是检验通过</span>——但现有证据里没有一个正号，所以这条边界暂时不改。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1388,12 +1388,12 @@ export function ChipTheory() {
             </li>
           ))}
         </ol>
-        <Callout tone="danger" label="自认">
+        <Note tone="danger" label="自认">
           本卷只有一个候选（H11/H12 的贴线溢价）和一条排除证据（D 的存量零），其余是从同一个恒等式重述出来的推论——
           <span className="text-foreground">重述不是证据</span>。候选本身也只有 B 级：准 OOS 过线（+293.7bp / t 1.80），
           但成本敏感（0.8% 即失守）、真前瞻未跑，且线性控制下会消失（+47bp / t 0.83）。它的价值不在解释了过去，在能被更少的参数杀死：
           卷四要问「哪个变量有符号」，卷五只问「这笔账单多久盯一次市」。若前瞻纸面不过，本卷整卷删除，不留启示。
-        </Callout>
+        </Note>
       </Section>
       </VolumeBlock>
 
@@ -1407,11 +1407,11 @@ export function ChipTheory() {
         first
         className="mt-10"
       >
-        <Callout tone="danger" label="三句话">
+        <Note tone="danger" label="三句话">
           单位：不是股票，是<span className="text-foreground">索取权</span>。
           统计：不是均值，是<span className="text-foreground">边界质量</span>。
           识别：不是水平，是<span className="text-foreground">条件</span>。
-        </Callout>
+        </Note>
         <DataTable
           cols={fourCols}
           rows={FOUR_DEFS}
@@ -1431,20 +1431,20 @@ export function ChipTheory() {
           <span>水平极差 <span className="text-foreground">{COND.spread.toFixed(1)}bp</span></span>
           <span>压力差 <span className="text-foreground">{fmtSigned(COND.stressDelta, 1)}bp</span> / t {fmtT(COND.stressT)}</span>
         </div>
-        <Callout tone="danger" label="所以 +291bp 是什么">
+        <Note tone="danger" label="所以 +291bp 是什么">
           它是<span className="text-foreground">事件口径</span>的读数（单份公告合约、near−far、同特征基准）。
           把它搬到「簿」上，必须说明用哪个近似：同一批股票、同一套匹配，四种簿口径给出四个答案。
           <span className="text-foreground">没有一个跨口径的「贴线溢价常数」</span>——任何 +Xbp 的 X，都是代理的函数，不是市场的常数。
-        </Callout>
-        <Callout tone="warn" label="但排序没有散">
+        </Note>
+        <Note tone="warn" label="但排序没有散">
           四种口径里，低压力全部大于高压力、少合约全部大于多合约——<span className="text-foreground">8/8</span>。
           而且水平本身与「贴线余额的质量」同序：<span className="text-foreground">+141 &gt; +21 &gt; −42 &gt; −54</span>（见 6B）。
           代理可以换，质量与条件不会换。这一卷要留下的不是任何一个 +X，是这两个不等式和这个排序。
-        </Callout>
-        <Callout tone="muted" label="方法论">
+        </Note>
+        <Note tone="muted" label="方法论">
           在不可识别的对象上，只报交互，不报主效应。报主效应的人，最后报的是自己的口径。
           这也是前四卷十六个零的同一个病：它们全是主效应。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1463,21 +1463,21 @@ export function ChipTheory() {
             { k: '多合约 · ncon 8', v: '+67.2bp', d: 'n 3,602；余额摊开' },
           ]}
         />
-        <Callout tone="danger" label="边界质量">
+        <Note tone="danger" label="边界质量">
           定价强度 ∝ 贴在触发面上的余额质量。碰到线不算，贴在线上才算；一份合约不算，一团余额才算。
           这与四种口径的同序一致，也解释了为什么「最贴合约」是负的：它只测到「有一份碰到了线」，
           没测到「多少余额被压在线上」。
-        </Callout>
-        <Callout tone="warn" label="集中，不是不可分割">
+        </Note>
+        <Note tone="warn" label="集中，不是不可分割">
           ncon=1 +194.6 vs ncon=8 +67.2：单合约簿把 100% 的余额放在一条线上（集中度 1），多合约簿把余额摊开。
           机制是<span className="text-foreground">集中</span>，不是「合约不能拆」——后者是一个更窄、也更难证伪的说法，本检验不支持。
           这也不是「均值 vs 极值」：wdist 本身就是加权均值，它赢在权重压在边界上；max 输在它只取一个点。
-        </Callout>
-        <Callout tone="muted" label="竞争解释（未排除）">
+        </Note>
+        <Note tone="muted" label="竞争解释（未排除）">
           单合约簿更小、更年轻、更可能是小盘——+195 里有多少是「集中」而不是「小盘彩票」，本检验分不开。
           规模带匹配只控了规模的一阶，没有控 age / 流动性 / 股东类型。
           所以这一条是<span className="text-foreground">推导，不是识别</span>：它解释排序，但不能单独成立。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1496,23 +1496,23 @@ export function ChipTheory() {
           reason="同一批配对、同一套匹配，只按当月贴线密度分三档。高−低 = 高压力月均值 − 低压力月均值；t 是两个月组均值的双样本 t，不是 NW。"
           swipeHint
         />
-        <Callout tone="danger" label="容量">
+        <Note tone="danger" label="容量">
           救助不是无限的。全市场同时贴线时，单位救助强度下降——
           <span className="text-foreground">执行能力是公共资源，会被挤兑</span>。
           这也解释了 2022（−5.3bp）与 2026（−66.1bp）：不是信号失效，是容量没了。
-        </Callout>
-        <Callout tone="warn" label="两种解释未分离">
+        </Note>
+        <Note tone="warn" label="两种解释未分离">
           (a) 容量挤兑：能救的钱不够；(b) 对照压缩：高压力月里对照组也被救，差值被压小。
           两种都指向<span className="text-foreground">状态依赖</span>，都杀死「常数因子」。
           要分开它们，需要独立的救助/解押事件数据——现在没有，不是零。
-        </Callout>
-        <Callout tone="muted" label="制度旁证：2018 前是零，不是负">
+        </Note>
+        <Note tone="muted" label="制度旁证：2018 前是零，不是负">
           同一套事件口径，{PRE2019.window} 的 near−far 是 <span className="text-foreground">+{PRE2019.spread.toFixed(1)}bp / t {PRE2019.t.toFixed(2)}</span>
           （{PRE2019.months} 月）；2019–2026 是 +{PRE2019.postSpread.toFixed(1)}bp / t {PRE2019.postT.toFixed(2)}。
           分界不是数据，是 2018-10 的纾困基金。但注意：2018 前是<span className="text-foreground">零</span>，不是负——
           A 股样本里从未出现过清算型负号。符号不是从负到正的连续谱，是「零 / 正」两态；
           清算型负号只是一个理论可能性，未被观测。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1535,17 +1535,17 @@ export function ChipTheory() {
           minWidth={640}
           reason="同月去均值后的原始 f60；配对差 = 贴线 − 孪生，按 8,559 对逐对计算。"
         />
-        <Callout tone="danger" label="均值不是常态">
+        <Note tone="danger" label="均值不是常态">
           中位数 +7bp、胜率 50.2%、偏度 3.54：+141 是 50% 的零加少数右尾。
           把它当稳定 alpha，会死在集中度和成本上——这也解释了 12× 换手和 0.8% 成本为什么能杀死它。
-        </Callout>
-        <Callout tone="warn" label="正确用法">
+        </Note>
+        <Note tone="warn" label="正确用法">
           宽度（多标的、固定权重），不是深度（重仓贴线股）。这类收益不能进 Sharpe 预算，只能进「彩票预算」；
           上限由尾部亏损定，不由均值定。
-        </Callout>
-        <Callout tone="muted" label="与账户的关系">
+        </Note>
+        <Note tone="muted" label="与账户的关系">
           仍是 0。卷六没有把候选升级成买点，只把它从「均值」改写成「条件 + 分布」。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1565,14 +1565,14 @@ export function ChipTheory() {
             </li>
           ))}
         </ol>
-        <Callout tone="danger" label="如果只能留一个数">
+        <Note tone="danger" label="如果只能留一个数">
           {KILL6_NOTE}
           <br />
           <span className="text-muted">
             理由：+141 是四种口径里唯一过 2 的一个，选它就是把口径当发现；−202 是四种口径里三次同号、两次 |t|≈1.9 的交互，
             它不需要挑口径。
           </span>
-        </Callout>
+        </Note>
       </Section>
       </VolumeBlock>
 
@@ -1597,10 +1597,10 @@ export function ChipTheory() {
             </div>
           ))}
         </Tiles>
-        <Callout tone="danger" label="共同死因">
+        <Note tone="danger" label="共同死因">
           三次都在问「这个横截面高不高」，没有一次问「这个数字是什么时候、被谁、为什么交出来的」。
           分布是非负测度：它能告诉你多少，不能告诉你往哪卖。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1616,13 +1616,13 @@ export function ChipTheory() {
           minWidth={720}
           reason="状态量是幅度的聚合；发起量是动作的记录。资产定价的第一课：只有创新是 news，水平是 state，state 已被定价。"
         />
-        <Callout tone="danger" label="一句话">
+        <Note tone="danger" label="一句话">
           筹码不是持仓的痕迹，是持仓者选择留下的痕迹。你看到的不是筹码，是有人愿意让你看到的筹码。
-        </Callout>
-        <Callout tone="warn" label="定价的是发起">
+        </Note>
+        <Note tone="warn" label="定价的是发起">
           「谁持有多少」是存量，已经被公开信息定价；「谁刚刚把自己押上去」是发起的新闻，才产生漂移。
           这解释了为什么十六个检验里，十二个状态变量全零，唯一稳定的是发起——不是运气，是二分。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1641,11 +1641,11 @@ export function ChipTheory() {
           reason="H1 的「半活」指它活成了风险因子（与回撤/下行波动），收益端仍是零；这与「状态无符号」一致。"
           swipeHint
         />
-        <Callout tone="danger" label="读法">
+        <Note tone="danger" label="读法">
           十二个状态检验，零个稳定的收益符号；四个发起检验里，两个是同一个信号的两面（H11/H12），
           两个是诊断（C2 不可识别、F1 样本太薄）。这不是十六次独立试验，是一个二分：
           <span className="text-foreground">幅度只能估符号，动作的符号由约束给定。</span>
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1673,17 +1673,17 @@ export function ChipTheory() {
           reason="以下为 v1 口径（平仓线未复权）。面板 2020-01 ~ 2026-07，79 个月末，5,225 只，有效 315,178 行；月末次日开盘入场。v2 对照见 D2。"
           swipeHint
         />
-        <Callout tone="warn" label="规格坑">
+        <Note tone="warn" label="规格坑">
           near_share 是 ratio 的倒 U 变换：股价下跌 → ratio 上升 → 进入 [0.8,1.2] → 继续跌 → 离开（变 breached）。
           五分位混了「正在靠近」和「已经跌穿后离开」，单调性被破坏。任何「贴线占比」都必须同时报 wdist 与 breach_share。
-        </Callout>
-        <Callout tone="danger" label="裁决">
+        </Note>
+        <Note tone="danger" label="裁决">
           v1 看起来是「存量与事件原始符号相反」：存量越贴线，未来收益越高（+266bp）；事件贴线，未来收益越低（f60 −474bp）。
           但这两半都不可靠：v1 的平仓线是原始价、价格是前复权价，老合约的距离被系统性放大，v2 只修复权（G1）就归零；
           事件那一半用了提取日价（§0），修正后是 +525bp。所以稳定的对比只剩下
           <span className="text-foreground">存量零</span>——事件侧要等修正后的符号（§E）。
           测量口径单独见 D2；E1–E5 不参与这个裁决。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1711,20 +1711,20 @@ export function ChipTheory() {
           reason="受控系数（f60，控制同 D）；n≈8.5–13.8 万股票-月。v1′ 是同脚本复现（n 8.5 万），与 D 的冻结 v1（−0.1/+40，n 11.6 万）样本构造不同，只比变体间的相对变化。v2 与 v2b 完全相同 → G2 无影响；v2 与 v2a 的差 → G1 是主因；G3 三变体都开，不能单独识别。"
           swipeHint
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           1）v1 的负号主要来自 G1，不是来自约束：不复权（v2a）仍是旧符号；复权（v2b/v2）就归零；
           v2 与 v2b 完全相同 → G2 无影响；G3 三变体都开，不能单独识别，但不可能是主因。
           2）修完 G1–G3，存量是零，不是负——这不是「存量被救活」，是「存量连弱负号都没有了」。
           3）G4 让存量偏正（v2c near +24.7 / wdist +117.5），是「老公司/低估值」的 tilt，不是约束。
           4）G5–G8 未修：结论只能写成「<span className="text-foreground">在可修的口径内为零</span>」。
-        </Callout>
-        <Callout tone="warn" label="事件侧不受影响">
+        </Note>
+        <Note tone="warn" label="事件侧不受影响">
           H11 的 `ratio = openline / CLOSE_PRICE` 是公告日的 raw/raw；H12 用两个前复权价相除。事件研究的尺度自洽，
           所以「事件负」不是同一个 artifact。存量零更硬，事件负仍独立。
-        </Callout>
-        <Callout tone="muted" label="顺带">
+        </Note>
+        <Note tone="muted" label="顺带">
           v2 的波动系数仍是 −0.011pp / t −2.0（贴线股未来波动略低，不是更高）；短伽马读法在修正口径后仍没有证据。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1745,11 +1745,11 @@ export function ChipTheory() {
           reason="95% CI 由 |β/t| × 1.96 近似；存量是受控系数（bp / +1sd），事件是 raw near−far（bp / 20/60 日），两栏刻度不同，不可跨栏比大小。"
           swipeHint
         />
-        <Callout tone="danger" label="读法">
+        <Note tone="danger" label="读法">
           存量四行的点估计在 −13.7 ~ +40.0bp 之间，CI 全部跨 0；事件两行是 +206.8 / +525.3bp，
           CI 全部在 0 右侧。图不是新证据，是把「存量没有稳定符号」和「事件有正号」放在同一个视觉刻度上，
           防止读者把两者混成「筹码整体无效」或「筹码整体有效」。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1768,15 +1768,15 @@ export function ChipTheory() {
           reason="所有变体都开着 G1+G2+G3；只改 G4 的补寿命。受控 f60，控制同 D；n≈9.9–14.3 万股票-月。"
           swipeHint
         />
-        <Callout tone="warn" label="读法">
+        <Note tone="warn" label="读法">
           不补：wdist −13.7（t −0.23）；补 90 天：+126.0（t 2.02）；补 180/365/540/730：
           +120.6 / +117.5 / +119.0 / +115.1（t 1.9–2.0）。<span className="font-medium text-foreground">一补就偏正，补多久不再改变方向。</span>
-        </Callout>
-        <Callout tone="danger" label="裁决">
+        </Note>
+        <Note tone="danger" label="裁决">
           G4 只能把存量推向正，不能推出负。它不是「掩盖了雪崩」，而是「把老合约留久后的老公司/低估值 tilt」。
           所以存量零的结论对「补多久」不敏感，只对「补不补」敏感；而「补不补」没有先验正确答案，
           只能把两种都报出来。E1–E5 不参与这个裁决。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1813,23 +1813,23 @@ export function ChipTheory() {
           reason="Σ合约簿 / Σ中登个股质押比例（只在匹配到的股票上求和）。中登含全部质押人，公告明细只含重要股东，所以 1.0 不是「应该到」的目标，只是量级参照。"
           swipeHint
         />
-        <Callout tone="danger" label="补完还是零">
+        <Note tone="danger" label="补完还是零">
           三个口径的受控 near / wdist 全部落在 |t| 0.4 以内，符号在 −5.7 ~ +15.2bp 之间。
           覆盖率缺口和重复披露都不是零的原因——这次动的是合约本身，不是合约内部的尺度。
-        </Callout>
-        <Callout tone="warn" label="但分母不一样">
+        </Note>
+        <Note tone="warn" label="但分母不一样">
           sn3 在 2020 只盖住中登口径的 44%，2026 是 99%。早期年份的零是
           <span className="font-medium text-foreground">「重要股东子集上的零」</span>，不能读成「所有质押都测过了」。
           2020 缺的那 56% 不是 2005 年前没抓到（2005–2011 全量只有 3,515 条），而是公告明细只覆盖重要股东。
-        </Callout>
-        <Callout tone="warn" label="重复披露有多大">
+        </Note>
+        <Note tone="warn" label="重复披露有多大">
           2026 年 raw 口径已到 1.148（比中登高 15%），说明重复披露把簿撑大了；snap 0.986、逐股中位 0.971。
           near_share / wdist 受影响较小（bw3 与 bw 都还是零），但 <span className="font-mono text-foreground">book</span> 的水平不能用 raw 报。
-        </Callout>
-        <Callout tone="muted" label="结论因此收窄">
+        </Note>
+        <Note tone="muted" label="结论因此收窄">
           不是「质押存量与未来收益无关」，而是「在公告明细能覆盖到的重要股东合约上，
           距平仓线的加权位置没有稳定的收益符号」。这句话比 D 的版本弱，但它是唯一经得起覆盖率检验的版本。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1839,11 +1839,11 @@ export function ChipTheory() {
         lead="H11 修正后：股价距平仓线越近，未来 60 日反弹越强（贴线组 f60 绝对 +1011bp；near−far +525bp / t 7.47）。H12 的结构没变——折算（行权价）无效、路径（余额）有效；变的是符号。这个符号不是噪声，它说的是解除方式：A 股的控制权质押不是被清算的，是被救助/展期/重组解决的。"
         actions={<span className="text-[11px] text-muted">修正版 · 2026-11-27</span>}
       >
-        <Callout tone="warn" label="旧读数是未来函数造的（§0）">
+        <Note tone="warn" label="旧读数是未来函数造的（§0）">
           旧 drift 与 ratio 都用了提取日价格，含公告日之后的行情。修正端点后，near−far 从 −474bp 翻到 +525bp，
           涨幅系数从 +72.7 翻到 −276.0；分年七年同号，逐年增强（−108 → −541）。
           <span className="text-foreground">不是效应不稳定，是旧端点把未来塞进了信号。</span>
-        </Callout>
+        </Note>
         <Tiles cols={3}>
           {EVENT_READ.map(e => (
             <div key={e.tag} data-testid="event-card">
@@ -1856,15 +1856,15 @@ export function ChipTheory() {
             </div>
           ))}
         </Tiles>
-        <Callout tone="danger" label="预注册撤回">
+        <Note tone="danger" label="预注册撤回">
           pledge-drift 的冻结规格与评估日 2027-03-31 一并撤回：它的信号值 `drift` 用了提取日价格，
           判据在主判据之前就已经失效。要重新预注册，先把 `drift_c` 写死、再用前向数据裁决。
-        </Callout>
-        <Callout tone="danger" label="边界：这是不是超跌反弹？">
+        </Note>
+        <Note tone="danger" label="边界：这是不是超跌反弹？">
           一半是。P1 把 drift_c 对通用锚（高点 + ret20/60/120/250）正交，通用锚解释 48.3%，
           残差仍有 −147 / t −3.25。<span className="text-foreground">一半是超跌，一半是合约特有的浮亏。</span>
           要分开，看 P2（救助可达性）：国资/纾困组显著更强 → 救助解释成立；两组无差异 → 只是超跌。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1891,16 +1891,16 @@ export function ChipTheory() {
           reason="大宗首测：2019-01 ~ 2026-11，A 股 225,380 条；首次 = 过去 60 个交易日无大宗；深折价 = min(premium_doc) ≤ −5%；溢价 = max ≥ +2%；入场次日开盘，出场 t+61 收盘。"
           swipeHint
         />
-        <Callout tone="warn" label="形式过、符号按解除方式重排">
+        <Note tone="warn" label="形式过、符号按解除方式重排">
           存量零（−11.8bp / t −1.48）——形式过关；溢价首次 +154.1bp / t 2.13——正号，但控制回归只有 4 个月
           事件数 ≥20，欠功效；深折价首次 +40.7bp / t 0.77——在新读法下这不是失败：大宗成交即结清，
           预测本来就是 ≈0。拆买卖方后翻转（营业部 +41.4 / 机构 −97.2）仍说明「谁卖」比「折价多深」更重要。
-        </Callout>
-        <Callout tone="danger" label="现状">
+        </Note>
+        <Note tone="danger" label="现状">
           E4：形式 1/1 过；符号拆类型后翻转（F2），不可识别；迁移 1/4 跑。它是一个<span className="font-medium text-foreground">半活</span>的假设，不是结论。
           它最容易死的地方不是「不显著」，是「三类发起同号」——那说明「发起」只是「事件」，
           符号根本不是义务给的。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1928,24 +1928,24 @@ export function ChipTheory() {
           reason="大样本口径：任意大宗日 + 同股票 20 日冷却，2013-01~2026-08；inst 807 / broker 18,750。匹配 = 同月 × ret20/size/turn20 五分位 1:3。"
           swipeHint
         />
-        <Callout tone="danger" label="符号不可识别">
+        <Note tone="danger" label="符号不可识别">
           小样本：深折价 · 营业部卖方 <span className="font-medium text-foreground">+41.4bp / t 0.82</span>；
           机构专用卖方 <span className="font-medium text-foreground">−97.2bp / t −0.45</span>（138 件）。
           大样本：机构专用卖方 <span className="font-medium text-foreground">−169.3bp / t −1.22</span>（807 件），
           受控 −174.4 / t −1.51，匹配后 −142.9 / t −0.50；营业部卖方 +44.6 / t 1.35。
           方向一致，但没有一个口径把 t 推过 2。
-        </Callout>
-        <Callout tone="warn" label="分时代">
+        </Note>
+        <Note tone="warn" label="分时代">
           2012–2018：机构专用卖方 <span className="font-medium text-foreground">−343.7bp / t −3.14</span>（469 件）；
           2019–2026：<span className="font-medium text-foreground">−25.3bp / t −0.11</span>（338 件）。
           显著负只存在于前一时代（2015 去杠杆、2018 质押危机），近八年完全消失。
           <span className="font-medium text-foreground">这不是稳定规律，是 regime。</span>
-        </Callout>
-        <Callout tone="warn" label="结论">
+        </Note>
+        <Note tone="warn" label="结论">
           扩样后方向更像「机构专用卖方 = 负」，但总样本 t −1.22、匹配后 t −0.50、2019 后归零，
           仍不能把符号钉住。E4 仍是半活，不能升级。机制拆解见 F3：质押零重叠、定增共线且符号翻转、
           负号在 neither 组仍在——不是质押/定增驱动。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -1973,26 +1973,26 @@ export function ChipTheory() {
           reason="交互回归：f60 ~ inst + 暴露 + inst×暴露 + ret20/60 + vol20 + turn20 + size + log(D)；2012–18 月截面，月均系数 + NW t。"
           swipeHint
         />
-        <Callout tone="danger" label="质押不是驱动">
+        <Note tone="danger" label="质押不是驱动">
           807 件全样本机构专用卖方深折价里，<span className="font-medium text-foreground">0 件</span>有活质押；
           2012–18 的 469 件同样 0。营业部深折价里有 2,790 件有（2012–18）。
           质押强平走营业部席位，不走机构专用。
           无质押组的 inst 效应反而更强（−350.6bp / t −3.42），质押主效应不显著（−10.7 / t −0.57）。
           这条只针对大宗卖方类型，不否定 H11 的质押公告漂移——那是另一条线。
-        </Callout>
-        <Callout tone="warn" label="定增不能单独识别">
+        </Note>
+        <Note tone="warn" label="定增不能单独识别">
           定增锁定期内的 364 件<span className="font-medium text-foreground">全部</span>是机构专用卖方，S 与 inst 完全共线；
           更麻烦的是时间：<span className="font-medium text-foreground">2014–17 的 inst 事件 100% 是定增，2019+ 0% 是定增，同月重叠只有 1 个月</span>。
           定增与时代完全共线，不能把「定增」和「2016–18」分开。桶均值 −302.8bp，但 2012–15 是
           <span className="font-medium text-foreground">+996.3bp</span>（65 件）、2016–18 是
           <span className="font-medium text-foreground">−585.2bp</span>（299 件）——符号随时代翻转。
           定增是 2016–18 机构退出潮的标签，不是稳定驱动。
-        </Callout>
-        <Callout tone="warn" label="剩下的负号">
+        </Note>
+        <Note tone="warn" label="剩下的负号">
           「两者都不是」的 105 件机构卖方，f60 仍是
           <span className="font-medium text-foreground">−279.6bp</span>；2016–18 子样本 −375.4bp（97 件）。
           所以 2012–18 的 regime 比质押/定增更宽：更像机构退出/流动性折价，而不是某一种合约。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2008,10 +2008,10 @@ export function ChipTheory() {
           minWidth={700}
           reason="阈值写在这里，不是为了证明理论，是为了让它在 2027 年之前可以被杀死。"
         />
-        <Callout tone="muted" label="最低验收">
+        <Note tone="muted" label="最低验收">
           E1 + E2 + E4（F 节）。E1 证明「事件 vs 状态」不是换个说法；E2 证明「发送者」在做事；
           E4 证明它不是质押特例。三条全灭，本卷退回「一个事件的重新描述」。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2031,11 +2031,11 @@ export function ChipTheory() {
             </li>
           ))}
         </ol>
-        <Callout tone="warn" label="现状">
+        <Note tone="warn" label="现状">
           存量簿 v1 + v2 都已跑（D/D2）：零，且 v1 的弱负号是 G1 复权 artifact。事件侧 H11/H12：活。
           E4 大宗首测：形式过、符号半过。E1/E2/E3/E5 未跑；
           本页的「发起」在 E4 迁移完成之前只是一个半活假设，不是一个已成立的结论。
-        </Callout>
+        </Note>
       </Section>
       </VolumeBlock>
 
@@ -2055,9 +2055,9 @@ export function ChipTheory() {
           rowKey={r => r.symptom}
           reason="旧页的读数保留原样，不重新估计；它们在这里的角色从「失败记录」变成「退化证据」。"
         />
-        <Callout tone="danger" label="一句话">
+        <Note tone="danger" label="一句话">
           边际掉 a 和 c 之后，密度只能是换手率的核密度重构——这不是模型没调好，是投影选错了。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2083,11 +2083,11 @@ export function ChipTheory() {
             { k: '共同持有人', v: '中位 3 个', d: 'p90 7 个；shared_score 中位 39.5' },
           ]}
         />
-        <Callout tone="warn" label="边界">
+        <Note tone="warn" label="边界">
           top_float 只覆盖前十大流通股东，比例是占总股本而不是自由流通盘；网络是粗代理，不是完整基金持仓。
           年龄面板是当前在市股票回溯（5,582 只），含生存偏差——时间序列的绝对水平会偏，横截面与方向仍可用。
           这些边界不影响「同一中位数藏着两种市场」的描述，但会限制 H2/H5 的强度。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2129,10 +2129,10 @@ export function ChipTheory() {
           <span className="font-mono">2026-11-26 · 20×20 分箱</span>
         </div>
 
-        <Callout tone="warn" label="读法">
+        <Note tone="warn" label="读法">
           工商银行是「老钱、浮盈、长久期」：52% 的筹码超过 500 天，成本在现价下方；万科是「新钱、浮亏、短久期」：
           0% 超过 500 天，成本在现价上方。旧页的「50 天」是一个平均数，不是市场的状态。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2152,10 +2152,10 @@ export function ChipTheory() {
             />
           ))}
         </Tiles>
-        <Callout tone="danger" label="旧页的位置">
+        <Note tone="danger" label="旧页的位置">
           旧页的「密度高 → 差」是这张表的对角线平均：漂移和雪崩符号相反，平均接近零。−26bp 不是「没有效应」，
           是两个相反效应的残差。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2174,9 +2174,9 @@ export function ChipTheory() {
           reason="阈值是预注册起点，不是真理；写死之后才能改，改要记录。所有 t 值按日聚合，重叠窗用 Newey-West 校正。"
           swipeHint
         />
-        <Callout tone="warn" label="最低验收">
+        <Note tone="warn" label="最低验收">
           三条全灭，新理论只是更好听的隐喻；活两条以上，它值得一个页面和一条预注册研究线。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2225,14 +2225,14 @@ export function ChipTheory() {
           reason="fragility 是月度截面 z 的均值（−mdd、−skew、−worst5、+dvol 的等权）；mdd 是未来 20 日最大回撤。向下读=D 主效应，向右读=T 主效应。"
         />
 
-        <Callout tone="warn" label="裁决">
+        <Note tone="warn" label="裁决">
           H1 部分通过 / 已分解：D 和 T 都是风险指标，不是收益因子；「短钱 + 慢故事」的角最差（mdd −15.8%），
           但原因是两条主效应相加，不是错配交互。按原判据「|ρ| 小于 0.05」不过（rank −0.064），但 Q5−Q1 只有 −0.53%，经济上可忽略。偏度和恢复天数都不支持——效应在回撤深度和下行波动，不在偏度/恢复速度。
-        </Callout>
-        <Callout tone="danger" label="方法坑">
+        </Note>
+        <Note tone="danger" label="方法坑">
           比值 M=T/D 的方差被 D 主导（D 的 p10–p90 19.7–194.6，T 15.1–57.8）；M 与 D 的秩相关 −0.85。
           任何「比值」信号，先拆分子分母；否则你测的是分母。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2260,16 +2260,16 @@ export function ChipTheory() {
           reason="分项是探索性分解：7 分项 × 2 结果 = 14 个检验，Bonferroni |t|≈2.7；不把「符号反转」写成结论。frag 负=降低密度脆弱性（正伽马候选），正=放大（负伽马候选）。"
           swipeHint
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           H2 合成伽马失败：收益交互 +0.6bp（t 0.09），安慰剂第 58 百分位；脆弱交互 +0.015（t 2.47），
           符号与理论相反；2025/2026 OOS 收益交互 +15.9 / −14.7，符号翻转。分项拆开后，符号地图反转：
           个人、户数集中=正伽马候选；基金、法人=负伽马候选；险资/社保/QFII 样本太薄。反转合成 +0.018（t 4.36）
           是探索性假设，不是结论。密度效应仍是换手交互（dens×to −26.2bp，t −2.16），不是伽马交互。
-        </Callout>
-        <Callout tone="warn" label="方法坑">
+        </Note>
+        <Note tone="warn" label="方法坑">
           伽马不是「机构 vs 个人」。A 股里基金有赎回/排名，法人有质押/杠杆，个人可能是抄底者；
           类型标签是先验，不是凸性测量。先量赎回压力、质押比例、融资余额，再贴正/负伽马。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2304,16 +2304,16 @@ export function ChipTheory() {
             <DataTable cols={h3bucketCols} rows={H3_BUCKETS} rowKey={r => r.bucket} dense minWidth={480} />
           </div>
         </div>
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           H3 失败。「下穿快 = 雪崩」符号相反：A 股快速跌进成本区是反弹 +116bp，不是被迫抛售。
           四格结构在控制后仍在（b_up×fast −129bp，t −4.61），但它属于短期反转：fwd 随 |cum5| 严格单调，
           60 日仍在扩大。密集区本身不做事——20/20 次置换的方向效应都比真实值更强，K 从 0.25 到 1.5 效应不变。
-        </Callout>
-        <Callout tone="warn" label="与 H2 一致">
+        </Note>
+        <Note tone="warn" label="与 H2 一致">
           H2 说个人是正伽马候选、基金/法人是负伽马候选；H3 说总量层面快速下跌被接住。
           两个独立测量指向同一件事：A 股的边际持有人是抄底的，不是被迫卖的。
           雪崩需要杠杆数据（融资/质押/赎回），价格路径推不出来。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2346,16 +2346,16 @@ export function ChipTheory() {
           minWidth={560}
           reason="冲击幅度三分位内重做 Q5−Q1：三格全部归零（−0.7 / +0.9 / +0.0）。原始差来自「高离散 = 高波动 = 冲击更深」（corr(disp, drop) = −0.213）。"
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           H4 失败。「离散 → 恢复快」在原始分位上符号相反（−3.18pp，t −3.16），控制后翻正且不显著
           （+0.0056，t 1.73），冲击幅度分层内归零。次轴 excess_H 的符号又与原始分位相反。
           三种口径三个答案，唯一一致的是「没有稳定效应」；市况冲击（53 天）也是 −2.64pp。
-        </Callout>
-        <Callout tone="warn" label="方法坑">
+        </Note>
+        <Note tone="warn" label="方法坑">
           熵不是分散度。几何型年龄分布下熵 ≈ log(均值)+常数，原始 age_entropy 与久期 ρ=0.989、
           与换手 −0.921——用它跑任何「分散」检验都只是 H1 的复读。这是同一个坑的第三次出现：
           先看被检验变量与冲击幅度/波动的相关，再谈恢复。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2380,17 +2380,17 @@ export function ChipTheory() {
           rowKey={r => r.id}
           reason="三条都是「标签被拆掉」：H5 中心度=规模/蓝筹，H6 相变=线性，H7 比值=分子换手。判据在杀死条件第 11–13 条。"
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           H5、H6、H7 全部失败。H5 的中心度不是第二个维度，它是规模/蓝筹轴，且尾部方向相反——系统性持有人
           （指数基金、国家队、主权基金）是稳定器，不是传染放大器；真正的被迫卖家（带杠杆的基金、融资散户）
           不在十大流通股东里。H6 无相变，结构随久期线性增强而非塌缩。H7 的比值 Θ 是噪声，分子 Π（换手）才是风险变量。
-        </Callout>
-        <Callout tone="warn" label="整卷的结论">
+        </Note>
+        <Note tone="warn" label="整卷的结论">
           七条预注册跑完：只有 H1 活了半条（D 和 T 是两条风险主效应）。筹码对象最终塌缩成一条轴——
           <span className="text-foreground">换手/久期是风险因子，不是收益因子</span>。所有「筹码结构」的华丽标签
           （伽马、吸收/雪崩、分散度、网络、相变、滚续）拆开后，都是换手、规模、波动、涨跌幅的重新包装。
           唯一反复出现的正向线索是：A 股的边际持有人是抄底的，不是被迫卖的；雪崩需要杠杆数据才能测。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2415,17 +2415,17 @@ export function ChipTheory() {
           rowKey={r => r.cell}
           reason="事件 = 5 日 |cum5| ≥ 5%，放量 = 近 5 日换手 / 基线换手 ≥ 2（相对放量，剥离高换手股）。入场 t+1 开盘、20 日。连续剂量反应：下跌侧 b(log 换手比) −63bp（t −2.02），不对称 −35bp（t −1.39）。"
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           H8 失败：没有雪崩。放量下跌仍反弹（40/60 日 +38/+55bp），只是比缩量下跌弹得少。放量对上涨、下跌的伤害
           几乎相等（−183 vs −158bp，交互 t 1.17）——它是「换手放大反转」的对称放大器，不是「被迫卖」的方向性信号。
           控制换手/波动/规模后效应减半（t −1.9），说明大半就是 H1 的换手轴。
-        </Callout>
-        <Callout tone="warn" label="结论：边际持有人是抄底的，这条活了">
+        </Note>
+        <Note tone="warn" label="结论：边际持有人是抄底的，这条活了">
           H8 补上了最后一块：即使在「放量急跌」这个最像被迫卖的极端子集里，股价仍然反弹。总量层面（H3）、
           持有人层面（H2、H5）、价格量层面（H8）三处独立测量一致——A 股边际持有人是抄底的，雪崩在公开的
           价格、量、持有人数据里找不到痕迹。要测真正的杠杆通道（融资强平、质押平仓、基金赎回），只能去接
           个股融资余额、质押比例、基金份额这类**不在本仓库**的外部数据。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2444,16 +2444,16 @@ export function ChipTheory() {
             { k: '控制后', v: `${fmtSigned(H9.bControlled, 1)}bp`, d: `t ${fmtT(H9.tControlled, 2)} · 翻负不显著，是短久期效应` },
           ]}
         />
-        <Callout tone="danger" label="裁决">
+        <Note tone="danger" label="裁决">
           两条杠杆通道都没有产生雪崩。融资余额占比 = 换手/久期代理（第 9 次撞墙）；质押比例虽正交，
           但高质押股下跌后反弹**更多**（fwd40/60 +45/+61bp），控制后翻负不显著——这是短久期效应
           （高质押组久期 50 天 vs 无质押 67 天，规模/波动/换手无差异），不是质押本身。
-        </Callout>
-        <Callout tone="warn" label="弱否定，下一步是平仓线触发">
+        </Note>
+        <Note tone="warn" label="弱否定，下一步是平仓线触发">
           事件定义排除了封板日（|ret| 小于 9.5%），但质押强平发生在**连续跌停**里（无法成交 → 继续跌停），
           最可能雪崩的样本被排除了。下一步用 `OPENLINE` 构建股票级加权平仓线，测「跌破平仓线后是否加速下跌」，
           且不排除封板——这是「被迫卖」最后的物理检验。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2479,30 +2479,30 @@ export function ChipTheory() {
           rowKey={r => r.bucket}
           reason="事件 = 质押公告（折算 ∈ [0.3,1.2]，剔除除权噪声），去重到股票-日；入场公告次日开盘。near 组绝对 f20/f40/f60 = +419/+784/+1011bp，far 组 f60 +150bp。绝对收益含 beta，不能当 alpha。"
         />
-        <Callout tone="warn" label="单调是真的；+525 不是你能拿到的">
+        <Note tone="warn" label="单调是真的；+525 不是你能拿到的">
           八次证伪之后，第一个单调、显著、在多种对照下都活着的候选：股价距平仓线越近，未来 60 日越强。
           但 near−far +525 是多空差，near 绝对 +1011 含 beta；只做多的人，能被记成 alpha 的只有
           <span className="text-foreground"> +291bp</span>（相对同特征基准）。
           把 +525 或 +1011 当买点，是把空腿的贡献和 beta 都算进了自己的账户。
-        </Callout>
-        <Callout tone="danger" label="线性控制为什么把它压没">
+        </Note>
+        <Note tone="danger" label="线性控制为什么把它压没">
           把 ratio 与 drift 同时放进线性回归，ratio 从 +240bp/sd 掉到 +47bp/sd（t 0.83）——
           这容易被读成「贴线没用」。但 ratio ≈ 折算/(1+drift)，两者是同一枚硬币；
           真实关系是阈值/凸的，不是线性的。换成「同日同事件池 + ret250 三次曲线 + 波动/换手/规模」的对照，
           near 仍有 +291bp（t 5.28）。所以正确结论不是「零」，是
           <span className="text-foreground">「线性模型测不到，阈值模型测得到；纸面过线，但真前瞻未跑」</span>。
-        </Callout>
-        <Callout tone="warn" label="因果已拆解（H12，修正）">
+        </Note>
+        <Note tone="warn" label="因果已拆解（H12，修正）">
           折算（平仓线定多高）仍然无效：−9.6bp/sd（t −0.23）。涨幅（质押以来跌了多少）强有效：
           −276.0bp/sd（t −6.39），控后 −213.9（t −5.06）。所以定价的是「余额」，不是「行权价」——
           结构没变，符号反了：跌得越深，反弹越强。
           旧版的预注册（design +426 / holdout +915，评估日 2027-03-31）撤回：它的 drift 用了提取日价，
           判据在主判据之前就已失效。
-        </Callout>
-        <Callout tone="danger" label="别读成雪崩">
+        </Note>
+        <Note tone="danger" label="别读成雪崩">
           near 组的基本面是「已经跌了很多」，不是「即将被强平」。C1（存量距离零）、C2（解押安慰剂不可识别）、
           C3（波动符号互斥）都没有给强平读法提供证据；三处合并，读法应为救助/超跌，不是清算。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2517,10 +2517,10 @@ export function ChipTheory() {
           rowKey={r => r.old}
           reason="这张表是新旧理论的接口：每一行都必须能同时解释旧读法和新读法，否则就是换词，不是换对象。"
         />
-        <Callout tone="muted" label="最重要的一条">
+        <Note tone="muted" label="最重要的一条">
           「没有势场」不是「筹码没用」，是「均衡力不存在」。新理论不假设均衡，假设约束；负控杀死的不是筹码，
           是「价格会被成本重心拉回」这个假设。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -2540,9 +2540,9 @@ export function ChipTheory() {
             </li>
           ))}
         </ol>
-        <Callout tone="danger" label="现状">
+        <Note tone="danger" label="现状">
           本页跑完了 H1–H7：H1 部分通过 / 已分解；H2–H7 全部失败。旧页的冻结数字保留，角色从「裁决」变成了「退化证据」。
-        </Callout>
+        </Note>
       </Section>
 
       <Section

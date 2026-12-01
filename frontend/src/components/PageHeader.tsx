@@ -12,6 +12,8 @@ interface Props {
   meta?: React.ReactNode
   /** 允许副标题换行。默认单行截断 —— 密集页面的页头高度必须稳定。 */
   wrapSubtitle?: boolean
+  /** 左右内边距。旧页面内容用 px-5，保持 20px；PageFrame 统一用 16px。 */
+  inset?: 'sm' | 'md'
   className?: string
 }
 
@@ -25,11 +27,12 @@ interface Props {
  * 页头高度默认稳定 (副标题单行截断): 下方是密集表格时, 标题换行会让整页跳动。
  * 长文页要完整副标题时传 wrapSubtitle。
  */
-export function PageHeader({ title, subtitle, titleExtra, right, eyebrow, meta, wrapSubtitle, className }: Props) {
+export function PageHeader({ title, subtitle, titleExtra, right, eyebrow, meta, wrapSubtitle, inset = 'md', className }: Props) {
   return (
     <header
       className={cn(
-        'flex items-start justify-between gap-4 border-b border-border px-4 pb-2 pt-2.5',
+        'flex items-start justify-between gap-4 border-b border-border pb-2 pt-2.5',
+        inset === 'md' ? 'px-5' : 'px-4',
         className,
       )}
     >

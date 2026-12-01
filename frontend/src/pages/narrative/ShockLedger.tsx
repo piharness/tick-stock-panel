@@ -13,7 +13,7 @@
 import type { ReactNode } from 'react'
 import type { NarrativeAudit, NarrativeShockEvent, NarrativeShocks, NarrativeStructure } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { Callout, Tag, type Tone } from '../structural-edge/ui'
+import { Note, Tag, type Tone } from '../structural-edge/ui'
 
 const REGIME_LABEL: Record<string, string> = {
   washout: '洗盘档',
@@ -601,13 +601,13 @@ export function ShockLedger({
         </div>
       </div>
 
-      <Callout tone="muted" label="这一节不做什么">
+      <Note tone="muted" label="这一节不做什么">
         <p>
           不预测下周一涨跌，不给个股，不改仓位以外的任何事情。它只保证一件事：
           <span className="text-foreground">每一次点火都会留下一条不可事后修改的记录</span>，
           三个月后回来看，规则是被支持还是被证伪，一查就知道。
         </p>
-      </Callout>
+      </Note>
     </div>
   )
 }

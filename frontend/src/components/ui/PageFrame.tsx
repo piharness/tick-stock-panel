@@ -19,7 +19,7 @@ import { PageHeader } from '@/components/PageHeader'
 
 const WIDTH: Record<NonNullable<Props['width']>, string> = {
   full: 'max-w-none',
-  wide: 'max-w-[1560px]',
+  wide: 'max-w-[1640px]',
   reading: 'max-w-[1120px]',
 }
 
@@ -59,6 +59,7 @@ export function PageFrame({
             meta={meta}
             titleExtra={titleExtra}
             wrapSubtitle={wrapSubtitle}
+            inset="sm"
             right={actions}
           />
           {tabs}

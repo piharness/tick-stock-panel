@@ -34,7 +34,7 @@ import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { AccountCard, CashLegCard, Ledger, NextSteps, RegisterCard, SymbolButton } from './Execution'
 import { ScanTable } from './ScanTable'
 import { coverageGap, lagSessions } from './live'
-import { Callout, Empty, Fold } from './ui'
+import { Note, Empty, Fold } from './ui'
 import { Badge, PageFrame } from '@/components/ui'
 import { useWatchData } from './useWatch'
 
@@ -154,7 +154,7 @@ export function Daily() {
       )}
     >
       {(lag > 0 || gap) && (
-        <Callout tone="warn" label="数据滞后" className="mb-5">
+        <Note tone="warn" label="数据滞后" className="mb-5">
           {lag > 0 && <p>行情落后 {lag} 个交易日：先补数据再重跑扫描，下面的判定不能直接用于下单。</p>}
           {gap && (
             <p className={lag > 0 ? 'mt-1' : undefined}>
@@ -163,7 +163,7 @@ export function Daily() {
               <code className="rounded bg-base px-1 py-0.5 font-mono text-[10px]">etf_watch_account.py</code>。
             </p>
           )}
-        </Callout>
+        </Note>
       )}
 
       {/* ------------------------------------------------ 01 今天 */}
@@ -231,10 +231,10 @@ export function Daily() {
           {payload ? <Ledger payload={payload} onOpenSymbol={openSymbol} /> : <Empty text="还没有账本记录。第一条信号会在触发日写入。" />}
         </Fold>
         <Fold id="cash" title="现金腿：短融打底 + 国债锚（影子方案）" hint="腿 1 空仓时钱放在哪 · 不构成 02 的下单依据">
-          <Callout tone="warn" label="政策关系">
+          <Note tone="warn" label="政策关系">
             02 的账户曲线在跑 JB0（债券 = 权益 − 腿 1）；本节是影子方案 R1/R2/R3，尚未进入账户曲线。
             同一天两者给出不同金额时，以 02 为准。
-          </Callout>
+          </Note>
           <div className="mt-5"><CashLegCard leg={cashLeg} err={cashErr} onOpenSymbol={openSymbol} /></div>
         </Fold>
         <Fold id="next" title="如果今天触发：按这四步做完" hint="执行顺序，不产生新判定">

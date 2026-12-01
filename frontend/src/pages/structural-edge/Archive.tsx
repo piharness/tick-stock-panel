@@ -12,7 +12,7 @@ import type { EChartsOption } from 'echarts'
 import { ArrowRight } from 'lucide-react'
 import { cost, duration, forcedFlows, gates } from './data'
 import { CrossLink, TabLayout } from './Shell'
-import { Callout, Chart, DataTable, type Col, Fold, fmtBp, Section, StatGrid, Tag, Tile, Tiles, type Tone, useAxis } from './ui'
+import { Note, Chart, DataTable, type Col, Fold, fmtBp, Section, StatGrid, Tag, Tile, Tiles, type Tone, useAxis } from './ui'
 
 interface ArchiveIndexItem {
   key: string
@@ -194,7 +194,7 @@ function ForcedFlowArchive() {
 
       <DataTable cols={flowCols} rows={forcedFlows.rows} rowKey={r => r.f} />
 
-      <Callout tone="warn" label="收敛规律">{forcedFlows.convergence}</Callout>
+      <Note tone="warn" label="收敛规律">{forcedFlows.convergence}</Note>
 
       <DataTable cols={expCols} rows={forcedFlows.experiments} rowKey={r => r.name} />
 
@@ -209,7 +209,7 @@ function ForcedFlowArchive() {
         </div>
       </div>
 
-      <Callout tone="ok" label="唯一被证实的正价值">{forcedFlows.positive}</Callout>
+      <Note tone="ok" label="唯一被证实的正价值">{forcedFlows.positive}</Note>
 
       <div className="mt-6 text-[13px] leading-[1.75] text-secondary">
         <div className="text-[11px] font-medium tracking-[0.1em] text-muted">下一步（就这三条）</div>
@@ -249,7 +249,7 @@ function DurationArchive() {
         无股息无动量的中小盘被两边同时抛弃。用本地日 K（2016-01 → 2026-11）拆成 9 条可证伪判据。
       </p>
       <DataTable cols={checkCols} rows={duration.checks} rowKey={r => r.k} />
-      <Callout tone="ok" label="它给我们留下的东西">{duration.verdict}</Callout>
+      <Note tone="ok" label="它给我们留下的东西">{duration.verdict}</Note>
       <CrossLink to="evidence" anchor="duration" className="mt-3">回到「证据」章的久期图</CrossLink>
     </Fold>
   )
@@ -279,7 +279,7 @@ function CostArchive() {
   return (
     <Fold id="archive-c" title="C · 这五个月的账：通过验收的规则 0 条" hint="1,378 提交 / 319 脚本 · 二手信息四类 + 传播层级">
       <StatGrid items={cost.cards} />
-      <Callout tone="danger" label="按交易回报算">{cost.verdict}</Callout>
+      <Note tone="danger" label="按交易回报算">{cost.verdict}</Note>
 
       <Tiles cols={3} className="mt-6">
         {cost.waste.map(w => (
@@ -303,7 +303,7 @@ function CostArchive() {
         <p className="mt-3 text-[12px] leading-[1.7] text-warning">{cost.decay.gate}</p>
       </div>
 
-      <Callout tone="ok" label="可检验性悖论">{cost.paradox}</Callout>
+      <Note tone="ok" label="可检验性悖论">{cost.paradox}</Note>
 
       <DataTable
         cols={[
@@ -315,7 +315,7 @@ function CostArchive() {
         reason="第 4 条最贵：能说出失效形态的信息才有头寸，说不出的只有观点。V1 还活着的唯一原因，是它第 4 条答得出来。"
       />
 
-      <Callout tone="warn" label="现在最贵的动作">{cost.close}</Callout>
+      <Note tone="warn" label="现在最贵的动作">{cost.close}</Note>
     </Fold>
   )
 }
@@ -388,7 +388,7 @@ function GateArchive() {
       <DataTable cols={suspectCols} rows={gates.suspects} rowKey={r => r.who} />
       <p className="mt-3 max-w-[46em] text-[12px] leading-[1.7] text-muted">{gates.suspectsNote}</p>
 
-      <Callout tone="warn" label="边界">{gates.boundary}</Callout>
+      <Note tone="warn" label="边界">{gates.boundary}</Note>
     </Fold>
   )
 }

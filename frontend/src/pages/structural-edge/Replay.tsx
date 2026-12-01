@@ -18,7 +18,7 @@ import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { scrollToId } from './Shell'
 import { ScanTable, statusLabel, statusTone } from './ScanTable'
-import { Callout, DataTable, type Col, Empty, Fold, Section, Stat, Tag } from './ui'
+import { Note, DataTable, type Col, Empty, Fold, Section, Stat, Tag } from './ui'
 
 const PIT_LABEL: Record<string, string> = {
   liquidity: '流动性排名',
@@ -232,11 +232,11 @@ export function ReplayPanel({ active }: { active: boolean }) {
             <Legend />
             <TrackMatrix tracks={data.tracks} dates={viewDates} />
             <p className="mt-2 text-[11px] text-muted sm:hidden">左右滑动查看完整轨迹 →</p>
-            <Callout tone="warn" label="别把「六只」当成六次机会">
+            <Note tone="warn" label="别把「六只」当成六次机会">
               轨迹按<b className="text-foreground">行业</b>判定；最新载体只是当日 F6 选出的表达工具。军工首次触发的载体是
               航空航天ETF华夏，电新首次触发是电池ETF广发 —— 后来才换成现在这两只。
               如果只盯最新代码回看，会得到「这六只今天同时触发」的错觉。
-            </Callout>
+            </Note>
           </>
         )}
       </Section>
@@ -250,11 +250,11 @@ export function ReplayPanel({ active }: { active: boolean }) {
       >
         <OutcomeTable outcomes={data.outcomes} sessions={sessions} />
         <MaeGap meta={data.meta} />
-        <Callout tone="warn" label="读法">
+        <Note tone="warn" label="读法">
           如果首次触发离今天很远、而「触发→最新」是负的，说明策略更可能是在<b className="text-foreground">识别已经大幅下跌的资产</b>，
           不是在下跌前发现机会。5/10/20 日为正也不能推翻这一点：那只是触发后的反弹，不是提前量。
           样本只有六个行业，这里只做诊断，不做显著性结论。
-        </Callout>
+        </Note>
       </Section>
 
       <Fold id="replay-caveats" title="回放口径与未消除的偏差" hint="读结论前先看这七条">

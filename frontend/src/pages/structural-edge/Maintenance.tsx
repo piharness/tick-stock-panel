@@ -12,7 +12,7 @@ import {
   Database, FileText, FlaskConical, LayoutDashboard,
 } from 'lucide-react'
 import { repro } from './data'
-import { Cadence, Callout, DataTable, type Col, Section, Tile, Tiles } from './ui'
+import { Cadence, Note, DataTable, type Col, Section, Tile, Tiles } from './ui'
 
 interface CadenceRow {
   what: string
@@ -140,10 +140,10 @@ export function MaintSections() {
         actions={<Cadence kind="ondemand" />}
       >
         <DataTable cols={cadenceCols} rows={CADENCE} rowKey={r => r.what} minWidth={700} />
-        <Callout tone="muted" label="这一页不是什么">
+        <Note tone="muted" label="这一页不是什么">
           它不是实盘交易系统：不接券商、不下真单、没有实时行情。账户是纸面的，指令是收盘后生成的模拟单 ——
           它只记录「什么条件下买、买多少、什么情况下不卖」，以及这些结论被什么证据支持、被什么实验否掉。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -169,11 +169,11 @@ export function MaintSections() {
           ))}
         </Tiles>
 
-        <Callout tone="ok" label="活数据只有一条来源">
+        <Note tone="ok" label="活数据只有一条来源">
           「机会雷达」页的四个区块（扫描、账户、现金腿、反例登记）与「证据 03」的当日读数，都来自接口、
           经 <Code>live.ts</Code> 映射成句子 —— 页面不内联任何副本，也不在组件里拼第二套文案。
           证据 04 的验收读数与雷达页的「反例登记」同源同参，不是第二份定义。其余章节是静态结论：读到旧数说明没人重跑实验，不代表市场还在那个状态。
-        </Callout>
+        </Note>
       </Section>
 
       <Section

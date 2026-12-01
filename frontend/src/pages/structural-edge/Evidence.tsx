@@ -19,7 +19,7 @@ import { duration, evidenceNote, grade, portfolio, position, shape, sizing } fro
 import { CrossLink, TabLayout } from './Shell'
 import { breadthReading, v1Reading } from './live'
 import {
-  Cadence, Callout, Chart, ChartCard, DataTable, type Col, Empty, fmtBp, Section, StatGrid, Tag, useAxis,
+  Cadence, Note, Chart, ChartCard, DataTable, type Col, Empty, fmtBp, Section, StatGrid, Tag, useAxis,
 } from './ui'
 
 const CONFIRM_CHOICES = [0, 3, 5, 10, 15, 20] as const
@@ -82,9 +82,9 @@ function GradeBlock({ payload }: { payload: EtfWatchPayload | null }) {
     >
       <StatGrid items={cards} />
       <p className="mt-4 max-w-[46em] text-[12px] leading-[1.7] text-muted">{grade.note}</p>
-      <Callout tone="warn" label="给上面所有结论打折">
+      <Note tone="warn" label="给上面所有结论打折">
         {evidenceNote}
-      </Callout>
+      </Note>
     </Section>
   )
 }
@@ -172,10 +172,10 @@ function PositionBlock() {
         </ChartCard>
       </div>
 
-      <Callout tone="danger" label="时点：为什么「等确认再买」等于不买">
+      <Note tone="danger" label="时点：为什么「等确认再买」等于不买">
         {position.timing}
         差 281bp，只因为晚了两周 —— 这是「配置策略」与「事件策略」的区别，也是本页唯一可执行的时点结论。
-      </Callout>
+      </Note>
 
       <DataTable
         cols={monthCols}
@@ -497,7 +497,7 @@ function SizingAuditBlock({
             </div>
           </div>
 
-          <Callout tone="danger" label="为什么这张表几乎全不通过">
+          <Note tone="danger" label="为什么这张表几乎全不通过">
             <p>
               第一版这条规则四个验收项过了三个：年化、分半、压测都好看。它是假的 ——
               当时用「整段总长」当「已持续天数」，等于提前知道这段会跌多少天。
@@ -508,7 +508,7 @@ function SizingAuditBlock({
               而两者共用同一个状态时，它必然在最差的位置触发。
             </p>
             {art.warning && <p className="mt-2 text-warning">{art.warning}</p>}
-          </Callout>
+          </Note>
         </>
       )}
     </Section>
@@ -556,9 +556,9 @@ function PortfolioBlock() {
         minWidth={760}
       />
 
-      <Callout tone="warn" label="满仓逆波动比六格更差，这点和直觉相反">
+      <Note tone="warn" label="满仓逆波动比六格更差，这点和直觉相反">
         {portfolio.policy}
-      </Callout>
+      </Note>
       <p className="mt-4 max-w-[46em] text-[12px] leading-[1.7] text-muted">{portfolio.note}</p>
       <p className="mt-2 max-w-[46em] text-[12px] leading-[1.7] text-muted/80">{portfolio.limits}</p>
     </Section>
@@ -609,9 +609,9 @@ function WaitBlock() {
         </p>
       </div>
 
-      <Callout tone="warn" label="如果一定要给一个时点">
+      <Note tone="warn" label="如果一定要给一个时点">
         {grade.verdict}
-      </Callout>
+      </Note>
     </Section>
   )
 }

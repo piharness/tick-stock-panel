@@ -21,7 +21,7 @@ import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { PageFrame } from '@/components/ui'
 import {
-  Section, DataTable, Callout, Tag, Tiles, Tile, StatGrid, Empty, Cadence, type Col,
+  Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, Empty, Cadence, type Col,
 } from '../structural-edge/ui'
 import {
   META, VERDICT, SUMMARY, LAW, LEGS, DOSE, PAIR, TIERS, BOUNDS, KILL, SCOPE, LIVE_BLOCKS,
@@ -208,7 +208,7 @@ export function Narrative() {
         </>
       )}
     >
-      <div className="max-w-[980px]">
+      <div className="max-w-[840px]">
       <DailyReview data={b?.review} loading={q.isLoading} />
 
       <div className="mt-10 border-t border-border pt-5">
@@ -219,7 +219,7 @@ export function Narrative() {
         <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">
           归档 · 叙事收据与结构五卷（2026-11-28 冻结，展开查看）
         </summary>
-        <p className="mt-3 max-w-[74ch] text-[12px] leading-[1.8] text-muted">
+        <p className="mt-3 max-w-none text-[12px] leading-[1.8] text-muted">
           三条腿（叙事 / 日结算 / 事件）全部为零或不可识别；唯一活口是解禁前 20 日的负漂移（−276bp），
           只够做排除。下面保留完整论证与数字，方便复核，但不再是每日要读的部分。
         </p>
@@ -299,7 +299,7 @@ export function Narrative() {
           </>
         }
       >
-        <Callout tone="warn" label="两条命题">
+        <Note tone="warn" label="两条命题">
           <p>
             命题 1：叙事的定价不在「故事有多好」，在<span className="text-foreground">「还有多少人必须在这个价位买」</span>。
           </p>
@@ -307,8 +307,8 @@ export function Narrative() {
             命题 2：一个约束是否留下可交易残差，取决于它多久被结算一次。结算周期趋近于 0 时，
             漂移被提前支付，剩下的只有回吐。
           </p>
-        </Callout>
-        <p className="mt-5 max-w-[74ch] text-[13px] leading-[1.8] text-muted">
+        </Note>
+        <p className="mt-5 max-w-none text-[13px] leading-[1.8] text-muted">
           这条定律把 /chip 的两个相反结果收成一个：两融（逐日盯市）无漂移，质押贴线（事件盯市）
           +291bp。搬到大盘，问题从「哪条叙事会涨」变成「这条叙事用哪种频率结算」。
         </p>
@@ -337,11 +337,11 @@ export function Narrative() {
         }
       >
         <DataTable cols={legCols} rows={LEGS} rowKey={r => r.leg} minWidth={1000} swipeHint />
-        <Callout tone="muted" label="结论">
+        <Note tone="muted" label="结论">
           三条腿里只有事件腿有符号：解禁前 20 日 −276bp（≥10% 组），而且漂移在到期前就付完了。
           叙事腿仍是零，日结算腿只定价方差。所以这一页产出的是<span className="text-foreground">一条排除规则 + 一份排除清单</span>，
           不是候选。
-        </Callout>
+        </Note>
       </Section>
 
       {/* ---------------------------------------------------------------- 卷二 */}
@@ -364,7 +364,7 @@ export function Narrative() {
         }
       >
         <DataTable cols={doseCols} rows={DOSE} rowKey={r => r.bucket} minWidth={820} swipeHint />
-        <Callout tone="warn" label="怎么读">
+        <Note tone="warn" label="怎么读">
           <p>
             从 1 档到 ≥10 档是 <span className="font-mono tabular-nums text-foreground">−17.3bp</span>；
             2026 分段单调（36.6 → 11.3），2025 不单调（40.0 → 28.2，中间 15.7）。
@@ -374,7 +374,7 @@ export function Narrative() {
             波动比一列几乎不动（1.025–1.045）：热度连方差都不定价。所以「热度高 ⇒ 波动大 ⇒ 可以做波动率」
             这条路也堵上了。
           </p>
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -448,7 +448,7 @@ export function Narrative() {
             minWidth={420}
           />
         </div>
-        <Callout tone="warn" label="结论：提前支付，到期结算">
+        <Note tone="warn" label="结论：提前支付，到期结算">
           <p>
             解禁前 20 日的超额随比例单调下降（−37 → −94 → −172 → −276bp）：抛压不是在解禁日释放的，
             而是在解禁日之前就被定价的。解禁之后走成什么样，本页不下结论——那一格刚过成本、方向只出现过一次，
@@ -462,19 +462,19 @@ export function Narrative() {
             可执行的只有排除：<span className="text-foreground">未来 20 日解禁占流通比 ≥10% 的股票，不进候选池。</span>
             也不建议做空——融券成本与借券可得性都不在这个读数里。
           </p>
-        </Callout>
-        <Callout tone="muted" label="剔除事件股后：结论不变">
+        </Note>
+        <Note tone="muted" label="剔除事件股后：结论不变">
           把「未来 20 日内有解禁 / 过去 20 日内有定增上市」的股票从概念等权收益里去掉，371 天逐日重算：
           剂量跨度 {sgn(EXCLUSION_CHECK.doseAll)}bp → {sgn(EXCLUSION_CHECK.doseExcluded)}bp，逐日差中位{' '}
           {sgn(EXCLUSION_CHECK.deltaMed)}bp。
           叙事腿的零不是靠事件股撑着的。逐日表见{' '}
           <span className="font-mono text-[11px]">docs/structural-edge/narrative-371d.csv</span>。
-        </Callout>
-        <Callout tone="muted" label="定增：面值存在，但不产生漂移">
+        </Note>
+        <Note tone="muted" label="定增：面值存在，但不产生漂移">
           近 12 个月 318 单 / 295 只 / 募资 {SEO_READ.raiseYi.toLocaleString('zh-CN')} 亿；
           破发率 {SEO_READ.breakRate}%，相对发行价中位 {SEO_READ.vsIssueMed > 0 ? '+' : ''}{SEO_READ.vsIssueMed}%。
           发行价是合约面值，但锁定期内不能卖——它只在解禁那一天变成供给，所以它的符号并入上表，不单独成信号。
-        </Callout>
+        </Note>
       </Section>
 
       <Section id="bounds" no="2D" title="边界：五条会改变结论的东西" source="写在这里，是为了下一次不用重新想">
@@ -486,10 +486,10 @@ export function Narrative() {
             </li>
           ))}
         </ol>
-        <Callout tone="muted" label="证据等级">
+        <Note tone="muted" label="证据等级">
           B。可复算、有安慰剂、有剂量反应，但只有一个 regime、成分是快照、|t| &lt; 2。
           够做排除，不够做方向。
-        </Callout>
+        </Note>
       </Section>
 
       {/* ---------------------------------------------------------------- 卷三 */}
@@ -569,11 +569,11 @@ export function Narrative() {
               </div>
             </div>
             {(b.temp.pct?.limit_up ?? 0) >= 99 && (
-              <Callout tone="warn" label="今天是极值日">
+              <Note tone="warn" label="今天是极值日">
                 涨停家数在 250 个交易日里排到 {b.temp.pct?.limit_up}% 分位。极值日不能外推：
                 它本身会改写后面 250 天的分位，也会让「按温度调仓位」的规则在次日失效。
                 这一天的正确用法是记下来，作为下一次的分母。
-              </Callout>
+              </Note>
             )}
           </>
         )}
@@ -708,11 +708,11 @@ export function Narrative() {
             />
           </Tiles>
         )}
-        <Callout tone="muted" label="为什么四路不能相加">
+        <Note tone="muted" label="为什么四路不能相加">
           两融余额的变化里，价格重估与真实买卖混在一起（恒等式闸门）；龙虎榜只覆盖异动上榜的股票，
           分母不是全市场；大宗是转让不是抛压；ETF 占比的分母（个股成交额）会随行情缩放。
           四路各读趋势，不做合计。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -766,7 +766,7 @@ export function Narrative() {
         {b?.index?.ok && (b.index.etf_rows ?? []).length > 0 && (
           <div className="mt-8">
             <div className="text-[12px] font-medium text-foreground">宽基 ETF：逐日结算的那一层</div>
-            <p className="mt-1.5 max-w-[74ch] text-[12px] leading-[1.7] text-muted">
+            <p className="mt-1.5 max-w-none text-[12px] leading-[1.7] text-muted">
               宽基 ETF 的份额申赎在收盘完成，折溢价当天被套利抹平，所以它读不出方向。
               可以读的是两件事：波动分位（拥挤度）与 5 日跟踪偏离（ETF 收益 − 标的指数收益）。
               偏离为正，说明二级市场在抢筹、把价格推到净值之上——这是申赎套利还没做完的痕迹。
@@ -834,10 +834,10 @@ export function Narrative() {
             ))}
           </div>
         )}
-        <Callout tone="muted" label="口径">
+        <Note tone="muted" label="口径">
           词频来自本地缓存的龙虎榜 JSON，只覆盖异动上榜的股票（近期每日 60–80 只）；
           净买额是该词命中的股票当日龙虎榜净买之和，同一只票命中多个词会重复计入，不能加总成全市场。
-        </Callout>
+        </Note>
       </Section>
 
       <Section
@@ -974,11 +974,11 @@ export function Narrative() {
             </ul>
           </div>
         </div>
-        <Callout tone="warn" label="容量">
+        <Note tone="warn" label="容量">
           概念容量 = 成交额占比 × 全市场成交额。占比 1% 的概念在 2 万亿成交额里是 200 亿，
           扣掉龙头与涨停板上的不可成交量，可执行的部分更小。容量 &lt; 3 亿的题材不进任何组合——
           这条来自温和 ramp 的容量否决（footprint-gentle-ramp）。
-        </Callout>
+        </Note>
       </Section>
 
       <Section

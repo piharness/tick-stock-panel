@@ -16,7 +16,7 @@
 import type { NarrativeStructure } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import {
-  Section, DataTable, Callout, Tag, StatGrid, Empty,
+  Section, DataTable, Note, Tag, StatGrid, Empty,
 } from '../structural-edge/ui'
 import {
   STATE_BACKTEST, STATE_CASES, STATE_KILL, STATE_META, STATE_ZONES,
@@ -237,7 +237,7 @@ export function Structure({
             />
           </div>
 
-          <Callout tone="warn" label="三条会改变结论的东西">
+          <Note tone="warn" label="三条会改变结论的东西">
             <p>
               <span className="text-foreground">一、两个分档口径符号相反。</span>
               「冲击 ∩ 前日广度 &lt;15%」n=15，60 日 −4.20%；「冲击 ∩ 当日 15–35%」n=11，60 日 +4.29%。
@@ -253,7 +253,7 @@ export function Structure({
               广度 ≥70% 的 20 日 +3.62%、命中 67%（n=1545），60 日 +8.09%。
               「涨多了要回调」在数据上不成立——跌破 35% 才是减仓信号。
             </p>
-          </Callout>
+          </Note>
 
           <div className="mt-9">
             <div className="text-[12px] font-medium text-foreground">杀死条件：四条，写在这里就不用再争</div>
