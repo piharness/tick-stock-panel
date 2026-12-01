@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.enriched_generation import EnrichedPublication
 from app.indicators.pipeline import ENRICHED_COLUMNS
-from app.services.pipeline_jobs import job_store
+from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
 from app.tickflow.partitions import iter_partition_dirs, list_partition_dates, parse_partition_range
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ def _start_integrity_job(request: Request, operation: Callable, *, repair: bool)
     from app.services.pipeline_jobs import (
         JobCancelledError,
         release_run_slot,
-        run_with_capacity,
+        run_job,
         try_acquire_run_slot,
     )
 
@@ -57,7 +57,7 @@ def _start_integrity_job(request: Request, operation: Callable, *, repair: bool)
             if not try_acquire_run_slot(job_id):
                 job_store.fail(job_id, "已有数据任务尚未结束, 请稍后重试")
                 return
-            report = run_with_capacity(job_id, run)
+            report = run_job(job_id, run)
             job_store.succeed(job_id, {"integrity_report": report})
         except JobCancelledError:
             pass
@@ -1052,7 +1052,7 @@ def _refresh_last_finished() -> None:
     """后台算一次「上次跑完于」。失败保持空缓存, 下次请求会再试。"""
     global _last_finished_cache, _last_finished_refreshing
     try:
-        from app.services.pipeline_jobs import job_store
+        from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
 
         jobs = job_store.list_recent(limit=50)
         cache: dict[str, str | None] = {}
@@ -1081,7 +1081,9 @@ def _data_pipeline_busy(request: Request) -> bool:
     owner = getattr(request.app.state, "matrix_prewarm_owner", None)
     if owner is not None and getattr(owner, "is_running", False):
         return True
-    active_id = job_store.active_id()
+    # 只看**行情域**: 这里要判的是「有没有人在写/读这批 parquet, 我要不要退回纯缓存」。
+    # 决策域的名单定稿同时在跑不该让整页数据降级 —— 它不写行情文件。
+    active_id = job_store.active_id(MARKET_DOMAIN)
     if not active_id:
         return False
     active = job_store.get(active_id) or {}
@@ -1309,7 +1311,7 @@ def _clear_data_impl(state, progress=None):
         # 清除同步历史（内存 + 磁盘 job_store/ 文件夹）。
         # keep=当前任务: 否则清库跑到一半会把自己的记录、_active_id 与取消标志一起删掉，
         # 页面随即 404，而且从此没有任何入口能取消它。
-        from app.services.pipeline_jobs import job_store
+        from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
         job_store.clear(keep=job_id)
 
         # 清除财务数据

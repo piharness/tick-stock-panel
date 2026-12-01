@@ -384,14 +384,19 @@ def _kline_last(data_dir: Path) -> str | None:
 
 
 def _active_job() -> dict[str, Any] | None:
-    """先看 active_id，再退回列表。
+    """先看行情域的 active_id，再退回列表。
 
     不能只扫 list_recent：它按 started_at 倒序，pending 任务没有 started_at，
     会被排到最后并被 limit 截掉 —— 2026-11-23 的现场就是「任务在排队，
     维护卡却显示『更新数据』可点」。active_id 是单飞的唯一权威。
+
+    只认**行情域**：这张卡是「数据/手册还需不需要更新」，决策域的名单定稿同时在跑
+    与它无关 —— 拿那条的进度填进来，用户会以为行情在同步。
     """
+    from app.services.pipeline_jobs import MARKET_DOMAIN
+
     job = None
-    jid = job_store.active_id()
+    jid = job_store.active_id(MARKET_DOMAIN)
     if jid:
         job = job_store.get(jid)
     if not job or job.get("status") not in ("pending", "running"):

@@ -1,0 +1,377 @@
+"""单飞按写域拆分 —— 「16:40 的名单不该等 50 分钟的行情管道」。
+
+背景（2026-12-01）: 单飞是**全局一把**。15:35 起的盘后管道要跑 33–73 分钟，期间
+16:20 handbook / 16:40 slate / 18:10 slate 兜底全部被 `create()` 判成「已有活跃
+任务」而跳过 —— 阶梯写成三级，实际只有最后一级在工作。
+
+拆分判据只有一条: **写集是否相交**。同域必须互斥(写同一批 parquet/json),
+不同域共用一个槽是纯度不必要的串行化。
+
+这一组守三件事:
+1. 同域仍然严格串行(拆的是域之间的耦合, 不是把互斥拆掉);
+2. 跨域真的能并行 —— 而且**必须三手同粒度**: 单飞、重任务槽、重任务容量。
+   少拆任何一手, 阻塞点只是从 create() 挪到 acquire()/slot();
+3. handbook 仍在行情域: 它的「补行情」段直接调 `daily_pipeline.run_now`,
+   给它独立域等于允许两条管道并发读改写同一批文件。
+"""
+from __future__ import annotations
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+import app.services.pipeline_jobs as pipeline_jobs
+from app.services import heavy_job_limiter, preferences
+from app.services.heavy_job_limiter import HeavyJobLimiter
+from app.services.pipeline_jobs import (
+    DECISION_DOMAIN,
+    GLOBAL_DOMAIN,
+    MARKET_DOMAIN,
+    JobStore,
+    domain_of_kind,
+)
+from app.jobs import daily_pipeline as dp
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    """真实的 JobStore + 独立 limiter, 全局单例全部改道。"""
+    monkeypatch.setattr(preferences, "load", lambda: {})
+    monkeypatch.setattr(pipeline_jobs, "_CANCEL_FLAGS", {})
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {})
+    store = JobStore(store_dir=tmp_path / "jobs")
+    limiter = HeavyJobLimiter(capacity=2, cancel_poll_interval=0.005)
+    monkeypatch.setattr(pipeline_jobs, "job_store", store)
+    monkeypatch.setattr(heavy_job_limiter, "shared_heavy_job_limiter", limiter)
+    monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
+    return store, limiter
+
+
+# ── 域表 ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind", [
+    "pipeline", "minute", "extend", "repair", "rebuild",
+    "adj_factor", "instruments", "integrity",
+])
+def test_market_kinds_are_market_domain(kind):
+    assert domain_of_kind(kind) == MARKET_DOMAIN
+
+
+def test_clear_is_its_own_exclusive_domain():
+    """清库不是「行情域的另一条任务」: 它删所有表, 与谁都不相交。"""
+    assert domain_of_kind("clear") == GLOBAL_DOMAIN != MARKET_DOMAIN
+
+
+def test_handbook_is_market_because_it_runs_the_pipeline():
+    """handbook 的「补行情」段就是 run_now — 独立成域会让两条管道并发写同一批文件。"""
+    from app.services import maintenance
+
+    src = maintenance.run_all.__doc__ or ""
+    assert domain_of_kind("handbook") == MARKET_DOMAIN
+    # 文档里写着这条因果, 防止有人「顺手」把它挪走
+    assert "行情" in src
+
+
+def test_unknown_kind_falls_back_to_market():
+    """未登记的 kind 一律按行情处理: 新任务最可能是写 parquet 的, 串行是安全方向。"""
+    assert domain_of_kind("never-heard-of-it") == MARKET_DOMAIN
+    assert domain_of_kind(None) == MARKET_DOMAIN
+
+
+def test_slate_is_decision_domain():
+    assert domain_of_kind("slate") == DECISION_DOMAIN
+    assert DECISION_DOMAIN != MARKET_DOMAIN
+
+
+# ── 单飞: 同域串行, 跨域并行 ───────────────────────────────────────
+
+def test_same_domain_is_still_serialized(env):
+    store, _ = env
+    first, is_new = store.create(kind="pipeline")
+    assert is_new
+
+    second, is_new2 = store.create(kind="minute")   # 同域(不同 kind)
+    assert is_new2 is False, "同域必须串行 —— 拆域不是把互斥拆掉"
+    assert second == first
+
+    store.fail(first, "done")
+
+
+def test_different_domains_create_concurrently(env):
+    store, _ = env
+    pipe_id, pipe_new = store.create(kind="pipeline")
+    slate_id, slate_new = store.create(kind="slate")
+
+    assert pipe_new is True
+    assert slate_new is True, "决策域的名单不该被行情管道挡在 create() 外面"
+    assert pipe_id != slate_id
+    assert store.active_ids() == {MARKET_DOMAIN: pipe_id, DECISION_DOMAIN: slate_id}
+
+    store.fail(pipe_id, "done")
+    store.fail(slate_id, "done")
+
+
+def test_collapsing_the_domain_table_reproduces_the_old_bug(env, monkeypatch):
+    """自带负控: 把域表清空 = 旧模型(全局一把), 上面那条断言必须立刻变红。
+
+    判据必须落在「域表」这一件事上。若清空域表后行为不变, 说明让测试变绿的是
+    别的东西(比如 create 里某个偶然的时序), 而这组用例就守不住任何东西。
+    """
+    monkeypatch.setattr(pipeline_jobs, "_WRITE_DOMAINS", {})
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    slate_id, is_new = store.create(kind="slate")
+    assert is_new is False and slate_id == pipe_id
+
+
+def test_slate_serialized_against_itself(env):
+    store, _ = env
+    a, _ = store.create(kind="slate")
+    b, is_new = store.create(kind="slate")
+    assert is_new is False and b == a
+    store.fail(a, "done")
+
+
+def test_finishing_one_domain_does_not_free_the_other(env):
+    """终态只摘自己那一格 —— 摘错格会让另一个域凭空多出一条并发任务。"""
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    slate_id, _ = store.create(kind="slate")
+
+    store.fail(slate_id, "done")
+    assert store.active_id(DECISION_DOMAIN) is None
+    assert store.active_id(MARKET_DOMAIN) == pipe_id
+
+    store.fail(pipe_id, "done")
+    assert store.active_ids() == {}
+
+
+def test_active_id_without_domain_means_anything_running(env):
+    """无参 active_id 是「有没有东西在跑」的是/否判据(清库预检、助手回话用它)。"""
+    store, _ = env
+    assert store.active_id() is None
+    _, _ = store.create(kind="slate")
+    assert store.active_id() is not None
+    assert store.active_id(MARKET_DOMAIN) is None
+
+
+# ── 重任务槽: 与单飞同粒度 ─────────────────────────────────────────
+
+def test_run_slot_is_per_domain(env):
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    slate_id, _ = store.create(kind="slate")
+
+    assert pipeline_jobs.try_acquire_run_slot(pipe_id) is True
+    assert pipeline_jobs.try_acquire_run_slot(slate_id) is True, (
+        "槽没分域 ⇒ 拆分只把阻塞点从 create() 挪到 acquire()"
+    )
+    # 同域的第三个任务仍然被挡
+    other, _ = store.create(kind="repair")
+    assert pipeline_jobs.try_acquire_run_slot(other) is False
+    assert pipeline_jobs.run_slot_owner(MARKET_DOMAIN) == pipe_id
+    assert pipeline_jobs.run_slot_owner(DECISION_DOMAIN) == slate_id
+    # 无参 = 任一持有者(清库的 fail-closed 预检靠它)
+    assert pipeline_jobs.run_slot_owner() is not None
+
+    pipeline_jobs.release_run_slot(slate_id)
+    assert pipeline_jobs.run_slot_owner(DECISION_DOMAIN) is None
+    assert pipeline_jobs.run_slot_owner(MARKET_DOMAIN) == pipe_id
+    pipeline_jobs.release_run_slot(None)   # 无条件清空(兼容旧调用)
+    assert pipeline_jobs.run_slot_owner() is None
+
+
+def test_zombie_release_still_cannot_free_someone_elses_slot(env):
+    """按域拆了之后, 所有权校验不能退化 —— 僵尸 finally 仍不得误放。"""
+    store, _ = env
+    a, _ = store.create(kind="pipeline")
+    assert pipeline_jobs.try_acquire_run_slot(a)
+    store.fail(a, "reaped")            # reap 的强制释放
+    pipeline_jobs.release_run_slot(a)
+    b, _ = store.create(kind="minute")
+    assert pipeline_jobs.try_acquire_run_slot(b) is True
+    pipeline_jobs.release_run_slot(a)  # 僵尸 finally: owner 不匹配 → 忽略
+    assert pipeline_jobs.run_slot_owner(MARKET_DOMAIN) == b
+    pipeline_jobs.release_run_slot(b)
+
+
+# ── 端到端: 行情域占满三手时, 名单仍能跑 ───────────────────────────
+
+def test_slate_runs_while_market_domain_holds_everything(env):
+    """行情域同时占着单飞 + 槽 + 容量时, `_run_tracked(kind="slate")` 必须跑成。
+
+    这就是 12-01 16:40 那次跳过的复现: 三手任何一手没拆, 这里都会 False。
+    """
+    store, limiter = env
+    pipe_id, _ = store.create(kind="pipeline")
+    assert pipeline_jobs.try_acquire_run_slot(pipe_id)
+    assert limiter.acquire("normal", timeout=0)   # 只剩 1 份, exclusive 拿不到全量
+
+    ran: list[str] = []
+    try:
+        ok = dp._run_tracked(
+            lambda on_progress=None: ran.append("slate") or {"slate": "ready"},
+            "slate", kind="slate",
+        )
+    finally:
+        limiter.release("normal")
+        pipeline_jobs.release_run_slot(pipe_id)
+        store.fail(pipe_id, "cleanup")
+
+    assert ok is True, "名单仍被行情域挡住 —— 拆分没生效"
+    assert ran == ["slate"]
+    kinds = [j["kind"] for j in store.list_recent(10) if j["status"] == "succeeded"]
+    assert "slate" in kinds
+
+
+def test_handbook_still_yields_to_the_market_pipeline(env):
+    """反方向也要钉住: handbook 在行情域, 管道跑着时它必须**跳过并留痕**。
+
+    没有这条负控, 「按域拆」很容易演成「全都放开」—— 而 handbook 会重跑
+    run_now, 两条管道并发写同一批 parquet 的代价是不可逆的。
+    """
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    try:
+        ok = dp._run_tracked(
+            lambda on_progress=None: {"should": "not run"},
+            "handbook_refresh", kind="handbook",
+        )
+    finally:
+        store.fail(pipe_id, "cleanup")
+
+    assert ok is False
+    skipped = [j for j in store.list_recent(10) if j["kind"] == "handbook"]
+    assert skipped and skipped[0]["status"] == "failed"
+    assert "跳过" in skipped[0]["error"]
+
+
+def test_market_run_tracked_still_waits_for_capacity(env):
+    """行情域不得因为拆分而绕过重任务容量 —— 全市场拉取并发两份就是 OOM。"""
+    store, limiter = env
+    assert limiter.acquire("normal", timeout=0)   # 占一半, exclusive 拿不到全量
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                dp._run_tracked,
+                lambda on_progress=None: {"should": "not complete"},
+                "minute", kind="minute",
+            )
+            # 排队中: 不应开始执行
+            deadline = time.time() + 2
+            jid = None
+            while time.time() < deadline:
+                jid = store.active_id(MARKET_DOMAIN)
+                if jid:
+                    break
+                time.sleep(0.01)
+            assert jid, "任务没有登记"
+            time.sleep(0.1)
+            assert store.get(jid)["status"] == "pending", (
+                "行情域绕过了重任务容量 —— 并发两份全市场拉取"
+            )
+            store.terminate(jid, "测试结束")
+            fut.result(timeout=5)
+    finally:
+        limiter.release("normal")
+
+
+# ── reap 必须遍历所有域 ─────────────────────────────────────────────
+
+def test_reap_covers_every_domain(env):
+    """两个域同时卡死, 两条都要被回收。
+
+    旧实现只看「那个」活跃 id; 分域之后若照旧只判一条, 另一个域卡死后永远
+    停在 running —— 与「表里有 = 还活着」同一个坑, 只是方向相反。
+    """
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    slate_id, _ = store.create(kind="slate")
+    stale = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    for jid in (pipe_id, slate_id):
+        store._active_jobs[jid]["started_at"] = stale
+        store._active_jobs[jid]["last_progress_at"] = stale
+        store._active_jobs[jid]["status"] = "running"
+
+    store.reap_stale()
+
+    assert store.get(pipe_id)["status"] == "failed"
+    assert store.get(slate_id)["status"] == "failed", "另一个域的卡死任务没人管"
+    assert store.active_ids() == {}
+
+
+# ── 清库: 只保留自己那一格 ─────────────────────────────────────────
+
+def test_clear_keeps_only_the_exempt_job(env):
+    store, _ = env
+    pipe_id, _ = store.create(kind="pipeline")
+    slate_id, _ = store.create(kind="slate")
+
+    store.clear(keep=slate_id)
+
+    assert store.get(slate_id) is not None
+    assert store.active_id(DECISION_DOMAIN) == slate_id
+    assert store.active_id(MARKET_DOMAIN) is None, "清库把别的域的登记留下来了"
+
+
+# ── 清库: 与所有域互斥(不是「行情域的另一条任务」) ────────────────
+
+def test_clear_is_blocked_by_any_domain(env):
+    """别的域在跑时不得清库 —— 删的是它正在读的那批 parquet。"""
+    store, _ = env
+    slate_id, _ = store.create(kind="slate")
+    blocked_id, is_new = store.create(kind="clear")
+    assert is_new is False
+    assert blocked_id == slate_id
+    store.fail(slate_id, "done")
+
+
+def test_clear_blocks_every_domain_while_running(env):
+    """清库一旦建起来, 任何域都不许再起任务。
+
+    只在清库端点入口做预检是不够的: 那是「查完再建」两步, 中间挤进来的任务会被
+    删掉正在读的文件。互斥必须落在 create() 的锁内。
+    """
+    store, _ = env
+    clear_id, is_new = store.create(kind="clear")
+    assert is_new
+    for kind in ("pipeline", "slate", "minute"):
+        other, created = store.create(kind=kind)
+        assert created is False, f"{kind} 在清库期间被放进来了"
+        assert other == clear_id
+    store.fail(clear_id, "done")
+    # 清库结束后一切照旧
+    assert store.create(kind="slate")[1] is True
+
+
+# ── 清库: 与所有域互斥(不是「行情域的另一条任务」) ────────────────
+
+def test_clear_is_blocked_by_any_domain(env):
+    """别的域在跑时不得清库 —— 删的是它正在读的那批 parquet。"""
+    store, _ = env
+    slate_id, _ = store.create(kind="slate")
+    blocked_id, is_new = store.create(kind="clear")
+    assert is_new is False
+    assert blocked_id == slate_id
+    store.fail(slate_id, "done")
+
+
+def test_clear_blocks_every_domain_while_running(env):
+    """清库一旦建起来, 任何域都不许再起任务。
+
+    只在清库端点入口做预检是不够的: 那是「查完再建」两步, 中间挤进来的任务会被
+    删掉正在读的文件。互斥必须落在 create() 的锁内。
+    """
+    store, _ = env
+    clear_id, is_new = store.create(kind="clear")
+    assert is_new
+    for kind in ("pipeline", "slate", "minute"):
+        other, created = store.create(kind=kind)
+        assert created is False, f"{kind} 在清库期间被放进来了"
+        assert other == clear_id
+    store.fail(clear_id, "done")
+    # 清库结束后一切照旧
+    assert store.create(kind="slate")[1] is True

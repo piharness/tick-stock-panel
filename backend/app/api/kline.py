@@ -1492,7 +1492,7 @@ async def trigger_minute_sync(
         JobCancelledError,
         job_store,
         release_run_slot,
-        run_with_capacity,
+        run_job,
         try_acquire_run_slot,
     )
     from app.services.preferences import get_minute_sync_days
@@ -1567,7 +1567,7 @@ async def trigger_minute_sync(
                         # 补拉分块已写入的数据在失败/取消后也要可见, 刷新仍占用原执行槽。
                         _refresh_single_view(repo, "kline_minute")
 
-            written = await loop.run_in_executor(_long_task_executor, run_with_capacity, job_id, _run)
+            written = await loop.run_in_executor(_long_task_executor, run_job, job_id, _run)
             if repair_symbols is None:
                 from app.jobs.daily_pipeline import _refresh_single_view
 
@@ -1785,7 +1785,7 @@ async def extend_history(request: Request):
             JobCancelledError,
             job_store,
             release_run_slot,
-            run_with_capacity,
+            run_job,
             try_acquire_run_slot,
         )
 
@@ -1806,7 +1806,7 @@ async def extend_history(request: Request):
 
             try:
                 result = await loop.run_in_executor(
-                    _long_task_executor, run_with_capacity, job_id,
+                    _long_task_executor, run_job, job_id,
                     lambda: run_extend_history(repo, capset, value, unit, on_progress=progress),
                 )
                 if "error" in result:
@@ -1871,7 +1871,7 @@ async def repair_daily(request: Request):
             JobCancelledError,
             job_store,
             release_run_slot,
-            run_with_capacity,
+            run_job,
             try_acquire_run_slot,
         )
         from app.services.repair_daily import run_repair_daily
@@ -1900,7 +1900,7 @@ async def repair_daily(request: Request):
                 return run_repair_daily(repo, capset, start_date, on_progress=progress)
 
             try:
-                result = await loop.run_in_executor(_long_task_executor, run_with_capacity, job_id, _run)
+                result = await loop.run_in_executor(_long_task_executor, run_job, job_id, _run)
                 if "error" in result:
                     job_store.fail(job_id, result["error"])
                 else:
@@ -1940,7 +1940,7 @@ async def rebuild_enriched(request: Request):
             JobCancelledError,
             job_store,
             release_run_slot,
-            run_with_capacity,
+            run_job,
             try_acquire_run_slot,
         )
 
@@ -1970,7 +1970,7 @@ async def rebuild_enriched(request: Request):
                              stage_pct=int(100 * cur / tot), skip_log=True)
 
                 written = await loop.run_in_executor(
-                    _long_task_executor, run_with_capacity, job_id,
+                    _long_task_executor, run_job, job_id,
                     lambda: run_pipeline(on_batch_done=_batch_progress),
                 )
 

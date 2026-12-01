@@ -36,7 +36,7 @@ def waiting(store, jid):
 def capacity(monkeypatch, tmp_path):
     monkeypatch.setattr(preferences, "load", lambda: {})
     monkeypatch.setattr(pipeline_jobs, "_CANCEL_FLAGS", {})
-    monkeypatch.setattr(pipeline_jobs, "_run_slot_owner", None)
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {})
     store = JobStore(store_dir=tmp_path / "jobs")
     limiter = HeavyJobLimiter(capacity=2, cancel_poll_interval=0.005)
     monkeypatch.setattr(pipeline_jobs, "job_store", store)

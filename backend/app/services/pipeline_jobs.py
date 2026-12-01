@@ -37,6 +37,55 @@ logger = logging.getLogger(__name__)
 
 JobStatus = Literal["pending", "running", "succeeded", "failed"]
 
+# ================================================================
+# 写域 —— 单飞与重任务槽的粒度
+# ================================================================
+# 单飞原先是「全局一把」: 15:35 起的盘后管道要跑 33–73 分钟, 期间 16:40 的名单
+# 定稿、18:10 的兜底、20:20 的手册全被 create() 判成「已有活跃任务」而跳过 ——
+# 阶梯写成三级, 实际只有最后一级在工作(`_run_tracked` 已把跳过留痕, 所以这件事
+# 现在看得见)。
+#
+# 域只按**写目标**划分, 不按业务名: 同域 = 可能写同一批 parquet/json, 必须互斥;
+# 不同域 = 写集不相交, 共用一个槽是纯度不必要的串行化。
+#   market   : kline_* / kline_daily_enriched / instruments / 视图 / 清库
+#   decision : data/user_data/daily_slate + 结算账本 + 卡 (只读 enriched)
+#
+# handbook 归 market 而不是独立域: 它的「补行情」段直接调 daily_pipeline.run_now,
+# 与管道写的是同一批文件 —— 给它独立域等于允许两条管道并发读改写。
+#
+# 未登记的 kind 一律落到 market: 新任务最可能是写 parquet 的, 串行是安全的方向。
+MARKET_DOMAIN = "market"
+DECISION_DOMAIN = "decision"
+#: 破坏性域: 与**所有**域互斥(删数据没有「写集不相交」这回事)。
+#: 清库原本只靠端点入口的 `active_id() or run_slot_owner()` 预检 —— 那是「查完
+#: 再建」的两步, 两步之间别的域可以起一条任务, 然后清库把它正在读的文件删掉。
+#: 挂到这个域之后, 互斥由 create() 在锁内一次判定, 不靠调用方自觉。
+GLOBAL_DOMAIN = "global"
+
+_WRITE_DOMAINS: dict[str, str] = {
+    "pipeline": MARKET_DOMAIN,
+    "minute": MARKET_DOMAIN,
+    "extend": MARKET_DOMAIN,
+    "repair": MARKET_DOMAIN,
+    "rebuild": MARKET_DOMAIN,
+    "adj_factor": MARKET_DOMAIN,
+    "instruments": MARKET_DOMAIN,
+    "integrity": MARKET_DOMAIN,
+    "handbook": MARKET_DOMAIN,
+    "clear": GLOBAL_DOMAIN,
+    "slate": DECISION_DOMAIN,
+}
+_DEFAULT_DOMAIN = MARKET_DOMAIN
+
+#: 需要重任务容量(独占整个内存预算)的域。决策域不在此列: 名单只读几个分区、
+#: 写几份 JSON, 让它排队等 50 分钟的行情管道, 换不来任何安全。
+_HEAVY_DOMAINS = frozenset({MARKET_DOMAIN, GLOBAL_DOMAIN})
+
+
+def domain_of_kind(kind: str | None) -> str:
+    """任务类别 → 写域。**唯一定义点**: create() 与执行通道都从这里取值。"""
+    return _WRITE_DOMAINS.get(kind or "", _DEFAULT_DOMAIN)
+
 # 卡死判定阈值(秒)。语义是「进度停滞」而非「总时长」:
 # running 期间只要 progress() 还在上报(每个分块都会回调), 就永远不算卡死 ——
 # 慢带宽/高延迟环境下的冷启动全市场拉取可能远超 20 分钟, 但只要分块在推进,
@@ -131,7 +180,9 @@ class JobStore:
         self._max_jobs = max_jobs
         self._store_dir = store_dir
         self._active_jobs: dict[str, dict[str, Any]] = {}   # running/pending
-        self._active_id: str | None = None
+        #: 写域 → 该域的活跃 job_id。同一域最多一条(single-flight 的粒度),
+        #: 不同域可以同时各有一条 —— 见模块顶部的写域说明。
+        self._active_by_domain: dict[str, str] = {}
         self._lock = threading.Lock()
         #: 列表读的解析缓存: 文件名 → ((mtime_ns, size), 解析后的 job dict)。
         #: 见 `_job_files_sorted`: 一次轮询重解析 50 个 JSON 是 105ms 的源。
@@ -325,7 +376,7 @@ class JobStore:
 
         def _loop() -> None:
             while not self._heartbeat_stop.wait(OWNER_LEASE_HEARTBEAT_S):
-                if self._active_id is not None:
+                if self._active_by_domain:
                     self._touch_lease(force=True)
 
         self._heartbeat = threading.Thread(
@@ -394,7 +445,7 @@ class JobStore:
 
         ``_owner_alive`` 只看租约 mtime 是否在 TTL 内; 而判活之后进程完全可能
         立刻死亡(被打断的重启、被 kill 的 reload)。构造时一次性判定会让这类
-        记录永远停在 running: `reap_stale` 只处理本进程的 ``_active_id``,
+        记录永远停在 running: `reap_stale` 只处理本进程的域登记表,
         磁盘孤儿不在它的视野里。这里用「租约是否仍在推进」补齐: TTL 过后
         仍未刷新 ⇒ 所有者已死 ⇒ 补录终态, 前端轮询即可自愈。
         """
@@ -440,8 +491,7 @@ class JobStore:
         job["duration_s"] = _duration_s(job)
         with self._lock:
             self._active_jobs.pop(job["id"], None)
-            if self._active_id == job["id"]:
-                self._active_id = None
+            self._forget_active(job["id"])
             self._write_file(job)
         logger.warning(
             "job_store: 补录中断任务 %s (%s, 原状态 %s)",
@@ -458,6 +508,12 @@ class JobStore:
 
     # ===== lifecycle =====
 
+    def _forget_active(self, job_id: str) -> None:
+        """把 job_id 从域登记表里摘掉(调用方须已持 `self._lock`)。"""
+        for dom, held in list(self._active_by_domain.items()):
+            if held == job_id:
+                self._active_by_domain.pop(dom, None)
+
     def create(
         self,
         timeout_s: int | None = None,
@@ -465,20 +521,21 @@ class JobStore:
         long_running: bool = False,
         kind: str = "pipeline",
     ) -> tuple[str, bool]:
-        """单飞创建任务。返回 (job_id, is_new)。
+        """按写域单飞创建任务。返回 (job_id, is_new)。
 
-        去重条件为 **pending ∨ running**(而非仅 running):`/run` 先 create() 再在
-        后台任务里 start() 置 running,两者之间存在 pending 窗口。旧实现只在 running 时
-        复用,两次快速点击时首个 job 仍是 pending → 第二次绕过去重、另起并发任务、覆盖
-        _active_id,导致两条全市场拉取同时读改写同一 parquet。纳入 pending 后该窗口关闭。
+        去重范围是**同一个写域**, 不是全局: 同域的 pending∨running 会复用(旧实现
+        只在 running 时复用, `/run` 先 create 后 start 之间那段 pending 窗口会放过
+        第二次点击 → 两条全市场拉取同时读改写同一 parquet), 不同域各有一条互不
+        影响 —— 名单不必等 50 分钟的行情管道。
 
-        is_new=False 表示复用了已有活跃任务,调用方**不得**再调度新的后台任务。
+        is_new=False 表示复用了**本域**已有的活跃任务,调用方**不得**再调度新的后台任务。
 
         timeout_s: reap_stale 判定「进度停滞卡死」的阈值。None 时读取用户配置。
         long_running: timeout_s 为 None 时,是否读取长任务配置;普通任务默认
             1200s,分钟K全市场同步等长任务默认 1800s。
         kind: 任务类别 (pipeline/adj_factor/instruments/handbook/clear/integrity...)。
             页面的同步历史只展示自己那一类;清库这种破坏性任务绝不能混进盘后历史。
+            它同时决定写域 —— 见模块顶部的 `_WRITE_DOMAINS`。
         """
         if timeout_s is None:
             from app.services import preferences
@@ -487,11 +544,27 @@ class JobStore:
             else:
                 timeout_s = preferences.get_data_source_job_timeout_s()
 
+        domain = domain_of_kind(kind)
         with self._lock:
-            if self._active_id:
-                active = self._active_jobs.get(self._active_id)
-                if active and active.get("status") in ("pending", "running"):
-                    return self._active_id, False
+            # 破坏性域与所有域互斥, 且是**锁内一次判定**:
+            # 清库端点入口也有预检, 但那是「查完再建」两步, 中间能挤进另一个域的任务;
+            # 挤进来之后清库会把它正在读的 parquet 删掉。这里的判据只有一个方向 ——
+            # 谁先建谁赢, 后来的拿不到新任务。
+            if domain == GLOBAL_DOMAIN:
+                if self._active_by_domain:
+                    return next(iter(self._active_by_domain.values())), False
+            else:
+                blocking = self._active_by_domain.get(GLOBAL_DOMAIN)
+                if blocking:
+                    return blocking, False
+                active_id = self._active_by_domain.get(domain)
+                if active_id:
+                    active = self._active_jobs.get(active_id)
+                    if active and active.get("status") in ("pending", "running"):
+                        return active_id, False
+                    # 登记条目指向的 job 已终态/不在内存: 摘掉, 否则这个域会被永久挡在
+                    # 门外(与 `refresh()` 那张「表里有 = 还活着」的登记表同一个坑)。
+                    self._active_by_domain.pop(domain, None)
 
             job_id = uuid.uuid4().hex[:10]
             # last_progress_at 锚定创建时刻: pending 阶段(executor 排队/等重任务槽)
@@ -500,6 +573,9 @@ class JobStore:
             job = {
                 "id": job_id,
                 "kind": kind,
+                # 落进记录: 执行通道(run_job / run slot)与 reap 都从记录取域,
+                # 不各自再按 kind 查一次表 —— 否则表改了这里不跟着改。
+                "domain": domain,
                 "status": "pending",
                 "stage": "init",
                 "progress": 0,
@@ -518,7 +594,7 @@ class JobStore:
                 "owner_pid": os.getpid(),
             }
             self._active_jobs[job_id] = job
-            self._active_id = job_id
+            self._active_by_domain[domain] = job_id
             # pending 即落盘: 进程在 start() 前死亡时记录也不丢
             # 判的是「盘上已有多少」, 与旧实现 `len(files) >= max_jobs` 同口径:
             # 先淘汰再计数, 边界上不会白扫一次。
@@ -555,8 +631,7 @@ class JobStore:
             j["progress"] = 100
             j["result"] = result
             j["duration_s"] = _duration_s(j)
-            if self._active_id == job_id:
-                self._active_id = None
+            self._forget_active(job_id)
             # 不在这里淘汰: 终态只是**重写**同一个文件, 文件数不增长。淘汰判据
             # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
             # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
@@ -571,8 +646,7 @@ class JobStore:
             j["finished_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
             j["error"] = error
             j["duration_s"] = _duration_s(j)
-            if self._active_id == job_id:
-                self._active_id = None
+            self._forget_active(job_id)
             # 不在这里淘汰: 终态只是**重写**同一个文件, 文件数不增长。淘汰判据
             # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
             # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
@@ -584,7 +658,7 @@ class JobStore:
         为什么要记录而不是只写日志: 阶梯是否真的存在, 只有在任务列表里看得见才
         算数。2026-12-01 的 16:20 handbook / 16:40 slate 全部静默跳过, 页面上一片
         空白 —— 而「空白」和「没到点」在事后读起来是同一件事, 只能靠 grep 日志
-        才知道那一级阶梯已经连续失效。这条记录不改 `_active_id`/抢占槽位, 只是
+        才知道那一级阶梯已经连续失效。这条记录不改域登记表/不抢槽位, 只是
         把「这一级来过了、被谁挡住」写成一条与其他失败记录同构的终态。
 
         返回新记录的 job_id。
@@ -593,6 +667,7 @@ class JobStore:
         job = {
             "id": uuid.uuid4().hex[:10],
             "kind": kind,
+            "domain": domain_of_kind(kind),
             "status": "failed",
             "stage": "skipped",
             "progress": 0,
@@ -705,8 +780,24 @@ class JobStore:
                 break
         return result
 
-    def active_id(self) -> str | None:
-        return self._active_id
+    def active_id(self, domain: str | None = None) -> str | None:
+        """活跃任务 id。
+
+        domain=None 时返回「任一活跃任务」——**只用于「有没有东西在跑」的是/否判断**
+        (清库的 fail-closed 预检、助手的状态回话、维护卡的「有任务在跑」)。
+        要给 UI 绑定进度卡必须显式指定域: 两个域可以同时在跑, 那个「唯一的活跃任务」
+        已经不存在了。
+        """
+        with self._lock:
+            if domain is not None:
+                return self._active_by_domain.get(domain)
+            ids = list(self._active_by_domain.values())
+            return ids[-1] if ids else None
+
+    def active_ids(self) -> dict[str, str]:
+        """域 → 活跃 job_id 的快照(reap 遍历与「各域都在跑什么」的判据)。"""
+        with self._lock:
+            return dict(self._active_by_domain)
 
     def reap_stale(self, timeout_s: int | None = None) -> None:
         """回收卡死的 running job, 以及排队超时的 pending job。判定:
@@ -733,27 +824,34 @@ class JobStore:
         缺失则回退 DEFAULT_JOB_TIMEOUT_S。分钟K长任务在 create 时存了更大阈值,
         不被普通任务的 1200s 误杀。
         """
-        # 孤儿复查先跑: 磁盘上「所有者已死」的记录不归本进程 _active_id 管,
+        # 孤儿复查先跑: 磁盘上「所有者已死」的记录不归本进程的域登记表管,
         # 但下一次点击/轮询就该看到它结束, 否则前端一直 0%。
         self._recheck_deferred_orphans()
+        # **遍历所有域**, 不是只看「那个」活跃 id: 分域之后同时可能有三条在跑,
+        # 只判一条等于让另外几个域卡死了也没人管(与「表里有 = 还活着」同一个坑,
+        # 只不过方向相反 —— 这里是「表里只看了一条 = 其余都不管」)。
         with self._lock:
-            jid = self._active_id
-            if not jid:
-                return
-            j = self._active_jobs.get(jid)
-            status = j.get("status") if j else None
-            if status not in ("pending", "running"):
-                return
-            started = j.get("started_at")
-            last_alive = j.get("last_progress_at") or started
-            if not last_alive:
-                return
-            # 优先用显式传入, 其次 job 自身阈值, 最后默认值
-            effective_timeout = timeout_s if timeout_s is not None else j.get("timeout_s", DEFAULT_JOB_TIMEOUT_S)
-            timeout_s = effective_timeout
-            started_at = started
-            last_alive_at = last_alive
-            queued = status == "pending"
+            entries: list[tuple[str, bool, str | None, str, float]] = []
+            for jid in self._active_by_domain.values():
+                j = self._active_jobs.get(jid)
+                status = j.get("status") if j else None
+                if status not in ("pending", "running"):
+                    continue
+                started = j.get("started_at")
+                last_alive = j.get("last_progress_at") or started
+                if not last_alive:
+                    continue
+                # 优先用显式传入, 其次 job 自身阈值, 最后默认值
+                eff = timeout_s if timeout_s is not None else j.get("timeout_s", DEFAULT_JOB_TIMEOUT_S)
+                entries.append((jid, status == "pending", started, last_alive, eff))
+        for jid, queued, started_at, last_alive_at, eff_timeout in entries:
+            self._reap_one(jid, queued, started_at, last_alive_at, eff_timeout)
+
+    def _reap_one(
+        self, jid: str, queued: bool, started_at: str | None,
+        last_alive_at: str, timeout_s: float,
+    ) -> None:
+        """判一条 job 是否卡死并终止。判定口径见 `reap_stale` 的 docstring。"""
         # 时间计算放到锁外(避免 datetime 解析持锁)。
         # started_at 形如 "2026-07-04T12:00:00Z"(start() 用 datetime.utcnow 存)。
         # 两端都用 timezone-aware UTC 比较,避免 naive/aware 混用导致 TypeError。
@@ -854,15 +952,20 @@ class JobStore:
         """清空任务历史（内存 + 磁盘文件 + 取消标志）。
 
         keep: 保留这一个任务（正在跑的清库任务自己）。不保留的话清库跑到一半
-        会把自己的记录、`_active_id`、取消标志一起删掉 —— 页面随即 404，
+        会把自己的记录、域登记、取消标志一起删掉 —— 页面随即 404，
         而且从此没有任何入口能取消它。
         """
         with self._lock:
             for job_id in list(self._active_jobs):
                 if job_id != keep:
                     self._active_jobs.pop(job_id, None)
-            if self._active_id != keep:
-                self._active_id = None
+            if keep is None:
+                self._active_by_domain.clear()
+            else:
+                # 只留 keep 所在的那个域(清库任务自己的); 其他域的活跃条目一并摘掉
+                for dom, held in list(self._active_by_domain.items()):
+                    if held != keep:
+                        self._active_by_domain.pop(dom, None)
             for f in self._store_dir.glob("*.json"):
                 if keep is not None and f.stem == keep:
                     continue
@@ -1024,6 +1127,39 @@ def run_with_capacity(job_id: str, fn: Callable[[], _Result]) -> _Result:
         raise JobCancelledError(job_id)
 
 
+def _run_without_capacity(job_id: str, fn: Callable[[], _Result]) -> _Result:
+    """不开重任务容量直接跑(决策域用)。
+
+    与 `run_with_capacity` 的差别只有那个 `slot()` 上下文, 其余(start/取消检查/
+    资源归属)必须一模一样 —— 少一步, 这个域的任务就不会出现在任务列表里,
+    或 terminate 时收不回它名下的资源。
+    """
+    if is_cancelled(job_id):
+        raise JobCancelledError(job_id)
+    job_store.start(job_id)
+    from app.services.job_context import job_context
+
+    with job_context(job_id):
+        return fn()
+
+
+def run_job(job_id: str, fn: Callable[[], _Result]) -> _Result:
+    """按写域选择执行通道。**唯一定义点**: 域 → 是否要重任务容量。
+
+    行情域: 独占整个内存预算 —— 全市场拉取/enriched 重算/分钟K 同时跑两份
+    就是 OOM 加 data race, 这一层的存在理由没有变。
+    决策域: 直达。名单只读几个分区、写几份 JSON, 让它排队等 50 分钟的行情
+    管道换不来任何安全, 只是把 16:40 那一级阶梯变成必然跳过。
+    代价要写清楚: 决策域不过内存准入闸。它的峰值是一个 45 日面板, 与"省下一
+    级阶梯"相比这个代价是划算的; 将来若真有重活进决策域, 先量内存再改这里。
+    """
+    j = job_store.get(job_id)
+    domain = (j or {}).get("domain") or domain_of_kind((j or {}).get("kind"))
+    if domain in _HEAVY_DOMAINS:
+        return run_with_capacity(job_id, fn)
+    return _run_without_capacity(job_id, fn)
+
+
 # ================================================================
 # 终止钩子 — 收回「不在 job_store 记账、却由任务持有」的资源
 # ================================================================
@@ -1049,61 +1185,84 @@ def _run_terminate_hooks(job_id: str) -> None:
 
 
 # ================================================================
-# 重任务互斥执行槽 — 防「僵尸并发」, 带所有权 token
+# 重任务互斥执行槽 — 防「僵尸并发」, 带所有权 token, **按写域**
 # ================================================================
 # create() 的单飞去重能挡住 pending/running 窗口内的重复点击, 但挡不住
-# reap_stale 把卡死 job 标记 failed、清掉 _active_id 之后 —— 此时 executor
+# reap_stale 把卡死 job 标记 failed、清掉域登记之后 —— 此时 executor
 # 线程可能仍在跑(线程无法被硬中断), 下一次 /run 会视作无活跃任务而另起一条,
 # 与僵尸线程并发读改写同一 parquet。
 #
 # 该槽绑定「实际执行体」的生命周期而非 job 状态: 每个重任务在真正开跑前
 # try_acquire_run_slot(job_id), 结束(含异常)在 finally 里 release_run_slot(job_id)。
 #
+# 槽也按写域分: 单飞分了而槽没分, 名单照样会被「槽被行情管道占着」挡回去 ——
+# 两手必须同粒度, 否则拆分只是把阻塞点从 create() 挪到 acquire()。
+#
 # 所有权 token 修复的竞态: 旧实现用裸 threading.Lock + 无参 release ——
 # 僵尸线程最终结束时会在 finally 里误释放**新任务**正持有的锁(Lock 允许
 # 任意线程 release), 第三次点击又能插入并发。现在 release 必须携带持有者
 # job_id, 非持有者的释放一律忽略; reap 的强制释放也走同一入口。
 # 代价: 真卡死且协作式终止不生效(如卡在单个无限阻塞的网络读里)时,
-# 需重启进程才能再次跑重任务(优先保证数据不损坏)。
+# 需重启进程才能再次跑**同域**的重任务(优先保证数据不损坏)。
 _run_slot_lock = threading.Lock()
-_run_slot_owner: str | None = None
+_run_slot_owners: dict[str, str] = {}
 
 
-def try_acquire_run_slot(owner: str = "") -> bool:
-    """尝试占用重任务执行槽(非阻塞)。成功返回 True 并记录持有者。
+def _domain_of_owner(owner: str) -> str:
+    """从 job 记录取写域。记录不在(测试桩/外部入口)时落到最保守的域。"""
+    try:
+        j = job_store.get(owner)
+    except Exception:  # noqa: BLE001 —— 取域失败不该让槽永远不可用
+        j = None
+    if isinstance(j, dict):
+        return str(j.get("domain") or domain_of_kind(j.get("kind")))
+    return _DEFAULT_DOMAIN
+
+
+def try_acquire_run_slot(owner: str = "", domain: str | None = None) -> bool:
+    """尝试占用**该写域**的重任务执行槽(非阻塞)。成功返回 True 并记录持有者。
 
     owner: 持有者标识(调用方传 job_id), 供 release_run_slot 校验所有权。
+    domain: 显式写域; None 时按 owner 的 job 记录推导 —— 调用方不必各自再查一次
+        域表, 也就不会出现「有人传 market 有人忘了传」的第二定义点。
     """
-    global _run_slot_owner
+    dom = domain or _domain_of_owner(owner)
     with _run_slot_lock:
-        if _run_slot_owner is not None:
+        if dom in _run_slot_owners:
             return False
-        _run_slot_owner = owner
+        _run_slot_owners[dom] = owner
         return True
 
 
 def release_run_slot(owner: str | None = None) -> None:
     """释放重任务执行槽。
 
-    owner=None 时无条件释放(兼容旧调用/测试);
-    owner 非 None 时仅当它是当前持有者才释放 —— 僵尸线程 finally 里的
-    误释放(持有者已换成新 job 或槽已被 reap 释放)会被忽略, 幂等不抛。
+    owner=None 时无条件释放全部域(兼容旧调用/测试);
+    owner 非 None 时只释放它持有的那一个域 —— 僵尸线程 finally 里的
+    误释放(该域持有者已换成新 job 或槽已被 reap 释放)会被忽略, 幂等不抛。
     """
-    global _run_slot_owner
     with _run_slot_lock:
-        if owner is not None and _run_slot_owner is not None and _run_slot_owner != owner:
+        if owner is None:
+            _run_slot_owners.clear()
             return
-        _run_slot_owner = None
+        for dom, held in list(_run_slot_owners.items()):
+            if held == owner:
+                _run_slot_owners.pop(dom, None)
 
 
-def run_slot_owner() -> str | None:
-    """当前重任务执行槽的持有者（None = 空闲）。
+def run_slot_owner(domain: str | None = None) -> str | None:
+    """重任务执行槽的持有者（None = 空闲）。
 
     破坏性入口（清库）用它做 fail-closed 预检：槽被非任务入口（如旧版的
-    "data_clear"）占着时，create() 挡不住，只有这里能提前 409。
+    "data_clear"）占着时，create() 挡不住，只有这里能提前 409。所以不传域时
+    返回**任一**持有者 —— 那里的语义是「全站有没有重任务在跑」。
     """
     with _run_slot_lock:
-        return _run_slot_owner
+        if domain is not None:
+            return _run_slot_owners.get(domain)
+        for held in _run_slot_owners.values():
+            return held
+        return None
 
 
 def release_heavy_slot(owner: str) -> bool:

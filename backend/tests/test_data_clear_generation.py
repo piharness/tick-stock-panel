@@ -71,7 +71,7 @@ def _stub_clear_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(overview, "invalidate_overview_cache", lambda: None)
     monkeypatch.setattr(data_api, "invalidate_data_cache", lambda _table=None: None)
     # 重置重任务执行槽, 隔离其他测试可能残留的持有者
-    monkeypatch.setattr(pipeline_jobs, "_run_slot_owner", None)
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {})
 
 
 def test_clear_data_bumps_enriched_generations_and_invalidates_panel_cache(
@@ -230,14 +230,14 @@ def test_clear_data_rejected_while_data_task_running(
     _write_parquet_placeholder(stock_file)
 
     # 模拟一个运行中的数据任务持有重任务执行槽
-    monkeypatch.setattr(pipeline_jobs, "_run_slot_owner", "pipeline-job-1")
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {"market": "pipeline-job-1"})
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(data_api.clear_data(_request(repo)))
     assert exc_info.value.status_code == 409
 
     # fail-closed: 文件原样保留, 槽位持有者不变, 也没有跑去执行清库
     assert stock_file.exists()
-    assert pipeline_jobs._run_slot_owner == "pipeline-job-1"
+    assert pipeline_jobs.run_slot_owner() == "pipeline-job-1"
     assert repo.calls == []
 
 

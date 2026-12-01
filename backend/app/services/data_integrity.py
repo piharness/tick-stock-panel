@@ -1000,7 +1000,7 @@ def launch_integrity_repair(
         JobCancelledError,
         job_store,
         release_run_slot,
-        run_with_capacity,
+        run_job,
         try_acquire_run_slot,
     )
 
@@ -1031,7 +1031,7 @@ def launch_integrity_repair(
             if not try_acquire_run_slot(job_id):
                 job_store.fail(job_id, "已有数据任务在运行(或上一次任务卡死未结束),请稍后再试")
                 return
-            result = run_with_capacity(job_id, _run)
+            result = run_job(job_id, _run)
             if isinstance(result, dict) and "error" in result:
                 job_store.fail(job_id, str(result["error"]))
             else:

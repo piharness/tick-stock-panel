@@ -10,9 +10,10 @@ from fastapi import APIRouter, HTTPException, Request
 from app.jobs import daily_pipeline
 from app.services.pipeline_jobs import (
     JobCancelledError,
+    MARKET_DOMAIN,
     job_store,
     release_run_slot,
-    run_with_capacity,
+    run_job,
     try_acquire_run_slot,
 )
 from app.api.data import invalidate_storage_cache
@@ -110,7 +111,7 @@ async def _submit_job(
                 finally:
                     repo.refresh_cache()
 
-            result = await loop.run_in_executor(_long_task_executor, run_with_capacity, job_id, _run)
+            result = await loop.run_in_executor(_long_task_executor, run_job, job_id, _run)
             job_store.succeed(job_id, result)
             invalidate_storage_cache()
         except JobCancelledError:
@@ -178,12 +179,17 @@ def cancel_job(job_id: str) -> dict:
 
 @router.get("/jobs")
 def list_jobs(limit: int = 20) -> dict:
-    active_id = job_store.active_id()
+    # 绑定**行情域**: 这张卡是「盘后同步/分钟/清库」的进度。决策域的名单定稿
+    # 可以和行情管道同时在跑, 让它的 id 顶掉这个字段会把进度条挂到别的任务上。
+    active_id = job_store.active_id(MARKET_DOMAIN)
     active = (job_store.get(active_id) or {}) if active_id else {}
     return {
         "active_id": active_id,
         # 活跃任务的类别: 页面据此决定把进度挂在「盘后同步」还是「清库」上。
         # 只在 jobs 列表里找不行 —— pending 任务没有 started_at，会被 limit 截掉。
         "active_kind": (active.get("kind") or "pipeline") if active_id else None,
+        # 各写域分别在跑什么(域 → job_id)。前端现在只认 active_id, 这个字段是给
+        # 「两个域同时在跑」时的诊断入口: 没有它, 页面上只能看到其中一个。
+        "active_by_domain": job_store.active_ids(),
         "jobs": job_store.list_recent(limit=limit),
     }

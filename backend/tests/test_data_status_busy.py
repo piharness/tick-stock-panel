@@ -119,9 +119,9 @@ def test_busy_when_indicators_warming(clean_caches):
 
 
 def test_busy_follows_active_job(monkeypatch, clean_caches):
-    monkeypatch.setattr(data_api.job_store, "active_id", lambda: None)
+    monkeypatch.setattr(data_api.job_store, "active_id", lambda domain=None: None)
     assert data_api._data_pipeline_busy(_req()) is False
-    monkeypatch.setattr(data_api.job_store, "active_id", lambda: "abc123")
+    monkeypatch.setattr(data_api.job_store, "active_id", lambda domain=None: "abc123")
     monkeypatch.setattr(data_api.job_store, "get", lambda jid: {"status": "running"})
     assert data_api._data_pipeline_busy(_req()) is True
     # 终态任务不算 busy (防僵尸 active_id 把 /status 永久钉死在缓存)
@@ -160,7 +160,7 @@ def test_status_marks_cold_stats_pending_until_job_finishes(
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         repo=repo, scheduler=None, indicators_ready=True,
     )))
-    monkeypatch.setattr(data_api.job_store, "active_id", lambda: "repair-job")
+    monkeypatch.setattr(data_api.job_store, "active_id", lambda domain=None: "repair-job")
     monkeypatch.setattr(data_api.job_store, "get", lambda jid: {"status": job_status})
     calls = []
 

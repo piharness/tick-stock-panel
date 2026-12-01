@@ -27,7 +27,7 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "job_store", store)
     monkeypatch.setattr(pipeline_jobs, "job_store", store)
     monkeypatch.setattr(pipeline_jobs, "_CANCEL_FLAGS", {})
-    monkeypatch.setattr(pipeline_jobs, "_run_slot_owner", None)
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {})
     monkeypatch.setattr(heavy_job_limiter, "shared_heavy_job_limiter", heavy_job_limiter.HeavyJobLimiter())
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
     monkeypatch.setattr(preferences, "load", lambda: {})

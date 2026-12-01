@@ -172,7 +172,7 @@ def test_pending_job_is_not_lost_by_list_truncation(monkeypatch):
 
     2026-11-23 的现场：任务在排队，维护卡却显示「更新数据」可点。
     """
-    monkeypatch.setattr(svc.job_store, "active_id", lambda: "pending1")
+    monkeypatch.setattr(svc.job_store, "active_id", lambda domain=None: "pending1")
     monkeypatch.setattr(svc.job_store, "get", lambda _id: {
         "id": "pending1", "status": "pending", "stage": "init", "progress": 0,
         "started_at": None, "log": [{"msg": "等待其他计算任务完成…"}],

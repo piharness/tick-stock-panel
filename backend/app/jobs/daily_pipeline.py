@@ -1341,23 +1341,23 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
         JobCancelledError,
         job_store,
         release_run_slot,
-        run_with_capacity,
+        run_job,
         try_acquire_run_slot,
     )
 
     job_id, is_new = job_store.create(kind=kind)
     if not is_new:
-        logger.info("scheduled %s 跳过: 已有活跃任务在运行 (job_id=%s)", job_label, job_id)
+        logger.info("scheduled %s 跳过: 本写域已有活跃任务 (job_id=%s)", job_label, job_id)
         # 跳过必须留痕: 只写日志的话, 页面上这一级阶梯就是一片空白 —— 而「空白」
         # 与「没到点」事后无法区分, 阶梯失效只能靠人 grep 日志才发现。
         job_store.record_skipped(
             kind=kind,
-            reason=f"scheduled {job_label} 跳过: 已有活跃任务在运行 (job_id={job_id})",
+            reason=f"scheduled {job_label} 跳过: 本写域已有任务在运行 (job_id={job_id})",
         )
         return False
     if not try_acquire_run_slot(job_id):
-        logger.warning("scheduled %s 跳过: 重任务执行槽被占用(疑似上次任务卡死)", job_label)
-        job_store.fail(job_id, f"scheduled {job_label} skipped: 已有数据任务在运行")
+        logger.warning("scheduled %s 跳过: 本写域的重任务槽被占用(疑似上次任务卡死)", job_label)
+        job_store.fail(job_id, f"scheduled {job_label} skipped: 本写域已有数据任务在运行")
         return False
 
     def progress(stage: str, pct: int, msg: str, stage_pct: int | None = None,
@@ -1366,7 +1366,9 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
 
     succeeded = False
     try:
-        result = run_with_capacity(job_id, lambda: fn(on_progress=progress))
+        # 通道按写域选: 行情域等重任务容量, 决策域直达 —— 后者正是「16:40 的名单
+        # 不必等 50 分钟的行情管道」那一条。
+        result = run_job(job_id, lambda: fn(on_progress=progress))
         job_store.succeed(job_id, result)
         succeeded = True
         logger.info("scheduled %s completed: job_id=%s", job_label, job_id)

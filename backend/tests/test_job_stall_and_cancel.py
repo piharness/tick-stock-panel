@@ -29,10 +29,10 @@ def _now() -> datetime:
 def _reset_module_globals():
     """取消标志与执行槽是模块级单例, 每个用例前后复位, 避免相互污染。"""
     pipeline_jobs._CANCEL_FLAGS.clear()
-    pipeline_jobs._run_slot_owner = None
+    pipeline_jobs._run_slot_owners = {}
     yield
     pipeline_jobs._CANCEL_FLAGS.clear()
-    pipeline_jobs._run_slot_owner = None
+    pipeline_jobs._run_slot_owners = {}
 
 
 def _make_running_job(store: JobStore, timeout_s: int) -> str:
