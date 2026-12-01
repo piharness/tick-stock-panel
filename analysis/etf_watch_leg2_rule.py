@@ -354,12 +354,28 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
                 "leg1_trades": len(trades), "div_rebalances": div_trades,
                 "avg_div_exposure": round(float(dxs.mean()), 3),
                 "crowding": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in crowding.items()}})
-    open_pos = [{"industry": k, "symbol": p["sym"], "exit_i": p["exit_i"],
-                 "entry": str(sessions[p["entry_i"]].date()),
-                 "fill": p.get("fill_how", "close"), "entry_px": p.get("entry_px"),
-                 "cost": round(float(p.get("cost", 0.0)), 2),
-                 "exit": str(sessions[p["exit_i"]].date()) if p["exit_i"] < len(sessions) else None,
-                 "value": round(float(p["value"]), 2)} for k, p in pos.items()]
+    open_pos = []
+    last_s = sessions[-1]
+    for k, p in pos.items():
+        px = prices[p["sym"]]
+        entry_t = sessions[p["entry_i"]]
+        entry_open_raw = None
+        last_close_raw = None
+        if "open" in px.columns and entry_t in px.index and np.isfinite(px.at[entry_t, "open"]):
+            entry_open_raw = round(float(px.at[entry_t, "open"]), 3)
+        if "close" in px.columns and last_s in px.index and np.isfinite(px.at[last_s, "close"]):
+            last_close_raw = round(float(px.at[last_s, "close"]), 3)
+        open_pos.append({
+            "industry": k, "symbol": p["sym"], "exit_i": p["exit_i"],
+            "entry": str(entry_t.date()),
+            "fill": p.get("fill_how", "close"),
+            "entry_px": p.get("entry_px"),          # 复权价，仅供收益口径，不是市价
+            "entry_price": entry_open_raw,          # 原始开盘价，对照行情用
+            "last_price": last_close_raw,           # 原始最新收盘价，对照行情用
+            "cost": round(float(p.get("cost", 0.0)), 2),
+            "exit": str(sessions[p["exit_i"]].date()) if p["exit_i"] < len(sessions) else None,
+            "value": round(float(p["value"]), 2),
+        })
     return {"metrics": out, "trades": trades, "equity": eqs, "exposure": exs, "div_exposure": dxs,
             "cash": round(float(cash), 2), "defensive_value": round(float(div_v), 2),
             "leg1_value": round(float(leg1_inv), 2), "open_positions": open_pos}

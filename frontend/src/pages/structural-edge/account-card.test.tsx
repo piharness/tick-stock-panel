@@ -87,8 +87,8 @@ it('持仓直接列出行业、ETF名称代码、入场日和市值', async () =
       leg1: {
         value: 224_245,
         positions: [
-          { industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 118_318.72, entry_px: 1.128, cost: 112_100 },
-          { industry: '有色', symbol: '512400.SH', entry: '2026-11-30', exit: null, value: 105_926.51, entry_px: 1.269, cost: 105_600 },
+          { industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 118_318.72, entry_px: 1.128, entry_price: 1.234, last_price: 1.294, cost: 99_940 },
+          { industry: '有色', symbol: '512400.SH', entry: '2026-11-30', exit: null, value: 105_926.51, entry_px: 1.269, entry_price: 1.315, last_price: 1.343, cost: 103_718.06 },
         ],
       },
     },
@@ -104,8 +104,10 @@ it('持仓直接列出行业、ETF名称代码、入场日和市值', async () =
   expect(text).toContain('机械 · 机器人ETF易方达')
   expect(text).toContain('159530.SZ')
   expect(text).toContain('11-23 入场')
-  expect(text).toContain('买入价 1.128')
+  expect(text).toContain('买入价 1.234')
+  expect(text).toContain('现价 1.294')
   expect(text).toContain('浮盈')
+  expect(text).toContain('价格=市价（原始），浮盈按复权口径')
   expect(text).toContain('118,319')
   expect(text).toContain('有色 · 有色金属ETF南方')
   expect(text).toContain('512400.SH')

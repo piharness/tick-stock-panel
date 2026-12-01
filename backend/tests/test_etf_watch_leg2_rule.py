@@ -22,9 +22,9 @@ def _joint_world(days: int = 40, n_ind: int = 6):
     cols = {}
     for k in range(n_ind):
         sym = f"X{k}.SH"
+        px = np.linspace(1.0, 1.1, days)
         prices[sym] = pd.DataFrame(
-            {"close_adj": np.linspace(1.0, 1.1, days), "hi_adj": np.linspace(1.0, 1.1, days),
-             "lo_adj": np.linspace(1.0, 1.1, days)},
+            {"close_adj": px, "hi_adj": px, "lo_adj": px, "open": px, "close": px},
             index=pd.DatetimeIndex(sessions),
         )
         cols[f"IND{k}"] = sym
@@ -162,6 +162,8 @@ def test_open_positions_carry_cost_basis_for_pnl_display():
     for p in r["open_positions"]:
         assert p["cost"] > 0
         assert p["entry_px"] is not None
+        assert p["entry_price"] is not None      # 原始开盘价，用于对照行情
+        assert p["last_price"] is not None       # 原始最新收盘价，用于对照行情
         # 现值与成本同向、且都为正 —— 前端才能算浮盈/亏
         assert p["value"] > 0
 

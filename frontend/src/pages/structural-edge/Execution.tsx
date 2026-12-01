@@ -48,13 +48,14 @@ export function AccountCard({ account, err, symbolNames }: {
         <>
           <div className="mt-7 border-t border-border pt-3 text-[11px] font-medium tracking-[0.1em] text-muted">
             当前持仓 · {positions.length} 只
+            <span className="ml-3 font-normal tracking-normal text-muted/80">价格=市价（原始），浮盈按复权口径</span>
           </div>
           <ol className="border-b border-border/60">
             {positions.map(p => {
               const name = (p.symbol && symbolNames?.get(p.symbol)) || '行业 ETF'
               const cost = p.cost != null && p.cost > 0 ? p.cost : null
-              const entryPx = p.entry_px != null && p.entry_px > 0 ? p.entry_px : null
-              const lastPx = entryPx != null && cost != null ? entryPx * p.value / cost : null
+              const entryPrice = p.entry_price != null && p.entry_price > 0 ? p.entry_price : null
+              const lastPrice = p.last_price != null && p.last_price > 0 ? p.last_price : null
               const pnl = cost != null ? p.value - cost : null
               const pnlPct = cost != null ? pnl! / cost * 100 : null
               return (
@@ -66,8 +67,8 @@ export function AccountCard({ account, err, symbolNames }: {
                     <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px] text-secondary">
-                    {entryPx != null && <span>买入价 <span className="font-mono tabular-nums text-foreground">{entryPx.toFixed(3)}</span></span>}
-                    {lastPx != null && <span>现价 <span className="font-mono tabular-nums text-foreground">{lastPx.toFixed(3)}</span></span>}
+                    {entryPrice != null && <span>买入价 <span className="font-mono tabular-nums text-foreground">{entryPrice.toFixed(3)}</span></span>}
+                    {lastPrice != null && <span>现价 <span className="font-mono tabular-nums text-foreground">{lastPrice.toFixed(3)}</span></span>}
                     {pnl != null && pnlPct != null && (
                       <span className={cn('font-mono tabular-nums', pnl >= 0 ? 'text-bull' : 'text-bear')}>
                         浮盈 {pnl >= 0 ? '+' : '−'}{fmtMoney(Math.abs(pnl))}（{pnl >= 0 ? '+' : '−'}{Math.abs(pnlPct).toFixed(2)}%）
