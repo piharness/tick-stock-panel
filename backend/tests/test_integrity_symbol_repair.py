@@ -249,7 +249,17 @@ def _fake_app_state(tmp_path) -> SimpleNamespace:
     )
 
 
-def test_backoff_blocks_then_expires(tmp_path):
+def test_backoff_blocks_then_expires(tmp_path, monkeypatch):
+    # job_store 必须改道 tmp: 这条用例要真的建一条任务(验 is_new), 而模块级
+    # job_store 指向生产的 data/job_store —— 一是往证据目录写租约文件, 二是让它
+    # 变成顺序依赖: 前面任何一个用例留下活跃任务, 这里 create 就拿不到 is_new。
+    from app.services import pipeline_jobs
+
+    store = pipeline_jobs.JobStore(store_dir=tmp_path / "jobs")
+    monkeypatch.setattr(pipeline_jobs, "job_store", store)
+    monkeypatch.setattr(pipeline_jobs, "_run_slot_owners", {})
+    monkeypatch.setattr(pipeline_jobs, "_CANCEL_FLAGS", {})
+
     day = date(2026, 10, 26)
     assert data_integrity.repair_backoff_remaining_s(tmp_path, day) == 0.0
     data_integrity._record_repair_attempt(tmp_path, day)
@@ -262,9 +272,7 @@ def test_backoff_blocks_then_expires(tmp_path):
         assert data_integrity.repair_backoff_remaining_s(tmp_path, day) == 0.0
         job_id, is_new = data_integrity.launch_integrity_repair(state, day, "boot_integrity_check")
         assert is_new is True
-        from app.services.pipeline_jobs import job_store
-
-        job_store.terminate(job_id, "test cleanup")
+        store.terminate(job_id, "test cleanup")
 
 
 def test_gate_message_mentions_backoff(tmp_path, monkeypatch):
