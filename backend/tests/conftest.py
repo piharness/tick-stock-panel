@@ -35,9 +35,9 @@ def _isolate_pressure(tmp_path):
     from app.pressure import monitor as pressure
 
     pressure.configure(tmp_path / "pressure")
-    pressure._samples.clear()  # noqa: SLF001 — 环形缓冲是模块级状态, 必须重置
-    pressure._last_written = None  # noqa: SLF001
-    pressure._last_append_at = 0.0  # noqa: SLF001
+    pressure._samples.clear()
+    pressure._last_written = None
+    pressure._last_append_at = 0.0
     yield
     pressure.flush()
     pressure.configure(None)

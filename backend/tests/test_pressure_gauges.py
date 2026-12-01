@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -30,7 +31,6 @@ from app.tickflow.repository import (
     KlineRepository,
     ReadQueueBusyError,
 )
-
 
 # ---------------------------------------------------------------- 读额度计数
 
@@ -119,10 +119,8 @@ def test_sampler_reads_thread_pool_and_persists(tmp_path):
         await asyncio.sleep(0.08)
         snap = m.snapshot()
         m._task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await m._task
-        except asyncio.CancelledError:
-            pass
         return snap
 
     snap = asyncio.run(_run())

@@ -53,10 +53,11 @@ import logging
 import os
 import threading
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
-from typing import Any, Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
