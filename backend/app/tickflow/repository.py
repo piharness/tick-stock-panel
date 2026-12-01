@@ -3276,10 +3276,18 @@ class KlineRepository:
         或断电时会留下半截文件, 之后 scan_parquet glob 整条链路报错。
         临时文件后缀 .tmp 不匹配 *.parquet glob, 不会被扫描误读。
         Windows 下目标正被并发读取时由 replace_with_retry 短退避穿过。
+
+        **这是 repository 唯一的落盘出口**, 所以覆盖提交也放在这里: 修补、
+        月内单日覆写、常规 append 三条路径都经过它, 调用方没有机会漏掉。
+        2026-12-01 的 18.5s 就是因为有一条路径 (kline_sync 的 staging 直搬)
+        绕过了这里, 于是新月分区建出来了、日历却不知道。
         """
         tmp = out.with_name(out.name + ".tmp")
         df.write_parquet(tmp)
         replace_with_retry(tmp, out)
+        from app.table_writer import record
+
+        record(out, df)
 
     def _write_daily_partition(self, df: pl.DataFrame, table: str) -> None:
         """按分区写入 parquet (kline_daily 按月、其余按日)，支持 merge-upsert。"""
@@ -3376,27 +3384,12 @@ class KlineRepository:
         self._note_dates_written(out, merged)
 
     def _note_dates_written(self, out: Path, frame: pl.DataFrame) -> None:
-        """把「这次写了哪些交易日」告诉日历缓存，避免它重扫全表。
+        """写入副作用: 让依赖「全史横截面」的展示型结论失效。
 
-        只有月分区表需要（`kline_daily`）：它的日期集合读不出来，得扫 parquet，
-        而写入方手上就有 `date` 列。日分区表的日期就是目录名，通知无用。
-        成本：一次 readdir + 几个 stat（实测 ~4ms），且只在该表真正写入时发生
-        （日K 每个交易分区一次），不在读路径上。
-
-        顺带通知「依赖全史横截面的展示型结论」（拥挤度判决）失效：它要扫 5316 个
-        enriched 分区、30.8s，靠 TTL 过期会让每半小时有一个请求同步等 35s；
-        改成写入时打脏标记 + 下一读后台重算，读路径就永不阻塞。
+        覆盖统计不在这里做了 —— 已经下沉到 `_atomic_write_parquet` (唯一落盘
+        出口), 那里三条路径都经过, 不需要每个调用方各自记得。
         """
         table = out.parent.parent.name
-        if is_monthly_daily_table(table) and "date" in frame.columns:
-            try:
-                from app.services.trading_days import note_partition_dates
-
-                note_partition_dates(
-                    self.store.data_dir, table, frame["date"].unique().to_list(),
-                )
-            except Exception as e:  # noqa: BLE001 —— 索引失修只影响性能, 不影响写入
-                logger.debug("note_partition_dates failed: %s", e)
 
         if table == enriched_dirname("stock"):
             try:

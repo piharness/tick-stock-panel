@@ -122,6 +122,12 @@ def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
     tmp = out.with_name(f"{out.name}.{uuid.uuid4().hex[:8]}.tmp")
     df.write_parquet(tmp)
     replace_with_retry(tmp, out)
+    # 与 repository._atomic_write_parquet 同一个承诺: 字节落地的那一次提交里
+    # 带上覆盖。分钟分区 (kline_minute) 在目录管辖内, 复权/维表不在 (record 内部
+    # 按目录名判定, 不在管辖内是空操作)。
+    from app.table_writer import record
+
+    record(out, df)
 
 
 # 标准列(无论 SDK 返回什么形状,我们把它规范成这套)
@@ -579,8 +585,15 @@ def _persist_daily_chunks(chunks, repo: KlineRepository) -> int:
                 # 覆盖的日期, 若命中同名日分区, 把日分区一起并进来去重。
                 legacy = _collect_legacy_daily_dirs(repo, files)
                 if not legacy:
-                    for index, staged in enumerate(files):
-                        replace_with_retry(staged, target_dir / f"part-stream-{index}.parquet")
+                    # 收敛到唯一写入入口。这里原来把 staging 文件直接搬成
+                    # `part-stream-*.parquet` 再 continue —— 那是唯一一条不经过
+                    # `append_daily` 的月分区落盘路径, 于是绕过了覆盖提交。
+                    # 代价每月发生一次, 且恰好落在用户的请求线程上:
+                    # 2026-12-01 15:00:04 建出 date=2026-12, 15:07:38 打开数据页,
+                    # /api/data/status 全扫 591 个分区 18.5s。
+                    # 走 append_daily 顺带把目录提交掉; 目标分区为空, 语义等价。
+                    incoming = pl.scan_parquet(files).collect(engine="streaming")
+                    repo.append_daily(incoming)
                     continue
                 base = pl.scan_parquet(legacy).collect(engine="streaming")
                 incoming = pl.scan_parquet(files).collect(engine="streaming")

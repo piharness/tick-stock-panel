@@ -253,11 +253,19 @@ def kline_trading_days(data_dir: Path) -> list[date]:
     返回的列表是副本：调用方会 `sort(reverse=True)` / `filter` 后自用，
     共享同一个 list 对象迟早会被就地排序改坏。
 
-    三级代价，按「信号有多贵」而不是「时间过了多久」分档：
-      ~4ms   目录集合与 probe 都没变 → 直接返回（热路径，占 99.9%）；
-      ~50ms  只有最新月分区 mtime 变 → 补读那一个分区；
-      ~19s   目录集合变（新月/新日分区/清库）→ 整表重扫，一个月一次。
+    **首选来源是表目录 (`app.catalog`)**: 写方落盘时把覆盖一起提交, 读方这里是
+    一次 stat + 一次解析, 没有目录枚举。下面那套三级指纹 (4ms / 50ms / 19s) 只在
+    目录还没建出来时兜底 —— 它是"推导", 天然要猜; 目录是"事实", 不需要猜。
+
+    2026-12-01 的 18.5s 就是猜错的代价: 新月分区建出来了, 指纹却没变,
+    于是 `/api/data/status` 在请求线程里全扫 5,241 个 parquet 的 date 列。
     """
+    from app import catalog
+
+    authoritative = catalog.read_days(data_dir, "daily")
+    if authoritative is not None:
+        return list(authoritative)
+
     base = Path(data_dir) / "kline_daily"
     parts = iter_partition_dirs(base)
     if not parts:

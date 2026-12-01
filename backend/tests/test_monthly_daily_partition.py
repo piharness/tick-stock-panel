@@ -283,17 +283,36 @@ def test_persist_daily_chunks_merges_legacy_day_dir_not_duplicate(
     assert all_rows.height == all_rows.unique(subset=["date", "symbol"]).height
 
 
-def test_persist_daily_chunks_no_legacy_stays_partstream(
+def test_persist_daily_chunks_no_legacy_goes_through_append(
     tmp_path: Path, repo: KlineRepository,
 ):
-    """没有旧日分区时, 首次提交仍是 part-stream 搬运 (不改变既有文件布局约定)。"""
+    """没有旧日分区时, 首次提交也必须走 append_daily —— 落点与覆盖一次交付。
+
+    2026-12-01 之前这里钉的是**相反**的行为 (搬成 `part-stream-*.parquet` 再
+    `continue`)。那条快路径是唯一不经过 `append_daily` 的月分区落盘路径, 于是
+    绕过了覆盖提交: 新月分区建出来了、日历不知道, 用户在请求线程里等 18.5s
+    (`/api/data/status` 全扫 5,241 个 parquet 的 date 列)。一个月只走一次,
+    恰好是每月第一个交易日。
+
+    顺带修掉一个静默隐患: `_optimistic_upsert_partition` 只把 `part.parquet`
+    当作合并基底, 分区里只有 `part-stream-*.parquet` 时基底等同于空 —— 下一次
+    写会把这里的行当成"不存在"覆盖掉。
+    """
+    from app import catalog
     from app.services.kline_sync import _persist_daily_chunks
 
-    base = tmp_path / "kline_daily"
-    _persist_daily_chunks([_daily_frame(THURSDAY, ("600001.SH",))], repo)
-    month_dir = base / f"date={MONTH}"
-    assert sorted(p.name for p in month_dir.glob("part-stream-*.parquet"))
-    assert not (month_dir / "part.parquet").exists()
+    catalog.invalidate()
+    try:
+        base = tmp_path / "kline_daily"
+        _persist_daily_chunks([_daily_frame(THURSDAY, ("600001.SH",))], repo)
+
+        month_dir = base / f"date={MONTH}"
+        assert (month_dir / "part.parquet").exists()
+        assert not list(month_dir.glob("part-stream-*.parquet"))
+        # 覆盖已随提交落地: 不需要任何 parquet 扫描就能读到这一天
+        assert catalog.read_days(tmp_path, "daily") == [THURSDAY]
+    finally:
+        catalog.invalidate()
 
 
 def test_persist_daily_chunks_merges_legacy_day_dir_not_duplicate(
@@ -336,16 +355,3 @@ def test_persist_daily_chunks_merges_legacy_day_dir_not_duplicate(
         pl.read_parquet(base / f"date={MONTH}" / "**" / "*.parquet"),
     ])
     assert all_rows.height == all_rows.unique(subset=["date", "symbol"]).height
-
-
-def test_persist_daily_chunks_no_legacy_stays_partstream(
-    tmp_path: Path, repo: KlineRepository,
-):
-    """没有旧日分区时, 首次提交仍是 part-stream 搬运 (不改变既有文件布局约定)。"""
-    from app.services.kline_sync import _persist_daily_chunks
-
-    base = tmp_path / "kline_daily"
-    _persist_daily_chunks([_daily_frame(THURSDAY, ("600001.SH",))], repo)
-    month_dir = base / f"date={MONTH}"
-    assert sorted(p.name for p in month_dir.glob("part-stream-*.parquet"))
-    assert not (month_dir / "part.parquet").exists()

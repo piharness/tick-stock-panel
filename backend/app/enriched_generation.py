@@ -626,6 +626,11 @@ class EnrichedPublication:
             os.replace(temporary, out)
             self._changed = True
             self._record_changed_partition(df, out)
+            # 与 repository._atomic_write_parquet 同一个承诺: 字节落地的那一次
+            # 提交里带上覆盖。发布通道有自己的替换语义, 但"写完了要登记"只有一份实现。
+            from app.table_writer import record
+
+            record(out, df)
             _fsync_directory(out.parent)
 
         try:

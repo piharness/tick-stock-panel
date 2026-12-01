@@ -98,6 +98,11 @@ TABLES: dict[str, str] = {
 _BY_DIRNAME: dict[str, str] = {v: k for k, v in TABLES.items()}
 
 
+def table_for_dirname(dirname: str) -> str | None:
+    """分区目录名 → 目录语义名; 不在目录管辖内的表 (维表/复权) 返回 None。"""
+    return _BY_DIRNAME.get(dirname)
+
+
 @dataclass(frozen=True)
 class Head:
     """一张表的覆盖摘要 —— ``/api/data/status`` 需要的全部数字。
@@ -244,16 +249,15 @@ def record_write(
     """写方提交: 这个分区里新增了这些交易日。
 
     返回是否真的改动了目录。**高频覆盖写 (盘中每 6s 重写当日分区) 走进程内快路径
-    直接返回 False**, 否则每 6s 就要重写一次 60KB 的 parts.json。
+    直接返回 False**, 否则每 6s 就要重写一次 300KB 的 parts.json。
 
     与 ``trading_days.note_partition_dates`` 的区别不是位置, 是语义:
 
       - 那个是「写完之后**通知**缓存」—— 通知是可选的, 漏调就是本次故障;
       - 这个是「提交的一部分」—— 写方把覆盖作为本次写入的一部分交出去。
 
-    但「提交的一部分」只在**写入路径唯一**时才成立。见模块 docstring 的前置条件:
-    当前 ``data/`` 有四个互不相识的写入者, 所以本函数暂不进生产写入路径。
-    等 ``TableWriter`` 收敛完成, 它才获得"漏调不可能发生"这个性质。
+    成立的前提是写入路径唯一 (见模块 docstring), 现在由 ``app.table_writer`` 保证:
+    三个字节原语 (repository / kline_sync / EnrichedPublication) 都调它。
     """
     fresh = {d for d in days if isinstance(d, date)}
     if not fresh:
@@ -266,11 +270,21 @@ def record_write(
 
     root = catalog_root(data_dir)
     with _exclusive_lock(root / f"{table}.lock"):
-        parts = _load_parts_for_update(data_dir, table)
+        parts, from_disk = _load_parts_for_update(data_dir, table)
         if parts is None:
             return False
         by_name = {p.name: p for p in parts}
         prev = by_name.get(part_name)
+        if from_disk and prev is not None and fresh <= set(prev.days):
+            # 目录里已经有这些日期 (进程刚重启时 _SEEN 是空的, 但磁盘是对的):
+            # 只补热进程内快路径, 不重写 300KB 的 parts.json。
+            #
+            # 只对"真的读过磁盘"成立。目录还不存在时 parts 是从磁盘**扫描**出来的,
+            # 那说明这些日期从未被提交过 —— 必须走一次提交把目录建起来, 否则
+            # bootstrap 会被误判成空操作 (实测过: 首次写入返回 False, 目录永远是空的)。
+            with _SEEN_LOCK:
+                _SEEN.setdefault(cache_key, set()).update(fresh)
+            return False
         merged_days = set(prev.days) if prev else set()
         merged_days |= fresh
         rng = parse_partition_range(part_name) or (None, None)
@@ -419,18 +433,24 @@ def _as_date(value: Any) -> date | None:
         return None
 
 
-def _load_parts_for_update(data_dir: Path | str, table: str) -> tuple[Part, ...] | None:
-    """更新前的底稿。不读进程内缓存: 另一个进程可能刚提交过, 缓存会覆盖它。"""
+def _load_parts_for_update(data_dir: Path | str, table: str) -> tuple[tuple[Part, ...] | None, bool]:
+    """更新前的底稿, 以及它是否真的来自目录文件。
+
+    返回值第二项 ``from_disk`` 是**语义**而不是细节: 目录文件不存在时这份底稿是
+    现场扫出来的, 它说明"磁盘上有这些分区", 不说明"这些分区已经被提交过"。
+    把两者混为一谈会让 bootstrap 被误判成空操作 —— 目录永远建不起来。
+    不读进程内缓存: 另一个进程可能刚提交过, 缓存会覆盖它。
+    """
     path = parts_path(data_dir, table)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return _parts_from_payload(payload)
+        return _parts_from_payload(payload), True
     except (OSError, ValueError, KeyError, TypeError):
         # 还没有目录: 以磁盘为准重建一次 (只发生一次, 之后都是增量)。
         base = Path(data_dir) / TABLES.get(table, table)
         if not base.is_dir():
-            return None
-        return _scan_parts(base)
+            return None, False
+        return _scan_parts(base), False
 
 
 def _scan_parts(base: Path) -> tuple[Part, ...]:
