@@ -120,6 +120,12 @@ def build_events(status: pd.DataFrame, dd: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- 价格
 def price_frame(d: pd.DataFrame, symbols: set[str]) -> dict[str, pd.DataFrame]:
+    """每标的的日线价格帧，**同时保留原始价与复权价**，两套口径不混用（见 account-runbook.md §0.2）。
+
+    - `open`/`close`：原始市价，用于展示、对账、挂单；不是收益口径。
+    - `close_adj`/`hi_adj`/`lo_adj`/`open_adj`：复权价（含分红与份额折算），
+      只用于算总收益（浮盈、净值、MAE/MFE）。`open_adj = open * (close_adj/close)`。
+    """
     out: dict[str, pd.DataFrame] = {}
     sub = d[d["symbol"].isin(symbols)]
     for sym, grp in sub.groupby("symbol", sort=False):

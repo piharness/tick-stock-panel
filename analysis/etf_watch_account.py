@@ -225,6 +225,7 @@ def main() -> None:
             "defensive": {"value": round(float(r["defensive_value"]), 0),
                           "weight": round(float(r["defensive_value"]) / eq, 3) if eq else 0},
             "leg1": {"value": round(float(r["leg1_value"]), 0),
+                     # positions 原样透传：字段口径见 account-runbook.md §0.2（价格=市价、收益=复权）。
                      "positions": r["open_positions"]},
             "trades_closed": len(r["trades"]),
         },

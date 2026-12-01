@@ -354,6 +354,9 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
                 "leg1_trades": len(trades), "div_rebalances": div_trades,
                 "avg_div_exposure": round(float(dxs.mean()), 3),
                 "crowding": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in crowding.items()}})
+    # 开放仓位的对外字段 = 两套口径（见 docs/structural-edge/account-runbook.md §0.2）：
+    #   entry_px/cost/value 用复权口径（算收益），entry_price/last_price 用原始市价（对外展示）。
+    #   前端只读这五个字段，不得用 entry_px/value 反推「现价」——复权价不是行情价。
     open_pos = []
     last_s = sessions[-1]
     for k, p in pos.items():
