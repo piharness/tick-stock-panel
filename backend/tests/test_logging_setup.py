@@ -12,6 +12,10 @@ from app.config import settings
 
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
+    # conftest 在模块级设了 TSP_LOG_DIR（把整个测试会话的日志改道，避免写进容器
+    # 正在写的 data/logs/backend.log）。本文件要测的正是「按 settings.data_dir
+    # 落盘 + 迁移」这条逻辑，所以这里把改道摘掉，回到被测的默认分支。
+    monkeypatch.delenv("TSP_LOG_DIR", raising=False)
     monkeypatch.setattr(settings, "data_dir", tmp_path, raising=False)
     return tmp_path
 
@@ -74,6 +78,7 @@ def test_unwritable_data_dir_only_warns(tmp_path, monkeypatch, caplog, no_leaked
     # data_dir 指向一个普通文件 → mkdir 失败 → 只 warning, 不抛异常、不加 handler
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("", encoding="utf-8")
+    monkeypatch.delenv("TSP_LOG_DIR", raising=False)  # 走 settings.data_dir 分支
     monkeypatch.setattr(settings, "data_dir", blocker, raising=False)
 
     before_count = len(logging.getLogger().handlers)
@@ -148,3 +153,24 @@ def test_persistent_rotate_failure_disables_handler(data_dir, no_leaked_handlers
             log.warning("after-%02d-%s", i, "y" * 80)
     assert "文件日志" not in caplog.text
     assert caplog.text.count("Traceback") == 0
+
+
+# ── 测试不许写进容器正在写的 backend.log（证据文件的第三条同类教训）──
+
+
+def test_tsp_log_dir_overrides_data_dir(tmp_path, monkeypatch, no_leaked_handlers):
+    """`TSP_LOG_DIR` 必须压过 settings.data_dir。
+
+    `app.main` 在**导入期**挂 backend.log，而宿主机 pytest 也会 import 它 ——
+    测试里的 `mock_src` / `等待超过 0.0s` 因此会写进容器正在写的
+    `data/logs/backend.log`（2026-12-01 实测该文件里混着 `D://DSH//...`）。
+    这条断言是那件事的闸门：只要容器日志的落点能被改道，conftest 顶部就能拦住它。
+    """
+    logs = tmp_path / "elsewhere"
+    monkeypatch.setenv("TSP_LOG_DIR", str(logs))
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "prod", raising=False)
+
+    attach_rotating_log("backend.log", max_mb=1, backup_count=1)
+
+    assert (logs / "backend.log").exists()
+    assert not (tmp_path / "prod" / "logs" / "backend.log").exists()

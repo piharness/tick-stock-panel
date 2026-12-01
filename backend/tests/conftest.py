@@ -9,10 +9,24 @@
 这里统一改道每个测试自己的 `tmp_path`：需要断言的测试照旧自己 configure，
 但"忘了 configure"不再意味着写生产。`configure()` 同时会清掉 20s 限速，
 测试之间不会互相吞掉落盘。
+
+同一个教训还有第三处：`app.main` 在**导入期**给 root logger 挂 `backend.log`,
+而宿主机跑 pytest 也会 import 它 ⇒ 测试里的 `mock_src` / `等待超过 0.0s` 会写进
+容器正在写的 `data/logs/backend.log`（2026-12-01 实测该文件里混着 `D:\\DSH\\...`
+宿主路径）。所以在 conftest 顶部就把 `TSP_LOG_DIR` 改道 —— 必须早于任何
+`from app.main import ...`，fixture 来不及。
 """
 from __future__ import annotations
 
+import os
+import tempfile
+
 import pytest
+
+#: 模块级执行：pytest 先导入 conftest，再收集测试模块，因此早于 app.main 的导入期钩子。
+os.environ.setdefault(
+    "TSP_LOG_DIR", tempfile.mkdtemp(prefix="tsp-test-logs-"),
+)
 
 
 @pytest.fixture(autouse=True)

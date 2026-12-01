@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -94,13 +95,20 @@ def _migrate_legacy(log_dir, filename: str) -> None:
 def attach_rotating_log(filename: str, *, max_mb: int, backup_count: int) -> None:
     """给 root logger 追加一个写 data/logs/<filename> 的轮转文件 handler。
 
+    落点可被 ``TSP_LOG_DIR`` 覆盖：本函数在 `app.main` **导入期**执行，而宿主机的
+    pytest 也会 import 它 —— 于是测试里的 `mock_src` / `等待超过 0.0s` 这类桩日志
+    会写进容器正在写的 `data/logs/backend.log`，把「事故当时的原始序列」弄脏
+    （2026-12-01 实测：该文件里混着 `D:\\DSH\\...` 的宿主路径）。与 stalls/ 同一个
+    教训：证据文件不许被测试写入。
+
     任何失败只 warning 不抛 —— 日志落盘永远不阻断启动
     (对齐 main.py / desktop.py 两处调用点原有的容错语义)。
     """
     try:
         from app.config import settings
 
-        log_dir = settings.data_dir / "logs"
+        override = os.environ.get("TSP_LOG_DIR")
+        log_dir = Path(override) if override else settings.data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         _migrate_legacy(log_dir, filename)
         handler = StallSafeRotatingFileHandler(
