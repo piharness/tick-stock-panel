@@ -26,7 +26,10 @@ export function ReaderLayout({
     <div className={cn('flex flex-col gap-8 xl:flex-row xl:items-start xl:gap-10', className)}>
       <div className="min-w-0 flex-1">{children}</div>
       {rail && (
-        <aside className="w-full shrink-0 border-t border-border pt-4 xl:sticky xl:top-[104px] xl:w-[248px] xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
+        <aside
+          style={{ top: 'calc(var(--tf-header-h, 96px) + 16px)' }}
+          className="w-full shrink-0 border-t border-border pt-4 xl:sticky xl:w-[248px] xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0"
+        >
           {rail}
         </aside>
       )}

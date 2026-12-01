@@ -12,7 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react'
-import { PageHeader } from '@/components/PageHeader'
+import { Button, IconButton, PageFrame } from '@/components/ui'
 import { EmptyState } from '@/components/EmptyState'
 import { AnalysisConfigDialog, PresetFetchState, type AnalysisFieldConfig } from '@/components/analysis-shared'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
@@ -346,14 +346,12 @@ export function ConceptAnalysis() {
     return (
       <>
         <div className="flex h-full flex-col">
-          <PageHeader
+          <PageFrame
+            width="full"
             title="概念板块"
-            right={
-              <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
-                <Settings2 className="h-4 w-4" />
-              </button>
-            }
-          />
+            eyebrow="概念板块 · 涨幅轮动 · 资金脉冲"
+            actions={<IconButton icon={Settings2} title="配置数据源" onClick={() => setShowConfig(true)} />}
+          >
           <PresetFetchState
             title="暂无概念数据"
             hint="从同花顺获取概念分类数据后即可使用概念板块"
@@ -361,6 +359,7 @@ export function ConceptAnalysis() {
             error={fetchMutation.error}
             onFetch={() => fetchMutation.mutate()}
           />
+          </PageFrame>
         </div>
         <AnimatePresence>
           {showConfig && <AnalysisConfigDialog currentConfig={fieldConfig} onSave={handleSaveConfig} onClose={() => setShowConfig(false)} />}
@@ -371,36 +370,30 @@ export function ConceptAnalysis() {
 
   return (
     <>
-      <PageHeader
+      <PageFrame
+        width="full"
+        sticky
         title="概念板块"
+        eyebrow="概念板块 · 涨幅轮动 · 资金脉冲"
         subtitle={`${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个概念 · ${totalSymbols} 只标的`}
-        right={
+        actions={
           <div className="flex items-center gap-1">
             {/* RPS 轮动: 打开涨幅轮动矩阵对话框 */}
-            <button
-              onClick={() => setShowRps(true)}
-              className="inline-flex items-center gap-1 rounded-btn border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] text-amber-400 font-medium transition-colors hover:bg-amber-400/25 hover:border-amber-400/60"
-              title="概念涨幅轮动矩阵"
-            >
-              <Repeat className="h-3.5 w-3.5" />涨幅RPS轮动分析
-            </button>
-            <button
-              onClick={() => { rowsQuery.refetch(); marketQuery.refetch() }}
-              disabled={rowsQuery.isFetching || marketQuery.isFetching}
-              className="p-1.5 text-muted hover:bg-surface disabled:opacity-50"
+            <Button icon={Repeat} variant="outline" onClick={() => setShowRps(true)} title="概念涨幅轮动矩阵">
+              涨幅 RPS 轮动
+            </Button>
+            <IconButton
+              icon={RefreshCw}
               title="刷新"
-            >
-              <RefreshCw className={cn('h-4 w-4', (rowsQuery.isFetching || marketQuery.isFetching) && 'animate-spin')} />
-            </button>
-            <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
-              <Settings2 className="h-4 w-4" />
-            </button>
+              onClick={() => { rowsQuery.refetch(); marketQuery.refetch() }}
+              className={cn((rowsQuery.isFetching || marketQuery.isFetching) && 'animate-spin')}
+            />
+            <IconButton icon={Settings2} title="配置数据源" onClick={() => setShowConfig(true)} />
           </div>
         }
-      />
-
-      <div className="min-h-full bg-[radial-gradient(circle_at_12%_0%,rgba(59,130,246,0.12),transparent_28%),radial-gradient(circle_at_85%_8%,rgba(244,63,94,0.08),transparent_28%)] px-6 py-5">
-        <div className="mx-auto max-w-[1440px] space-y-5">
+      >
+      <div className="min-h-full py-1">
+        <div className="space-y-4">
           <SectorRotationCard kind="concept" />
 
           <HeroPanel leading={leading[0]} falling={falling[0]} activeConcept={activeConcept} conceptBreadth={conceptBreadth} />
@@ -428,7 +421,7 @@ export function ConceptAnalysis() {
               <ConceptFocus stat={selected} activeSymbol={previewSymbol} onStockClick={handleStockClick} />
             </div>
           ) : rowsQuery.isLoading ? (
-            <div className="rounded-2xl border border-border bg-surface px-6 py-16 text-center text-sm text-muted">正在计算概念强度...</div>
+            <div className="rounded-card border border-border bg-surface px-6 py-16 text-center text-sm text-muted">正在计算概念强度...</div>
           ) : needsConceptFetch ? (
             <PresetFetchState
               title="未获取概念数据"
@@ -442,6 +435,7 @@ export function ConceptAnalysis() {
           )}
         </div>
       </div>
+      </PageFrame>
 
       <AnimatePresence>
         {showConfig && <AnalysisConfigDialog currentConfig={fieldConfig} onSave={handleSaveConfig} onClose={() => setShowConfig(false)} />}
@@ -502,13 +496,13 @@ function HeroMetric({ icon: Icon, label, value, hint, tone }: {
   const toneClass = {
     up: 'text-bull bg-bull/10',
     down: 'text-bear bg-bear/10',
-    gold: 'text-amber-300 bg-amber-400/10',
+    gold: 'text-cat4 bg-cat4/10',
     blue: 'text-blue-300 bg-blue-400/10',
   }[tone]
   const valueClass = {
     up: 'text-bull',
     down: 'text-bear',
-    gold: 'text-amber-300',
+    gold: 'text-cat4',
     blue: 'text-foreground',
   }[tone]
   return (
@@ -622,7 +616,7 @@ function PulseList({
                   {Array.from({ length: 3 }).map((_, i) => {
                     const stock = leaders[i]
                     return stock ? (
-                      <span key={stock.symbol} title={stock.name || stock.symbol} onClick={e => { e.stopPropagation(); onStockClick(stock.symbol, stock.name || undefined, toNavItems(sortedStocks.slice(0, MAX_RENDERED_STOCKS))) }} className={cn('flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] cursor-pointer hover:brightness-125', i === 0 ? 'bg-amber-300/10 text-foreground' : 'bg-elevated/60 text-secondary', stock.symbol === activeSymbol && 'ring-1 ring-accent/60')}>
+                      <span key={stock.symbol} title={stock.name || stock.symbol} onClick={e => { e.stopPropagation(); onStockClick(stock.symbol, stock.name || undefined, toNavItems(sortedStocks.slice(0, MAX_RENDERED_STOCKS))) }} className={cn('flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] cursor-pointer hover:brightness-125', i === 0 ? 'bg-cat4/10 text-foreground' : 'bg-elevated/60 text-secondary', stock.symbol === activeSymbol && 'ring-1 ring-accent/60')}>
                         <span className="flex min-w-0 items-center gap-1">
                           <span className="min-w-0 truncate font-medium">{stock.name || stock.symbol}</span>
                         </span>
@@ -658,7 +652,7 @@ function ConceptRail({
   onSelect: (v: string) => void
 }) {
   return (
-    <section className="rounded-2xl border border-border bg-surface p-2.5">
+    <section className="rounded-card border border-border bg-surface p-2.5">
       <div className="px-1 pb-2.5">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-foreground">概念矩阵</h3>
@@ -705,7 +699,7 @@ function ConceptFocus({ stat, onStockClick, activeSymbol }: { stat: ConceptStat 
   const topLeaders = stocks.slice(0, 3)
   const focusNav: NavItem[] = toNavItems(stocks)
   return (
-    <section className="flex max-h-[720px] flex-col overflow-hidden rounded-2xl border border-border bg-surface">
+    <section className="flex max-h-[720px] flex-col overflow-hidden rounded-card border border-border bg-surface">
       <div className="shrink-0 border-b border-border px-5 py-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
@@ -765,8 +759,8 @@ function ConceptFocus({ stat, onStockClick, activeSymbol }: { stat: ConceptStat 
                 <td className="px-4 py-2 font-mono text-foreground">{s.vol_ratio_5d != null ? s.vol_ratio_5d.toFixed(2) : '—'}</td>
                 <td className="px-4 py-2">
                   <div className="flex items-center gap-2">
-                    <span className="w-9 font-mono text-amber-300">{s.leaderScore.toFixed(0)}</span>
-                    <div className="h-1.5 w-16 rounded-full bg-elevated"><div className="h-full rounded-full bg-amber-300" style={{ width: `${Math.max(4, s.leaderScore)}%` }} /></div>
+                    <span className="w-9 font-mono text-cat4">{s.leaderScore.toFixed(0)}</span>
+                    <div className="h-1.5 w-16 rounded-full bg-elevated"><div className="h-full rounded-full bg-cat4" style={{ width: `${Math.max(4, s.leaderScore)}%` }} /></div>
                   </div>
                 </td>
               </tr>
@@ -787,16 +781,16 @@ function LeaderStage({ stocks, onStockClick, activeSymbol }: { stocks: EnrichedS
   if (!stocks.length) return <div className="rounded-xl border border-border/60 bg-surface p-4 text-sm text-muted">暂无龙头候选</div>
   return (
     <div className="rounded-xl border border-border/60 bg-surface p-3">
-      <div className="mb-2 flex items-center gap-2 text-xs font-medium text-amber-300">
+      <div className="mb-2 flex items-center gap-2 text-xs font-medium text-cat4">
         <Crown className="h-3.5 w-3.5" />
         本概念三龙头
       </div>
       <div className="grid gap-2 md:grid-cols-3">
         {stocks.map((stock, idx) => (
-          <div key={stock.symbol} onClick={() => onStockClick(stock.symbol, stock.name || undefined)} className={cn('rounded-lg border p-3 cursor-pointer hover:brightness-110 transition-all', idx === 0 ? 'border-amber-400/25 bg-amber-400/[0.06]' : 'border-border/60 bg-base/35', stock.symbol === activeSymbol && 'ring-1 ring-accent/60')}>
+          <div key={stock.symbol} onClick={() => onStockClick(stock.symbol, stock.name || undefined)} className={cn('rounded-lg border p-3 cursor-pointer hover:brightness-110 transition-all', idx === 0 ? 'border-cat4/25 bg-cat4/10' : 'border-border/60 bg-base/35', stock.symbol === activeSymbol && 'ring-1 ring-accent/60')}>
             <div className="flex items-center justify-between gap-2">
-              <span className={cn('text-[10px] font-medium', idx === 0 ? 'text-amber-300' : 'text-muted')}>{idx === 0 ? '主龙头' : `辅龙 ${idx}`}</span>
-              <span className="font-mono text-[11px] text-amber-300">{stock.leaderScore.toFixed(0)}</span>
+              <span className={cn('text-[10px] font-medium', idx === 0 ? 'text-cat4' : 'text-muted')}>{idx === 0 ? '主龙头' : `辅龙 ${idx}`}</span>
+              <span className="font-mono text-[11px] text-cat4">{stock.leaderScore.toFixed(0)}</span>
             </div>
             <div className="mt-2 truncate text-sm font-medium text-foreground">{stock.name || stock.symbol}</div>
             <div className="mt-0.5 flex items-center justify-between text-[11px]">
@@ -825,7 +819,7 @@ function ScoreExplain({ stock }: { stock?: EnrichedStock }) {
         <Part label="成交" value={parts.amount} cls="bg-blue-400" />
         <Part label="市值" value={parts.cap} cls="bg-cyan-400" />
         <Part label="量比" value={parts.volume} cls="bg-purple-400" />
-        <Part label="连板" value={parts.boards} cls="bg-amber-300" />
+        <Part label="连板" value={parts.boards} cls="bg-cat4" />
       </div>
     </div>
   )

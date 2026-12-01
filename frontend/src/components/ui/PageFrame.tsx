@@ -13,7 +13,7 @@
  *
  * 注意: 外壳不提供内边距以外的东西 —— 页面自己决定分区与滚动锚点。
  */
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { PageHeader } from '@/components/PageHeader'
 
@@ -48,9 +48,25 @@ interface Props {
 export function PageFrame({
   title, subtitle, eyebrow, meta, titleExtra, actions, tabs, toolbar, width = 'wide', sticky, wrapSubtitle, children, className, bodyClassName,
 }: Props) {
+  // 吸顶头部的高度是内容驱动的（副标题可能换行、有的页有 tab 条），
+  // 右栏/目录要贴在它下面，就不能写死 104px。这里把它量出来写进 CSS 变量，
+  // ReaderLayout 的 aside 用 calc(var(--tf-header-h) + gap) 取值。
+  const headRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const head = headRef.current
+    const root = rootRef.current
+    if (!head || !root || typeof ResizeObserver === 'undefined') return
+    const apply = () => root.style.setProperty('--tf-header-h', `${head.offsetHeight}px`)
+    apply()
+    const ro = new ResizeObserver(apply)
+    ro.observe(head)
+    return () => ro.disconnect()
+  }, [])
+
   return (
-    <div className={cn('min-h-full bg-base', className)}>
-      <div className={cn(sticky && 'sticky top-0 z-30 bg-base/[0.92] backdrop-blur-md')}>
+    <div ref={rootRef} className={cn('min-h-full bg-base', className)}>
+      <div ref={headRef} className={cn(sticky && 'sticky top-0 z-30 bg-base/[0.92] backdrop-blur-md')}>
         <div className={cn('mx-auto', WIDTH[width])}>
           <PageHeader
             title={title}

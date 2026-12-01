@@ -19,7 +19,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
-import { PageFrame } from '@/components/ui'
+import { PageFrame, RailBlock, ReaderLayout } from '@/components/ui'
 import {
   Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, Empty, Cadence, type Col,
 } from '../structural-edge/ui'
@@ -175,6 +175,48 @@ const killCols: Col<KillRow>[] = [
   { head: '看到什么就认它死', render: r => <span className="text-[12px] leading-[1.7] text-secondary">{r.kill}</span> },
 ]
 
+/**
+ * 右侧读数栏 —— 四个数据源的 as_of 各走各的，必须常驻可见。
+ *
+ * 这一页最容易犯的错是「拿 A 块的价格读 B 块的结论」：复盘/冲击/结构/账本
+ * 的落盘时刻不同。此前这四行在正文最末尾（归档折叠里面），读者看到结论时
+ * 早就滚过了。放进 sticky 栏后，缺哪块一眼可见。
+ */
+function NarrativeRail({
+  liveRows, disclaimer,
+}: {
+  liveRows: Array<{ key: string; title: string; block?: { as_of?: string | null; ok?: boolean } }>
+  disclaimer?: string
+}) {
+  return (
+    <div>
+      <RailBlock label="数据源 · 各自 as_of">
+        <ul className="space-y-1">
+          {liveRows.map(x => (
+            <li key={x.key} className="flex items-baseline justify-between gap-2">
+              <span className="truncate">{x.title}{' '}</span>
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">
+                {x.block ? (x.block.as_of ?? '—') : <span className="text-muted/60">读取中</span>}
+                {x.block && !x.block.ok ? <span className="ml-1 text-warning">缺</span> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </RailBlock>
+      <RailBlock label="冻结读数">
+        <span className="font-mono tabular-nums text-foreground">{META.asOf}</span>
+        <div className="mt-1 text-[10px] leading-[1.6] text-muted">{META.convention}</div>
+      </RailBlock>
+      <RailBlock label="口径来源">
+        <span className="text-[10px] leading-[1.6]">{META.source}</span>
+      </RailBlock>
+      <RailBlock label="时效声明">
+        <span className="text-[10px] leading-[1.6]">{disclaimer ?? '四个数据源时滞不同，按块标注 as_of。'}</span>
+      </RailBlock>
+    </div>
+  )
+}
+
 export function Narrative() {
   const q = useQuery({
     queryKey: QK.narrativeLedger,
@@ -208,6 +250,7 @@ export function Narrative() {
         </>
       )}
     >
+      <ReaderLayout rail={<NarrativeRail liveRows={liveRows} disclaimer={d?.disclaimer} />}>
       <div className="max-w-[840px]">
       <DailyReview data={b?.review} loading={q.isLoading} />
 
@@ -1012,22 +1055,10 @@ export function Narrative() {
             </ul>
           </div>
         </div>
-        <div className="mt-8 border-t border-border pt-4 text-[11px] leading-[1.8] text-muted">
-          <div className="font-mono tabular-nums">冻结读数 {META.asOf} · {META.convention}</div>
-          <div>{META.source}</div>
-          <div className="mt-1">{d?.disclaimer ?? '四个数据源时滞不同，按块标注 as_of。'}</div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            {liveRows.map(x => (
-              <span key={x.key} className="font-mono tabular-nums">
-                {x.title} {x.block?.as_of ?? '—'}
-                {x.block && !x.block.ok ? <span className="ml-1 text-warning">缺</span> : null}
-              </span>
-            ))}
-          </div>
-        </div>
       </Section>
       </details>
       </div>
+      </ReaderLayout>
     </PageFrame>
   )
 }

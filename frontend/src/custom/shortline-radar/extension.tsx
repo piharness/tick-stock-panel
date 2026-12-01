@@ -1,7 +1,7 @@
 import { lazy } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import type { FrontendExtension } from '@/extensions/types'
-import { IconStockFocus } from '@/components/BrandIcons'
+import { IconShortline } from '@/components/BrandIcons'
 import { SHORTLINE_RADAR_PAGE_TITLE } from './meta'
 
 export const ShortlineRadar = lazy(() => import('./Page').then(m => ({ default: m.ShortlineRadar })))
@@ -23,7 +23,7 @@ const extension: FrontendExtension = {
     { id: 'shortline-radar-legacy', path: '/citizenship', component: LegacyCitizenshipRedirect },
   ],
   navigation: [
-    { id: 'shortline-radar', routeId: 'shortline-radar', label: SHORTLINE_RADAR_PAGE_TITLE, icon: IconStockFocus },
+    { id: 'shortline-radar', routeId: 'shortline-radar', label: SHORTLINE_RADAR_PAGE_TITLE, icon: IconShortline },
   ],
 }
 

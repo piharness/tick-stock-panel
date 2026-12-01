@@ -27,7 +27,7 @@ import { ChevronRight } from 'lucide-react'
 import { Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, useAxis, type Col } from '../structural-edge/ui'
 import { scrollToId } from '../structural-edge/Shell'
 import { cn } from '@/lib/cn'
-import { PageFrame } from '@/components/ui'
+import { PageFrame, RailBlock, ReaderLayout } from '@/components/ui'
 import { useTheme } from '@/lib/theme'
 import {
   AGE_YEARS, AP_ATTR, AP_FIX, AP_LEDGER, AP_META, AP_MTM, AP_PRED, CC, CC_PATH, COND, FOUR_DEFS, KILL6, KILL6_NOTE, PRE2019, SHAPE6, STRESS, STRESS_META, P1, P2_TEST,
@@ -757,6 +757,7 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
           // tab 的写法是「序号 + 卷名」（data.ts 里同源），这里拆开排：
           // 序号等宽、卷名正字、节数做计数 —— 否则一行下来全是数字，认不出哪个是名字。
           const m = /^(\d+)\s+(.*)$/.exec(v.tab)
+          const no = m ? m[1] : null
           const name = m ? m[2] : v.tab
           return (
             <button
@@ -773,7 +774,7 @@ function VolumeNav({ activeId, onJump }: { activeId: string; onJump: (id: string
             >
               {/* 视觉上拆成「序号 / 卷名 / 节数」，但可读文本仍是 data.ts 的原串
                   （「3 H1–H12」）——测试与读屏都按这个串找卷，不许视觉改写语义。 */}
-              <span className="sr-only">{v.tab}</span>
+              <span className="sr-only">{no ? `${no} ` : ''}</span>
               <span aria-hidden className="flex items-baseline gap-1.5">
                 {/* 卷号（data.ts 里的 "0 审计"）不显示在标签上：一行五个数字会把
                     卷名挤成脚注。序号只在完整串里（sr-only）与卷内小节里保留。 */}
@@ -893,6 +894,39 @@ function VolumeBlock({
   )
 }
 
+/**
+ * 右侧读数栏 —— 长文读到哪里，判定与数据日都还在视野里。
+ *
+ * 这些数字原来散在三处：结论带右侧（可执行动作）、页头（数据日/样本）、页脚（口径）。
+ * 收进栏里之后，正文不必再为「元信息」留一条横带，也不再出现「读到卷四才想起
+ * 这是 11-28 的读数」这种错位。
+ */
+function ChipRail() {
+  return (
+    <div>
+      <RailBlock label="当前可执行动作">
+        <div className="flex items-baseline gap-1.5">
+          <span className="font-mono text-[26px] font-semibold leading-none tabular-nums text-foreground">
+            {VERDICT.actionValue}
+          </span>
+          <span className="text-[10px] text-muted">个</span>
+        </div>
+        <div className="mt-1.5"><Tag tone={VERDICT.tone}>{VERDICT.tag}</Tag></div>
+        <p className="mt-1.5 text-[10px] leading-[1.65] text-muted">{VERDICT.actionNote}</p>
+      </RailBlock>
+      <RailBlock label="数据日">
+        <span className="font-mono tabular-nums text-foreground">{META.asOf}</span>
+      </RailBlock>
+      <RailBlock label="样本">{META.sample}</RailBlock>
+      <RailBlock label="覆盖">{META.universe}</RailBlock>
+      <RailBlock label="口径">
+        <span className="line-clamp-5" title={META.convention}>{META.convention}</span>
+      </RailBlock>
+      <RailBlock label="窗口">{META.window}</RailBlock>
+    </div>
+  )
+}
+
 export function ChipTheory() {
   const allIds = useMemo(() => VOLUMES.flatMap(v => v.sections.map(s => s.id)), [])
   const activeId = useActiveSection(allIds)
@@ -941,26 +975,19 @@ export function ChipTheory() {
       )}
       tabs={<VolumeNav activeId={activeId} onJump={go} />}
     >
+      <ReaderLayout rail={<ChipRail />}>
       <div className="max-w-[980px]">
 
 
-      {/* 结论带：整页只回答一个问题——现在能不能用。答案在左边，代价在右边。 */}
+      {/* 结论带：整页只回答一个问题——现在能不能用。
+          「代价」（可执行动作 0 与它的理由）在右侧读数栏常驻，这里只留结论本身。 */}
       <div className="mt-6 border-y border-border py-5">
-        <div className="flex flex-wrap items-start justify-between gap-x-10 gap-y-5">
-          <div className="min-w-0 max-w-[52em]">
-            <Tag tone={VERDICT.tone}>{VERDICT.tag}</Tag>
-            <p className="mt-2.5 text-[18px] font-medium leading-[1.45] tracking-[-0.01em] text-foreground">
-              {VERDICT.line}
-            </p>
-            <p className="mt-2 max-w-[48em] text-[13px] leading-[1.75] text-secondary">{VERDICT.body}</p>
-          </div>
-          <div className="shrink-0 border-l border-border pl-4 lg:pl-6">
-            <div className="text-[11px] tracking-[0.12em] text-muted">当前可执行动作</div>
-            <div className="mt-1 font-mono text-[32px] font-medium leading-none tabular-nums text-foreground">
-              {VERDICT.actionValue}
-            </div>
-            <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">{VERDICT.actionNote}</p>
-          </div>
+        <div className="min-w-0 max-w-[52em]">
+          <Tag tone={VERDICT.tone}>{VERDICT.tag}</Tag>
+          <p className="mt-2.5 text-[18px] font-medium leading-[1.45] tracking-[-0.01em] text-foreground">
+            {VERDICT.line}
+          </p>
+          <p className="mt-2 text-[13px] leading-[1.75] text-secondary">{VERDICT.body}</p>
         </div>
       </div>
 
@@ -2593,6 +2620,7 @@ export function ChipTheory() {
         <span className="font-mono tabular-nums">{META.window}</span>
       </footer>
       </div>
+      </ReaderLayout>
     </PageFrame>
   )
 }

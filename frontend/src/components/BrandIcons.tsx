@@ -246,3 +246,67 @@ export const IconCommonSense = make(
     <line x1="13.8" y1="10.5" x2="16" y2="10.5" strokeWidth="1.3" strokeOpacity="0.6" />
   </>,
 )
+
+// ---------------------------------------------------------------- 2026-12 补充
+// 这五个替换掉侧栏里最后一批 lucide 图标（Layers / BookOpen / Boxes /
+// Newspaper / Tags）。它们此前与自绘图标混排：lucide 用 1.5px 圆头、自绘用
+// 2px 方头，缩到 14px 时字重差半档，整列看上去像两套图标被拼在一起。
+
+/** 机会雷达 — 取景框 + 十字准星 + 目标点（「今天谁该被扫到」） */
+export const IconRadar = make(
+  <>
+    <rect x="3.5" y="3.5" width="17" height="17" />
+    <line x1="12" y1="3.5" x2="12" y2="8.6" strokeWidth="1.7" strokeOpacity="0.8" />
+    <line x1="12" y1="15.4" x2="12" y2="20.5" strokeWidth="1.7" strokeOpacity="0.8" />
+    <line x1="3.5" y1="12" x2="8.6" y2="12" strokeWidth="1.7" strokeOpacity="0.8" />
+    <line x1="15.4" y1="12" x2="20.5" y2="12" strokeWidth="1.7" strokeOpacity="0.8" />
+    <rect x="10.5" y="10.5" width="3" height="3" fill="currentColor" stroke="none" />
+  </>,
+)
+
+/** 策略图书馆 — 书架上的三本立册（结论按章冻结，只增不改） */
+export const IconLibrary = make(
+  <>
+    <rect x="4" y="5" width="4" height="14" />
+    <rect x="10" y="7.5" width="4" height="11.5" />
+    <rect x="16" y="4" width="4" height="15" />
+    <path d="M3 19H21" strokeWidth="1.75" />
+  </>,
+)
+
+/** 筹码久期 — 左侧筹码堆 + 右侧平仓线，沿线一个贴线点 */
+export const IconChip = make(
+  <>
+    <rect x="3.5" y="12.5" width="4.5" height="6.5" />
+    <rect x="9.5" y="12.5" width="4.5" height="6.5" />
+    <rect x="3.5" y="6" width="4.5" height="5.5" strokeOpacity="0.75" />
+    <rect x="9.5" y="6" width="4.5" height="5.5" strokeOpacity="0.75" />
+    <line x1="18" y1="3.5" x2="18" y2="20.5" strokeWidth="1.75" />
+    <rect x="16.6" y="11" width="2.8" height="2.8" fill="currentColor" stroke="none" />
+  </>,
+)
+
+/** 叙事账本 — 日历（每日一篇留档）+ 两行正文 */
+export const IconNarrative = make(
+  <>
+    <rect x="3.5" y="5.5" width="17" height="15" />
+    <path d="M3.5 9.5H20.5" />
+    <path d="M8 3.5V7.5" strokeWidth="1.9" />
+    <path d="M16 3.5V7.5" strokeWidth="1.9" />
+    <line x1="7" y1="13.2" x2="12" y2="13.2" strokeWidth="1.5" strokeOpacity="0.75" />
+    <line x1="7" y1="16.6" x2="15.5" y2="16.6" strokeWidth="1.5" strokeOpacity="0.75" />
+  </>,
+)
+
+/** 短线雷达 — 闪电（T+1 日内砸盘、T+2 开盘接，只有一次进出） */
+export const IconShortline = make(
+  <path d="M13.6 2.5L5.5 13.4H10.6L9.4 21.5L18.5 10.6H13.4L13.6 2.5Z" />,
+)
+
+/** 声明式分析页 — 带边框的走势（通用的「一张图 + 一条线」） */
+export const IconAnalysis = make(
+  <>
+    <rect x="3" y="4.5" width="18" height="15" />
+    <path d="M6 16L9.6 11.2L12.8 13.6L17.8 7.4" strokeWidth="1.75" />
+  </>,
+)

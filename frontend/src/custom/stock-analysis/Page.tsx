@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Sparkles, LineChart, History as HistoryIcon, Loader2, ExternalLink, Bell, AlertTriangle,
 } from 'lucide-react'
-import { PageHeader } from '@/components/PageHeader'
+import { PageFrame } from '@/components/ui'
+import { Button } from '@/components/ui'
 import { EmptyState } from '@/components/EmptyState'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
@@ -139,17 +140,14 @@ export function StockAnalysis() {
 
   return (
     <>
-      <PageHeader
+      <PageFrame
+        width="full"
         title="个股分析"
-        subtitle="日 K · 任意区间 · 关键价位 · 筹码分布 · 股东结构 · AI 四维分析(技术 / 基本面 / 财务 / 消息面)"
-        right={
-          <div className="flex items-center gap-2">
-            <LastStockChip stock={lastStock} onSelect={onSelect} />
-          </div>
-        }
-      />
-
-      <div className="w-full px-8 py-6 space-y-6">
+        eyebrow="个股分析 · 日 K · 关键价位 · 筹码与股东"
+        subtitle="任意区间日 K + 关键价位 + 筹码分布 + 股东结构；AI 只读已落盘数据，输出客观状态与风险，不是买卖建议。"
+        actions={<LastStockChip stock={lastStock} onSelect={onSelect} />}
+      >
+      <div className="space-y-4">
         {/* 搜索栏 */}
         <div className="flex items-center gap-3">
           <div className="w-72">
@@ -162,27 +160,27 @@ export function StockAnalysis() {
                 title="查看个股日 K 详情"
                 className="group flex items-center gap-2 text-sm rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-elevated transition-colors"
               >
-                <span className="text-foreground font-medium group-hover:text-sky-300 transition-colors">{name || symbol}</span>
+                <span className="text-foreground font-medium group-hover:text-accent transition-colors">{name || symbol}</span>
                 <span className="text-[10px] font-mono text-muted">{symbol}</span>
                 <ExternalLink className="h-3 w-3 text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
               </button>
-              <button
+              <Button
+                icon={checking ? Loader2 : Sparkles}
+                variant="solid"
                 onClick={handleAnalyze}
                 disabled={checking}
-                title="让模型读这只票的日K+关键价位+财务表，输出技术/基本面/财务/消息面四维分析（客观状态与风险，不是买卖建议）。需要先在设置里配好 AI key；当天已生成过会先问你要看历史还是重算。"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-sky-500/25 to-blue-500/15 border border-sky-400/30 text-sky-300 text-xs font-medium hover:from-sky-500/35 hover:to-blue-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                title="让模型读这只票的日K+关键价位+财务表，输出技术/基本面/财务/消息面四维分析（客观状态与风险，不是买卖建议）。"
               >
-                {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                 AI 个股分析
-              </button>
-              <button
+              </Button>
+              <Button
+                icon={Bell}
+                variant="outline"
                 onClick={() => setShowPriceAlerts(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn border border-sky-400/25 bg-sky-400/[0.08] text-sky-300 text-xs font-medium hover:border-sky-400/40 hover:bg-sky-400/[0.12] transition-all"
                 title="给这只票设价格上穿/下穿提醒（本地轮询触发，到点弹通知与声音）"
               >
-                <Bell className="h-3.5 w-3.5" />
                 点位提醒
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -208,6 +206,7 @@ export function StockAnalysis() {
           <HistorySidebar />
         </div>
       </div>
+      </PageFrame>
 
       {/* 二次确认:已有历史报告 */}
       {confirmReport && (
@@ -462,7 +461,7 @@ function StockAnalysisBoard({ symbol, name, onName }: {
       <div className="px-5 py-4 border-b border-border/40">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <LineChart className="h-[18px] w-[18px] text-sky-400 shrink-0" />
+            <LineChart className="h-[18px] w-[18px] text-accent shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[15px] font-semibold leading-6 text-foreground">关键价位分析</span>
@@ -476,7 +475,7 @@ function StockAnalysisBoard({ symbol, name, onName }: {
                 )}
                 {upstreamSeg && (
                   <span
-                    className="rounded bg-sky-400/10 px-1.5 py-0.5 text-[10px] text-sky-300"
+                    className="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent"
                     title={`${upstreamSeg.start} ~ ${upstreamSeg.end} 来自上游前复权（未入库）`}
                   >
                     含上游段
@@ -622,7 +621,7 @@ function HistorySidebar() {
     <aside className="self-start sticky top-0">
       <div className="rounded-card border border-border/60 bg-surface/60 shadow-sm overflow-hidden">
         <div className="px-3 py-3 border-b border-border/40 flex items-center gap-2">
-          <HistoryIcon className="h-4 w-4 text-sky-400 shrink-0" />
+          <HistoryIcon className="h-4 w-4 text-accent shrink-0" />
           <span className="text-[13px] font-medium text-foreground">历史报告</span>
           {loaded && reports.length > 0 && (
             <span className="ml-auto text-[10px] text-muted">{reports.length}</span>
@@ -657,7 +656,7 @@ function HistorySidebar() {
                     <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
                       <span>{fmtRelative(r.created_at)}</span>
                       {r.close != null && <span className="font-mono">价 {r.close.toFixed(2)}</span>}
-                      {r.focus && <span className="text-sky-300/70 truncate">关注: {r.focus}</span>}
+                      {r.focus && <span className="text-accent/70 truncate">关注: {r.focus}</span>}
                     </div>
                     {r.summary && (
                       <div className="mt-1.5 text-[11px] leading-relaxed text-muted truncate">{r.summary}</div>
@@ -690,11 +689,11 @@ function ConfirmModal({ report, onView, onRedo, onClose }: {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={onClose}>
       <div
-        className="w-full max-w-sm bg-surface border border-border rounded-2xl p-5 shadow-2xl"
+        className="w-full max-w-sm bg-surface border border-border rounded-card p-5 shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 mb-2">
-          <HistoryIcon className="h-4 w-4 text-sky-400" />
+          <HistoryIcon className="h-4 w-4 text-accent" />
           <span className="text-sm font-medium text-foreground">该个股已有分析报告</span>
         </div>
         <p className="text-xs text-secondary leading-relaxed mb-1">
@@ -708,7 +707,7 @@ function ConfirmModal({ report, onView, onRedo, onClose }: {
             查看历史
           </button>
           <button onClick={onRedo}
-            className="flex-1 h-8 rounded-lg bg-gradient-to-r from-sky-500/20 to-blue-500/15 border border-sky-400/30 text-xs text-sky-300 hover:from-sky-500/30 transition-all">
+            className="flex-1 h-8 rounded-lg bg-gradient-to-r bg-accent/10 border border-accent/30 text-xs text-accent hover:bg-accent/15 transition-all">
             重新分析
           </button>
         </div>
