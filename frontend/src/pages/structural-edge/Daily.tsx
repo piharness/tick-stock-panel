@@ -298,7 +298,7 @@ function Today({ payload, segFirst }: { payload: EtfWatchPayload; segFirst: numb
     : segFirst > 0
       ? '段首首次满足四条，按限价买入，详见「明日待办」。'
       : candidate > 0
-        ? `${candidate} 个候选都是延续段：只观察、不重复买入，等下一个段首。`
+        ? `${candidate} 个候选都是延续段：只观察、不重复买入。${todayEvents.length ? `今日新入账 ${todayEvents.length} 条只记账本位置，不是买点，仍不买入。` : '等下一个段首。'}`
         : '当前无四条全过行业，保持空仓等待。'
 
   return (
@@ -311,7 +311,7 @@ function Today({ payload, segFirst }: { payload: EtfWatchPayload; segFirst: numb
         <Figure
           k="今日新入账"
           v={`${todayEvents.length} 个`}
-          d={todayEvents.length ? todayEvents.map(e => `${e.industry} · ${e.best_symbol ?? '—'}`).join('、') : '账本无新增事件'}
+          d={todayEvents.length ? `${todayEvents.map(e => `${e.industry} · ${e.best_symbol ?? '—'}`).join('、')}（账本位置，非买点）` : '账本无新增事件'}
         />
       </div>
     </div>

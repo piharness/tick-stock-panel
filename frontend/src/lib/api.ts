@@ -8168,7 +8168,7 @@ export interface EtfWatchAccount {
     equity: number
     cash: number
     defensive: { value: number; weight: number }
-    leg1: { value: number; positions: Array<{ industry: string; symbol: string; entry: string; exit: string | null; value: number }> }
+    leg1: { value: number; positions: Array<{ industry: string; symbol: string; entry: string; exit: string | null; value: number; entry_px?: number; cost?: number; fill?: string; exit_i?: number }> }
     trades_closed: number
   }
   instructions: EtfWatchAccountInstruction[]

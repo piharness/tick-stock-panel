@@ -319,6 +319,7 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
             close_t = float(px.at[t, "close_adj"]) if t in px.index else pos[k]["entry_px"]
             ratio = close_t / pos[k]["entry_px"] if pos[k]["entry_px"] > 0 else 1.0
             pos[k]["value"] = want * (1 - pf.COST) * ratio
+            pos[k]["cost"] = want * (1 - pf.COST)      # 成本基数 = 实际投入（扣建仓费）
             cash -= want
 
         # 红利腿调仓（收盘，目标 = div_tgt[t]，t-1 收盘的信号）
@@ -356,6 +357,7 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
     open_pos = [{"industry": k, "symbol": p["sym"], "exit_i": p["exit_i"],
                  "entry": str(sessions[p["entry_i"]].date()),
                  "fill": p.get("fill_how", "close"), "entry_px": p.get("entry_px"),
+                 "cost": round(float(p.get("cost", 0.0)), 2),
                  "exit": str(sessions[p["exit_i"]].date()) if p["exit_i"] < len(sessions) else None,
                  "value": round(float(p["value"]), 2)} for k, p in pos.items()]
     return {"metrics": out, "trades": trades, "equity": eqs, "exposure": exs, "div_exposure": dxs,

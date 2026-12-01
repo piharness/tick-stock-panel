@@ -52,12 +52,29 @@ export function AccountCard({ account, err, symbolNames }: {
           <ol className="border-b border-border/60">
             {positions.map(p => {
               const name = (p.symbol && symbolNames?.get(p.symbol)) || '行业 ETF'
+              const cost = p.cost != null && p.cost > 0 ? p.cost : null
+              const entryPx = p.entry_px != null && p.entry_px > 0 ? p.entry_px : null
+              const lastPx = entryPx != null && cost != null ? entryPx * p.value / cost : null
+              const pnl = cost != null ? p.value - cost : null
+              const pnlPct = cost != null ? pnl! / cost * 100 : null
               return (
-                <li key={`${p.industry}-${p.symbol}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border/60 py-2.5 text-[13px]">
-                  <span className="font-medium text-foreground">{p.industry} · {name}</span>
-                  <span className="font-mono text-[12px] tabular-nums text-muted">{p.symbol}</span>
-                  <span className="text-[12px] text-muted">{p.entry} 入场</span>
-                  <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
+                <li key={`${p.industry}-${p.symbol}`} className="border-b border-border/60 py-3">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]">
+                    <span className="font-medium text-foreground">{p.industry} · {name}</span>
+                    <span className="font-mono text-[12px] tabular-nums text-muted">{p.symbol}</span>
+                    <span className="text-[12px] text-muted">{p.entry.slice(5)} 入场</span>
+                    <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px] text-secondary">
+                    {entryPx != null && <span>买入价 <span className="font-mono tabular-nums text-foreground">{entryPx.toFixed(3)}</span></span>}
+                    {lastPx != null && <span>现价 <span className="font-mono tabular-nums text-foreground">{lastPx.toFixed(3)}</span></span>}
+                    {pnl != null && pnlPct != null && (
+                      <span className={cn('font-mono tabular-nums', pnl >= 0 ? 'text-bull' : 'text-bear')}>
+                        浮盈 {pnl >= 0 ? '+' : '−'}{fmtMoney(Math.abs(pnl))}（{pnl >= 0 ? '+' : '−'}{Math.abs(pnlPct).toFixed(2)}%）
+                      </span>
+                    )}
+                    {cost == null && <span className="text-muted">浮盈待账户脚本重跑后显示</span>}
+                  </div>
                 </li>
               )
             })}
@@ -278,13 +295,13 @@ export function Ledger({ payload }: { payload: EtfWatchPayload }) {
       w: '180px',
     },
     {
-      head: '记录',
+      head: '账本记录',
       render: e => (
         <Tag tone={e.qualified ? 'ok' : e.signal ? 'warn' : 'muted'}>
-          {e.qualified ? '四条全过' : e.signal ? '高波 · 未全过' : '低波 · 不计数'}
+          {e.qualified ? '位置 · 四条全过' : e.signal ? '位置 · 高波' : '位置 · 低波'}
         </Tag>
       ),
-      w: '110px',
+      w: '120px',
     },
     {
       head: '20 日 · 行业净值',
@@ -326,7 +343,7 @@ export function Ledger({ payload }: { payload: EtfWatchPayload }) {
           rowKey={e => e.id}
           dense
           minWidth={840}
-          reason={`${events.length} 条 · 日期均为触发日；t+1 收盘进场，20 个交易日后按行业净值结算。`}
+          reason={`${events.length} 条 · 日期均为触发日；账本只记「回撤首次进入区间」，是否买入由账户段首决定（见上方明日待办）。`}
         />
       )}
 

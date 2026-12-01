@@ -150,6 +150,22 @@ def test_joint_div_leg_gets_residual_cash_and_compounds():
     assert r["metrics"]["avg_div_exposure"] == pytest.approx(1.0, abs=0.05)
 
 
+def test_open_positions_carry_cost_basis_for_pnl_display():
+    sessions, prices, sym_mat, ev = _joint_world(days=6, n_ind=2)
+    zero_cash = pd.Series(0.0, index=pd.DatetimeIndex(sessions))
+    r = R.replay_joint(ev, sessions, prices, sym_mat,
+                       div_r=pd.Series(0.0, index=pd.DatetimeIndex(sessions)),
+                       div_tgt=pd.Series(0.0, index=pd.DatetimeIndex(sessions)),
+                       cash_r=zero_cash, use_div=False, allow_open=True)
+
+    assert r["open_positions"], "应有腿 1 持仓"
+    for p in r["open_positions"]:
+        assert p["cost"] > 0
+        assert p["entry_px"] is not None
+        # 现值与成本同向、且都为正 —— 前端才能算浮盈/亏
+        assert p["value"] > 0
+
+
 def test_joint_crowding_sells_div_to_fund_leg1():
     sessions, prices, sym_mat, ev = _joint_world(days=40, n_ind=6)
     div_r = pd.Series(0.0, index=pd.DatetimeIndex(sessions))
