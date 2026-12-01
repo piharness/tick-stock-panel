@@ -2106,7 +2106,13 @@ def update_instruments_schedule(req: PipelineScheduleIn, request: Request) -> di
                 timezone="Asia/Shanghai",
             ),
         )
-        return sched
+        logger.info("instruments rescheduled to %02d:%02d mon-fri", sched["hour"], sched["minute"])
+
+    # 必须无条件返回**已落盘**的配置: 旧实现把这个 return 写在 `if scheduler:` 里,
+    # 调度器未启动(测试/CLI/启动早期)时端点返回 null, 而配置其实已经写进
+    # preferences.json —— 前端读 `sched.hour` 直接炸, 用户则以为保存失败又点一次。
+    # 同类的 pipeline-schedule / review-schedule 两个端点都返回对象, 只有这里漏了。
+    return sched
 
 
 class EnrichedBatchSizeIn(BaseModel):

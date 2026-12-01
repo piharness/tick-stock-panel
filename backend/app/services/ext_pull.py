@@ -605,6 +605,10 @@ async def _backfill_history(
 # 才生效, 分片轮询让变更在一分钟内被外层重读
 _DAILY_POLL_SECONDS = 60
 
+#: 单轮异常后的重试间隔(秒)。不能因为一次 IO 抖动就终止这个数据源的定时拉取 ——
+#: 见 `PullScheduler._run_loop`。
+_PULL_RETRY_SECONDS = 60
+
 
 def _today_target(now: datetime, hhmm: str) -> datetime:
     """北京时间 now 当天的固定时刻 (保持 now 的时区信息)。"""
@@ -748,27 +752,42 @@ class PullScheduler:
         self._submit(_apply)
 
     async def _execute_pull(self, fresh: ExtConfig, store: ExtConfigStore) -> None:
-        """执行一次拉取并把成功/失败状态写回配置 (间隔制与固定时刻制共用)。"""
+        """执行一次拉取并把状态写回配置 (间隔制与固定时刻制共用)。
+
+        状态戳一律打在**拉取结束后重读的配置**上, 而不是拉取开始前那份快照:
+        一次 backfill 可以跑几分钟, 期间用户在页面上改的 url / headers / field_map
+        必须留住。旧实现成功路径 upsert 的是拉取前的 `fresh`, 等于把这段时间内的
+        编辑静默回滚成旧值; 失败路径却重新 get —— 两条路径口径不一致本身就是缺陷,
+        而且「成功时反而丢编辑」是最难被发现的那一半。
+        """
+        detail = ""
+        error = ""
         try:
             # 例行定时刷新: 不清策略结果缓存 (见 invalidate_ext_caches),
             # 否则策略页每轮拉取后整页空白, 直到下次全量重算完成。
             n, d = await fetch_and_ingest(
                 fresh, self._data_dir, keep_strategy_cache=True
             )
-            fresh.pull.last_run = datetime.now(timezone.utc).isoformat()
-            fresh.pull.last_status = "success"
-            fresh.pull.last_message = f"{n} rows @ {d}"
-            fresh.pull.last_rows = n
-            await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
-            logger.info("PullScheduler: %s success, %d rows", fresh.id, n)
+            detail = f"{n} rows @ {d}"
         except Exception as e:
-            fresh2 = await run_ext_data_io(store.get, fresh.id)
-            if fresh2 and fresh2.pull:
-                fresh2.pull.last_run = datetime.now(timezone.utc).isoformat()
-                fresh2.pull.last_status = "error"
-                fresh2.pull.last_message = str(e)[:200]
-                await run_ext_data_io(store.upsert, fresh2, keep_strategy_cache=True)
+            error = str(e)[:200]
             logger.warning("PullScheduler: %s error: %s", fresh.id, e)
+
+        latest = await run_ext_data_io(store.get, fresh.id)
+        if not latest or not latest.pull:
+            # 拉取期间配置被删了 —— 没有可回写的对象, 状态戳随之作废
+            return
+        latest.pull.last_run = datetime.now(timezone.utc).isoformat()
+        if error:
+            latest.pull.last_status = "error"
+            latest.pull.last_message = error
+        else:
+            latest.pull.last_status = "success"
+            latest.pull.last_message = detail
+            latest.pull.last_rows = n
+        await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
+        if not error:
+            logger.info("PullScheduler: %s success, %d rows", fresh.id, n)
 
     async def _run_daily_at(self, config_id: str, store: ExtConfigStore, hhmm: str) -> None:
         """固定时刻 (北京时间) 周期性拉取: 每天 / 每周 / 每月 / 仅交易日。
@@ -827,57 +846,87 @@ class PullScheduler:
             if fresh.pull.schedule_time or max(fresh.pull.schedule_minutes * 60, 60) != interval:
                 return  # 调度形态或间隔变了 → 回外层重读并重新安排
 
+    async def _run_iteration(self, config: ExtConfig) -> bool:
+        """跑一轮: 重读配置 → (固定时刻 | 间隔制)。返回 False = 该停止循环。
+
+        固定时刻模式 (schedule_time) 会一直驻留在 `_run_daily_at` 的墙钟等待里,
+        直到配置被改; 间隔制跑完一次拉取 + 分片睡眠后返回, 由外层 while 再来一轮。
+        """
+        # 每轮重读最新配置 — 用户可能修改了 url / interval / enabled
+        store = ExtConfigStore(self._data_dir)
+        fresh = await run_ext_data_io(store.get, config.id)
+        if not fresh or not fresh.pull or not fresh.pull.enabled:
+            return False
+        pull = fresh.pull
+
+        if pull.schedule_time:
+            await self._run_daily_at(config.id, store, pull.schedule_time)
+            return True
+
+        # 时间窗口检查: 不在窗口内则跳过本次拉取
+        if not _in_time_window(pull.time_window_start, pull.time_window_end):
+            fresh.pull.last_run = datetime.now(timezone.utc).isoformat()
+            fresh.pull.last_status = "skipped"
+            fresh.pull.last_message = "不在拉取时间窗口内"
+            await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+            logger.info("PullScheduler: %s skipped (outside time window)", config.id)
+            await self._sleep_interval_reloading(
+                config.id, store, max(pull.schedule_minutes * 60, 60)
+            )
+            return True
+
+        # 先执行一次 (启用即拉取, 让用户立刻看到生效)
+        await self._execute_pull(fresh, store)
+
+        # 间隔取自最新配置 (每次重新读取, 修复改间隔不生效)
+        interval = max(pull.schedule_minutes * 60, 60)  # 至少 60s
+        # 预告下次运行时间, 供前端展示
+        next_dt = datetime.now(UTC).timestamp() + interval
+        latest = await run_ext_data_io(store.get, config.id)
+        if latest and latest.pull:
+            latest.pull.next_run = datetime.fromtimestamp(
+                next_dt, tz=UTC
+            ).isoformat()
+            await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
+
+        await self._sleep_interval_reloading(config.id, store, interval)
+        return self._running
+
     async def _run_loop(self, config: ExtConfig) -> None:
-        """单个配置的定时拉取循环。
+        """单个配置的定时拉取循环(监督体)。
 
         策略: 启用后立即执行一次, 之后按 interval 循环。
         每次循环重读最新配置 (fresh), interval 取自 fresh.pull.schedule_minutes,
         这样用户中途修改间隔也能立即生效 (无需重启)。
         配置了 schedule_time (每日固定时刻) 时走 _run_daily_at 墙钟对齐。
+
+        这一层的唯一职责是**不让循环死掉**。旧实现只捕 CancelledError: 循环体里
+        任何一次异常(读配置 IO、写状态戳)都会让 task 结束, 而 `refresh()` 判活的
+        依据是 `config.id not in self._tasks` —— 条目还在, 于是**永远不会重建**。
+        表现是这个外部数据源从此不再定时拉取, 直到进程重启; 日志里只在 GC 时留
+        一条 asyncio 的 `Task exception was never retrieved`。
         """
         try:
             while self._running:
-                # 每轮重读最新配置 — 用户可能修改了 url / interval / enabled
-                store = ExtConfigStore(self._data_dir)
-                fresh = await run_ext_data_io(store.get, config.id)
-                if not fresh or not fresh.pull or not fresh.pull.enabled:
-                    break
-                pull = fresh.pull
-
-                if pull.schedule_time:
-                    await self._run_daily_at(config.id, store, pull.schedule_time)
-                    continue
-
-                # 时间窗口检查: 不在窗口内则跳过本次拉取
-                if not _in_time_window(pull.time_window_start, pull.time_window_end):
-                    fresh.pull.last_run = datetime.now(timezone.utc).isoformat()
-                    fresh.pull.last_status = "skipped"
-                    fresh.pull.last_message = "不在拉取时间窗口内"
-                    await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
-                    logger.info("PullScheduler: %s skipped (outside time window)", config.id)
-                    interval = max(pull.schedule_minutes * 60, 60)
-                    await self._sleep_interval_reloading(config.id, store, interval)
-                    continue
-
-                # 先执行一次 (启用即拉取, 让用户立刻看到生效)
-                await self._execute_pull(fresh, store)
-
-                # 间隔取自最新配置 (每次重新读取, 修复改间隔不生效)
-                interval = max(pull.schedule_minutes * 60, 60)  # 至少 60s
-                # 预告下次运行时间, 供前端展示
-                next_dt = datetime.now(UTC).timestamp() + interval
-                latest = await run_ext_data_io(store.get, config.id)
-                if latest and latest.pull:
-                    latest.pull.next_run = datetime.fromtimestamp(
-                        next_dt, tz=UTC
-                    ).isoformat()
-                    await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
-
-                await self._sleep_interval_reloading(config.id, store, interval)
-                if not self._running:
-                    break
+                try:
+                    if not await self._run_iteration(config):
+                        break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001 — 单轮失败不等于配置坏了
+                    logger.exception(
+                        "PullScheduler: %s 本轮异常, %ds 后重试: %s",
+                        config.id, _PULL_RETRY_SECONDS, e,
+                    )
+                    await asyncio.sleep(_PULL_RETRY_SECONDS)
         except asyncio.CancelledError:
             pass
+        finally:
+            # 登记表只留活着的东西: 判断「要不要新建」的唯一依据就是这张表。
+            # 比对 task 身份而不是简单 pop —— refresh 可能已经为同一 id 建了新
+            # task, 旧 task 退出时不得把新的那条抹掉。
+            if self._tasks.get(config.id) is asyncio.current_task():
+                self._tasks.pop(config.id, None)
 
 
 # 全局单例

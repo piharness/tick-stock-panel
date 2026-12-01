@@ -137,6 +137,10 @@ class JobStore:
         #: 见 `_job_files_sorted`: 一次轮询重解析 50 个 JSON 是 105ms 的源。
         self._file_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._file_cache_lock = threading.Lock()
+        #: 已落盘 job 文件数(下界)。只在计数触顶时才枚举目录淘汰 —— 见 `_trim_if_needed`。
+        #: 由 `_job_files_sorted()` 的目录扫描校准(它本来就要枚举全部文件), 因此
+        #: 外部进程(宿主脚本)往共用 data/ 里写的记录同样会被算进来。
+        self._file_count = self._count_job_files()
         self._lease_path = _lease_dir(store_dir) / f"{_INSTANCE}.lease"
         self._last_touch = 0.0
         self._heartbeat: threading.Thread | None = None
@@ -184,6 +188,26 @@ class JobStore:
             logger.warning("failed to read job file %s", path)
             return None
 
+    def _count_job_files(self) -> int:
+        try:
+            with os.scandir(self._store_dir) as it:
+                return sum(1 for e in it if e.name.endswith(".json") and e.is_file())
+        except OSError:
+            return 0
+
+    def _trim_if_needed(self) -> None:
+        """文件数只可能触顶时才枚举目录淘汰。
+
+        旧实现在 create/succeed/fail 里各调一次 `_delete_oldest`, 而它每次都
+        glob + stat 全部 `max_jobs`(50) 个文件 —— 9p 挂载实测 1.19ms/文件 ⇒
+        约 60ms/次 × 3 次/任务, **全程持 `self._lock`**, 期间 `get()` 只能排队。
+        文件数只在 create / record_skipped 时增长(终态是原地重写), 所以判据放成
+        一次整数比较就够 —— 调用点也就只剩那两处。
+        """
+        if self._file_count < self._max_jobs:
+            return
+        self._delete_oldest()
+
     def _delete_oldest(self) -> None:
         """删除最老的 job 文件,保持文件数量 < max_jobs。"""
         try:
@@ -196,6 +220,8 @@ class JobStore:
                 oldest.unlink()
             except Exception:
                 logger.warning("failed to delete old job file %s", oldest)
+        # 淘汰后才有的真值: 计数以此校准, 不必在热路径上再枚举一次
+        self._file_count = len(files)
 
     def _job_files_sorted(self) -> list[dict[str, Any]]:
         """扫描磁盘上所有 job 文件,按 started_at 从新到旧排序。
@@ -227,6 +253,10 @@ class JobStore:
                     entries[entry.name] = (st.st_mtime_ns, st.st_size)
         except OSError:
             return []
+
+        # 顺手校准淘汰判据: 这次枚举已经是全量真值, 不必另开一次 scandir。
+        # 轮询是本模块最热的读路径, 有它兜着, `_file_count` 不会长期落后于磁盘。
+        self._file_count = len(entries)
 
         with self._file_cache_lock:
             cache = dict(self._file_cache)
@@ -490,7 +520,10 @@ class JobStore:
             self._active_jobs[job_id] = job
             self._active_id = job_id
             # pending 即落盘: 进程在 start() 前死亡时记录也不丢
-            self._delete_oldest()
+            # 判的是「盘上已有多少」, 与旧实现 `len(files) >= max_jobs` 同口径:
+            # 先淘汰再计数, 边界上不会白扫一次。
+            self._trim_if_needed()
+            self._file_count += 1  # 本条即将新增一个文件
             self._write_file(job)
         # 租约是 9p 上的文件写, 放到锁外: 它不参与单飞判定, 不该阻塞别的 create/get。
         self._touch_lease(force=True)
@@ -524,7 +557,9 @@ class JobStore:
             j["duration_s"] = _duration_s(j)
             if self._active_id == job_id:
                 self._active_id = None
-            self._delete_oldest()
+            # 不在这里淘汰: 终态只是**重写**同一个文件, 文件数不增长。淘汰判据
+            # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
+            # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
             self._write_file(j)
 
     def fail(self, job_id: str, error: str) -> None:
@@ -538,8 +573,46 @@ class JobStore:
             j["duration_s"] = _duration_s(j)
             if self._active_id == job_id:
                 self._active_id = None
-            self._delete_oldest()
+            # 不在这里淘汰: 终态只是**重写**同一个文件, 文件数不增长。淘汰判据
+            # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
+            # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
             self._write_file(j)
+
+    def record_skipped(self, kind: str, reason: str) -> str:
+        """为「被单飞挡下的调度触发」落一条终态记录, 不进 `_active_jobs`。
+
+        为什么要记录而不是只写日志: 阶梯是否真的存在, 只有在任务列表里看得见才
+        算数。2026-12-01 的 16:20 handbook / 16:40 slate 全部静默跳过, 页面上一片
+        空白 —— 而「空白」和「没到点」在事后读起来是同一件事, 只能靠 grep 日志
+        才知道那一级阶梯已经连续失效。这条记录不改 `_active_id`/抢占槽位, 只是
+        把「这一级来过了、被谁挡住」写成一条与其他失败记录同构的终态。
+
+        返回新记录的 job_id。
+        """
+        now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        job = {
+            "id": uuid.uuid4().hex[:10],
+            "kind": kind,
+            "status": "failed",
+            "stage": "skipped",
+            "progress": 0,
+            "stage_pct": 0,
+            "log": [],
+            "started_at": now,
+            "last_progress_at": now,
+            "finished_at": now,
+            "duration_s": 0.0,
+            "result": None,
+            "error": reason,
+            "timeout_s": None,
+            "owner_instance": _INSTANCE,
+            "owner_pid": os.getpid(),
+        }
+        with self._lock:
+            self._trim_if_needed()
+            self._file_count += 1
+            self._write_file(job)
+        return job["id"]
 
     # ===== progress =====
 
@@ -611,7 +684,13 @@ class JobStore:
         # 轮询主路径之一: 磁盘孤儿在这里自愈, 不必等用户再点一次同步。
         self._recheck_deferred_orphans()
         # 合并: 内存中的活跃 job + 磁盘文件
-        all_jobs: list[dict[str, Any]] = list(self._active_jobs.values())
+        # 必须取快照: create()/succeed()/fail() 会在别的线程增删这个字典, 而
+        # `list(dict.values())` 的遍历窗口一旦被插入撞上就抛
+        # `RuntimeError: dictionary changed size during iteration`。这里是 2s
+        # 轮询(有活跃任务时)与 15s 常驻轮询的主路径, 一次 500 就把任务列表打空。
+        with self._lock:
+            active_snapshot = list(self._active_jobs.values())
+        all_jobs: list[dict[str, Any]] = active_snapshot
         all_jobs.extend(self._job_files_sorted())
         # 按 started_at 从新到旧排序,去重(理论上不会有重复)
         seen: set[str] = set()

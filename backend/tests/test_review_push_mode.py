@@ -94,6 +94,8 @@ def _patch_scheduled_review(monkeypatch, pushed: list, archived: list):
 
     monkeypatch.setattr("app.secrets_store.get_ai_key", lambda: "sk-test")
     monkeypatch.setattr(daily_pipeline, "_stream_review_with_retry", _fake_stream)
+    # 定时复盘现在先过「交易日」守卫。测试不能依赖跑用例那天是否开市。
+    monkeypatch.setattr(daily_pipeline, "_is_trading_day", lambda: True)
     monkeypatch.setattr(
         "app.services.market_recap_reports.save_report",
         lambda d: archived.append(d) or {"id": "r1"},
@@ -103,6 +105,22 @@ def _patch_scheduled_review(monkeypatch, pushed: list, archived: list):
         "_maybe_push_review",
         lambda content, meta: pushed.append(meta),
     )
+
+
+def test_scheduled_review_skips_on_holiday(monkeypatch):
+    """非交易日不生成: 否则会给上一个交易日写第二份 as_of 相同的报告并再推一次。"""
+    from app.jobs import daily_pipeline
+
+    pushed: list = []
+    archived: list = []
+    _patch_scheduled_review(monkeypatch, pushed, archived)
+    monkeypatch.setattr(daily_pipeline, "_is_trading_day", lambda: False)
+    preferences.set_review_push_mode("auto")
+
+    asyncio.run(daily_pipeline._run_scheduled_review(None))
+
+    assert archived == []
+    assert pushed == []
 
 
 def test_scheduled_review_manual_archives_without_push(monkeypatch):

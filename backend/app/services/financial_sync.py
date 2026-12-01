@@ -420,7 +420,13 @@ class FinancialScheduler:
 
                 # 每周: 只同步 metrics
                 try:
-                    rows = sync_metrics(self._data_dir, self._capset)
+                    # 必须出线程: `sync_metrics` 是同步阻塞的网络+写盘, 在事件循环里
+                    # 直调会把整个 API 冻住几分钟。目前没有任何调用点传
+                    # `auto_schedule=True`(死代码), 但把默认值改成 True 的那天
+                    # 不能靠「希望没人这么干」兜着 —— 那是最贵的失败方式。
+                    rows = await asyncio.to_thread(
+                        sync_metrics, self._data_dir, self._capset
+                    )
                     self._record_sync("metrics")
                     logger.info("FinancialScheduler: metrics synced, %d rows", rows)
                 except Exception as e:

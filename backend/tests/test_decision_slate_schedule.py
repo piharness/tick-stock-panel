@@ -21,8 +21,13 @@ from app.jobs import daily_pipeline as dp
 def test_slate_finalize_jobs_are_registered_and_addressable(monkeypatch):
     """两个时点各自可寻址，且回调接得住 `on_progress`。"""
     calls: list[str] = []
+    # `**kw` 接住 `kind="slate"`: 桩比真实签名窄会直接 TypeError, 而这正是本用例
+    # 声称在守的东西 —— 桩自身签名不对时, 它守的是自己而不是生产代码。
     monkeypatch.setattr(dp, "_run_tracked",
-                        lambda fn, label: calls.append(label))
+                        lambda fn, label, **kw: calls.append(label))
+    # 回调外层现在带「非交易日跳过」守卫。测试不能依赖跑测试的那天是不是交易日:
+    # 周六跑这组用例会让 calls 为空, 失败原因看起来像闭包绑错 —— 实际是墙上时间。
+    monkeypatch.setattr(dp, "_is_trading_day", lambda: True)
 
     sched = AsyncIOScheduler(timezone="Asia/Shanghai")
     dp._register_slate_finalize_jobs(sched, repo=None)
@@ -33,6 +38,35 @@ def test_slate_finalize_jobs_are_registered_and_addressable(monkeypatch):
         job.func(on_progress=None)      # 签名不对这里就 TypeError
         assert calls[-1] == job_id, "闭包绑定错了 job_id"
     assert calls == [dp.SLATE_FINALIZE_JOB_ID, dp.SLATE_FINALIZE_RETRY_JOB_ID]
+
+
+def test_slate_finalize_skips_on_holiday_but_not_on_unknown(monkeypatch):
+    """非交易日不得开跑；日历判不出来(None)时必须照跑。
+
+    两个方向都要钉住: 前者是这一层的存在理由(国庆整周白烧一小时 CPU),
+    后者是它最危险的反面 —— 探针读不到就往回退成「今天不是交易日」, 等于
+    因为日历故障而整天不产名单, 而这种坏法在页面上只表现为「今天没名单」。
+    """
+    calls: list[str] = []
+    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, **kw: calls.append(label))
+    sched = AsyncIOScheduler(timezone="Asia/Shanghai")
+    dp._register_slate_finalize_jobs(sched, repo=None)
+    job = {j.id: j for j in sched.get_jobs()}[dp.SLATE_FINALIZE_JOB_ID]
+
+    monkeypatch.setattr(dp, "_is_trading_day", lambda: False)
+    job.func(on_progress=None)
+    assert calls == []
+
+    monkeypatch.setattr(dp, "_is_trading_day", lambda: None)
+    job.func(on_progress=None)
+    assert calls == [dp.SLATE_FINALIZE_JOB_ID]
+
+    def _boom():
+        raise RuntimeError("日历读不出来")
+
+    monkeypatch.setattr(dp, "_is_trading_day", _boom)
+    job.func(on_progress=None)
+    assert calls == [dp.SLATE_FINALIZE_JOB_ID] * 2
 
 
 def test_finalize_pins_today_instead_of_the_latest_partition(monkeypatch):

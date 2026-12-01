@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -1347,6 +1348,12 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
     job_id, is_new = job_store.create(kind=kind)
     if not is_new:
         logger.info("scheduled %s 跳过: 已有活跃任务在运行 (job_id=%s)", job_label, job_id)
+        # 跳过必须留痕: 只写日志的话, 页面上这一级阶梯就是一片空白 —— 而「空白」
+        # 与「没到点」事后无法区分, 阶梯失效只能靠人 grep 日志才发现。
+        job_store.record_skipped(
+            kind=kind,
+            reason=f"scheduled {job_label} 跳过: 已有活跃任务在运行 (job_id={job_id})",
+        )
         return False
     if not try_acquire_run_slot(job_id):
         logger.warning("scheduled %s 跳过: 重任务执行槽被占用(疑似上次任务卡死)", job_label)
@@ -1418,6 +1425,16 @@ async def _run_scheduled_review(repo) -> None:
             logger.info("scheduled review skipped: AI key not configured")
             return
 
+        # 非交易日不生成: 复盘按「最新交易日」取数, 节假日跑一次等于给上一交易日
+        # 再写一份 as_of 相同的报告(还可能顺着 push_mode=auto 再推一遍)。
+        # 探针会打网络, 出线程跑, 不占事件循环; 判不出来就照跑。
+        try:
+            if await asyncio.to_thread(_is_trading_day) is False:
+                logger.info("scheduled review skipped: 非交易日")
+                return
+        except Exception as e:  # noqa: BLE001
+            logger.warning("scheduled review: 交易日判定失败(按交易日处理): %s", e)
+
         app_state = _get_app_state()
         quote_service = getattr(app_state, "quote_service", None) if app_state else None
         depth_service = getattr(app_state, "depth_service", None) if app_state else None
@@ -1452,7 +1469,11 @@ async def _run_scheduled_review(repo) -> None:
         # 由用户对当日报告显式确认后才推; auto 时保持既有自动推送行为。
         # 失败静默降级, 不影响已归档的报告。
         if _prefs.get_review_push_mode() == "auto":
-            _maybe_push_review(content, meta)
+            # 必须出线程: `_maybe_push_review` 是同步阻塞调用(httpx 5s + SMTP 10s,
+            # 各带重试), 在协程里直调等于把整个事件循环钉住 —— 定时复盘的落点就在
+            # 16:00 前后, 全站 API 会跟着冻十几秒到几十秒。报告已归档, 推送是旁路,
+            # 搬到线程后失败也不回滚。
+            await asyncio.to_thread(_maybe_push_review, content, meta)
     except Exception as e:  # noqa: BLE001
         logger.exception("scheduled review failed: %s", e)
         # 兜底: 异常时通知前端停止「生成中」状态, 避免页面卡在 streaming
@@ -1663,7 +1684,7 @@ def _run_shortline_audit(repo) -> None:
 def _register_shortline_audit_jobs(scheduler, repo) -> None:
     for job_id, hour, minute in SHORTLINE_AUDIT_SLOTS:
         scheduler.add_job(
-            lambda: _run_shortline_audit(repo),
+            _only_trading_days(job_id, lambda: _run_shortline_audit(repo)),
             trigger=CronTrigger(day_of_week="mon-fri",
                                 hour=hour, minute=minute,
                                 timezone="Asia/Shanghai"),
@@ -1806,8 +1827,8 @@ def _register_slate_finalize_jobs(scheduler, repo) -> None:
             # `job_id=job_id` 是默认参数绑定，不是多余：闭包晚绑定会让两个任务
             # 都报成最后一个 id，任务列表里从此分不清是谁跑失败了。
             # `on_progress` 必须接住：`_run_tracked` 用关键字传它。
-            lambda job_id=job_id, on_progress=None: _run_tracked(
-                lambda on_progress=None: _run_slate_finalize(repo), job_id, kind="slate"),
+            _only_trading_days(job_id, lambda job_id=job_id, on_progress=None: _run_tracked(
+                lambda on_progress=None: _run_slate_finalize(repo), job_id, kind="slate")),
             trigger=CronTrigger(day_of_week="mon-fri",
                                 hour=hour, minute=minute,
                                 timezone="Asia/Shanghai"),
@@ -1822,6 +1843,50 @@ def _is_trading_day() -> bool | None:
     from app.services.trading_day import is_trading_day
 
     return is_trading_day()
+
+
+def _skip_non_trading_day(job_label: str) -> bool:
+    """非交易日直接跳过本轮。返回 True = 已跳过。
+
+    为什么必须有这一层: `CronTrigger(day_of_week="mon-fri")` 只排除周末。国庆/春节
+    整周都是工作日, 每天照跑一遍完整管道(33–73 分钟)却**当天没有任何数据可产** ——
+    上游根本没发布, 于是每一轮都以「未补齐」收尾, 白白烧掉一小时 CPU 和一次
+    全站资源争抢, 还顺带把「失败」的噪声灌进任务列表。
+
+    判不出来(None)时按交易日处理: 宁可多跑一次, 不能因为日历读不到就漏掉一天真行情。
+
+    误判的方向也要交代清楚: 探针的 False 有两个来源 —— fuyao 交易日历(权威)与
+    tickflow 快照时间戳(推断: 篮子的 max 戳停在上一交易日)。后者在「行情通道
+    活着但快照冻住」时会误判休市, 于是当天 15:35 与 20:40 两处一起跳过。这个
+    敞口与 20:40 补跑既有守卫完全一致, 且可自愈: 次日 `run_now` 的完整性扫描会
+    把缺的那天当坏分区范围重拉(`scan_recent_integrity` → 范围拉取), 代价是延迟
+    一天, 而不是永久缺失。反过来(该跳过时照跑)的代价是每次节假日白烧一小时。
+    """
+    try:
+        verdict = _is_trading_day()
+    except Exception as e:  # noqa: BLE001 — 判定失败不得阻断调度
+        logger.warning("%s: 交易日判定失败(按交易日处理): %s", job_label, e)
+        return False
+    if verdict is False:
+        logger.info("%s: 非交易日, 跳过", job_label)
+        return True
+    return False
+
+
+def _only_trading_days(job_label: str, fn):
+    """把 cron 回调包成「非交易日直接跳过」。
+
+    包装点在**注册处**而不是每个任务体内部: 这样守卫只有一份实现, 也不会漏掉
+    将来新增的时点 —— 漏掉的方式是把 `CronTrigger(day_of_week="mon-fri")` 又抄
+    一遍, 而抄的时候没人会想起节假日。
+    """
+    def _wrapped(*args, **kwargs):
+        if _skip_non_trading_day(job_label):
+            return None
+        return fn(*args, **kwargs)
+
+    _wrapped.__name__ = f"trading_day_guarded_{job_label}"
+    return _wrapped
 
 
 def _pipeline_catchup_needed(repo) -> bool:
@@ -1973,7 +2038,10 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
         return result
 
     scheduler.add_job(
-        lambda: _run_tracked(_instruments_task, "instruments_sync", kind="instruments"),
+        _only_trading_days(
+            "instruments",
+            lambda: _run_tracked(_instruments_task, "instruments_sync", kind="instruments"),
+        ),
         trigger=CronTrigger(day_of_week="mon-fri",
                             hour=inst_sched["hour"], minute=inst_sched["minute"],
                             timezone="Asia/Shanghai"),
@@ -2007,7 +2075,10 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
         return result
 
     scheduler.add_job(
-        lambda: _scheduled_pipeline_task(_pipeline_then_refresh),
+        _only_trading_days(
+            "daily_pipeline",
+            lambda: _scheduled_pipeline_task(_pipeline_then_refresh),
+        ),
         trigger=CronTrigger(day_of_week="mon-fri",
                             hour=sched["hour"], minute=sched["minute"],
                             timezone="Asia/Shanghai"),
@@ -2022,12 +2093,8 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 否则把「任务失败」换成「数据写坏」——失败可重跑, 写坏不可逆。
     # 补跑走与定时器同一条执行体, 不新增第二套管道实现。
     def _pipeline_catchup():
-        try:
-            if _is_trading_day() is False:
-                logger.info("pipeline catchup: 非交易日, 跳过")
-                return
-        except Exception:  # noqa: BLE001 — 判不出来就继续用数据状态判
-            pass
+        if _skip_non_trading_day("pipeline catchup"):
+            return
         try:
             need = _pipeline_catchup_needed(repo)
         except Exception as e:  # noqa: BLE001
@@ -2057,7 +2124,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
             depth_svc.finalize()
 
     scheduler.add_job(
-        _depth_finalize,
+        _only_trading_days("depth_finalize", _depth_finalize),
         trigger=CronTrigger(day_of_week="mon-fri",
                             hour=depth_sched["hour"], minute=depth_sched["minute"],
                             timezone="Asia/Shanghai"),
@@ -2097,11 +2164,18 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
             old_n = len(old.all()) if old else -1
             new_capset = detect_capabilities(force=True)
             app_state.capabilities = new_capset
+            # 只换 app.state 是**半修**: FinancialScheduler 在启动时捕获的是 capset
+            # 引用, 它不会自己跟着 app.state 换。Key 续费后「全部同步」仍会被
+            # 调度器按旧档位拒掉 —— 正是设置页那条路径已修好的症状, 从这个入口
+            # 又能完整复现。推广义: 同一真相换新值时, 所有持旧引用的读者都要通知。
+            from app.api.settings import _sync_financial_scheduler_caps
+
+            _sync_financial_scheduler_caps(app_state, new_capset)
             new_n = len(new_capset.all())
             if old_n != new_n:
                 logger.warning(
                     "能力集变化: %d → %d capabilities (档位=%s)。Key 过期/续费或端点波动, "
-                    "已热更新 app.state.capabilities。", old_n, new_n, tier_label(),
+                    "已热更新 app.state.capabilities 与财务调度器。", old_n, new_n, tier_label(),
                 )
         except Exception as e:  # noqa: BLE001
             logger.warning("周期能力重探失败(保留现有能力集): %s", e)
