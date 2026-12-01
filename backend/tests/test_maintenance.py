@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.api import maintenance as api
 from app.services import maintenance as svc
+from app.services import stale
 from app.services import pipeline_jobs
 from app.services.pipeline_jobs import JobStore
 
@@ -479,7 +480,7 @@ def test_probe_slot_follower_degrades_instead_of_waiting_forever(monkeypatch):
     import threading
     import time
 
-    monkeypatch.setattr(svc, "_PROBE_WAIT_S", 0.05)
+    monkeypatch.setattr(stale, "PROBE_WAIT_S", 0.05)
     slot = svc._TTLSlot("t")
     gate = threading.Event()
 
@@ -504,7 +505,7 @@ def test_probe_slot_force_reports_busy_instead_of_blocking(monkeypatch):
     """force(维护判定用) 拿不到计算权时必须显式报忙, 不能挂住作业线程。"""
     import threading
 
-    monkeypatch.setattr(svc, "_PROBE_WAIT_S", 0.05)
+    monkeypatch.setattr(stale, "PROBE_WAIT_S", 0.05)
     slot = svc._TTLSlot("t")
     gate = threading.Event()
 
@@ -514,7 +515,7 @@ def test_probe_slot_force_reports_busy_instead_of_blocking(monkeypatch):
     leader.start()
     assert _wait_until(lambda: slot._compute.locked()), "leader 应已持锁"
 
-    with pytest.raises(svc.ProbeBusyError):
+    with pytest.raises(stale.ProbeBusyError):
         slot.get(lambda: {"v": 2}, ttl=999, force=True)
 
     gate.set()

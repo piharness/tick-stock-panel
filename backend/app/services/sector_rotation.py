@@ -23,12 +23,20 @@
 性能:
   - 单日分区 polars 向量化 (group_by 桶 x 板块), 全市场 ~百万行 4 列毫秒级
     (先例: ext_data dimension-intraday 同款直读口径)
-  - 进程内结果缓存 TTL 30s (分钟数据默认 6s 刷新一轮, 30s 已足够"实时"),
-    缓存键含全部影响结果的参数
+  - 取数三层, 都在 provider/仓库之上, 不新增数据源:
+      1. 进程内结果槽 (app/services/stale.py): 单飞 + 陈旧可用, TTL 120s;
+      2. 磁盘快照 (data/_cache/derived/sector_rotation/): 管道收尾时物化,
+         带输入指纹 (分钟分区日期 + mtime), 指纹不符即视为不认得;
+      3. 现算 (_compute)。
+    前两层都是 O(1)/一次小文件读, 所以「冷进程第一次」不再付 1.3–1.7s。
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -38,12 +46,23 @@ import polars as pl
 from app.market_time import trading_minutes_elapsed_from_dt
 from app.services.ext_data import ExtConfigStore
 from app.services.rps_rotation import _load_concept_map_df
+from app.services.stale import StaleSlot
 
 logger = logging.getLogger(__name__)
 
-_CACHE_TTL = 30.0
-_cache: dict[tuple, dict] = {}
-_cache_ts: dict[tuple, float] = {}
+#: 结果 TTL。判据不是「多久算实时」，而是 **TTL 必须显著大于重算时长与轮询周期**。
+#:
+#: 2026-12-01 现场: 前端 30s 轮询, 后端 TTL 也是 30s ⇒ 每次轮询都落在过期点上
+#: ⇒ 命中率结构性为 0（账本 171 次请求里 163 次重算, 累计 271s 墙钟）。
+#: 与 `/api/maintenance` 的「20s TTL 撞 19.96s 重算」是同一个公式失效。
+#: 取 3× 轮询周期后, 一个周期内至少 2 次请求由内存直接命中; 过期那一刻只由
+#: 一个请求触发后台刷新（单飞）, 其余读者继续拿上一份 —— 刷新期间没有人等。
+_CACHE_TTL = 120.0
+
+#: 结果槽按参数键分配（键 = 全部会改变结果的维度）。有界：参数是笛卡尔积
+#: (kind × sort_by × 行数 × 排除名单), 用户连续调参时不能无限增长。
+_SLOTS: dict[tuple, StaleSlot] = {}
+_SLOTS_LOCK = threading.Lock()
 
 # 与 api/ext_data dimension-intraday 一致: 允许的分钟桶粒度
 _ALLOWED_BUCKETS = (1, 5, 15)
@@ -86,9 +105,163 @@ _PCT_BOUND_EPS = 1e-9
 
 
 def invalidate_cache() -> None:
-    """清空板块切换结果缓存 (数据管道完成后调用, 避免返回旧数据)。"""
-    _cache.clear()
-    _cache_ts.clear()
+    """清空进程内结果槽 (数据管道完成后调用, 避免返回旧数据)。
+
+    磁盘快照不在这里删: 它自带输入指纹, 数据变了指纹就不匹配, 自然失效;
+    删文件要走 `unlink`, 而"清缓存"不该依赖删除权限 (见 crowding_verdict 同款判据)。
+    """
+    with _SLOTS_LOCK:
+        _SLOTS.clear()
+
+
+def _slot_for(key: tuple) -> StaleSlot:
+    """按参数键取结果槽。桶满时丢最早建的那条（键的顺序即插入顺序）。"""
+    with _SLOTS_LOCK:
+        slot = _SLOTS.get(key)
+        if slot is not None:
+            return slot
+        if len(_SLOTS) >= _CACHE_MAX_ENTRIES:
+            _SLOTS.pop(next(iter(_SLOTS)), None)
+        slot = _SLOTS[key] = StaleSlot(f"sector_rotation:{key[0]}")
+        return slot
+
+
+# ---------------------------------------------------------------- 写时物化
+
+#: 快照版本。改了 payload 结构就 +1，旧文件自动被当作"不认得"（不删也不读）。
+_SNAPSHOT_VERSION = 1
+
+#: 物化的参数组。管道收尾时预计算这几组并落盘 —— 只覆盖真实的默认请求
+#: （两条分析页的默认榜 momentum/前 10，以及裸端点的 API 默认 activity/前 10），
+#: 其余组合走现算 + 内存槽。不逐份物化是对的：参数是笛卡尔积（kind × 排序维度
+#: × 行数 × 排除名单），物化解决的是「冷进程第一次」，不是「所有组合第一次」。
+_MATERIALIZED_CALLS: tuple[dict[str, Any], ...] = tuple(
+    {"kind": kind, "sort_by": sort_by, "auto_rows": 10, "top": 30, "bucket_minutes": 5}
+    for kind in ("concept", "industry")
+    for sort_by in ("momentum", "activity")
+)
+
+
+def _jsonable(key: tuple) -> list:
+    """键 → 可 JSON 的形状（tuple 会被 json 写成数组，比对时两边都要同一形状）。"""
+    return [list(item) if isinstance(item, tuple) else item for item in key]
+
+
+def _snapshot_path(data_dir: Path, key: tuple) -> Path:
+    digest = hashlib.sha1(
+        json.dumps(_jsonable(key), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    # 放 `_cache/derived/` 而不是业务目录：不进任何 `date=*` / `**/*.parquet` 扫描
+    return Path(data_dir) / "_cache" / "derived" / "sector_rotation" / f"{digest}.json"
+
+
+def _minute_fingerprint(data_dir: Path, target: str) -> dict[str, Any] | None:
+    """输入指纹 = 分钟分区日期 + 文件 mtime(+size)。
+
+    为什么是 mtime 而不是 TTL：盘中分钟分区每 6s 被追加一次，任何「按时间过期」的
+    判据都会在写入后立刻失配（本仓已两次踩过：日历缓存 19s 命中率 0、
+    maintenance 的 20s TTL 撞 19.96s 重算）。指纹跟着**数据**走，写完就变，
+    没写就一直有效 —— 收盘后的快照到第二天开盘前仍然是对的。
+    size 不是判据，只给 mtime 精度粗的文件系统加一道栅栏。
+    """
+    path = Path(data_dir) / "kline_minute" / f"date={target}" / "part.parquet"
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return {"date": target, "mtime_ns": info.st_mtime_ns, "size": info.st_size}
+
+
+def _read_snapshot(data_dir: Path, key: tuple, fingerprint: dict[str, Any] | None) -> dict | None:
+    """读快照；版本/参数/指纹任一不符都当作「没有」，由调用方现算。"""
+    if fingerprint is None:
+        return None
+    try:
+        payload = json.loads(_snapshot_path(data_dir, key).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("version") != _SNAPSHOT_VERSION:
+        return None
+    if payload.get("params") != _jsonable(key):
+        return None
+    if payload.get("fingerprint") != fingerprint:
+        return None
+    result = payload.get("result")
+    return result if isinstance(result, dict) else None
+
+
+def _write_snapshot(data_dir: Path, key: tuple, fingerprint: dict[str, Any], result: dict) -> bool:
+    """原子写快照。失败只记日志：物化是加速手段，不是正确性前提。"""
+    path = _snapshot_path(data_dir, key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "version": _SNAPSHOT_VERSION,
+                    "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "built_at_epoch": time.time(),
+                    "params": _jsonable(key),
+                    "fingerprint": fingerprint,
+                    # as_of 与结果里的 as_of 同值：单独留一份，是为了让人能
+                    # 直接看快照文件就知道「这是看到几点的结论」。
+                    "as_of": result.get("as_of"),
+                    "result": result,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("sector_rotation 快照写入失败(不影响结果): %s", exc)
+        return False
+    return True
+
+
+def materialize(repo) -> dict[str, Any]:
+    """写时物化：管道收尾时把默认参数组的结论预计算并落盘。
+
+    为什么放在写侧而不是读侧：读侧重算救不了「冷进程第一次」—— 重启后第一次
+    打开页面、或第二天开盘前第一个读者，总是要付全价。物化让那一次变成读一个
+    200KB 的 JSON。
+
+    调用方（`maintenance.run_all` 的收尾）必须在流水线**成功之后**调：拿半天
+    数据物化会把「盘中结论」钉成「当日结论」。指纹能挡住误用（写入后 mtime 变
+    ⇒ 不匹配 ⇒ 现算），但那时已经白写了一份。
+    """
+    data_dir = Path(repo.store.data_dir)
+    written: list[str] = []
+    skipped: list[str] = []
+    for call in _MATERIALIZED_CALLS:
+        label = f"{call['kind']}/{call['sort_by']}"
+        try:
+            args = _resolve_args(**call)
+            key = _cache_key(args)
+            target = _latest_minute_partition(data_dir / "kline_minute")
+            fingerprint = _minute_fingerprint(data_dir, target) if target else None
+            if fingerprint is None:
+                skipped.append(f"{label}: no_minute")
+                continue
+            result = _compute(repo, data_dir, args)
+            if result.get("status") != "ok":
+                # 不可计算不落盘: 一份 "no_data" 快照只会在数据到位后继续骗人
+                # （指纹会失配, 但那是下一层防线, 不是不写脏数据的理由）。
+                skipped.append(f"{label}: {result.get('status')}")
+                continue
+            if _write_snapshot(data_dir, key, fingerprint, result):
+                written.append(label)
+            else:
+                skipped.append(f"{label}: write_failed")
+        except Exception as exc:  # noqa: BLE001 —— 物化失败不许影响维护任务结论
+            logger.warning("sector_rotation 物化失败 %s: %s", label, exc)
+            skipped.append(f"{label}: error")
+    # 物化后作废进程内槽: 否则 15:00 那份（盘中）结论还会被继续服务到 TTL 结束。
+    invalidate_cache()
+    return {"written": written, "skipped": skipped}
 
 
 def _bare(col: str = "symbol") -> pl.Expr:
@@ -377,6 +550,53 @@ def build_sector_rotation(
         永不剔除; excluded=True 表示被自动活跃榜过滤, 仅影响自动选取)
     不可计算时返回 {status: "no_data"|"empty", reason, date?} (fail-closed, 不静默)。
     """
+    args = _resolve_args(
+        kind=kind, flow_field=flow_field, top=top, bucket_minutes=bucket_minutes,
+        series_names=series_names, exclude_sectors=exclude_sectors,
+        auto_rows=auto_rows, sort_by=sort_by,
+    )
+    data_dir = Path(repo.store.data_dir)
+    key = _cache_key(args)
+    slot = _slot_for(key)
+    result = slot.get(
+        lambda: _load(repo, data_dir, key, args), ttl=_CACHE_TTL, key=str(data_dir),
+    )
+    if result is None:
+        # 冷启动现算失败并被跟随者降级（stale.StaleSlot 的 None 语义）。
+        # fail-closed: 明确说「算不出来」，不拿空数组冒充「今日无轮动」。
+        return {
+            "status": "no_data", "reason": "compute_failed", "kind": args["kind"],
+            "timeline": [], "sectors": [], "stale": True, "age_s": None,
+        }
+    age = slot.age()
+    # 陈旧标记: 本次返回的是「超过 TTL 的旧结论」（刷新已在后台跑）。
+    # 与 as_of（最后一桶的时点，数据口径）分开: 后者回答「看到几点」，
+    # stale 回答「这份结论有多旧」—— 两者不等价，不要拿一个替代另一个。
+    return {
+        **result,
+        "stale": age is not None and age > _CACHE_TTL,
+        "age_s": None if age is None else round(age, 1),
+    }
+
+
+def _resolve_args(
+    *,
+    kind: str = "concept",
+    flow_field: str | None = None,
+    top: int = 30,
+    bucket_minutes: int = 5,
+    series_names: list[str] | None = None,
+    exclude_sectors: list[str] | None = None,
+    auto_rows: int | None = None,
+    sort_by: str = "activity",
+) -> dict[str, Any]:
+    """校验 + 归一化参数。**读路径与写时物化共用这一份**。
+
+    为什么必须共用: 结果缓存键、快照文件名、物化用的参数组三者要算出同一个键。
+    任何一处自己归一化（比如物化时不 strip、读路径 strip 了）都会让「管道预热的
+    那一份」与「页面请求的那一份」差一个空格而永不命中，表现是"物化了但没生效"
+    —— 本仓母题 #1（同一真相两个定义点）。
+    """
     if kind not in ("concept", "industry"):
         raise ValueError(f"不支持的板块维度: {kind} (可选 concept/industry)")
     if sort_by not in _SORT_MODES:
@@ -395,31 +615,49 @@ def build_sector_rotation(
         exclude_effective = tuple(dict.fromkeys(
             str(n).strip() for n in exclude_sectors if str(n).strip()
         ))[:_MAX_EXCLUDE_PARAM]
-    rows_limit = _DEFAULT_SERIES_ROWS if auto_rows is None else max(1, min(_MAX_SERIES_ROWS, int(auto_rows)))
+    return {
+        "kind": kind,
+        "flow_field": flow_field,
+        "top": top,
+        "bucket_minutes": bucket_minutes,
+        "series_names": series_names,
+        "exclude_sectors": exclude_effective,
+        "auto_rows": _DEFAULT_SERIES_ROWS if auto_rows is None else max(1, min(_MAX_SERIES_ROWS, int(auto_rows))),
+        "sort_by": sort_by,
+    }
 
-    data_dir: Path = repo.store.data_dir
-    cache_key = (
-        kind, flow_field or "", top, bucket_minutes, tuple(series_names or ()),
-        exclude_effective, rows_limit, sort_by,
+
+def _cache_key(args: dict[str, Any]) -> tuple:
+    """结果键 = 全部会改变结论的维度（进内存槽，也进快照文件名）。"""
+    return (
+        args["kind"], args["flow_field"] or "", args["top"], args["bucket_minutes"],
+        tuple(args["series_names"] or ()), args["exclude_sectors"], args["auto_rows"],
+        args["sort_by"],
     )
-    now = time.monotonic()
-    hit = _cache.get(cache_key)
-    if hit is not None and (now - _cache_ts.get(cache_key, 0.0)) < _CACHE_TTL:
-        return hit
-
-    result = _compute(repo, data_dir, kind, flow_field, top, bucket_minutes, series_names, exclude_effective, rows_limit, sort_by)
-    _cache[cache_key] = result
-    _cache_ts[cache_key] = time.monotonic()
-    while len(_cache) > _CACHE_MAX_ENTRIES:
-        oldest = min(_cache_ts, key=lambda k: _cache_ts.get(k, 0.0), default=None)
-        if oldest is None or oldest == cache_key:
-            break
-        _cache.pop(oldest, None)
-        _cache_ts.pop(oldest, None)
-    return result
 
 
-def _compute(repo, data_dir: Path, kind: str, flow_field: str | None, top: int, bucket_minutes: int, series_names: list[str] | None, exclude_sectors: tuple[str, ...], auto_rows: int, sort_by: str) -> dict:
+def _load(repo, data_dir: Path, key: tuple, args: dict[str, Any]) -> dict:
+    """取一份结论: 先认磁盘快照（写时物化），指纹不匹配才现算。
+
+    只在内存槽冷启动/过期刷新时被调用 —— 稳态读根本不走这里（O(1) 内存命中）。
+    """
+    target = _latest_minute_partition(data_dir / "kline_minute")
+    fingerprint = _minute_fingerprint(data_dir, target) if target else None
+    snapshot = _read_snapshot(data_dir, key, fingerprint)
+    if snapshot is not None:
+        return snapshot
+    return _compute(repo, data_dir, args)
+
+
+def _compute(repo, data_dir: Path, args: dict[str, Any]) -> dict:
+    kind = args["kind"]
+    flow_field = args["flow_field"]
+    top = args["top"]
+    bucket_minutes = args["bucket_minutes"]
+    series_names = args["series_names"]
+    exclude_sectors = args["exclude_sectors"]
+    auto_rows = args["auto_rows"]
+    sort_by = args["sort_by"]
     minute_dir = data_dir / "kline_minute"
     target = _latest_minute_partition(minute_dir)
     if not target:

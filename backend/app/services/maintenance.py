@@ -24,11 +24,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
-from collections.abc import Callable
-from concurrent.futures import Future
-from concurrent.futures import TimeoutError as FutureTimeoutError
-from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,206 +31,29 @@ from typing import Any
 from app.services.job_context import current_job_id
 from app.services.pipeline_jobs import JobCancelledError, job_store
 
+#: 单飞 + 陈旧可用 + 后台刷新的结果槽是公共件（`app/services/stale.py`）。
+#: 探针的等待上限、失败退避、ProbeBusyError 都归它；本模块不再持有一套。
+from app.services.stale import StaleSlot
+
 logger = logging.getLogger(__name__)
 
 #: audit 子进程的缓存时长：状态轮询 2s 一次，不缓存会把 1s 的进程开销放大 30 倍。
 #: 任务成功后会主动 clear（见 reset_cache），所以不会把旧结论留在页面上。
 _AUDIT_TTL_S = 20.0
 
-#: 探针失败后的退避时长。失败不覆盖旧值；冷启动时靠它避免「每 2s 轮询都起一个
-#: 必然失败的子进程」——探测失败本身通常意味着磁盘/CPU 已经不正常，再放大人为故障。
-_PROBE_RETRY_S = 5.0
-
-#: 等一次探针计算最多多久。原来这里是**无超时**的 `flight.result()` / `Lock`：
-#: 探测在盘后管道占满 CPU 时会从 68ms 变成几十秒，等待者却排在 FastAPI 线程池
-#: 里不释放 —— 2026-11-30 10:00–11:00 与 16:00–17:00 的 p99 183s / max 47min
-#: 就是这条链（p50 只有 32ms）。有界等待后，超时方按「回旧值」降级，
-#: 页面显示「体检 42s 前」而不是让整个请求挂住。
-_PROBE_WAIT_S = 30.0
-
-
-class ProbeBusyError(RuntimeError):
-    """强制取新值时，探针在等待上限内没拿到计算权。"""
-
-
-class _TTLSlot:
-    """单飞 + 陈旧可用（stale-while-revalidate）的探针槽。
-
-    为什么不是「过期就重算」：这两个探针的稳态成本很低（本机 68ms / 35ms），
-    真正的成本在**失效点** —— 盘后管道占满 CPU 与 9p 挂载时，一次 audit 子进程
-    要几十秒。而状态每 2s 被轮询一次：过期就重算会把「一个慢探针」变成「几十个
-    并发子进程」，把本来就紧张的 CPU 彻底压死（2026-11-30 16:00–17:30 全站
-    30–60s 的现场就是这条链路）。
-
-    三条纪律：
-      1. 读路径永不执行 loader —— 有旧值就返回旧值，刷新放后台线程；
-      2. 冷启动只允许一个 leader 计算，其余请求等同一个结果（单飞）；
-      3. force 必须真的等到「本次调用之后」的计算，不能搭上过期结果的顺风车
-         —— 维护任务用它判断「是否落后」，读刷新前的结论会漏掉刚写完的数据。
-    """
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-        self._lock = threading.Lock()
-        #: 串行化所有真实计算（含 force 与后台刷新），保证 force 不会与旧计算并行。
-        self._compute = threading.Lock()
-        self._flight: Future | None = None
-        self._value: Any = None
-        self._has = False
-        self._ts = 0.0
-        self._refreshing = False
-        self._retry_at = 0.0
-        #: 结果对应的数据目录。API 允许每请求覆盖 data_dir（测试/多库场景），
-        #: 目录变了就不能把上一个库的结论当成这个库的。
-        self._key: str | None = None
-
-    def age(self) -> float | None:
-        """上次成功结算距今多少秒；从未成功过返回 None（页面用它标注「多久没刷新」）。"""
-        with self._lock:
-            return (time.monotonic() - self._ts) if self._has else None
-
-    def clear(self) -> None:
-        with self._lock:
-            self._flight = None
-            self._value = None
-            self._has = False
-            self._ts = 0.0
-            self._refreshing = False
-            self._retry_at = 0.0
-            self._key = None
-
-    def _store(self, value: Any, *, ok: bool, key: str | None) -> None:
-        now = time.monotonic()
-        with self._lock:
-            if self._key not in (None, key):
-                return  # 结果属于已切走的数据目录, 丢弃, 不覆盖当前库
-            self._key = key
-            if ok:
-                self._value = value
-                self._has = True
-                self._ts = now
-                self._retry_at = 0.0
-            else:
-                # 失败不覆盖旧值：旧结论比「无法判断」更有用，页面会按 age 自曝新鲜度。
-                self._retry_at = now + _PROBE_RETRY_S
-
-    def _refresh(self, loader: Callable[[], Any], key: str | None) -> None:
-        try:
-            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
-                if not ok:
-                    # 拿不到计算权就放弃本轮: 阻塞在锁上的后台线程会让 _refreshing
-                    # 永久为 True，此后所有刷新都无法再启动。
-                    logger.warning("maintenance: 后台刷新 %s 等不到计算权，跳过本轮", self._name)
-                    return
-                value = loader()
-                self._store(value, ok=value is not None, key=key)
-        except BaseException:  # 后台线程不能把异常抛给解释器
-            logger.exception("maintenance: 后台刷新 %s 失败", self._name)
-            self._store(None, ok=False, key=key)
-        finally:
-            with self._lock:
-                self._refreshing = False
-
-    @contextmanager
-    def _compute_slot(self, *, timeout: float):
-        """独占计算权；返回是否在 `timeout` 内拿到。拿不到由调用方降级，不阻塞。"""
-        ok = self._compute.acquire(timeout=max(0.0, timeout))
-        try:
-            yield ok
-        finally:
-            if ok:
-                self._compute.release()
-
-    def get(
-        self, loader: Callable[[], Any], *, ttl: float, force: bool = False,
-        key: str | None = None,
-    ) -> Any:
-        if force:
-            # 见纪律 3：独立走 _compute，不读 _flight 里可能是「写入之前」那次计算。
-            # 有界等待：拿不到就显式报忙，让调用方决定（执行体宁可错一轮，不可挂死）。
-            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
-                if not ok:
-                    raise ProbeBusyError(
-                        f"maintenance 探针 {self._name} 正在计算，"
-                        f"等待超过 {_PROBE_WAIT_S:.0f}s"
-                    )
-                value = loader()
-            self._store(value, ok=value is not None, key=key)
-            return value
-
-        now = time.monotonic()
-        with self._lock:
-            if self._key != key:
-                # 换了数据目录：旧结论不属于这个库，按冷启动处理（也不并入旧 flight）。
-                self._flight = None
-                self._has = False
-                self._refreshing = False
-                self._retry_at = 0.0
-                self._key = key
-            if self._has and now - self._ts <= ttl:
-                return self._value
-            # 失败退避期内直接返回现状（可能是 None），不再起子进程。
-            if now < self._retry_at:
-                return self._value if self._has else None
-            if self._has:
-                if not self._refreshing:
-                    self._refreshing = True
-                    threading.Thread(
-                        target=self._refresh, args=(loader, key),
-                        daemon=True, name=f"probe-{self._name}",
-                    ).start()
-                return self._value
-            flight = self._flight
-            leader = flight is None
-            if leader:
-                flight = self._flight = Future()
-
-        if not leader:
-            try:
-                return flight.result(timeout=_PROBE_WAIT_S)
-            except FutureTimeoutError:
-                # 跟不上了就回旧值（可能是 None，页面按 age 自曝新鲜度），
-                # 不把一个 HTTP 请求押在别人的长探测上。
-                logger.warning(
-                    "maintenance: 探针 %s 等待 leader 超过 %.0fs，降级返回旧值",
-                    self._name, _PROBE_WAIT_S,
-                )
-                return self._value if self._has else None
-
-        try:
-            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
-                if not ok:
-                    logger.warning(
-                        "maintenance: 探针 %s 等待计算权超过 %.0fs，本轮降级",
-                        self._name, _PROBE_WAIT_S,
-                    )
-                    with self._lock:
-                        self._flight = None
-                    flight.set_result(None)
-                    return self._value if self._has else None
-                value = loader()
-            self._store(value, ok=value is not None, key=key)
-        except BaseException:
-            self._store(None, ok=False, key=key)
-            with self._lock:
-                self._flight = None
-            # 跟随者拿 None 降级（页面显示「无法判断」），不复制 leader 的 500。
-            flight.set_result(None)
-            raise
-        with self._lock:
-            self._flight = None
-        flight.set_result(value)
-        return value
-
-
-_AUDIT_SLOT = _TTLSlot("audit")
-_MARKET_PARTS_SLOT = _TTLSlot("market_parts")
+#: 单飞 + 陈旧可用 + 后台刷新的结果槽是公共件（`app/services/stale.py`）。
+#: 这里保留历史名，供本模块的探针与既有引用使用；不要在本模块再写第二套单飞。
+_TTLSlot = StaleSlot
 
 #: 数据日探针的回溯天数。只为拿「最近一个分区」，不该为此遍历全部历史目录。
 _ASOF_PROBE_DAYS = 14
 
 #: 阶段百分比：行情 0–60，手册 60–100。数值只影响进度条，不影响判定。
 _PIPE_MAX = 60
+
+
+_AUDIT_SLOT = _TTLSlot("audit")
+_MARKET_PARTS_SLOT = _TTLSlot("market_parts")
 
 
 def root() -> Path:
@@ -629,11 +447,52 @@ def _handbook(progress, base: int = _PIPE_MAX) -> dict[str, Any]:
     return {"exit": code, "tail": tail[-5:]}
 
 
+def _materialize_derived(repo) -> None:
+    """派生结论的写时物化（**唯一收口**）。
+
+    为什么挂在写侧：读侧重算救不了「冷进程第一次」—— 重启后第一个读者、或第二天
+    开盘前第一个打开页面的请求，永远要付全价（`/api/sector-rotation` 1.3–1.7s、
+    `/api/position-art` 12–18s 都是这一类）。管道跑完是数据最完整、CPU 也已空出来
+    的时刻，正好把这类结论算好落盘到 `data/_cache/derived/`，冷启动第一次读就只剩
+    一次文件读。
+
+    失败一律吞掉：物化是加速手段，不是正确性前提，更不能把一次成功的维护变成失败。
+    """
+    if repo is None or getattr(repo, "store", None) is None:
+        return  # 维护用例里的桩 repo（无数据目录）不物化
+    try:
+        from app.services import sector_rotation
+
+        summary = sector_rotation.materialize(repo)
+    except Exception:  # 物化失败不许影响本轮维护结论
+        logger.exception("maintenance: 派生结论物化失败（不影响本轮结论）")
+        return
+    written = summary.get("written") or []
+    if written:
+        logger.info("maintenance: 已物化派生结论 %s", ", ".join(written))
+    skipped = summary.get("skipped") or []
+    if skipped:
+        logger.info("maintenance: 跳过物化 %s", ", ".join(skipped))
+
+
 def run_all(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
-    """job 执行体：算缺口 → 只跑缺的 → 跑完复核。
+    """job 执行体：算缺口 → 只跑缺的 → 跑完复核 → 物化派生结论。
+
+    物化放在最外层包一层，是为了让它只有**一个**收口：body 里有 4 条正常返回
+    路径（全最新 / 体检不可用 / 跨日 / 收敛），逐条加调用迟早漏一条 —— 而漏掉
+    的那条恰好是「什么也没干」的路径，也就是重启后最常走的那条。
+    """
+    out = _run_plan(repo, capset, data_dir, progress)
+    _materialize_derived(repo)
+    return out
+
+
+def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
+    """按缺口执行的一轮维护（`run_all` 的本体，见其 docstring）。
 
     三条纪律（自愈的完整定义）:
-      1. 只跑落后的域；全最新直接返回，不写任何文件。
+      1. 只跑落后的域；全最新直接返回，不重跑任何脚本、不动业务数据
+         （`_materialize_derived` 只写 `_cache/derived/`）。
       2. 体检不可用时不碰付费行情（判不了该不该拉就别拉），只跑手册链。
       3. 跑完必须复核：管道「没抛异常」不等于每张产物都到了 expected —— 供应商
          迟交时 ETF 会写 0 行、日志还报「完成」。没补齐就停在行情，不拿旧 ETF 去
