@@ -92,3 +92,99 @@ def test_unknown_dirname_is_included_not_dropped(repo, tmp_path):
     _write(tmp_path, "date=broken", [("000002.SZ", dt.date(2026, 11, 5))])
     files = repo._partition_files_in_range(TABLE, dt.date(2026, 11, 5), dt.date(2026, 11, 5))
     assert len(files) == 2      # 认不出就纳入: 多读一份只是慢, 少读一份是丢行
+
+
+# ---------------------------------------------------------------- 分区清单缓存
+#
+# 5,320 个日分区的枚举不该出现在每次区间查询里: 清单只在「分区目录增删」时变,
+# 与分区内容的写入无关。这里钉住两件事: 命中时零枚举, 新建分区后必须看得见。
+
+def _count_scandir(monkeypatch, base: Path):
+    """统计对 base 目录的 scandir 次数(其余目录照常放行)。"""
+    import os as _os
+
+    from app.tickflow import partitions as parts
+
+    calls: list[str] = []
+    real = _os.scandir
+
+    def wrapper(path=None):
+        if str(path) == str(base):
+            calls.append(str(path))
+        return real(path)
+
+    monkeypatch.setattr(parts.os, "scandir", wrapper)
+    return calls
+
+
+def test_partition_index_enumerates_the_table_dir_only_once(repo, tmp_path, monkeypatch):
+    for day in ("2026-11-01", "2026-11-02", "2026-11-03"):
+        _write(tmp_path, f"date={day}", [("000001.SZ", dt.date.fromisoformat(day))])
+    base = tmp_path / TABLE
+
+    calls = _count_scandir(monkeypatch, base)
+    first = repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 3))
+    second = repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 3))
+
+    assert len(first) == len(second) == 3
+    assert calls == [str(base)], "第二次查询必须走清单, 不得重新枚举目录"
+
+
+def test_partition_index_picks_up_a_new_partition(repo, tmp_path):
+    import os
+    import time
+
+    for day in ("2026-11-01", "2026-11-02"):
+        _write(tmp_path, f"date={day}", [("000001.SZ", dt.date.fromisoformat(day))])
+    base = tmp_path / TABLE
+    assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 3))) == 2
+
+    _write(tmp_path, "date=2026-11-03", [("000001.SZ", dt.date(2026, 11, 3))])
+    # 显式推进目录 mtime: 真实写入也会推进它, 这里只是不依赖文件系统时钟粒度
+    stamp = time.time() + 5
+    os.utime(base, (stamp, stamp))
+
+    assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 3))) == 3
+
+
+def test_latest_enriched_date_does_not_enumerate_again(repo, tmp_path, monkeypatch):
+    import os
+
+    for day in ("2026-11-01", "2026-11-09", "2026-11-05"):
+        _write(tmp_path, f"date={day}", [("000001.SZ", dt.date.fromisoformat(day))])
+    base = tmp_path / TABLE
+    repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 9))
+
+    tried: list[str] = []
+    real = os.scandir
+
+    def wrapper(path=None):
+        if str(path) == str(base):
+            tried.append(str(path))
+            raise AssertionError("清单命中时不得再枚举")
+        return real(path)
+
+    monkeypatch.setattr("app.tickflow.partitions.os.scandir", wrapper)
+    assert repo.latest_enriched_date("stock") == dt.date(2026, 11, 9)
+    assert tried == []
+
+
+def test_partition_index_sees_new_day_even_when_dir_time_does_not_move(repo, tmp_path):
+    """签名兜底: 文件时间戳粒度是 10ms 级, 同一时刻建目录可能不改 mtime。
+
+    分区只会接着最后一天往后长, 所以命中后 stat 一次「最新日+1」就够;
+    漏掉这一手, 当天刚写好的分区会一直读不到, 而所有检查都是绿的。
+    """
+    import os
+
+    for day in ("2026-11-01", "2026-11-02"):
+        _write(tmp_path, f"date={day}", [("000001.SZ", dt.date.fromisoformat(day))])
+    base = tmp_path / TABLE
+    before = base.stat()
+    assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 4))) == 2
+
+    _write(tmp_path, "date=2026-11-03", [("000001.SZ", dt.date(2026, 11, 3))])
+    # 把目录 mtime 还原成建清单时的值, 模拟「签名没变」
+    os.utime(base, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 4))) == 3

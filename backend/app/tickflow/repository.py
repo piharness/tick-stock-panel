@@ -21,7 +21,8 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from contextlib import contextmanager
+from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
@@ -61,6 +62,7 @@ from app.tickflow.partitions import (
     locate_partition_dir,
     parse_partition_range,
     partition_dirname,
+    partition_index,
 )
 
 logger = logging.getLogger(__name__)
@@ -582,6 +584,26 @@ def _read_concurrency_env() -> int:
     return min(max(value, 1), 16)
 
 
+def _read_wait_env() -> float:
+    """等一个读额度最多多久 (默认 30s)。0 = 不等待, 拿不到立刻走越额/失败分支。"""
+    try:
+        value = float(os.environ.get("TICK_DUCKDB_READ_WAIT_S", "30"))
+    except ValueError:
+        return 30.0
+    return min(max(value, 0.0), 600.0)
+
+
+#: 超时之后允许同时越额扫描的读者数。信号量是内存保护(#516), 不是公平队列:
+#: 让所有人都无限期等下去, 结果是 FastAPI 线程池(40)被逐个占死, 一个长扫描
+#: 把全站拖成分钟级 —— 账本上 /api/maintenance p99 183s / max 2830s 就是这条链。
+#: 越额上限 2 保证突发时内存仍在同一量级, 再多则显式失败, 由调用方各自降级。
+_READ_BYPASS_MAX = 2
+
+
+class ReadQueueBusyError(RuntimeError):
+    """读额度在等待上限内没拿到, 且越额名额已满。"""
+
+
 #: 多周期分钟表的表名映射。key 是 API 层的 `freq` 取值, value 是 data/ 下的目录名。
 #: 这些表由 scripts/backfill 类脚本从上游一次性归档 (上游按"最近 N 根"保留,
 #: 1m=100 交易日 / 5m≈482 / 15m·30m·60m≈500), 没有增量落盘链路, 只读。
@@ -604,6 +626,10 @@ class KlineRepository:
         # 1.5.3 实测并发读+换视图零异常)。用信号量限制同时进行的扫描数, 取代
         # 原全局互斥 —— 同步期的长查询 (全视图扫描) 不再把交互读堵到超时。
         self._read_limiter = threading.Semaphore(_read_concurrency_env())
+        self._read_wait_s = _read_wait_env()
+        #: 当前越额读者数 (见 `_read_slot`)。只在超时分支里增减, 由同一把锁保护。
+        self._read_bypass = 0
+        self._read_bypass_lock = threading.Lock()
         # DDL (视图重建) 互斥: 并发 CREATE OR REPLACE VIEW 同名视图会抛
         # Catalog write-write conflict (1.5.3 实测), 必须串行; 与读不互斥。
         self._ddl_lock = threading.RLock()
@@ -684,7 +710,7 @@ class KlineRepository:
         """
         # 挂载必须在拿读额度之前：单张视图可能要 40s，占着额度会堵住其它读
         self.store._ensure_views(sql)
-        with self._read_limiter:
+        with self._read_slot():
             cursor = self._new_cursor()
             try:
                 return cursor.execute(sql, params or []).fetchall()
@@ -694,12 +720,58 @@ class KlineRepository:
     def execute_one(self, sql: str, params: list | None = None) -> tuple | None:
         """并发安全的 SELECT → fetchone。"""
         self.store._ensure_views(sql)
-        with self._read_limiter:
+        with self._read_slot():
             cursor = self._new_cursor()
             try:
                 return cursor.execute(sql, params or []).fetchone()
             finally:
                 cursor.close()
+
+    @contextmanager
+    def _read_slot(self):
+        """拿一个 DuckDB 扫描额度；等不到就限量越额，绝不再无限排队。
+
+        为什么要有上限: 信号量只保护内存 (#516)，不是公平队列。原来 `with
+        semaphore:` 会在一个长扫描后面无限期阻塞，而调用方全在 FastAPI 线程池
+        (40 个 token) 里 —— 一个 40s 的聚合就能把池子占死，此后所有同步端点
+        (包括每 2s 一次的 /api/maintenance) 一起排队，账本上表现为 p99 183s、
+        max 47min，而各自的 p50 只有几十毫秒。
+
+        三段行为:
+          1. 等待 `_read_wait_s` 拿到额度 → 正常；
+          2. 超时且越额名额未满 → 记 WARNING 后放行 (最多 `_READ_BYPASS_MAX`
+             个同时越额，峰值内存仍在同一量级)；
+          3. 超时且越额已满 → 抛 `ReadQueueBusyError`，调用方按各自降级分支处理。
+        任何一条路径都不会无限等。
+        """
+        acquired = self._read_limiter.acquire(timeout=self._read_wait_s)
+        bypassed = False
+        if not acquired:
+            with self._read_bypass_lock:
+                if self._read_bypass < _READ_BYPASS_MAX:
+                    self._read_bypass += 1
+                    bypassed = True
+                    concurrent = self._read_bypass
+            if not bypassed:
+                logger.error(
+                    "DuckDB 读额度等待超过 %.1fs 且越额已满，拒绝本次查询",
+                    self._read_wait_s,
+                )
+                raise ReadQueueBusyError(
+                    f"DuckDB 读并发已满，等待超过 {self._read_wait_s:.0f}s"
+                )
+            logger.warning(
+                "DuckDB 读额度等待超过 %.1fs，越额执行 (%d/%d)",
+                self._read_wait_s, concurrent, _READ_BYPASS_MAX,
+            )
+        try:
+            yield
+        finally:
+            if acquired:
+                self._read_limiter.release()
+            elif bypassed:
+                with self._read_bypass_lock:
+                    self._read_bypass -= 1
 
     def refresh_view(self, name: str, glob: str) -> bool:
         """重建指向 parquet glob 的视图 (视图懒扫描, 创建本身 O(1))。
@@ -1832,39 +1904,17 @@ class KlineRepository:
         end: date,
         columns: list[str] | None = None,
     ) -> pl.DataFrame:
-        """单股日K查询 — 从14列parquet读取后即时计算指标。"""
+        """单股日K — 优先内存 enriched 历史, 未覆盖才扫盘现算。
+
+        顺序是性能契约, 不是风格: 内存命中 2.7ms, 扫盘 52–61ms (同一份数据、
+        60 天窗口、2026-12-01 实测)。旧实现把 `columns` 请求先送扫盘, 把 20 倍
+        开销放在最常见的调用上 —— 那个 "快路径" 只在冷启动/超窗时才是快的。
+        """
         from datetime import timedelta
         self._assert_daily_usable(symbols=[symbol], end=end)
 
-        # 快路径: 请求的列全是 parquet 直接存储的列 (如迷你蜡烛图只要 OHLCV) →
-        # scan + 列下推直接返回, 跳过 warmup(150天) 与 _compute_enriched_range 全套指标计算。
-        # 仍用 enriched_latest 缓存覆盖最新日 (盘中更准), 只保留请求列。
-        # 试探 scan 仅读请求的列; 缺列时回退到下方完整计算路径 (代价仅一次轻量 scan)。
-        if columns:
-            # `date` 必须进扫描列: 与「最新日缓存」合并时要按它去重。调用方通常只要
-            # close/volume, 少了这一列会在下面的 filter 处抛 ColumnNotFoundError
-            # (实测: columns=["close"] + 缓存覆盖当日 ⇒ 500)。返回前再裁回请求列。
-            want = list(columns)
-            fetch = want if "date" in want else ["date", *want]
-            df = self._scan_daily_symbol(symbol, start, end, fetch)
-            if not df.is_empty() and all(c in df.columns for c in want):
-                cached, cache_date = self.get_enriched_latest(symbols=[symbol], end=end)
-                if cached is not None and not cached.is_empty() and cache_date:
-                    if start <= cache_date <= end:
-                        cached_part = self._filter_cached(cached, symbol, fetch)
-                        if not cached_part.is_empty():
-                            df = df.filter(pl.col("date") != cache_date)
-                            common_cols = [c for c in df.columns if c in cached_part.columns]
-                            df = pl.concat([df.select(common_cols), cached_part.select(common_cols)])
-                return df.select([c for c in want if c in df.columns])
-
-        # 扩展范围用于指标预热 (MA60 需要 ~60 交易日 ≈ 120 日历日)
-        warmup_start = start - timedelta(days=150)
-
-        # 优先复用预计算 enriched 历史缓存 (300 天全指标, 与回测引擎同源):
-        # 个股对话框打开时本接口每个行情 tick 被调一次, 逐请求 150 天扫描 + 全套
-        # 指标重算是热路径上最大的重复计算。缓存最新日可能不含当日实时行,
-        # 由下方 get_enriched_latest 覆盖逻辑补齐; 覆盖不足时回退单股计算路径。
+        # ① 300 天全指标内存帧 (与回测引擎同源): 覆盖 [start, end] 即直接返回,
+        #    不读盘也不现算指标 —— 要哪几列由最后一步投影决定。
         df = pl.DataFrame()
         hist = self._enriched_history_cache
         if hist is not None and not hist.is_empty() and "date" in hist.columns:
@@ -1876,31 +1926,63 @@ class KlineRepository:
                     & (pl.col("date") >= start)
                     & (pl.col("date") <= end)
                 )
-        if df.is_empty():
-            # 扫描14列 parquet
-            df = self._scan_daily_symbol(symbol, warmup_start, end, None)
-            if not df.is_empty():
-                df = self._compute_enriched_range(df)
+        if not df.is_empty():
+            df = self._overlay_latest_day(df, symbol, start, end)
+            df = df.filter((pl.col("date") >= start) & (pl.col("date") <= end))
+            if columns:
+                return df.select([c for c in columns if c in df.columns])
+            return df
 
-        # 尝试用缓存数据覆盖最新日 (盘中更准确)
-        cached, cache_date = self.get_enriched_latest(symbols=[symbol], end=end)
-        if not df.is_empty() and cached is not None and not cached.is_empty() and cache_date:
-            if start <= cache_date <= end:
-                cached_part = self._filter_cached(cached, symbol, None)
-                if not cached_part.is_empty():
-                    df = df.filter(pl.col("date") != cache_date)
-                    common_cols = [c for c in df.columns if c in cached_part.columns]
-                    df = pl.concat([df.select(common_cols), cached_part.select(common_cols)])
+        # ② 冷启动/超窗: 请求列全在 parquet 里就列下推直返, 跳过 warmup(150天)
+        #    与 _compute_enriched_range 全套指标计算。缺列时落到 ③ 现算。
+        if columns:
+            # `date` 必须进扫描列: 与「最新日缓存」合并时要按它去重。调用方通常只要
+            # close/volume, 少了这一列会在合并处抛 ColumnNotFoundError
+            # (实测: columns=["close"] + 缓存覆盖当日 ⇒ 500)。返回前再裁回请求列。
+            want = list(columns)
+            fetch = want if "date" in want else ["date", *want]
+            scanned = self._scan_daily_symbol(symbol, start, end, fetch)
+            if not scanned.is_empty() and all(c in scanned.columns for c in want):
+                scanned = self._overlay_latest_day(scanned, symbol, start, end, fetch)
+                return scanned.select([c for c in want if c in scanned.columns])
 
-        # 裁剪到请求范围
+        # ③ 兜底: 150 天预热窗口 + 全套指标现算
+        warmup_start = start - timedelta(days=150)
+        df = self._scan_daily_symbol(symbol, warmup_start, end, None)
+        if not df.is_empty():
+            df = self._compute_enriched_range(df)
+
+        df = self._overlay_latest_day(df, symbol, start, end)
         if not df.is_empty():
             df = df.filter((pl.col("date") >= start) & (pl.col("date") <= end))
-
         if columns and not df.is_empty():
-            existing = [c for c in columns if c in df.columns]
-            df = df.select(existing)
-
+            df = df.select([c for c in columns if c in df.columns])
         return df
+
+    def _overlay_latest_day(
+        self,
+        df: pl.DataFrame,
+        symbol: str,
+        start: date,
+        end: date,
+        columns: list[str] | None = None,
+    ) -> pl.DataFrame:
+        """用内存「最新日」覆盖历史里同一天的行 (盘中比分区更新)。
+
+        三条路径都要这一段, 所以只留一个定义点: 各写一份时, 只要有一处忘了
+        去重就会返回两天同日期、差一天的重复行。
+        """
+        cached, cache_date = self.get_enriched_latest(symbols=[symbol], end=end)
+        if df.is_empty() or cached is None or cached.is_empty() or not cache_date:
+            return df
+        if not (start <= cache_date <= end):
+            return df
+        cached_part = self._filter_cached(cached, symbol, columns)
+        if cached_part.is_empty() or "date" not in cached_part.columns:
+            return df
+        df = df.filter(pl.col("date") != cache_date)
+        common_cols = [c for c in df.columns if c in cached_part.columns]
+        return pl.concat([df.select(common_cols), cached_part.select(common_cols)])
 
     def get_daily_batch(
         self,
@@ -1939,11 +2021,14 @@ class KlineRepository:
                     df = df.filter(pl.col("date") != cache_date)
                     common_cols = [c for c in df.columns if c in cached_part.columns]
                     df = pl.concat([df.select(common_cols), cached_part.select(common_cols)])
+            # 先排序再投影: columns 没带 symbol/date 时 (调用方只要 close),
+            # 先 select 会让排序找不到键 —— 旧写法在这种入参下直接抛
+            # ColumnNotFoundError 变成 500。列契约是隐含的, 谁少传谁中招。
+            df = df.sort(["symbol", "date"])
             if columns and not df.is_empty():
-                existing = [c for c in columns if c in df.columns]
-                df = df.select(existing)
+                df = df.select([c for c in columns if c in df.columns])
             if not df.is_empty():
-                return df.sort(["symbol", "date"])
+                return df
 
         # 回退 scan_parquet
         return self._scan_daily_batch(symbols, start, end, columns)
@@ -2332,13 +2417,17 @@ class KlineRepository:
         """
         if not symbols or not dates:
             return pl.DataFrame()
-        base = self._etf_minute_glob.rsplit("/", 2)[0] if asset_type == "etf" else self._minute_glob.rsplit("/", 2)[0]
+        # 用 Path 上溯, 不切字符串: Windows 的 str(Path) 是反斜杠, `rsplit("/", 2)`
+        # 切不开 ⇒ base 变成整个 glob ⇒ 拼出的路径永远不存在 ⇒ 每次调用都静默
+        # 返回 0 行 (分钟回测/分钟策略在 Windows 桌面版上整段降级成空数据)。
+        # 与 `_minute_partition_path` 同一个判据, 不要在这里写第二份。
+        base = Path(self._minute_glob_for(asset_type, "1m")).parent.parent
         # 收集存在的分区文件路径, 避免对不存在的文件 scan 报错
         parts: list[str] = []
         for d in dates:
-            p = f"{base}/date={d.isoformat()}/part.parquet"
-            if Path(p).exists():
-                parts.append(p)
+            p = base / f"date={d.isoformat()}" / "part.parquet"
+            if p.exists():
+                parts.append(str(p))
         if not parts:
             return pl.DataFrame()
         try:
@@ -2429,36 +2518,25 @@ class KlineRepository:
 
         **保守原则**: 认不出的目录一律**包含**进来 —— 多读一份只是慢, 少读一份是静默丢行。
         返回 None 表示无法裁剪(目录不存在/没有文件), 调用方回退到原 glob。
+
+        分区清单走 `partition_index`(按目录签名缓存): 5,320 个日分区只枚举一次,
+        之后每次区间查询只做一次纯内存过滤。这里不做二分 —— 月/日混合布局(迁移窗口)
+        下 `last` 不单调, 二分会在最不该出错的时候丢分区; 5 千次元组比较约 1ms,
+        不值得为它引入一个只在调试时暴露的 bug。
         """
         base = Path(self.store.data_dir) / table
-        try:
-            with os.scandir(base) as it:
-                entries = [e for e in it if e.is_dir() and e.name.startswith("date=")]
-        except OSError:
+        entries = partition_index(base)
+        if entries is None:
             return None
         files: list[str] = []
-        for e in entries:
-            raw = e.name[5:]
-            month = len(raw) == 7 and raw[4] == "-"
-            if month:
-                # 月分区(如 date=2026-11)覆盖整月; 与该月有交集就整份纳入,
-                # 越界的行由下游 date 过滤兜底(记忆 #25: 月分区名不是日期)。
-                try:
-                    first = date(int(raw[:4]), int(raw[5:]), 1)
-                except ValueError:
-                    files.extend(self._parquet_in(e.path))
-                    continue
-                last = date(first.year + (first.month == 12), (first.month % 12) + 1, 1) - timedelta(days=1)
-                if first <= end and last >= start:
-                    files.extend(self._parquet_in(e.path))
+        for first, last, path in entries:
+            if first is None or last is None:
+                files.extend(self._parquet_in(str(path)))   # 认不出就纳入, 不猜
                 continue
-            try:
-                day = date.fromisoformat(raw)
-            except ValueError:
-                files.extend(self._parquet_in(e.path))   # 认不出就纳入, 不猜
-                continue
-            if start <= day <= end:
-                files.extend(self._parquet_in(e.path))
+            # 月分区(如 date=2026-11)覆盖整月; 与该月有交集就整份纳入,
+            # 越界的行由下游 date 过滤兜底(记忆 #25: 月分区名不是日期)。
+            if first <= end and last >= start:
+                files.extend(self._parquet_in(str(path)))
         # 目录读到了就返回(可能是空列表): 区间内确实没有分区 ⇒ 结果就是空, 不必
         # 回退去扫全表。空列表交给下游当"无数据"处理(expanded paths were empty)。
         return files
@@ -2771,19 +2849,23 @@ class KlineRepository:
         return None
 
     def latest_enriched_date(self, asset_type: str = "stock") -> date | None:
-        """Return the newest partition available to matrix-native consumers."""
-        dirname = enriched_dirname(asset_type)
-        root = self.store.data_dir / dirname
-        latest: date | None = None
-        if not root.exists():
+        """Return the newest partition available to matrix-native consumers.
+
+        走 `partition_index`: enriched 有 5,320 个日分区, 每次 `glob("date=*")`
+        都是一次全目录枚举, 而本函数被 `/api/guardian`、`mining_schedule`、
+        `guardian_schedule` 等按请求/按轮询调用。清单按目录签名缓存后是 O(1)。
+        """
+        root = self.store.data_dir / enriched_dirname(asset_type)
+        entries = partition_index(root)
+        if entries is None:
             return None
-        for partition in root.glob("date=*"):
-            try:
-                value = date.fromisoformat(partition.name.removeprefix("date="))
-            except ValueError:
+        latest: date | None = None
+        for first, last, _path in entries:
+            # 只认日分区: 目录名必须本身就是日期(月分区名字只到月, 拿不到"最新一天")。
+            if first is None or last is None or first != last:
                 continue
-            if latest is None or value > latest:
-                latest = value
+            if latest is None or first > latest:
+                latest = first
         return latest
 
     def get_matrix_data_generation(self, asset_type: str = "stock") -> str:

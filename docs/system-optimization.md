@@ -1074,3 +1074,97 @@ SDK 的 30s 超时 + 重试把慢块放大到分钟级，串行 4 块 = **304 �
 | `backend/app/main.py` | lifespan 启动采样 |
 | `backend/tests/test_maintenance.py` | +6 条（单飞/陈旧/失败/强制/新鲜度）；2 处旧缓存引用改为 `reset_cache()` |
 | `backend/tests/test_loop_lag.py` | 新增 3 条 |
+
+---
+
+## 17. 2026-12-01 早：查询层四修（快慢倒置 / 三条无界等待 / 分区清单）
+
+这一轮不是"再快一点"，而是**把方向错的调回来、把无界的等待变成有界的**。
+量法与判据：`data/logs/requests-2026-11-30.jsonl`（26,961 条真实请求）
++ 宿主同规模实测（1,091,598 行 enriched 历史，60 天/250 天窗口）。
+
+### 17.1 账本先说话：p50 32ms 的端点在拖 79% 的墙钟
+
+| 路由 | 调用 | p50 | p99 | max | 占全天墙钟 |
+|---|---|---|---|---|---|
+| `/api/maintenance` | 3,198 | 31.9ms | **183s** | **2830s** | **79.1%** |
+| `/api/data/status` | 3,930 | 1.5ms | 52.6s | 195s | 7.6% |
+| `/api/pipeline/jobs` | 5,122 | 30.3ms | 26.3s | 76s | 5.4% |
+
+20 条慢请求在 10:01–10:13 发起、10:08–11:00 才返回，耗时随发起时刻单调增长
+（415s → 2830s）——这是**队尾效应**，不是计算。链路是三段无界等待叠出来的：
+`flight.result()`（无 timeout）→ `_compute` 锁（无 timeout）→ DuckDB 读信号量
+（`TICK_DUCKDB_READ_CONCURRENCY`=3，`with semaphore:` 无 timeout），而它们全都
+跑在 anyio 线程池（40）里。一个长扫描占住额度，40 个线程就逐个被钉死。
+
+修法（三段都变成有界）：
+
+| 位置 | 旧 | 新 | 超时后 |
+|---|---|---|---|
+| `maintenance._TTLSlot.get` 跟随者 | `flight.result()` | `timeout=_PROBE_WAIT_S`(30s) | 回旧值，页面按 `snapshot_age_s` 自曝 |
+| `maintenance._TTLSlot.get` leader / force | `with self._compute` | `acquire(timeout=30)` | leader 降级返回；force 抛 `ProbeBusyError` |
+| `repository.execute_*` | `with self._read_limiter` | `acquire(timeout=TICK_DUCKDB_READ_WAIT_S)` | 越额（≤2 个）放行；超预算抛 `ReadQueueBusyError` |
+
+越额上限 2 是刻意的：信号量保护的是峰值内存（#516），突发时多两个读者仍在同一量级；
+再多就显式失败，让调用方按自己的 `except` 分支降级，而不是把整个进程拖住。
+
+### 17.2 快慢倒置：`get_daily(columns=...)` 比不传 columns 慢 20 倍
+
+同一份数据、同一台机、60 天窗口（中位数，n=5）：
+
+| 调用 | 改前 | 改后 |
+|---|---|---|
+| `get_daily(60天, columns=OHLCV)` | **52.6 ms** | **2.6 ms** |
+| `get_daily(60天, 不传 columns)` | 2.7 ms | 2.0 ms |
+| `get_daily_batch(30只, columns)` | — | 3.0 ms |
+
+原因是顺序：`columns` 一进来就先 `_scan_daily_symbol` 扫盘（跳过指标计算），
+而指标计算早已被 `_enriched_history_cache` 摊掉，省不掉的只有磁盘。现在改成
+①内存历史 → ②列下推扫盘（冷启动/超窗）→ ③150 天预热 + 现算，并把三条路径
+共用的"用最新日覆盖历史"折成 `_overlay_latest_day`（原来抄了两份，少写一份
+就会返回同日期两行）。
+
+250 天窗口仍是 61.7ms：`start` 早于 300 天缓存起点，**应该**扫盘。这是覆盖
+边界，不是回归。
+
+### 17.3 分区清单：5,320 个目录不再每次都数
+
+`_partition_files_in_range` 每次区间查询都要 `os.scandir` 整表并逐项 `is_dir()`。
+`kline_daily_enriched` 有 5,320 个日分区，9p 上这是一次约 1s 的纯枚举，挂在
+每一次单票/区间读取的固定开销上。
+
+`partitions.partition_index` 按表目录签名 `(st_mtime_ns, st_size)` 缓存清单：
+
+| | 改前（每次） | 改后（命中） | 改后（首次/重建） |
+|---|---|---|---|
+| 宿主 90 天窗口 | 7.7 ms | **3.1 ms** | 27.2 ms |
+| 容器 9p（按 §1 的 1.19ms/entry 估） | ~5.3 s | ~1 ms + k 个分区目录 | ~5.3 s |
+
+签名只覆盖"目录增删"，而文件时间戳有 10ms 级粒度（Windows 约 15ms）。兜底不是
+TTL（那会把 5.3s 摊销成每分钟一次），而是**接着最后一天往后探一天**：日分区只会
+往新长，命中后 stat 一次 `最新日+1` 就能发现"漏看了"，就地重建。一次 stat 换掉
+"当天刚写好的分区永远读不到、而所有检查都是绿的"。
+
+`latest_enriched_date` 改用同一份清单：改前每调一次 `glob("date=*")`（9p 上 4.6s），
+改后 **0.4 ms**。
+
+### 17.4 两个静默错
+
+- `get_minute_by_dates` 用 `self._minute_glob.rsplit("/", 2)[0]` 推目录。Windows 的
+  `str(Path)` 是反斜杠，切不开 ⇒ base 变成整个 glob ⇒ 每条路径都不存在 ⇒ **恒返回
+  0 行**。实测同一 symbol 同一天：`get_minute` 240 行、`get_minute_by_dates` 0 行。
+  后果是 Windows 桌面版的分钟回测/分钟策略整段降级成空数据，且不报错。
+  `_minute_partition_path` 早就为同一个坑写过注释并修好 —— 这是漏改的第二份。
+- `get_daily_batch(columns=...)` 先 `select(existing)` 再 `sort(["symbol","date"])`，
+  调用方只要 `close` 时直接 `ColumnNotFoundError` → 500。改成先排序再投影。
+
+### 17.5 本轮验收
+
+- 新增 `tests/test_query_contracts.py`（5 条：内存优先/冷启动回退/批量列契约/分钟两路径等值/缺分区跳过）
+- 新增 `tests/test_read_slot_backpressure.py`（5 条：正常/越额/预算耗尽/接线/不挂住）
+- `tests/test_maintenance.py` +2（跟随者有界降级、force 报忙）
+- `tests/test_partition_pruning.py` +4（清单只枚举一次/新分区可见/最新日不再枚举/签名不变也能看见）
+- 相关回归 529 passed；3 条 pre-existing 失败与本次改动无关（`test_kline_sync_failed_out`
+  依 provider 偏好走自定义源、`test_minute_price_volume_strategy` 是 CRLF 字节比较、
+  `tests/backtest/test_evidence.py` 是 Windows `Path.resolve()` 归一化）
+- ruff：改动文件 16 → 14 条既有告警，**未新增**（并顺手去掉 2 条 SIM102）

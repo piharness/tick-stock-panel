@@ -27,6 +27,8 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,17 @@ _AUDIT_TTL_S = 20.0
 #: 探针失败后的退避时长。失败不覆盖旧值；冷启动时靠它避免「每 2s 轮询都起一个
 #: 必然失败的子进程」——探测失败本身通常意味着磁盘/CPU 已经不正常，再放大人为故障。
 _PROBE_RETRY_S = 5.0
+
+#: 等一次探针计算最多多久。原来这里是**无超时**的 `flight.result()` / `Lock`：
+#: 探测在盘后管道占满 CPU 时会从 68ms 变成几十秒，等待者却排在 FastAPI 线程池
+#: 里不释放 —— 2026-11-30 10:00–11:00 与 16:00–17:00 的 p99 183s / max 47min
+#: 就是这条链（p50 只有 32ms）。有界等待后，超时方按「回旧值」降级，
+#: 页面显示「体检 42s 前」而不是让整个请求挂住。
+_PROBE_WAIT_S = 30.0
+
+
+class ProbeBusyError(RuntimeError):
+    """强制取新值时，探针在等待上限内没拿到计算权。"""
 
 
 class _TTLSlot:
@@ -108,7 +121,12 @@ class _TTLSlot:
 
     def _refresh(self, loader: Callable[[], Any], key: str | None) -> None:
         try:
-            with self._compute:
+            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
+                if not ok:
+                    # 拿不到计算权就放弃本轮: 阻塞在锁上的后台线程会让 _refreshing
+                    # 永久为 True，此后所有刷新都无法再启动。
+                    logger.warning("maintenance: 后台刷新 %s 等不到计算权，跳过本轮", self._name)
+                    return
                 value = loader()
                 self._store(value, ok=value is not None, key=key)
         except BaseException:  # 后台线程不能把异常抛给解释器
@@ -118,13 +136,29 @@ class _TTLSlot:
             with self._lock:
                 self._refreshing = False
 
+    @contextmanager
+    def _compute_slot(self, *, timeout: float):
+        """独占计算权；返回是否在 `timeout` 内拿到。拿不到由调用方降级，不阻塞。"""
+        ok = self._compute.acquire(timeout=max(0.0, timeout))
+        try:
+            yield ok
+        finally:
+            if ok:
+                self._compute.release()
+
     def get(
         self, loader: Callable[[], Any], *, ttl: float, force: bool = False,
         key: str | None = None,
     ) -> Any:
         if force:
             # 见纪律 3：独立走 _compute，不读 _flight 里可能是「写入之前」那次计算。
-            with self._compute:
+            # 有界等待：拿不到就显式报忙，让调用方决定（执行体宁可错一轮，不可挂死）。
+            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
+                if not ok:
+                    raise ProbeBusyError(
+                        f"maintenance 探针 {self._name} 正在计算，"
+                        f"等待超过 {_PROBE_WAIT_S:.0f}s"
+                    )
                 value = loader()
             self._store(value, ok=value is not None, key=key)
             return value
@@ -157,10 +191,28 @@ class _TTLSlot:
                 flight = self._flight = Future()
 
         if not leader:
-            return flight.result()
+            try:
+                return flight.result(timeout=_PROBE_WAIT_S)
+            except FutureTimeoutError:
+                # 跟不上了就回旧值（可能是 None，页面按 age 自曝新鲜度），
+                # 不把一个 HTTP 请求押在别人的长探测上。
+                logger.warning(
+                    "maintenance: 探针 %s 等待 leader 超过 %.0fs，降级返回旧值",
+                    self._name, _PROBE_WAIT_S,
+                )
+                return self._value if self._has else None
 
         try:
-            with self._compute:
+            with self._compute_slot(timeout=_PROBE_WAIT_S) as ok:
+                if not ok:
+                    logger.warning(
+                        "maintenance: 探针 %s 等待计算权超过 %.0fs，本轮降级",
+                        self._name, _PROBE_WAIT_S,
+                    )
+                    with self._lock:
+                        self._flight = None
+                    flight.set_result(None)
+                    return self._value if self._has else None
                 value = loader()
             self._store(value, ok=value is not None, key=key)
         except BaseException:

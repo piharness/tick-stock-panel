@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import calendar
+import os
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -101,8 +103,6 @@ def iter_partition_dirs(base: Path) -> list[Path]:
     绑定挂载时单次约 1ms —— 372 个分区就是 350ms, 而这段代码在每次取
     数据统计/完整性检查时都会跑。实测 352ms → 3ms。
     """
-    import os
-
     if not base.exists():
         return []
     out: list[Path] = []
@@ -117,6 +117,89 @@ def iter_partition_dirs(base: Path) -> list[Path]:
         return []
     out.sort()
     return out
+
+
+#: 表目录 → (目录签名, 有序分区清单, 最新的日分区日)。见 `partition_index`。
+_INDEX_LOCK = threading.Lock()
+_INDEX_CACHE: dict[
+    str,
+    tuple[
+        tuple[int, int],
+        tuple[tuple[date | None, date | None, Path], ...],
+        date | None,
+    ],
+] = {}
+
+
+def clear_partition_index() -> None:
+    """清空分区清单缓存（测试与"目录被整体替换"的极端场景用）。"""
+    with _INDEX_LOCK:
+        _INDEX_CACHE.clear()
+
+
+def partition_index(
+    base: Path,
+) -> tuple[tuple[date | None, date | None, Path], ...] | None:
+    """表目录的分区清单：`(覆盖起始, 覆盖结束, 目录)`，按起始日排序。
+
+    为什么要缓存: 区间查询每次都要回答"哪些分区落在 [start, end] 里"，而旧实现
+    每次 `os.scandir` 整张表并对每个 entry 做 `is_dir()`。`kline_daily_enriched`
+    有 5,320 个日分区，9p 挂载上这是一次约 1s 的纯枚举，挂在**每一次**单票/区间
+    读取的固定开销上；而"有哪些分区"只在新增/删除分区目录时变化，与分区内容的
+    写入无关。
+
+    缓存键是表目录自身的 `(st_mtime_ns, st_size)`：子目录增删会改父目录 mtime，
+    所以新建一个 `date=` 就会失效重建；往已有分区里写文件不改父目录 mtime，
+    但那种变化不影响"有哪些分区"，本来就该命中。
+
+    签名之外的兜底：文件时间戳有 10ms 级粒度（Windows 约 15ms），同一时刻批量
+    建目录时签名可能不变。日分区只会**接着最后一天往后长**，所以命中后再 stat
+    一次 `最新日 + 1 天`：存在就说明漏看了，就地重建。一次 stat 换掉"新分区
+    永远不可见"这类静默丢行。
+
+    返回 `None` 表示目录读不到（表不存在/权限），调用方回退整表 glob；返回空元组
+    表示目录可读但没有分区 —— 正确答案就是空，不要回退去全扫。
+
+    认不出名字的分区（`date=` 但解析失败）保留为 `(None, None, path)`，调用方
+    一律纳入：少读一份是静默丢行，比多读一份贵得多。
+    """
+    try:
+        info = base.stat()
+    except OSError:
+        return None
+    signature = (info.st_mtime_ns, info.st_size)
+    key = str(base)
+    with _INDEX_LOCK:
+        hit = _INDEX_CACHE.get(key)
+    if hit is not None and hit[0] == signature:
+        entries, newest = hit[1], hit[2]
+        # 月分区没有"下一天"的概念，只在日分区上做这段探测。
+        if newest is None or not (base / f"date={(newest + timedelta(days=1)).isoformat()}").is_dir():
+            return entries
+
+    entries: list[tuple[date | None, date | None, Path]] = []
+    newest: date | None = None
+    try:
+        with os.scandir(base) as scanned:
+            for entry in scanned:
+                if not entry.name.startswith("date="):
+                    continue
+                if not entry.is_dir():
+                    continue
+                rng = parse_partition_range(entry.name)
+                if rng is None:
+                    entries.append((None, None, Path(entry.path)))
+                    continue
+                entries.append((rng[0], rng[1], Path(entry.path)))
+                if rng[0] == rng[1] and (newest is None or rng[0] > newest):
+                    newest = rng[0]
+    except OSError:
+        return None
+    entries.sort(key=lambda e: (e[0] or date.min, e[2].name))
+    frozen = tuple(entries)
+    with _INDEX_LOCK:
+        _INDEX_CACHE[key] = (signature, frozen, newest)
+    return frozen
 
 
 def partition_dates(part: Path) -> set[date]:

@@ -468,3 +468,54 @@ def test_status_exposes_snapshot_age(monkeypatch):
 
     # 体检被替换成常量时没有真实结算时间 —— 必须给 None（页面显示未知），不能编一个 0。
     assert "snapshot_age_s" in st and st["snapshot_age_s"] is None
+
+
+def test_probe_slot_follower_degrades_instead_of_waiting_forever(monkeypatch):
+    """跟随者不许把请求押在别人的长探测上。
+
+    2026-11-30 10:00–11:00 的现场: 探针从 68ms 变成几十秒, FastAPI 线程池里的
+    等待者不释放, 后面的轮询排队到 47 分钟。有界等待后, 超时方回旧值降级。
+    """
+    import threading
+    import time
+
+    monkeypatch.setattr(svc, "_PROBE_WAIT_S", 0.05)
+    slot = svc._TTLSlot("t")
+    gate = threading.Event()
+
+    def slow():
+        gate.wait(3.0)
+        return {"v": 1}
+
+    leader = threading.Thread(target=lambda: slot.get(slow, ttl=20))
+    leader.start()
+    assert _wait_until(lambda: slot._flight is not None), "leader 应已就位"
+
+    started = time.perf_counter()
+    assert slot.get(slow, ttl=20) is None
+    assert time.perf_counter() - started < 1.0, "跟随者必须在上限内返回"
+
+    gate.set()
+    leader.join(5)
+    assert slot.get(slow, ttl=999) == {"v": 1}, "leader 算完后照常入缓存"
+
+
+def test_probe_slot_force_reports_busy_instead_of_blocking(monkeypatch):
+    """force(维护判定用) 拿不到计算权时必须显式报忙, 不能挂住作业线程。"""
+    import threading
+
+    monkeypatch.setattr(svc, "_PROBE_WAIT_S", 0.05)
+    slot = svc._TTLSlot("t")
+    gate = threading.Event()
+
+    leader = threading.Thread(
+        target=lambda: slot.get(lambda: gate.wait(3.0) or {"v": 1}, ttl=999)
+    )
+    leader.start()
+    assert _wait_until(lambda: slot._compute.locked()), "leader 应已持锁"
+
+    with pytest.raises(svc.ProbeBusyError):
+        slot.get(lambda: {"v": 2}, ttl=999, force=True)
+
+    gate.set()
+    leader.join(5)
