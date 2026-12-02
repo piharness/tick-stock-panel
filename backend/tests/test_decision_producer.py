@@ -316,7 +316,8 @@ def test_settle_refuses_entry_that_is_not_closed(tmp_path: Path, monkeypatch):
         horizon_sessions=0, strategy_id="mom")
     assert out["status"] == "created"
 
-    # 1) entry 就是"今天"，且 quote_ts 读不到 ⇒ unknown ⇒ 不许放行。
+    # 1) entry 就是"今天"，分区 quote_ts = 10:42 盘中快照 ⇒ 不许放行。
+    _set_quote_ts(tmp_path, entry.isoformat(), "10:42:47")
     monkeypatch.setattr(settle_mod, "cn_today", lambda: entry)
     s = settle(tmp_path)
     assert s["written"] == 0
@@ -324,7 +325,6 @@ def test_settle_refuses_entry_that_is_not_closed(tmp_path: Path, monkeypatch):
 
     # 2) entry 变成"过去"但分区里留着 10:42 的盘中时刻 ⇒ 脏数据，仍拒绝：
     #    等下去不会变，宁可缺样本，不要错样本。
-    _set_quote_ts(tmp_path, entry.isoformat(), "10:42:47")
     monkeypatch.setattr(settle_mod, "cn_today", lambda: entry + timedelta(days=1))
     s2 = settle(tmp_path)
     assert s2["written"] == 0
@@ -335,6 +335,31 @@ def test_settle_refuses_entry_that_is_not_closed(tmp_path: Path, monkeypatch):
     s3 = settle(tmp_path)
     assert s3["written"] == 1
     assert s3["pending_reasons"]["entry_not_closed"] == 0
+
+
+def test_settle_accepts_batch_authoritative_today(tmp_path: Path, monkeypatch):
+    """今天 + `quote_ts` 全空 = 盘后批量权威定稿 ⇒ 视为已收盘，放行结算。
+
+    批量官方源不逐行带快照时间戳，写出的权威历史整列 `quote_ts` 为空；这与
+    `data_integrity` 的判据（null = batch 拉取/盘后计算的权威历史 = 完整）
+    一致。把它判 unknown 会让名单与结算在批量权威定稿日永久卡死
+    （2026-12-02 实况：当日 enriched 与 raw daily 的 quote_ts 全空，名单报
+    `skipped_not_closed`，维护页却显示行情已最新）。
+    """
+    from app.decision import settle as settle_mod
+
+    days = _seed(tmp_path)
+    as_of, entry = days[0].isoformat(), days[1]
+    producer.produce_card(
+        tmp_path, as_of=as_of,
+        picks=[{"symbol": SYM, "limit_price": 100.0, "p_win": 0.6}],
+        horizon_sessions=0, strategy_id="mom")
+
+    # `_seed` 不写 quote_ts ⇒ 今天分区列缺失 ⇒ 与「批量权威定稿」同义。
+    monkeypatch.setattr(settle_mod, "cn_today", lambda: entry)
+    s = settle(tmp_path)
+    assert s["written"] == 1
+    assert s["pending_reasons"]["entry_not_closed"] == 0
 
 
 # ---------------------------------------------------------------------------
