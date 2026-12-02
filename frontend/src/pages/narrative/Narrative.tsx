@@ -631,6 +631,31 @@ export function Narrative() {
           <Empty text={`事件块不可用：${b?.events?.error ?? '接口未返回'}`} />
         ) : (
           <>
+            {(() => {
+              const ex = b?.events?.excluded
+              const top3 = (ex?.rows ?? []).slice(0, 3)
+              return (
+                <Note
+                  tone={ex && ex.n > 0 ? 'warn' : 'muted'}
+                  label="排除规则 · 唯一可执行动作"
+                  className="mt-0"
+                >
+                  <p>
+                    未来约 20 个交易日内解禁占流通比 ≥10% 的股票不进候选池。
+                    当前触发{' '}
+                    <span className="font-mono tabular-nums text-foreground">{ex?.n ?? 0} 只</span>
+                    <span className="text-muted">（解禁市值合计 {num(ex?.mcap_yi, 1)} 亿）</span>。
+                    {top3.length > 0 ? (
+                      <>
+                        {' '}最大三单：{top3.map(r => `${r.name} ${r.date.slice(5)}（${r.ratio_pct.toFixed(1)}%）`).join('、')}。
+                      </>
+                    ) : (
+                      ' 未来一个月没有触发阈值的解禁，候选池不被这条规则削减。'
+                    )}
+                  </p>
+                </Note>
+              )
+            })()}
             <StatGrid
               cols={3}
               items={[

@@ -770,8 +770,52 @@ def _split_reason(text: str) -> list[str]:
 
 # ---------------------------------------------------------------- 事件腿
 
+#: 排除规则「未来 20 个交易日内解禁占流通比 ≥10% 不进候选池」的前瞻窗口（自然日）。
+#: 20 个交易日 ≈ 28 个自然日（4 周），与研究脚本 `analysis/_diag_narrative_events.py`
+#: 的前向密度口径一致（`pd.Timedelta(days=28)`）。这是**展示级**代理：节假日会让
+#: 20 个交易日跨越更多自然日，届时此窗口会少算；接线进候选池时必须换成交易日历精确实现。
+EXCLUDE_LOOKAHEAD_DAYS = 28
+#: 解禁占流通比阈值（0-1）。与研究 BUCKETS 的「≥10%」档一致（`ratio_float` 是解禁股数/流通股数）。
+EXCLUDE_MIN_RATIO = 0.10
+
+
+def _excluded_lockups(lk: pl.DataFrame, asof: str) -> dict:
+    """排除规则的可数落点：未来 ~20 个交易日内解禁占流通比 ≥10% 的股票。
+
+    这是本页唯一可执行规则（「未来 20 日解禁 ≥10% 不进候选池」）的实时计数，
+    与 `data.ts` 里冻结的 VERDICT/actionNote 对应。`lk` 需已带字符串列 `d`
+    （free_date 的 YYYY-MM-DD）与数值列 `ratio_float`（0-1）、`lift_mcap_wan`（万元）。
+
+    返回 `{n, mcap_yi, horizon_days, rows}`；rows 按解禁市值降序，最多 20 条，
+    每条含 date/symbol/name/mcap_yi/ratio_pct。
+    """
+    asof_d = date_cls.fromisoformat(asof)
+    end = (asof_d + timedelta(days=EXCLUDE_LOOKAHEAD_DAYS)).isoformat()
+    sub = lk.filter(
+        (pl.col("d") > asof)
+        & (pl.col("d") <= end)
+        & (pl.col("ratio_float") >= EXCLUDE_MIN_RATIO)
+    )
+    rows = (
+        sub.sort("lift_mcap_wan", descending=True)
+        .head(20)
+        .select([
+            pl.col("d").alias("date"), "symbol", "name",
+            (pl.col("lift_mcap_wan") / 1e4).round(1).alias("mcap_yi"),
+            (pl.col("ratio_float") * 100).round(2).alias("ratio_pct"),
+        ])
+        .to_dicts()
+    )
+    return {
+        "n": int(sub.height),
+        "mcap_yi": round(float(sub["lift_mcap_wan"].sum() or 0) / 1e4, 1),
+        "horizon_days": EXCLUDE_LOOKAHEAD_DAYS,
+        "rows": rows,
+    }
+
+
 def _events(data_dir: Path) -> dict:
-    """解禁与定增：供给侧日历 + 已结算的量。
+    """解禁与定增：供给侧日历 + 已结算的量 + 排除规则的可数落点。
 
     只读事件表（`analysis/_fetch_events.py` 抓的东财两张表），不碰行情——
     这里给的是「什么时候有多少股票变成可卖」，不是收益预测。
@@ -832,6 +876,7 @@ def _events(data_dir: Path) -> dict:
             "mcap_yi": round(float(recent["lift_mcap_wan"].sum() or 0) / 1e4, 1),
             "n": int(recent.height),
         },
+        "excluded": _excluded_lockups(lk, asof),
         "seo90": seo_out,
     }
 

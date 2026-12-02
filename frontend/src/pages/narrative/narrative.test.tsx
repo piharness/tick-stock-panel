@@ -167,6 +167,13 @@ const ledger = vi.hoisted(() => ({
         { date: '2026-12-17', symbol: '600000.SH', name: '浦发银行', kind: '定向增发机构配售股份', mcap_yi: 1268.1, ratio_pct: 12.5 },
         { date: '2026-11-30', symbol: '000001.SZ', name: '平安银行', kind: '首发原股东限售股份', mcap_yi: 103.6, ratio_pct: 2.1 },
       ],
+      excluded: {
+        n: 2, mcap_yi: 1371.7, horizon_days: 28,
+        rows: [
+          { date: '2026-12-17', symbol: '600000.SH', name: '浦发银行', mcap_yi: 1268.1, ratio_pct: 12.5 },
+          { date: '2026-12-01', symbol: '000001.SZ', name: '平安银行', mcap_yi: 103.6, ratio_pct: 10.5 },
+        ],
+      },
       recent30: { mcap_yi: 821.4, n: 44 },
       seo90: { n: 57, raise_yi: 1450 },
     },
@@ -307,6 +314,11 @@ it('实时块：温度 / 主线 / 资金 / 指数 / 词频都按 as_of 显示', 
   expect(text).toContain('38 只 / 963.2 亿')
   expect(text).toContain('浦发银行')
   expect(text).toContain('12.5%')
+  // 排除规则闭环：可数 + 唯一可执行动作
+  expect(text).toContain('排除规则 · 唯一可执行动作')
+  expect(text).toContain('未来约 20 个交易日')
+  expect(text).toContain('触发 2 只')
+  expect(text).toContain('最大三单')
   // 页脚把每块 as_of 再列一遍
   expect(text).toContain('温度 2026-11-27')
   expect(text).toContain('词频 2026-11-25')

@@ -1278,6 +1278,13 @@ export interface NarrativeEvents extends NarrativeBlock {
   }
   top?: NarrativeEventDeal[]
   recent30?: { mcap_yi: number; n: number }
+  /** 排除规则（未来 ~20 日解禁 ≥10% 不进候选池）的可数落点。 */
+  excluded?: {
+    n: number
+    mcap_yi: number
+    horizon_days: number
+    rows?: Array<{ date: string; symbol: string; name: string; mcap_yi: number; ratio_pct: number }>
+  }
   seo90?: { n: number; raise_yi: number }
 }
 

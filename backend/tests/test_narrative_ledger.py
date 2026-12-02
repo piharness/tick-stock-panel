@@ -161,3 +161,43 @@ def test_structure_确认后跌破广度_退出而不是继续70():
     assert out["active"] is False
     assert out["position_cap_pct"] == 0
     assert "35%" in (out["exit_reason"] or "")
+
+
+# ---------------------------------------------------------------- 排除规则
+
+def _lockup_frame() -> pl.DataFrame:
+    """合成解禁表：带 d（YYYY-MM-DD）与 ratio_float（0-1）、lift_mcap_wan（万元）。"""
+    return pl.DataFrame({
+        "d": [
+            "2026-11-20",  # 过去，不该进
+            "2026-12-05",  # 未来 28 日内 · ≥10%
+            "2026-12-10",  # 未来 28 日内 · ≥10%
+            "2026-12-25",  # 未来 28 日内 · <10%
+            "2027-01-20",  # 超出 28 日 · ≥10%
+        ],
+        "symbol": ["A", "B", "C", "D", "E"],
+        "name": ["a", "b", "c", "d", "e"],
+        "ratio_float": [0.20, 0.15, 0.30, 0.05, 0.40],
+        "lift_mcap_wan": [10000, 20000, 30000, 40000, 50000],
+    })
+
+
+def test_excluded_lockups_只计未来28日内且达10pct阈值():
+    out = nl._excluded_lockups(_lockup_frame(), "2026-11-27")
+    # B(12-05, 0.15) 与 C(12-10, 0.30) 入选；A(过去) / D(<10%) / E(超窗) 排除
+    assert out["n"] == 2
+    assert out["horizon_days"] == nl.EXCLUDE_LOOKAHEAD_DAYS
+    # 解禁市值 20000 + 30000 万元 = 5.0 亿
+    assert out["mcap_yi"] == 5.0
+    assert {r["symbol"] for r in out["rows"]} == {"B", "C"}
+    # 按解禁市值降序：C(30000) 在前
+    assert out["rows"][0]["symbol"] == "C"
+    assert out["rows"][0]["ratio_pct"] == 30.0
+    assert out["rows"][0]["mcap_yi"] == 3.0
+
+
+def test_excluded_lockups_空表不崩():
+    empty = _lockup_frame().filter(pl.col("ratio_float") > 999)
+    out = nl._excluded_lockups(empty, "2026-11-27")
+    assert out["n"] == 0
+    assert out["rows"] == []
