@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 LEDGER_DIR = "shock_ledger"
 LEDGER_FILE = "ledger.json"
+PRIOR_FILE = "prior.json"
 INDEX_SYMBOL = "000300.SH"
 
 # 页面首次访问会在 build 里懒同步一次；两个进程/线程同时写会互相覆盖。
@@ -43,6 +44,30 @@ _SYNC_LOCK = threading.Lock()
 
 def ledger_path(data_dir: Path) -> Path:
     return Path(data_dir) / LEDGER_DIR / LEDGER_FILE
+
+
+def prior_path(data_dir: Path) -> Path:
+    return Path(data_dir) / LEDGER_DIR / PRIOR_FILE
+
+
+def _load_prior(path: Path) -> list[dict]:
+    """历史回放段（冻结先验）。与台账分开存，不参与记分板。"""
+    if not path.exists():
+        return []
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 先验损坏就空，不白屏
+        logger.warning("先验读取失败 %s: %s", path, obj if False else "")
+        return []
+    return obj.get("events", []) if isinstance(obj, dict) else []
+
+
+def _save_prior(path: Path, events: list[dict]) -> None:
+    _save(path, {
+        "version": 1,
+        "events": events,
+        "note": f"历史回放段（< {shock_rules.LEDGER_LIVE_START}），冻结先验，不参与记分板。",
+    })
 
 
 def _load(path: Path) -> dict:
