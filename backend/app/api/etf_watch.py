@@ -5,6 +5,7 @@
 后端若再算一遍，同一个「跌破 35%」就有了两个答案。
 
 GET /api/etf-watch → 最新一份扫描快照 + 事件账本 + V1 预注册判据读数
+GET /api/etf-watch/days → 已冻结快照的日期列表（时间选择的选项来源）
 GET /api/etf-watch/daily/{date} → 某一交易日的冻结快照（不可改写）
 GET /api/etf-watch/replay → 历史回放与信号追踪（analysis/etf_watch_replay.py 产出）
 GET /api/etf-watch/account → 运营账户状态与次日指令（analysis/etf_watch_account.py 产出）
@@ -62,6 +63,26 @@ def get_etf_watch(request: Request) -> dict:
     # 页面却没有任何地方说得出「今天没跑」—— 缺的不是计算，是这条元数据。
     payload.setdefault("meta", {})["store_last_session"] = _store_last_session(request)
     return payload
+
+
+@router.get("/days")
+def list_etf_watch_days(request: Request) -> dict:
+    """已冻结快照的日期列表（降序，最新在前）。
+
+    只读 daily/ 目录名、不扫 parquet；没有任何快照时返回空列表而不是报错 ——
+    时间选择器需要知道「还没有历史」并退回「最新」，而不是把缺历史当成 404。
+    """
+    d = _root(request) / "etf_watch" / "daily"
+    if not d.exists():
+        return {"days": []}
+    try:
+        days = sorted(
+            (p.stem for p in d.glob("*.json") if len(p.stem) == 10 and p.stem[4] == "-"),
+            reverse=True,
+        )
+        return {"days": days}
+    except Exception:  # noqa: BLE001 —— 元数据失败宁可空列表，也不影响最新快照读取
+        return {"days": []}
 
 
 @router.get("/daily/{day}")

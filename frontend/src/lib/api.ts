@@ -5001,6 +5001,10 @@ export const api = {
    *  否则「跌破 35%」就会有两个答案。 */
   etfWatch: () => request<EtfWatchPayload>('/api/etf-watch', { quiet: true }),
   etfWatchReplay: () => request<EtfWatchReplay>('/api/etf-watch/replay', { quiet: true }),
+  /** 已冻结快照的日期列表（时间选择器的选项来源）。 */
+  etfWatchDays: () => request<{ days: string[] }>('/api/etf-watch/days', { quiet: true }),
+  /** 某一交易日的冻结快照（与 latest.json 同构，不可改写）。 */
+  etfWatchDay: (day: string) => request<EtfWatchPayload>(`/api/etf-watch/daily/${day}`, { quiet: true }),
   etfWatchAccount: () => request<EtfWatchAccount>('/api/etf-watch/account', { quiet: true }),
   /** 现金腿下单计划：取整只在 analysis/etf_watch_cash_leg.py::plan 发生一次，页面只渲染。 */
   etfWatchCashLeg: () => request<EtfWatchCashLeg>('/api/etf-watch/cash-leg', { quiet: true }),
