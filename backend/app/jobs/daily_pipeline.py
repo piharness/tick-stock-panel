@@ -1682,9 +1682,8 @@ DRAGON_TIGER_SLOTS = ((DRAGON_TIGER_JOB_ID, 19, 10), (DRAGON_TIGER_RETRY_JOB_ID,
 
 SHORTLINE_AUDIT_JOB_ID = "shortline_audit_daily"
 SHORTLINE_AUDIT_RETRY_JOB_ID = "shortline_audit_daily_retry"
-# enriched 管道默认 15:35，体检只读已落盘的 enriched（不自己拉数）；
-# 17:10 主跑 + 20:10 幂等补跑（record_day 同日期跳过，rebuild 每次重算）。
-SHORTLINE_AUDIT_SLOTS = ((SHORTLINE_AUDIT_JOB_ID, 17, 10), (SHORTLINE_AUDIT_RETRY_JOB_ID, 20, 10))
+# 时点见 `LADDER_OFFSETS`（enriched 管道默认 15:35，体检只读已落盘的 enriched，
+# 不自己拉数；主跑 + 幂等补跑，record_day 同日期跳过、rebuild 每次重算）。
 
 
 def _run_shortline_audit(repo) -> None:
@@ -1724,28 +1723,26 @@ def _run_shortline_audit(repo) -> None:
         logger.exception("shortline_audit scheduled run 异常")
 
 
-def _register_shortline_audit_jobs(scheduler, repo) -> None:
-    for job_id, hour, minute in SHORTLINE_AUDIT_SLOTS:
-        scheduler.add_job(
+def _register_shortline_audit_jobs(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
+    sched = pipeline_at or _prefs.get_pipeline_schedule()
+    return {
+        job_id: _add_ladder_job(
+            scheduler,
+            job_id,
             _only_trading_days(job_id, lambda: _run_shortline_audit(repo)),
-            trigger=CronTrigger(day_of_week="mon-fri",
-                                hour=hour, minute=minute,
-                                timezone="Asia/Shanghai"),
-            id=job_id,
-            misfire_grace_time=3600,
-            replace_existing=True,
+            pipeline_sched=sched,
         )
+        for job_id in (SHORTLINE_AUDIT_JOB_ID, SHORTLINE_AUDIT_RETRY_JOB_ID)
+    }
 
 
 # ================================================================
 # 投资手册自动维护（扫描 → 账户/现金腿 → 回放）
 # ================================================================
 
-HANDBOOK_REFRESH_SLOTS = (
-    ("handbook_refresh", 16, 20),
-    ("handbook_refresh_retry", 18, 20),
-    ("handbook_refresh_late", 20, 20),
-)
+HANDBOOK_REFRESH_JOB_ID = "handbook_refresh"
+HANDBOOK_REFRESH_RETRY_JOB_ID = "handbook_refresh_retry"
+HANDBOOK_REFRESH_LATE_JOB_ID = "handbook_refresh_late"
 
 
 def _handbook_refresh_job(repo, on_progress=None) -> dict:
@@ -1761,9 +1758,11 @@ def _run_handbook_refresh(repo) -> bool:
     """已覆盖最近交易日就什么都不做；否则走 _run_tracked（单飞 + 重任务槽）。
 
     为什么不等页面：手册链只在有人打开数据页时才补，等于把「自动维护」绑在浏览器上。
-    16:20 给盘后管道留 45 分钟；18:20 兜「管道仍在跑」与供应商迟交；20:20 再兜一次
-    —— 三次都幂等（`run_all` 先算缺口，全最新就只写一条日志），代价远小于当天永久
-    缺一天。这条阶梯就是「维护入口自愈」：任一次失败，下一次自己补，不需要人记住点哪。
+    三级阶梯（相对管道启动 +45 / +165 / +285 分钟，默认 16:20 / 18:20 / 20:20）：
+    第一级给盘后管道留出跑完的时间，第二级兜「管道仍在跑」与供应商迟交，第三级再兜
+    一次 —— 三次都幂等（`run_all` 先算缺口，全最新就只写一条日志），代价远小于当天
+    永久缺一天。这条阶梯就是「维护入口自愈」：任一次失败，下一次自己补，不需要人
+    记住点哪。
     """
     from app.services import maintenance
 
@@ -1800,19 +1799,24 @@ def _run_handbook_refresh(repo) -> bool:
     )
 
 
-def _register_handbook_refresh_jobs(scheduler, repo) -> None:
-    for job_id, hour, minute in HANDBOOK_REFRESH_SLOTS:
-        scheduler.add_job(
+def _register_handbook_refresh_jobs(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
+    sched = pipeline_at or _prefs.get_pipeline_schedule()
+    ladder = {
+        job_id: _add_ladder_job(
+            scheduler,
+            job_id,
             lambda job_id=job_id: _run_handbook_refresh(repo),
-            trigger=CronTrigger(day_of_week="mon-fri",
-                                hour=hour, minute=minute,
-                                timezone="Asia/Shanghai"),
-            id=job_id,
-            misfire_grace_time=3600,
-            replace_existing=True,
+            pipeline_sched=sched,
         )
+        for job_id in (
+            HANDBOOK_REFRESH_JOB_ID,
+            HANDBOOK_REFRESH_RETRY_JOB_ID,
+            HANDBOOK_REFRESH_LATE_JOB_ID,
+        )
+    }
     logger.info("handbook refresh scheduled @%s mon-fri",
-                "/".join(f"{h:02d}:{m:02d}" for _, h, m in HANDBOOK_REFRESH_SLOTS))
+                "/".join(v or "跨日跳过" for v in ladder.values()))
+    return ladder
 
 
 # ================================================================
@@ -1821,14 +1825,11 @@ def _register_handbook_refresh_jobs(scheduler, repo) -> None:
 
 SLATE_FINALIZE_JOB_ID = "decision_slate_finalize"
 SLATE_FINALIZE_RETRY_JOB_ID = "decision_slate_finalize_retry"
-# 管道默认 15:35 跑，此时日线可能还是竞价快照 ⇒ 名单写成 `skipped_not_closed`。
+# 管道启动时（默认 15:35）日线可能还是竞价快照 ⇒ 名单写成 `skipped_not_closed`。
 # 那一刻起就没有第二轮了：单份文件一旦「未成立」，当天永久没有名单。
-# 16:40 在收盘定稿后补一次，18:10 再兜一次供应商迟交。两个时点都调用同一个
-# 幂等阶段（名单 → 结算 → 发卡），15:35 已经成功过就只是空转。
-SLATE_FINALIZE_SLOTS = (
-    (SLATE_FINALIZE_JOB_ID, 16, 40),
-    (SLATE_FINALIZE_RETRY_JOB_ID, 18, 10),
-)
+# 所以第一级在「收盘定稿后」补一次，第二级再兜供应商迟交。两个时点都调用同一个
+# 幂等阶段（名单 → 结算 → 发卡），管道那次已经成功过就只是空转。
+# 具体时刻见 `LADDER_OFFSETS`（相对管道启动的偏移，不再写死绝对时刻）。
 
 
 def _run_slate_finalize(repo) -> dict:
@@ -1848,8 +1849,9 @@ def _run_slate_finalize(repo) -> dict:
 
     完成判据是**名单成立**(`READY_STATES`), 不是「代码跑完」: 这一级阶梯存在的
     唯一理由就是今天要有一份名单。`skipped_not_closed` / `skipped_no_data` /
-    `failed` 都意味着今天不会再有名单了（单份文件不会自己变新, 下一级阶梯 18:10
-    才是下一次机会）, 记成成功等于把「缺一天」写成「已交付」。
+    `failed` 都意味着今天不会再有名单了（单份文件不会自己变新, 下一级阶梯
+    —— 管道 +155 分钟, 默认 18:10 —— 才是下一次机会）, 记成成功等于把「缺一天」
+    写成「已交付」。
     """
     from app.decision.producer import run_decision_stage
     from app.decision.slate import READY_STATES
@@ -1872,27 +1874,28 @@ def _run_slate_finalize(repo) -> dict:
     return out
 
 
-def _register_slate_finalize_jobs(scheduler, repo) -> None:
+def _register_slate_finalize_jobs(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
     """注册两个时点 (定稿后补跑 + 迟交兜底), 工作日 mon-fri Asia/Shanghai。
 
-    走 `_run_tracked`：与盘后管道共用重任务槽位。16:40 时管道若仍在跑
+    走 `_run_tracked`：与盘后管道共用重任务槽位。第一级时管道若仍在跑
     （分钟K同步可能拖到一小时后），这里会被跳过并在任务列表里留一条 failed——
-    比并发写账本安全：`settle` 的幂等靠读已结算键，两个进程同时读会双写。
+    比并发写账本安全。注意写域拆分后决策域是**直达**的，所以「被管道挡住」只发生在
+    同一域内，跨域并发由 `settle` 的进程内锁兜住。
     """
-    for job_id, hour, minute in SLATE_FINALIZE_SLOTS:
-        scheduler.add_job(
+    sched = pipeline_at or _prefs.get_pipeline_schedule()
+    return {
+        job_id: _add_ladder_job(
+            scheduler,
+            job_id,
             # `job_id=job_id` 是默认参数绑定，不是多余：闭包晚绑定会让两个任务
             # 都报成最后一个 id，任务列表里从此分不清是谁跑失败了。
             # `on_progress` 必须接住：`_run_tracked` 用关键字传它。
             _only_trading_days(job_id, lambda job_id=job_id, on_progress=None: _run_tracked(
                 lambda on_progress=None: _run_slate_finalize(repo), job_id, kind="slate")),
-            trigger=CronTrigger(day_of_week="mon-fri",
-                                hour=hour, minute=minute,
-                                timezone="Asia/Shanghai"),
-            id=job_id,
-            misfire_grace_time=3600,
-            replace_existing=True,
+            pipeline_sched=sched,
         )
+        for job_id in (SLATE_FINALIZE_JOB_ID, SLATE_FINALIZE_RETRY_JOB_ID)
+    }
 
 
 def _is_trading_day() -> bool | None:
@@ -2101,11 +2104,229 @@ def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
     )
 
 
+# ================================================================
+# 盘后阶梯：下游每一级都相对「管道启动」定义
+# ================================================================
+
+PIPELINE_JOB_ID = "daily_pipeline"
+PIPELINE_CATCHUP_JOB_ID = "daily_pipeline_catchup"
+
+#: 盘后阶梯的**唯一定义点**：job_id → 相对管道启动的分钟偏移。
+#:
+#: 为什么是偏移而不是绝对时刻: 管道时间由用户在设置页改（下限 15:35），而 5 条
+#: 下游链的时点此前写死成 16:20/16:40/17:10/18:20/20:40 —— 那些数字全部是
+#: 「15:35 + N」的算术结果。用户把管道挪到 17:00 之后，阶梯不会跟着走：名单在
+#: 管道**启动前** 20 分钟定稿、手册链读的还是昨天的 ETF，而页面上没有任何一处
+#: 会说「你的阶梯错位了」。偏移写在这里，`start_scheduler` 与设置页的
+#: `apply_pipeline_schedule` 共用同一张表，改管道时间就等于改整条阶梯。
+#:
+#: 取值理由（改之前先读对应链的 docstring）:
+#:   45  手册主跑：给 33–73 分钟的管道留 45 分钟（默认 15:35 → 16:20）
+#:   65  名单定稿：收盘定稿后补一次（默认 → 16:40）
+#:   95  雷达体检：只读已落盘的 enriched，不自己拉数（默认 → 17:10）
+#:   155 名单兜底：供应商迟交（默认 → 18:10）
+#:   165 手册兜底：管道仍在跑 / 供应商迟交（默认 → 18:20）
+#:   275 体检兜底（默认 → 20:10）
+#:   285 手册末级兜底（默认 → 20:20）
+#:   305 管道补跑：按数据状态判一次（默认 → 20:40）
+#:
+#: **龙虎榜不在这张表里**：它的时点由上游披露决定（18:00 之后才出榜），与管道
+#: 跑在几点无关。把它挂到管道后面，等于让「今天有没有榜」取决于「管道什么时候跑」。
+LADDER_OFFSETS: dict[str, int] = {
+    HANDBOOK_REFRESH_JOB_ID: 45,
+    SLATE_FINALIZE_JOB_ID: 65,
+    SHORTLINE_AUDIT_JOB_ID: 95,
+    SLATE_FINALIZE_RETRY_JOB_ID: 155,
+    HANDBOOK_REFRESH_RETRY_JOB_ID: 165,
+    SHORTLINE_AUDIT_RETRY_JOB_ID: 275,
+    HANDBOOK_REFRESH_LATE_JOB_ID: 285,
+    PIPELINE_CATCHUP_JOB_ID: 305,
+}
+
+
+def _ladder_hm(pipeline_sched: dict, job_id: str) -> tuple[int, int] | None:
+    """某一级阶梯的 (时, 分)；偏移后越过当日 24:00 返回 None。
+
+    跨日的阶梯不能用: 回调里取的是 `cn_today()`，落在次日意味着它补的是**下一个
+    交易日**（名单会对着一个不存在的分区算），比不跑更坏 —— 所以宁可撤掉这一级
+    并把话说出来，也不把它排到半夜。
+    """
+    total = pipeline_sched["hour"] * 60 + pipeline_sched["minute"] + LADDER_OFFSETS[job_id]
+    if total >= 24 * 60:
+        return None
+    return total // 60, total % 60
+
+
+def _add_ladder_job(scheduler, job_id: str, fn, *, pipeline_sched: dict) -> str | None:
+    """注册（或改期）一级阶梯。返回 "HH:MM"；跨日时撤掉并返回 None。"""
+    hm = _ladder_hm(pipeline_sched, job_id)
+    if hm is None:
+        if scheduler.get_job(job_id) is not None:
+            scheduler.remove_job(job_id)
+        logger.warning(
+            "盘后阶梯 %s: 管道 %02d:%02d + %d 分钟会跨日, 本日不注册（管道时刻太晚）",
+            job_id, pipeline_sched["hour"], pipeline_sched["minute"],
+            LADDER_OFFSETS[job_id],
+        )
+        return None
+    # 先撤再建：调度器**未启动**时 `add_job(replace_existing=True)` 只是把两条都塞进
+    # `_pending_jobs`，真正的替换发生在 start() —— 而 `apply_pipeline_schedule` 在
+    # 启动后与未启动两种状态下都会被调用。显式撤一次，两种状态同一结果。
+    if scheduler.get_job(job_id) is not None:
+        scheduler.remove_job(job_id)
+    scheduler.add_job(
+        fn,
+        trigger=CronTrigger(day_of_week="mon-fri",
+                            hour=hm[0], minute=hm[1],
+                            timezone="Asia/Shanghai"),
+        id=job_id,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    return f"{hm[0]:02d}:{hm[1]:02d}"
+
+
+def _pipeline_task(repo, capset):
+    """盘后管道的执行体（定时与补跑共用同一个函数对象）。"""
+    def _run(on_progress=None):
+        # 暂停行情 + 刷缓存 + 取实时能力集都在信封里（与手动触发、维护链共用一份）。
+        return run_pipeline_guarded(repo, capset, on_progress)
+
+    return _run
+
+
+def _pipeline_catchup(repo, pipeline_fn) -> None:
+    """管道那次被打断(开发中新重启 / 上游故障)时, 按**数据状态**补一次。
+
+    为什么不拆独立进程就解决「重启杀任务」: 管道与行情轮询共用同一批 parquet,
+    互斥靠进程内 paused()/run_slot, 跨进程拆分需先落地 flock, 否则把「任务失败」
+    换成「数据写坏」—— 失败可重跑, 写坏不可逆。补跑走同一条执行体, 不新增第二套
+    管道实现；时点由 `LADDER_OFFSETS` 相对管道启动定义。
+    """
+    if _skip_non_trading_day("pipeline catchup"):
+        return
+    try:
+        need = _pipeline_catchup_needed(repo)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pipeline catchup 判定失败(跳过): %s", e)
+        return
+    if not need:
+        logger.info("pipeline catchup: 今日数据已齐, 跳过")
+        return
+    logger.warning("pipeline catchup: 今日数据缺失, 补跑一次盘后管道")
+    _scheduled_pipeline_task(pipeline_fn)
+
+
+def _register_pipeline_catchup_job(scheduler, repo, pipeline_fn, *,
+                                   pipeline_at: dict | None = None) -> dict:
+    sched = pipeline_at or _prefs.get_pipeline_schedule()
+    return {
+        PIPELINE_CATCHUP_JOB_ID: _add_ladder_job(
+            scheduler,
+            PIPELINE_CATCHUP_JOB_ID,
+            lambda: _pipeline_catchup(repo, pipeline_fn),
+            pipeline_sched=sched,
+        )
+    }
+
+
+def _register_pipeline_job(scheduler, repo, capset, *, pipeline_sched: dict) -> None:
+    """注册（或改期）盘后管道本身。启动与改时间两条路径共用。"""
+    # 未启动的调度器里 add_job(replace_existing=True) 不替换，只会在 start() 时
+    # 才合并；显式撤一次，两种状态下结果一致（同 `_add_ladder_job`）。
+    if scheduler.get_job(PIPELINE_JOB_ID) is not None:
+        scheduler.remove_job(PIPELINE_JOB_ID)
+    scheduler.add_job(
+        _only_trading_days(
+            PIPELINE_JOB_ID,
+            lambda: _scheduled_pipeline_task(_pipeline_task(repo, capset)),
+        ),
+        trigger=CronTrigger(day_of_week="mon-fri",
+                            hour=pipeline_sched["hour"],
+                            minute=pipeline_sched["minute"],
+                            timezone="Asia/Shanghai"),
+        id=PIPELINE_JOB_ID,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+
+
+def _register_ladder(scheduler, repo, capset, *, pipeline_sched: dict) -> dict:
+    """注册整条下游阶梯，返回 {job_id: "HH:MM" | None}。
+
+    这是阶梯的**唯一注册入口**：`start_scheduler`（启动）与
+    `apply_pipeline_schedule`（用户改时间）都调它，所以两条路径不可能给出不同的
+    时刻表。
+    """
+    ladder: dict[str, str | None] = {}
+    ladder.update(_register_slate_finalize_jobs(scheduler, repo, pipeline_at=pipeline_sched))
+    ladder.update(_register_shortline_audit_jobs(scheduler, repo, pipeline_at=pipeline_sched))
+    ladder.update(_register_handbook_refresh_jobs(scheduler, repo, pipeline_at=pipeline_sched))
+    ladder.update(_register_pipeline_catchup_job(
+        scheduler, repo, _pipeline_task(repo, capset), pipeline_at=pipeline_sched,
+    ))
+    return ladder
+
+
+def apply_pipeline_schedule(scheduler, repo, capset=None) -> dict:
+    """把「管道 + 整条下游阶梯」作为一个整体重排。设置页改时间后调用。
+
+    为什么必须整体: 下游 5 个时点是「15:35 + 偏移」的算术结果，而旧实现只
+    `reschedule_job("daily_pipeline")` —— 管道挪到 17:00 后，名单仍在 16:40 定稿
+    （那时管道还没启动）、手册链 16:20 读的是昨天的 ETF。**没有任何一处会报错**，
+    只是当天的产物全部基于错位的数据。
+
+    返回 `{"pipeline": {...}, "ladder": {job_id: "HH:MM"|None}, "dropped": [...]}`
+    供端点与日志使用；`None` 表示该级跨日未注册。
+    """
+    sched = _prefs.get_pipeline_schedule()
+    if scheduler is None:
+        logger.warning("apply_pipeline_schedule: 调度器未启动, 只保存了偏好, 阶梯未重排")
+        return {"pipeline": sched, "ladder": {}, "dropped": []}
+
+    _register_pipeline_job(scheduler, repo, capset, pipeline_sched=sched)
+
+    ladder = _register_ladder(scheduler, repo, capset, pipeline_sched=sched) if repo else {}
+    if not repo:
+        logger.warning("apply_pipeline_schedule: 没有 repo, 只改了管道时点, 阶梯未重排")
+
+    _warn_if_review_precedes_pipeline(sched)
+    dropped = [job_id for job_id, at in ladder.items() if at is None]
+    logger.info(
+        "pipeline rescheduled to %02d:%02d; 阶梯 %s%s",
+        sched["hour"], sched["minute"],
+        ", ".join(f"{k}@{v}" for k, v in ladder.items() if v) or "未重排",
+        f"; 跨日未注册: {', '.join(dropped)}" if dropped else "",
+    )
+    return {"pipeline": sched, "ladder": ladder, "dropped": dropped}
+
+
+def _warn_if_review_precedes_pipeline(sched: dict) -> None:
+    """复盘时间早于管道时提醒一句（不改用户的选择）。
+
+    复盘的时点归用户在复盘页自己定（下限 15:00），这里只负责让「它现在跑在管道
+    之前、读到的是上一版数据」这件事不再沉默 —— 静默的错位比报错贵得多。
+    """
+    try:
+        review = _prefs.get_review_schedule()
+    except Exception:  # noqa: BLE001
+        return
+    if not review["enabled"]:
+        return
+    if review["hour"] * 60 + review["minute"] < sched["hour"] * 60 + sched["minute"]:
+        logger.warning(
+            "定时复盘 %02d:%02d 早于盘后管道 %02d:%02d —— 它读到的是上一版数据;"
+            " 请在复盘页把时间调到最后一次管道之后",
+            review["hour"], review["minute"], sched["hour"], sched["minute"],
+        )
+
+
 def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOScheduler:
     """启动调度器。
 
     工作日 09:10 — 同步个股维表
     工作日 HH:MM — 盘后管道（时间由用户偏好决定，默认 15:35）
+    盘后阶梯     — 见 `LADDER_OFFSETS`，全部相对管道启动
     """
     from app.services import preferences
     sched = preferences.get_pipeline_schedule()
@@ -2134,51 +2355,8 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
         replace_existing=True,
     )
 
-    # 盘后: 日 K + enriched（时间由偏好决定）
-    def _pipeline_then_refresh(on_progress=None):
-        # 暂停行情 + 刷缓存 + 取实时能力集都在信封里（与手动触发、维护链共用一份）。
-        return run_pipeline_guarded(repo, capset, on_progress)
-
-    scheduler.add_job(
-        _only_trading_days(
-            "daily_pipeline",
-            lambda: _scheduled_pipeline_task(_pipeline_then_refresh),
-        ),
-        trigger=CronTrigger(day_of_week="mon-fri",
-                            hour=sched["hour"], minute=sched["minute"],
-                            timezone="Asia/Shanghai"),
-        id="daily_pipeline",
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
-
-    # 盘后兜底: 15:35 那次被打断(开发中新重启 / 上游故障)时, 20:40 按**数据状态**
-    # 判断是否补一次。为什么不拆独立进程就解决「重启杀任务」: 管道与行情轮询共用
-    # 同一批 parquet, 互斥现在靠进程内 paused()/run_slot, 跨进程拆分需先落地 flock,
-    # 否则把「任务失败」换成「数据写坏」——失败可重跑, 写坏不可逆。
-    # 补跑走与定时器同一条执行体, 不新增第二套管道实现。
-    def _pipeline_catchup():
-        if _skip_non_trading_day("pipeline catchup"):
-            return
-        try:
-            need = _pipeline_catchup_needed(repo)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("pipeline catchup 判定失败(跳过): %s", e)
-            return
-        if not need:
-            logger.info("pipeline catchup: 今日数据已齐, 跳过")
-            return
-        logger.warning("pipeline catchup: 今日数据缺失, 补跑一次盘后管道")
-        _scheduled_pipeline_task(_pipeline_then_refresh)
-
-    scheduler.add_job(
-        _pipeline_catchup,
-        trigger=CronTrigger(day_of_week="mon-fri", hour=20, minute=40,
-                            timezone="Asia/Shanghai"),
-        id="daily_pipeline_catchup",
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
+    # 盘后: 日 K + enriched（时间由用户偏好决定）
+    _register_pipeline_job(scheduler, repo, capset, pipeline_sched=sched)
 
     # 盘后: 五档盘口 sealed 定版(时间由偏好决定, 默认15:02, 范围15:01~18:00)
     depth_sched = preferences.get_depth_finalize_time()
@@ -2199,25 +2377,17 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     )
 
     # 盘后: 龙虎榜当日榜单入库 (19:10 主跑 + 20:40 幂等补跑)
-    # 与日K管道解耦: 榜单披露晚于 15:35 管道, 且一年窗口使漏采不可逆。
+    # **不随管道时刻移动**: 榜单由上游在 18:00 之后披露，与管道跑在几点无关；
+    # 一年回溯窗口使漏采不可逆，所以它有自己的两个绝对时点。
     _register_dragon_tiger_jobs(scheduler, repo)
 
-    # 盘后: 每日名单二次成型 (16:40 定稿后补跑 + 18:10 兜供应商迟交)
-    # 解耦的理由: 名单要的是「收盘定稿」，不是「管道跑完」。15:35 那次若
-    # 拿到竞价快照，名单会写成 skipped_not_closed，而单份文件不会自己变新。
-    _register_slate_finalize_jobs(scheduler, repo)
-
-    # 盘后: 短线雷达排序体检 (17:10 主跑 + 20:10 幂等补跑)
+    # 盘后阶梯: 名单 / 雷达体检 / 手册链 / 管道补跑 —— 全部相对管道启动定义。
     # 预注册见 docs/structural-edge/prereg-heat-sort.md：只登记与重算产出物，
     # 不做任何裁决 —— 裁决在登记满 120 个交易日后按文档判据执行。
-    _register_shortline_audit_jobs(scheduler, repo)
-
-    # 盘后: 投资手册链 (16:20 主跑 + 18:20 兜底)。已覆盖最近交易日则跳过；
-    # 落后时按「行情 → 扫描 → 账户 → 回放」补齐，与数据页按钮同一条执行体。
-    _register_handbook_refresh_jobs(scheduler, repo)
+    ladder = _register_ladder(scheduler, repo, capset, pipeline_sched=sched)
 
     # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。
-    # 只热更新 app.state.capabilities(API 端点、盘后管道 _pipeline_then_refresh 均读它);
+    # 只热更新 app.state.capabilities(API 端点、盘后管道 run_pipeline_guarded 均读它);
     # 档位变化记 WARNING, 让「Key 失效」在日志/前端可见, 不再静默按旧档位打 403 端点。
     def _reprobe_capabilities():
         from app.tickflow.policy import detect_capabilities, tier_label
@@ -2266,12 +2436,14 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     scheduler.start()
     # 这一行是「今天到底定了几个闹钟」的唯一摘要。漏掉一个时点，运维就只能靠
     # 翻上面十几条 Added job 才知道它存在——而「没人知道它在跑」和「它没在跑」
-    # 在事故里长得一样。
-    _slate_slots = "+".join(f"{h:02d}:{m:02d}" for _, h, m in SLATE_FINALIZE_SLOTS)
+    # 在事故里长得一样。阶梯时刻由管道时刻推出，所以摘要必须打出两者的关系：
+    # 「管道 17:00」+「名单 18:05」放在一起才看得出阶梯跟上了没有。
     logger.info("scheduler started; instruments@%02d:%02d, pipeline@%02d:%02d, "
-                "catchup@20:40, depth@%02d:%02d, slate_finalize@%s mon-fri",
+                "depth@%02d:%02d, dragon_tiger@19:10/20:40, 阶梯 %s mon-fri",
                 inst_sched["hour"], inst_sched["minute"], sched["hour"], sched["minute"],
-                depth_sched["hour"], depth_sched["minute"], _slate_slots)
+                depth_sched["hour"], depth_sched["minute"],
+                ", ".join(f"{k}@{v or '跨日'}" for k, v in ladder.items()))
+    _warn_if_review_precedes_pipeline(sched)
     return scheduler
 
 

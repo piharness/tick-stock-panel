@@ -272,6 +272,15 @@ class _Sched:
     def add_job(self, fn, **kw):
         self.jobs.append({"fn": fn, **kw})
 
+    # 阶梯注册器是「先撤再建」（见 daily_pipeline._add_ladder_job），桩要跟上
+    # 真实调度器被用到的那部分接口面 —— 缺一个方法就 TypeError，而失败信息会
+    # 指向别处。
+    def get_job(self, job_id):
+        return next((j for j in self.jobs if j["id"] == job_id), None)
+
+    def remove_job(self, job_id):
+        self.jobs[:] = [j for j in self.jobs if j["id"] != job_id]
+
 
 def test_registers_two_slots_after_disclosure(data_dir):
     sched = _Sched()

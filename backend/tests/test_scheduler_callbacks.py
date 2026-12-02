@@ -98,6 +98,14 @@ def _grab_job_func(job_id: str, monkeypatch, tmp_path):
         def add_job(self, fn, **kw):
             self.jobs[kw["id"]] = fn
 
+        # 注册器现在是「先撤再建」（见 daily_pipeline._add_ladder_job 的注释），
+        # 桩要跟上真实调度器被用到的那部分接口面。
+        def get_job(self, job_id):
+            return self.jobs.get(job_id)
+
+        def remove_job(self, job_id):
+            self.jobs.pop(job_id, None)
+
         def start(self):
             pass
 

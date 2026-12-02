@@ -2066,26 +2066,23 @@ class PipelineScheduleIn(BaseModel):
 
 @router.put("/preferences/pipeline-schedule")
 def update_pipeline_schedule(req: PipelineScheduleIn, request: Request) -> dict:
-    """保存盘后管道调度时间并立即 reschedule。"""
+    """保存盘后管道调度时间，并把整条下游阶梯一起重排。
+
+    只 reschedule `daily_pipeline` 是不够的：名单/手册/体检/补跑的时点都是
+    「15:35 + 偏移」的算术结果。管道挪到 17:00 后，它们仍在 16:40 / 16:20 触发 ——
+    在管道启动之前跑完，页面上不会报任何错，只是当天的产物全部基于错位的数据。
+    所以重排走 `apply_pipeline_schedule`（管道 + 阶梯同一个入口），返回值里带上
+    每一级的落点与因跨日而未注册的级。
+    """
+    from app.jobs import daily_pipeline
     from app.services import preferences
+
     sched = preferences.set_pipeline_schedule(req.hour, req.minute)
-
-    # 动态 reschedule
-    from apscheduler.triggers.cron import CronTrigger
-    scheduler = getattr(request.app.state, "scheduler", None)
-    if scheduler:
-        scheduler.reschedule_job(
-            "daily_pipeline",
-            trigger=CronTrigger(
-                day_of_week="mon-fri",
-                hour=sched["hour"],
-                minute=sched["minute"],
-                timezone="Asia/Shanghai",
-            ),
-        )
-        logger.info("pipeline rescheduled to %02d:%02d mon-fri", sched["hour"], sched["minute"])
-
-    return sched
+    report = daily_pipeline.apply_pipeline_schedule(
+        getattr(request.app.state, "scheduler", None),
+        getattr(request.app.state, "repo", None),
+    )
+    return {**sched, "ladder": report["ladder"], "dropped": report["dropped"]}
 
 
 @router.put("/preferences/instruments-schedule")
