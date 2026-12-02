@@ -29,10 +29,15 @@
 """
 from __future__ import annotations
 
+import json
 import logging
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.services.fs_utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -70,16 +75,103 @@ class Item:
 @dataclass
 class _State:
     attempts: int = 0
-    next_attempt_at: float = 0.0
+    last_attempt_at: float = 0.0
+
+    @property
+    def next_attempt_at(self) -> float:
+        """由事实时间戳和退避曲线推导，不另存一份可能不一致的截止时间。"""
+        if not self.attempts:
+            return 0.0
+        step = BACKOFF_STEPS_S[min(self.attempts, len(BACKOFF_STEPS_S)) - 1]
+        return self.last_attempt_at + step
 
 
 @dataclass
 class Reconciler:
-    """按产出判据巡检。`tick()` 由调度器每 TICK_SECONDS 调一次。"""
+    """按产出判据巡检。`tick()` 由调度器每 TICK_SECONDS 调一次。
+
+    `state_path` 是失败退避的持久化位置；生产注册入口必须传入。默认时钟用墙钟而不是
+    `monotonic`：后者只能在当前进程内比较，重启后读出的时间戳没有意义。
+    """
 
     items: Sequence[Item]
-    clock: Callable[[], float] = time.monotonic
+    clock: Callable[[], float] = time.time
+    state_path: Path | str | None = None
     _states: dict[str, _State] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.state_path is None:
+            return
+        self.state_path = Path(self.state_path)
+        self._states = self._load_states(self.state_path)
+
+    @staticmethod
+    def _load_states(path: Path) -> dict[str, _State]:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, UnicodeError, json.JSONDecodeError) as e:
+            logger.warning("reconciler: 退避状态读取失败，按空状态启动: %s", e)
+            return {}
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            logger.warning("reconciler: 退避状态版本无效，按空状态启动: %s", path)
+            return {}
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, dict):
+            logger.warning("reconciler: 退避状态结构无效，按空状态启动: %s", path)
+            return {}
+
+        states: dict[str, _State] = {}
+        for item_id, raw in raw_items.items():
+            if not isinstance(item_id, str) or not isinstance(raw, dict):
+                continue
+            attempts = raw.get("attempts")
+            last_attempt_at = raw.get("last_attempt_at")
+            valid_attempts = (
+                isinstance(attempts, int) and not isinstance(attempts, bool) and attempts > 0
+            )
+            valid_timestamp = (
+                isinstance(last_attempt_at, (int, float))
+                and not isinstance(last_attempt_at, bool)
+                and math.isfinite(last_attempt_at)
+                and last_attempt_at >= 0
+            )
+            if not (valid_attempts and valid_timestamp):
+                logger.warning("reconciler: %s 的退避状态无效，已忽略", item_id)
+                continue
+            states[item_id] = _State(attempts=attempts,
+                                     last_attempt_at=float(last_attempt_at))
+        return states
+
+    def _save_states(self) -> None:
+        if self.state_path is None:
+            return
+        payload = {
+            "version": 1,
+            "items": {
+                item_id: {
+                    "attempts": state.attempts,
+                    "last_attempt_at": state.last_attempt_at,
+                }
+                for item_id, state in self._states.items()
+                if state.attempts
+            },
+        }
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(
+                self.state_path,
+                json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+            )
+        except OSError as e:
+            # 内存态仍保住本进程内的退避；告警明确说明重启后可能失去这层保护。
+            logger.warning("reconciler: 退避状态落盘失败（重启后可能丢失退避）: %s", e)
+
+    @staticmethod
+    def _reset_state(state: _State) -> None:
+        state.attempts = 0
+        state.last_attempt_at = 0.0
 
     def _state(self, item_id: str) -> _State:
         return self._states.setdefault(item_id, _State())
@@ -114,9 +206,9 @@ class Reconciler:
             ready = False
         if ready:
             if state.attempts:
-                logger.info("reconciler: %s 已产出（此前 %d 次失败）", item.id, state.attempts)
-            state.attempts = 0
-            state.next_attempt_at = 0.0
+                logger.info("reconciler: %s 已产出（此前 %d 次尝试）", item.id, state.attempts)
+                self._reset_state(state)
+                self._save_states()
             return {"id": item.id, "action": "ready"}
 
         try:
@@ -132,6 +224,10 @@ class Reconciler:
             return {"id": item.id, "action": "backoff",
                     "retry_in_s": round(state.next_attempt_at - now, 1)}
 
+        # 先记尝试再进执行体：进程被杀不会走失败处理器，但这笔记录必须已经存在。
+        state.attempts += 1
+        state.last_attempt_at = now
+        self._save_states()
         logger.info("reconciler: %s 缺失，开始产出", item.id)
         try:
             ok = item.produce()
@@ -140,16 +236,17 @@ class Reconciler:
 
         if not ok:
             return self._after_failure(item, state, "produce 返回失败")
-        state.attempts = 0
-        state.next_attempt_at = 0.0
+        self._reset_state(state)
+        self._save_states()
         logger.info("reconciler: %s 本轮产出完成", item.id)
         return {"id": item.id, "action": "produced"}
 
     def _after_failure(self, item: Item, state: _State, error: object) -> dict:
-        state.attempts += 1
         step = BACKOFF_STEPS_S[min(state.attempts, len(BACKOFF_STEPS_S)) - 1]
-        state.next_attempt_at = self.clock() + step
-        logger.warning("reconciler: %s 产出失败（第 %d 次），%ds 后再试: %s",
+        # 正常失败时把起点刷新到完成时刻，长任务不会在做完时把等待窗口耗尽。
+        state.last_attempt_at = self.clock()
+        self._save_states()
+        logger.warning("reconciler: %s 第 %d 次尝试失败，%ds 后再试: %s",
                        item.id, state.attempts, step, error)
         return {"id": item.id, "action": "failed", "attempts": state.attempts,
                 "retry_in_s": step, "error": str(error)}

@@ -247,3 +247,11 @@ async def test_start_scheduler_registers_the_whole_ladder(monkeypatch, tmp_path)
         assert _hm(scheduler, dp.DRAGON_TIGER_JOB_ID) == "19:10"
     finally:
         scheduler.shutdown(wait=False)
+
+
+def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
+    """生产入口必须接状态文件；只在引擎里支持持久化而注册时漏传，重启仍会清零。"""
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    rec = dp._register_reconciler(_sched(), repo)
+
+    assert rec.state_path == tmp_path / "user_data" / "reconciler_state.json"

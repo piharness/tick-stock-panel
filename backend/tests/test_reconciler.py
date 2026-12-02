@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -107,6 +108,165 @@ def test_failure_backs_off_then_retries():
     clock.advance(BACKOFF_STEPS_S[0])      # 窗口过了 → 再试
     rec.tick()
     assert boom["n"] == 2
+
+
+def test_backoff_and_its_curve_survive_restarts(tmp_path):
+    """重启只能换 Reconciler 实例，不能把一次持续失败变回「第一次尝试」。"""
+    clock = _Clock()
+    boom = {"n": 0}
+
+    def _produce():
+        boom["n"] += 1
+        raise RuntimeError("账本残缺")
+
+    item, _ = _item(produce=_produce)
+    path = tmp_path / "reconciler_state.json"
+    first = Reconciler([item], clock=clock, state_path=path)
+
+    assert first.tick()[0]["action"] == "failed"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved == {
+        "version": 1,
+        "items": {"thing": {"attempts": 1, "last_attempt_at": 1000.0}},
+    }, "落盘的是墙钟时间戳；next_attempt_at 必须由退避曲线推导，不能另存一份"
+
+    clock.advance(60)
+    second = Reconciler([item], clock=clock, state_path=path)
+    out = second.tick()[0]
+    assert out["action"] == "backoff"
+    assert out["retry_in_s"] == BACKOFF_STEPS_S[0] - 60
+    assert boom["n"] == 1
+
+    clock.advance(BACKOFF_STEPS_S[0] - 60)
+    assert second.tick()[0]["retry_in_s"] == BACKOFF_STEPS_S[1]
+    assert boom["n"] == 2
+
+    clock.advance(60)
+    third = Reconciler([item], clock=clock, state_path=path)
+    out = third.tick()[0]
+    assert out["action"] == "backoff"
+    assert out["retry_in_s"] == BACKOFF_STEPS_S[1] - 60, "失败档位也必须跨重启保留"
+    assert boom["n"] == 2
+
+
+def test_restart_during_produce_keeps_the_recorded_attempt(tmp_path):
+    """进程被杀不会走失败处理器；尝试记录必须在调用 produce 之前就落盘。"""
+    clock = _Clock()
+    calls = []
+
+    def _killed():
+        calls.append("produce")
+        raise SystemExit(137)
+
+    item, _ = _item(produce=_killed)
+    path = tmp_path / "reconciler_state.json"
+    first = Reconciler([item], clock=clock, state_path=path)
+
+    with pytest.raises(SystemExit):
+        first.tick()
+    assert json.loads(path.read_text(encoding="utf-8"))["items"]["thing"] == {
+        "attempts": 1, "last_attempt_at": 1000.0,
+    }
+
+    clock.advance(60)
+    restarted = Reconciler([item], clock=clock, state_path=path)
+    assert restarted.tick()[0]["action"] == "backoff"
+    assert calls == ["produce"], "重启不能把正在进行时被杀的那次尝试抹掉"
+
+
+def test_long_failed_attempt_backs_off_from_its_completion(tmp_path):
+    """任务运行了一小时才失败时，开始时的 5 分钟窗口早已过去，必须刷新起点。"""
+    clock = _Clock()
+    calls = []
+
+    def _slow_failure():
+        calls.append("produce")
+        clock.advance(3600)
+        return False
+
+    item, _ = _item(produce=_slow_failure)
+    path = tmp_path / "reconciler_state.json"
+    assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "failed"
+    assert json.loads(path.read_text(encoding="utf-8"))["items"]["thing"][
+        "last_attempt_at"
+    ] == 4600.0
+
+    clock.advance(60)
+    out = Reconciler([item], clock=clock, state_path=path).tick()[0]
+    assert out["action"] == "backoff"
+    assert out["retry_in_s"] == BACKOFF_STEPS_S[0] - 60
+    assert calls == ["produce"]
+
+
+def test_success_clears_persisted_backoff(tmp_path):
+    clock = _Clock()
+    ok = {"value": False}
+    item, _ = _item(produce=lambda: ok["value"])
+    path = tmp_path / "reconciler_state.json"
+
+    assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "failed"
+    clock.advance(BACKOFF_STEPS_S[0])
+    ok["value"] = True
+    assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "produced"
+    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+
+    clock.advance(1)
+    ok["value"] = False
+    out = Reconciler([item], clock=clock, state_path=path).tick()[0]
+    assert out["action"] == "failed"
+    assert out["attempts"] == 1
+    assert out["retry_in_s"] == BACKOFF_STEPS_S[0]
+
+
+def test_ready_from_the_other_entry_clears_persisted_backoff(tmp_path):
+    """过渡期的旧阶梯也可能产出；verify 看见成品时要清掉先前的退避。"""
+    clock = _Clock()
+    ready = {"value": False}
+    item, _ = _item(verify=lambda: ready["value"], produce=lambda: False)
+    path = tmp_path / "reconciler_state.json"
+
+    assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "failed"
+    ready["value"] = True
+    out = Reconciler([item], clock=clock, state_path=path).tick()[0]
+
+    assert out["action"] == "ready"
+    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+
+
+def test_corrupt_state_file_degrades_to_an_empty_history(tmp_path):
+    """状态证据坏了不该让巡检本身启动失败；本轮仍按无历史处理。"""
+    path = tmp_path / "reconciler_state.json"
+    path.write_text("{ not json", encoding="utf-8")
+    item, calls = _item()
+
+    out = Reconciler([item], state_path=path).tick()
+
+    assert out[0]["action"] == "produced"
+    assert calls == ["produce"]
+
+
+def test_state_write_failure_keeps_the_in_memory_backoff(tmp_path, monkeypatch):
+    """磁盘不可写要显式告警，但不能让同一个进程内每 60 秒重跑一次。"""
+    def _disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("app.jobs.reconciler.atomic_write_text", _disk_full)
+    clock = _Clock()
+    item, called = _item(produce=lambda: called.append(1) or False)
+    rec = Reconciler([item], clock=clock, state_path=tmp_path / "state.json")
+
+    assert rec.tick()[0]["action"] == "failed"
+    clock.advance(60)
+    assert rec.tick()[0]["action"] == "backoff"
+    assert called == [1]
+
+
+def test_default_clock_is_wall_time_for_persistent_timestamps():
+    """monotonic 只适合进程内测间隔，其数值在另一个进程里没有可比性。"""
+    item, _ = _item()
+    rec = Reconciler([item])
+
+    assert abs(rec.clock() - time.time()) < 2
 
 
 def test_failure_returning_false_also_backs_off():

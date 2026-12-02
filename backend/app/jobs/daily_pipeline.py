@@ -2531,7 +2531,10 @@ def _register_reconciler(scheduler, repo):
     """
     from app.jobs.reconciler import TICK_SECONDS, Reconciler
 
-    reconciler = Reconciler([_slate_reconciler_item(repo)])
+    reconciler = Reconciler(
+        [_slate_reconciler_item(repo)],
+        state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
+    )
     scheduler.add_job(
         reconciler.tick,
         trigger=IntervalTrigger(seconds=TICK_SECONDS),
