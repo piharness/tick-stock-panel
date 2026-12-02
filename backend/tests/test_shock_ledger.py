@@ -157,3 +157,54 @@ def test_build_已结算事件不带_latest(tmp_path):
     assert ev["verdict"] == "confirmed"
     assert "latest" not in ev["settle"]
     assert b["scoreboard"]["n_confirmed"] == 1
+    assert b["live_start"] == shock_rules.LEDGER_LIVE_START
+
+
+def test_scoreboard_只统计前向台账不混历史回放():
+    events = [
+        {"date": "2005-06-24", "verdict": "confirmed", "settle": {"t20": {"ret_pct": 5.0}}},
+        {"date": "2014-10-29", "verdict": "confirmed", "settle": {"t20": {"ret_pct": 4.0}}},
+        {"date": "2025-06-24", "verdict": "confirmed", "settle": {"t20": {"ret_pct": 6.0}}},
+        {"date": "2026-04-08", "verdict": "failed", "settle": {"t20": {"ret_pct": 2.0}}},
+    ]
+    sb = sl._scoreboard(events)
+    assert sb["n_events"] == 2          # 只计 2025-05-07 起的实测
+    assert sb["n_settled"] == 2
+    assert sb["n_confirmed"] == 1
+    assert sb["confirm_rate_pct"] == 50.0
+    assert sb["confirmed_f20_median_pct"] == 6.0   # 只从实测组取，不含 2005/2014
+
+
+def test_sync_历史回放段不进台账(tmp_path):
+    """2005 年的冲击（< LEDGER_LIVE_START）不该被预登记进前向台账。"""
+    n = 80
+    spike_at = 40
+    dates = [date(2005, 1, 5) + timedelta(days=i) for i in range(n)]
+    med = [0.002] * n
+    med[spike_at] = 0.07
+    above = []
+    for i in range(n):
+        if i < spike_at:
+            above.append(0.08 + 0.001 * i)
+        elif i == spike_at:
+            above.append(above[-1] + 0.20)
+        else:
+            above.append(above[-1] + 0.03)
+    amt = [1.0e12] * n
+    amt[spike_at] = 1.1e12
+    h = shock_rules.detect(pl.DataFrame({
+        "date": dates, "up_count": [4000] * n, "down_count": [1300] * n,
+        "above_ma20_pct": above, "median_pct": med, "total_amount": amt,
+        "limit_up": [50] * n, "first_board": [40] * n, "max_consecutive": [5] * n,
+        "phase": ["repair"] * n, "state": ["weak"] * n,
+    }))
+    px = _px(h["date"].to_list())
+    (tmp_path / "regime_history").mkdir()
+    h.write_parquet(tmp_path / "regime_history" / "part.parquet")
+    sl.narrative_ledger._index_px = lambda _d: px  # type: ignore[assignment]
+    sl.narrative_ledger._recent_amount = lambda *a, **k: {}  # type: ignore[assignment]
+
+    r = sl.sync(tmp_path)
+    assert r["added"] == 0
+    led = json.loads(sl.ledger_path(tmp_path).read_text(encoding="utf-8"))
+    assert len(led["events"]) == 0

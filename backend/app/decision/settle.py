@@ -289,8 +289,29 @@ def entry_session_state(data_dir: Path, entry: str) -> tuple[str, str]:
 
     - 过去的交易日：分区不会再变，`quote_ts` **存在**且早于 15:00 才拒绝
       （那是真脏数据，等下去也不会好）；`quote_ts` 缺失则放行。
-    - 今天：必须由 `quote_ts ≥ 15:00` 作证；缺失只能是 `unknown`，不放行。
+    - 今天：`quote_ts ≥ 15:00`（实时收盘快照）与 `quote_ts` 全空（盘后批量
+      权威定稿）都判 closed；`quote_ts` 非空且早于 15:00 才判 intraday 拒绝。
+      这一改的背景见下「null 不是盘中」。
     - 未来：`future`，不放行。
+
+    **为什么「今天 + `quote_ts` 全空」是 closed 而不是 unknown（2026-12-02 修订）。**
+    旧实现把「今天 + 读不到 quote_ts」判 unknown，理由是「无法证明已收盘」。但
+    这个理由混淆了 `quote_ts` 的两种缺失形态，而只有其中一种需要警惕：
+
+    - 盘中快照必然带**非空**时间戳：实时 flush 的 `_build_daily` /
+      `sync_daily_by_quotes` 都把 `timestamp` 映射成 `quote_ts`（见
+      `data_integrity.py` 顶部判据「仅实时 flush 写入真实值」）。所以盘中快照
+      走的是「非空且 < 15:00」那一支，与这里无关。
+    - `quote_ts` 全空（列缺失或整列为 null）只可能是**盘后批量写入的权威历史**：
+      `data_integrity.py` 的判据正是 `null → batch 拉取 / 盘后计算写入的权威
+      历史 → 完整`。批量的官方源不逐行带快照时间戳，所以整列为空。
+
+    于是「今天 + 全空」恰恰是「盘后管道已用官方收盘数据定稿」的证据，判 unknown
+    会让名单（slate）与结算在**批量权威定稿日**永久卡死——2026-12-02 实况：
+    enriched 当日 5,575 行、raw daily 当日 5,575 行全部 `quote_ts=null`（batch
+    权威），名单却报 `skipped_not_closed`，而维护页显示行情已是最新（绿）。
+    `data_integrity` 与 `entry_session_state` 对「全空」的语义必须一致，
+    否则「数据齐了」与「名单能出」是两套口径（复发母题 #1）。
 
     这一支与 `_settle_pick` 里其他挂起态一样**不写盘**：它等的是收盘，
     不是"再试一次就有"。
@@ -305,8 +326,10 @@ def entry_session_state(data_dir: Path, entry: str) -> tuple[str, str]:
         return "closed", "过去的交易日"
     if entry == today:
         if ts is None:
-            return "unknown", (
-                f"entry={entry} 是今天且 quote_ts 读不到：无法证明已收盘")
+            # 列缺失 / 整列为 null = 盘后批量权威定稿（官方源不逐行带时间戳）。
+            # 盘中快照必然带非空时间戳，走下一支「早于 15:00」。见函数 docstring。
+            return "closed", (
+                f"entry={entry} 是今天且 quote_ts 全空 = 盘后批量权威定稿")
         if ts >= CLOSE_HHMMSS:
             return "closed", f"quote_ts={ts} ≥ {CLOSE_HHMMSS}"
         return "intraday", f"quote_ts={ts} 早于 {CLOSE_HHMMSS}，是盘中快照"

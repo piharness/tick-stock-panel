@@ -451,6 +451,39 @@ function EventRow({ e }: { e: NarrativeShockEvent }) {
   )
 }
 
+/** 进行中的冲击：一句话状态。账本里唯一「现在」要读的东西，单独拎出来，不埋进历史表。 */
+function OpenStrip({ e }: { e: NarrativeShockEvent }) {
+  const s = e.settle
+  const f = e.frozen
+  const days = s.latest?.days
+  return (
+    <div className="mt-4 border-l-2 border-warning bg-warning/[0.04] py-2.5 pl-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-[13px] font-medium text-foreground">进行中 · {e.date} 点火</span>
+        <Tag tone="warn">{REGIME_LABEL[e.regime] ?? e.regime} · 首仓 {e.cap_pct}%</Tag>
+        <span className="font-mono text-[11px] tabular-nums text-muted">
+          第 {days ?? 0} 天 · 涨停 {f.limit_up} 家 · 广度 {f.above20_pct}%
+        </span>
+      </div>
+      <p className="mt-1 text-[12px] leading-[1.7] text-secondary">
+        T+1{' '}
+        <span className={cn('font-mono tabular-nums', cellTone(s.t1?.ret_pct))}>
+          {s.t1 ? `${sgn(s.t1.ret_pct)}%` : '待'}
+        </span>
+        {s.latest ? (
+          <>
+            {' '}· 至今{' '}
+            <span className={cn('font-mono tabular-nums', cellTone(s.latest.ret_pct))}>
+              {sgn(s.latest.ret_pct)}%（第 {s.latest.days} 天）
+            </span>
+          </>
+        ) : null}
+        。第 3 个交易日收盘结算：广度 ≥{e.thresholds.above20_min_pct}%。
+      </p>
+    </div>
+  )
+}
+
 function ScoreRow({
   label, actual, prior, note,
 }: {
@@ -481,6 +514,10 @@ export function ShockLedger({
   compact?: boolean
 }) {
   const events = block?.events ?? []
+  const liveStart = block?.live_start ?? '2025-05-07'
+  const openEvents = events.filter(e => e.verdict === 'open')
+  const liveEvents = events.filter(e => e.verdict !== 'open' && e.date >= liveStart)
+  const priorEvents = events.filter(e => e.date < liveStart)
   const audit = events.find(e => e.audit)?.audit
   const sb = block?.scoreboard
   const read = sb?.status === 'readable'
@@ -519,7 +556,9 @@ export function ShockLedger({
         </div>
       ) : null}
 
-      <div className="mt-8 overflow-x-auto">
+      {openEvents.map(e => <OpenStrip key={e.date} e={e} />)}
+
+      <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[760px] border-collapse text-left">
           <thead>
             <tr className="border-b border-border text-[11px] tracking-[0.06em] text-muted">
@@ -534,18 +573,36 @@ export function ShockLedger({
             </tr>
           </thead>
           <tbody>
-            {events.length === 0 ? (
+            {[...openEvents, ...liveEvents].length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-6 text-[12px] text-muted">
                   {loading ? '读取中…' : '账本为空：还没有满足条件的冲击日。'}
                 </td>
               </tr>
             ) : (
-              events.map(e => <EventRow key={e.date} e={e} />)
+              [...openEvents, ...liveEvents].map(e => <EventRow key={e.date} e={e} />)
             )}
           </tbody>
         </table>
       </div>
+
+      {priorEvents.length > 0 ? (
+        <details className="group mt-2 border-t border-border">
+          <summary className="flex cursor-pointer select-none list-none items-baseline gap-2 py-2.5 text-[12px] text-muted transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <span className="shrink-0 transition-transform duration-150 group-open:rotate-90">›</span>
+            <span>
+              展开全部历史（2005 年以来 {priorEvents.length} 条 · 冻结先验，不参与记分板）
+            </span>
+          </summary>
+          <div className="overflow-x-auto pb-4">
+            <table className="w-full min-w-[760px] border-collapse text-left">
+              <tbody>
+                {priorEvents.map(e => <EventRow key={e.date} e={e} />)}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ) : null}
 
       {audit ? <AuditCard a={audit} /> : null}
 
@@ -594,8 +651,8 @@ export function ShockLedger({
               不代表 20 日一定亏。账本照实记，不替规则掩饰。
             </li>
             <li>
-              <span className="text-foreground">台账起点是 2025-05</span>，因为 regime_history 从那里开始。
-              2014 年以来的 80 次冲击只作为先验，不混入实测——两段口径不同，混在一起等于改历史。
+              <span className="text-foreground">实测从 2025-05-07 起</span>逐日预登记；更早的冲击是历史回放（折叠区），
+              只作冻结先验、不参与记分板——两段口径不同，混在一起等于改历史。
             </li>
           </ul>
         </div>

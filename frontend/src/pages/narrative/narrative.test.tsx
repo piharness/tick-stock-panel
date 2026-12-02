@@ -90,6 +90,7 @@ const ledger = vi.hoisted(() => ({
     shocks: {
       ok: true, as_of: '2026-11-27', rules_version: 1, stale: false,
       coverage: { start: '2025-05-07', end: '2026-11-27', days: 382 },
+      live_start: '2025-05-07',
       events: [
         {
           date: '2026-11-27', rules_version: 1, regime: 'washout', cap_pct: 25,
@@ -119,6 +120,23 @@ const ledger = vi.hoisted(() => ({
             t20: { date: '2026-05-11', ret_pct: 7.75, mdd_pct: -7.79 },
           },
           verdict: 'failed', verdict_at: '2026-04-13', settled_through: '2026-11-27',
+        },
+        {
+          date: '2014-10-29', rules_version: 1, regime: 'repair', cap_pct: 40,
+          frozen: {
+            date: '2014-10-29', med_ret_pct: 4.5, limit_up: 90, first_board: 60,
+            first_board_share_pct: 66.7, max_consec: 4, above20_prev_pct: 20.0,
+            above20_pct: 45.0, d_above_pp: 25.0, up_share_pct: 90.0,
+            amount_yi: 15000, amt_ratio: 1.1,
+          },
+          thresholds: { price_above: 2400, above20_min_pct: 50, amt_min_yi: 12000, stop_below: 2350, stop_pct: -2.0 },
+          settle: {
+            t1: { date: '2014-10-30', ret_pct: 0.5, low_pct: -0.5 },
+            t3: { date: '2014-11-03', ret_pct: 2.0, above20_pct: 48.0, above20_need_pct: 50.0, amt_keep: 0.9, confirmed: true },
+            t5: { date: '2014-11-05', ret_pct: 3.0 },
+            t20: { date: '2014-12-01', ret_pct: 8.0, mdd_pct: -5.0 },
+          },
+          verdict: 'confirmed', verdict_at: '2014-11-03', settled_through: '2026-11-27',
         },
       ],
       scoreboard: {
@@ -234,6 +252,10 @@ it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   expect(text).toContain('假设记分板')
   expect(text).toContain('2026-04-08')
   expect(text).toContain('待结算')
+  // 冲击账本：进行中的单独拎出，历史回放折叠
+  expect(text).toContain('进行中')
+  expect(text).toContain('展开全部历史')
+  expect(text).toContain('冻结先验')
   expect(text).toContain('仓位 25% · 叙事 1 条排除')
   expect(text).toContain('低位急涨')
   expect(text).toContain('冲击在 11-27')

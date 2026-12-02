@@ -1550,6 +1550,8 @@ export interface NarrativeShockEvent {
 export interface NarrativeShocks extends NarrativeBlock {
   rules_version?: number
   coverage?: { start: string; end: string; days: number } | null
+  /** 前向台账起点：此前的冲击是历史回放（冻结先验），不参与记分板。 */
+  live_start?: string
   stale?: boolean
   events?: NarrativeShockEvent[]
   scoreboard?: {

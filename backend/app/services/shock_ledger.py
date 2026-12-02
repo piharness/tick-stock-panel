@@ -237,6 +237,8 @@ def sync(data_dir: Path) -> dict:
         if not flag:
             continue
         d0 = dates[i]
+        if d0 < shock_rules.LEDGER_LIVE_START:
+            continue  # 历史回放段不进前向台账，只作冻结先验
         if d0 in known:
             continue
         reg = str(hist["regime"][i])
@@ -284,7 +286,9 @@ def sync(data_dir: Path) -> dict:
 # ---------------------------------------------------------------- 读给页面
 
 def _scoreboard(events: list[dict]) -> dict:
-    settled = [e for e in events if e.get("verdict") in ("confirmed", "failed")]
+    # 只统计前向台账（LEDGER_LIVE_START 起）——历史回放段是冻结先验，不参与实测。
+    live = [e for e in events if e.get("date", "") >= shock_rules.LEDGER_LIVE_START]
+    settled = [e for e in live if e.get("verdict") in ("confirmed", "failed")]
     conf = [e for e in settled if e["verdict"] == "confirmed"]
     rate = round(len(conf) / len(settled) * 100, 1) if settled else None
 
@@ -298,7 +302,7 @@ def _scoreboard(events: list[dict]) -> dict:
 
     failed = [e for e in settled if e["verdict"] == "failed"]
     return {
-        "n_events": len(events),
+        "n_events": len(live),
         "n_settled": len(settled),
         "n_confirmed": len(conf),
         "confirm_rate_pct": rate,
@@ -352,6 +356,7 @@ def build(data_dir: Path) -> dict:
         "as_of": led.get("updated_at") or dates[-1],
         "rules_version": led.get("rules_version", shock_rules.RULES_VERSION),
         "coverage": led.get("coverage"),
+        "live_start": shock_rules.LEDGER_LIVE_START,
         "stale": stale,
         "events": events,
         "scoreboard": _scoreboard(events),
