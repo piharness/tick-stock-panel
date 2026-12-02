@@ -11,8 +11,9 @@
 1. 同域仍然严格串行(拆的是域之间的耦合, 不是把互斥拆掉);
 2. 跨域真的能并行 —— 而且**必须三手同粒度**: 单飞、重任务槽、重任务容量。
    少拆任何一手, 阻塞点只是从 create() 挪到 acquire()/slot();
-3. handbook 仍在行情域: 它的「补行情」段直接调 `daily_pipeline.run_now`,
-   给它独立域等于允许两条管道并发读改写同一批文件。
+3. handbook 仍在行情域: 它的「补行情」段直接跑盘后管道
+   (`daily_pipeline.run_pipeline_guarded`), 给它独立域等于允许两条管道并发读改写
+   同一批文件。
 """
 from __future__ import annotations
 
@@ -225,6 +226,40 @@ def test_slate_runs_while_market_domain_holds_everything(env):
     assert ran == ["slate"]
     kinds = [j["kind"] for j in store.list_recent(10) if j["status"] == "succeeded"]
     assert "slate" in kinds
+
+
+def test_run_tracked_translates_failed_result_into_failed_job(env):
+    """执行体用**返回值**表达失败时, `_run_tracked` 必须记 failed。
+
+    2026-12-02 的现场: 名单定稿把异常折成 `{"status": "failed"}` 返回, 而
+    `_run_tracked` 只认「有没有抛」—— 于是任务列表全绿, 当天却没有名单。
+    「跑完了」和「产出了」在记录里必须是两件事, 翻译点只有这一个。
+    """
+    store, _ = env
+    ok = dp._run_tracked(
+        lambda on_progress=None: {"status": "failed", "reason": "名单算不出来"},
+        "slate", kind="slate",
+    )
+
+    assert ok is False, "返回 failed 被记成 succeeded —— 页面全绿而当天没有产物"
+    job = next(j for j in store.list_recent(5) if j["kind"] == "slate")
+    assert job["status"] == "failed"
+    assert "名单算不出来" in (job.get("error") or "")
+
+
+def test_run_tracked_still_accepts_other_status_dicts(env):
+    """只有 `status == "failed"` 才算失败: `disabled` / `skipped` 是正常结论。
+
+    负控 —— 没有它, 上面那条可以用「任何 dict 都判失败」通过, 而那样会把
+    「今天没有要发的卡」记成故障。
+    """
+    store, _ = env
+    for status in ("disabled", "created"):
+        ok = dp._run_tracked(
+            lambda on_progress=None, _s=status: {"status": _s},
+            "slate", kind="slate",
+        )
+        assert ok is True, status
 
 
 def test_handbook_still_yields_to_the_market_pipeline(env):

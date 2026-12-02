@@ -634,12 +634,14 @@ def _ran_at_or_after(pull: PullConfig, target: datetime) -> bool:
 
 
 def _is_scheduled_day(now: datetime, pull: PullConfig) -> bool:
-    """今天 (北京时间) 是否为固定时刻模式的计划日: 周期 + 交易日过滤。
+    """今天 (北京时间) 是否为固定时刻模式的计划日: 周期 + 星期过滤。
 
     weekly: schedule_day 1=周一..7=周日, 越界 (手改 config.json) 视为 1;
     monthly: schedule_day 1..31, 短月无该日则当月自然不命中 (该月跳过);
-    trading_only: 跳过周六日 — 法定节假日无法离线判定, 仍会按期尝试,
-    拉取幂等且失败仅记 last_status, 不影响后续调度。
+    trading_only: 周末直接不命中。**节假日不在这里判** —— 这里同时被
+    `_next_scheduled_target` 用来推未来日期, 而交易日探针只回答「今天」,
+    拿它去问明天的结果是没有意义的下一次运行时间。节假日在真正执行那一刻
+    由 `_holiday_skip` 拦, 见那里的说明。
     """
     period = pull.schedule_period or "daily"
     if period == "weekly":
@@ -651,6 +653,36 @@ def _is_scheduled_day(now: datetime, pull: PullConfig) -> bool:
         if now.day != day:
             return False
     return not (pull.schedule_trading_only and now.isoweekday() > 5)
+
+
+def _is_trading_day(now: datetime | None = None) -> bool | None:
+    """今天是否 A 股交易日 (True/False/None=未知)。单独包一层便于测试注入。
+
+    与 `daily_pipeline._is_trading_day` 同一口径, 都指到 `services.trading_day`
+    的探针 —— 「交易日」只能有一个定义点。
+    """
+    from app.services.trading_day import is_trading_day
+
+    return is_trading_day(now)
+
+
+def _holiday_skip(pull: PullConfig, now: datetime) -> bool:
+    """`trading_only` 且今天是法定休市日 → 跳过本轮 (True)。
+
+    为什么不能只判周六日: 国庆/春节整周都是工作日, 每天照拉一遍概念/行业 ——
+    而这两个源是 fanout 逐板块请求, 单轮几百次, 当天却没有任何新数据。这与
+    `daily_pipeline._only_trading_days` 是同一个坑, 判据也必须同源。
+
+    判不出来(None)时按交易日处理: 宁可多拉一次 (拉取幂等), 不能因为日历读不到
+    就整天静默不拉 —— 那种坏法在页面上只表现为「数据没更新」。
+    """
+    if not pull.schedule_trading_only:
+        return False
+    try:
+        return _is_trading_day(now) is False
+    except Exception as e:  # noqa: BLE001 — 探针失败不得停掉这个数据源
+        logger.warning("PullScheduler: 交易日判定失败(按交易日处理): %s", e)
+        return False
 
 
 def _next_scheduled_target(now: datetime, hhmm: str, pull: PullConfig) -> datetime:
@@ -683,6 +715,9 @@ class PullScheduler:
         self._tasks: dict[str, asyncio.Task] = {}
         self._running = False
         self._loop: asyncio.AbstractEventLoop | None = None
+        #: 休市跳过只记一次日志: 分片轮询 60s 一轮, 不节流会在整周假期里刷上千行
+        #: 「今日休市」, 把真正要看的那条冲掉。
+        self._holiday_logged: dict[str, str] = {}
 
     def start(self, data_dir) -> None:
         """启动调度（在 lifespan startup 调用，主事件循环内）。"""
@@ -813,8 +848,19 @@ class PullScheduler:
                 _is_scheduled_day(now, fresh.pull)
                 and now >= target and not _ran_at_or_after(fresh.pull, target)
             ):
-                await self._execute_pull(fresh, store)
-                continue
+                # 节假日守卫必须在**执行时刻**判, 且不能写 last_run:
+                # 写了就变成「今天已经拉过」, 节后第一天会被这枚假戳挡住。
+                if _holiday_skip(fresh.pull, now):
+                    day = now.date().isoformat()
+                    if self._holiday_logged.get(config_id) != day:
+                        self._holiday_logged[config_id] = day
+                        logger.info(
+                            "PullScheduler: %s 今日休市, 跳过本轮 (不改 last_run)",
+                            config_id,
+                        )
+                else:
+                    await self._execute_pull(fresh, store)
+                    continue
             nxt = _next_scheduled_target(now, hhmm, fresh.pull)
             # 预告下次运行时间 (UTC ISO, 与间隔制同口径), 供前端展示
             nxt_iso = nxt.astimezone(UTC).isoformat()

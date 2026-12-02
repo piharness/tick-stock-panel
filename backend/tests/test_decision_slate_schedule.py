@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import pytest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.jobs import daily_pipeline as dp
@@ -88,13 +89,50 @@ def test_finalize_pins_today_instead_of_the_latest_partition(monkeypatch):
     assert out["status"] == "created"
 
 
-def test_finalize_never_raises(monkeypatch):
-    """定时任务的异常不得冒到调度器主循环；失败要落成可读的返回。"""
+def test_finalize_raises_so_the_job_boundary_can_mark_failed(monkeypatch):
+    """算不出来时必须冒泡到 `_run_tracked`（唯一的失败边界），不许自己吞成返回值。
+
+    旧实现把异常折成 `{"status": "failed"}` 返回，而 `_run_tracked` 只认「有没有
+    抛异常」—— 于是任务列表记 succeeded：页面全绿，当天没有名单，且没有任何地方
+    会再去看一眼。「定时任务的异常不得冒到调度器主循环」这条纪律由 `_run_tracked`
+    的 except 履行，任务体再吞一次就是第二套失败表示。
+    """
 
     def boom(*a, **k):
         raise RuntimeError("名单算不出来")
 
     monkeypatch.setattr("app.decision.producer.run_decision_stage", boom)
+    with pytest.raises(RuntimeError, match="名单算不出来"):
+        dp._run_slate_finalize(repo=object())
+
+
+@pytest.mark.parametrize("status", ["skipped_not_closed", "skipped_no_data", "failed"])
+def test_finalize_treats_a_non_ready_slate_as_not_delivered(monkeypatch, status):
+    """跑完不等于交付：名单没成立就要报失败。
+
+    这一级阶梯存在的唯一理由就是「今天要有一份成立的名单」。`skipped_not_closed`
+    （拿到竞价快照）与 `skipped_no_data`（今日分区没落）都意味着单份文件不会自己
+    变新，今天不会再有名单了 —— 下一级 18:10 才是下一次机会。记成 succeeded 等于
+    把「缺一天」写成「已交付」。
+    """
+
+    def fake_stage(repo, engine, *, today=None):
+        return {"status": "disabled",
+                "slate": {"status": status, "as_of": "2026-11-13", "reason": "x"}}
+
+    monkeypatch.setattr("app.decision.producer.run_decision_stage", fake_stage)
+    with pytest.raises(RuntimeError, match="名单未成立"):
+        dp._run_slate_finalize(repo=object())
+
+
+@pytest.mark.parametrize("status", ["ready", "empty"])
+def test_finalize_accepts_both_ready_states(monkeypatch, status):
+    """`empty` 也是成立的名单：全市场都不满足 ≠ 没算。负控 —— 没有它上面那条
+    可以用「任何 slate 都报失败」通过。"""
+
+    def fake_stage(repo, engine, *, today=None):
+        return {"status": "disabled", "slate": {"status": status, "as_of": "2026-11-13"}}
+
+    monkeypatch.setattr("app.decision.producer.run_decision_stage", fake_stage)
     out = dp._run_slate_finalize(repo=object())
-    assert out["status"] == "failed"
-    assert "名单算不出来" in out["reason"]
+    assert out["slate"]["status"] == status

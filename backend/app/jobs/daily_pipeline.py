@@ -1157,6 +1157,39 @@ def run_now(
     return result
 
 
+def run_pipeline_guarded(repo, capset, on_progress: ProgressCb | None = None, **kwargs) -> dict:
+    """盘后管道的**定时执行信封**: 实时行情暂停 + 内存缓存刷新 + 实时能力集。
+
+    为什么要有这一层：`run_now` 有三个入口（cron 定时、`/api/pipeline/run` 手动、
+    维护链 `maintenance.run_all`），三处此前各写了一份其中的一部分 —— 只有前两个
+    暂停了行情、刷新了缓存，维护链两样都没有。于是同一条管道：
+
+    - 盘中手动触发维护时与实时 flush 抢同一批 parquet（暂停正是为这件事存在的）；
+    - 跑完内存里的 enriched 不重算，`live_agg` 的昨日连板基准停在旧交易日 ——
+      这正是 cron 路径 2026-11-30 修过、又从维护入口完整复现的那个 bug。
+
+    边界写清楚：API 手动触发仍然走 `api/pipeline._submit_job`（它额外持有长任务
+    执行器与 job 记账），只用本函数管「暂停 + 刷缓存」那一半 —— 所以这里**先看
+    是不是已经暂停着**：`paused()` 的 owner 就是当前 job id，同一个 owner 进两次
+    会在内层退出时把键删掉，外层还以为暂停着，而行情已经开始写盘。
+    """
+    app_state = _get_app_state()
+    # 用 app.state 上的**实时** capset（周期重探会热更新它），而非调用方启动时
+    # 捕获的那份 —— 否则 Key 中途过期/续费后仍按旧档位打端点。
+    capset_live = getattr(app_state, "capabilities", None) or capset
+    qs = getattr(app_state, "quote_service", None) if app_state else None
+    try:
+        if qs is not None and not qs.is_paused():
+            with qs.paused():
+                return run_now(repo, capset_live, on_progress=on_progress, **kwargs)
+        return run_now(repo, capset_live, on_progress=on_progress, **kwargs)
+    finally:
+        # 即便有阶段软失败（run_now 末尾抛 PipelineStageError），已落盘的日K/enriched
+        # 仍需刷进内存缓存。放 finally 保证部分成功也生效；异常继续上抛，由调用方
+        # 的任务记账标记 failed。
+        repo.refresh_cache()
+
+
 def run_adj_factor_sync(
     repo: KlineRepository,
     capset: CapabilitySet,
@@ -1369,6 +1402,14 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
         # 通道按写域选: 行情域等重任务容量, 决策域直达 —— 后者正是「16:40 的名单
         # 不必等 50 分钟的行情管道」那一条。
         result = run_job(job_id, lambda: fn(on_progress=progress))
+        # 返回契约: 「没抛异常」只说明这段代码跑完了, 不说明它产出了东西。执行体
+        # 若用返回值表达失败 (`{"status": "failed"}`), 必须在**这个唯一收口**翻译
+        # 成任务失败 —— 否则页面全绿而当天没有产物, 且没有任何地方会再去看一眼。
+        # 2026-12-02 的现场: 名单定稿就是这条路径, 失败被记成 succeeded。
+        if isinstance(result, dict) and result.get("status") == "failed":
+            raise RuntimeError(
+                f"{job_label} 返回 failed: {result.get('reason') or result}"
+            )
         job_store.succeed(job_id, result)
         succeeded = True
         logger.info("scheduled %s completed: job_id=%s", job_label, job_id)
@@ -1800,21 +1841,35 @@ def _run_slate_finalize(repo) -> dict:
 
     返回 dict 而不是 None：`_run_tracked` 把返回值写进 JobStore 的完成记录，
     任务列表要能看见这次到底产出了什么（哪一天、几只）。
+
+    **失败一律上抛, 不在这里折成返回值。** 异常边界只有一层（`_run_tracked` 的
+    except），任务体自己再吞一次, 就等于把「失败」翻译成「正常返回」—— 旧实现
+    正是这样, 名单算不出来时任务列表记 succeeded。
+
+    完成判据是**名单成立**(`READY_STATES`), 不是「代码跑完」: 这一级阶梯存在的
+    唯一理由就是今天要有一份名单。`skipped_not_closed` / `skipped_no_data` /
+    `failed` 都意味着今天不会再有名单了（单份文件不会自己变新, 下一级阶梯 18:10
+    才是下一次机会）, 记成成功等于把「缺一天」写成「已交付」。
     """
     from app.decision.producer import run_decision_stage
+    from app.decision.slate import READY_STATES
 
-    try:
-        state = _get_app_state()
-        engine = getattr(state, "strategy_engine", None) if state else None
-        out = run_decision_stage(repo, engine, today=cn_today())
-        slate_summary = out.get("slate") or {}
-        logger.info("slate finalize: stage=%s slate=%s as_of=%s rows=%s",
-                    out.get("status"), slate_summary.get("status"),
-                    slate_summary.get("as_of"), slate_summary.get("n_rows"))
-        return out
-    except Exception as exc:  # noqa: BLE001 — 定时任务异常不得影响调度器主循环
-        logger.exception("slate finalize 异常")
-        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
+    state = _get_app_state()
+    engine = getattr(state, "strategy_engine", None) if state else None
+    out = run_decision_stage(repo, engine, today=cn_today())
+    slate_summary = out.get("slate") or {}
+    logger.info("slate finalize: stage=%s slate=%s as_of=%s rows=%s",
+                out.get("status"), slate_summary.get("status"),
+                slate_summary.get("as_of"), slate_summary.get("n_rows"))
+    if slate_summary.get("status") not in READY_STATES:
+        raise RuntimeError(
+            "名单未成立: status={} as_of={} reason={}".format(
+                slate_summary.get("status"),
+                slate_summary.get("as_of"),
+                slate_summary.get("reason"),
+            )
+        )
+    return out
 
 
 def _register_slate_finalize_jobs(scheduler, repo) -> None:
@@ -1892,14 +1947,41 @@ def _only_trading_days(job_label: str, fn):
 
 
 def _pipeline_catchup_needed(repo) -> bool:
-    """今日该有的数据是否缺失 —— 缺则说明 15:35 那次被打断或失败。
+    """今日该有的行情产物是否缺失 —— 缺则说明 15:35 那次被打断或失败。
 
     判据用**数据状态**而不是 JobStore 记录: 记录只说明「跑过」, 不说明「齐了」,
     而写盘失败不回滚任务状态(两侧可以同时是 succeeded 而分区缺一天)。
+
+    判据也不在这里**再写一份**: 直接取维护页的行情域
+    (`maintenance.status()["domains"][0]["stale"]`)。旧实现只看
+    `kline_daily_enriched/date=today/part.parquet` 是否**存在**, 两个方向都会错:
+
+    - 实时行情路径会在全市场 enriched 生成前先建一个只有几只自选的当日分区
+      (`_prune_partial_enriched_partitions` 就是为它存在的) —— 文件在, 内容不是;
+    - 「enriched 到了、ETF/指数停在昨天」这种半套数据它完全看不见, 而那正是
+      2026-11-24 维护页说「落后」、这里说「已齐」的分歧。
+
+    两份判据并存时, 错的一定是看得少的那份 —— 所以删掉这一份。
+
+    体检不可用(phase=unknown)时按「已齐」处理: 判不了就不补, 与 `_run_plan`
+    「体检不可用时不碰付费行情」同向 —— 20:40 再跑一遍 33–73 分钟的管道, 代价
+    远大于「交给次日完整性扫描重拉」。这一条与维护页的 fail-closed 相反, 是有意的:
+    页面要提示人去补, 定时任务不该替人做这个决定。
     """
     today = cn_today()
-    enr = repo.store.data_dir / "kline_daily_enriched" / f"date={today}" / "part.parquet"
-    if not enr.exists():
+    from app.services import maintenance
+
+    try:
+        st = maintenance.status(repo.store.data_dir)
+    except Exception as e:  # noqa: BLE001 — 判定失败不得阻断调度
+        logger.warning("pipeline catchup 状态判定失败(按已齐处理): %s", e)
+        return False
+    if st.get("phase") == "unknown":
+        logger.info("pipeline catchup: 体检不可用, 不判定为缺失")
+        return False
+    kline = (st.get("domains") or [{}])[0]
+    if kline.get("stale"):
+        logger.info("pipeline catchup: 行情域落后 (%s)", kline.get("detail"))
         return True
     try:
         if _prefs.get_pipeline_regime_enabled():
@@ -2054,27 +2136,8 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
 
     # 盘后: 日 K + enriched（时间由偏好决定）
     def _pipeline_then_refresh(on_progress=None):
-        # 与手动触发 (/api/pipeline/run) 对齐: 管道落盘后重建 Polars 内存缓存,
-        # 否则 live_agg 的昨日连板数等基准列会停留在旧交易日, 次日开盘连板梯队
-        # 整体少算一档 (仅手动触发或重启才会刷缓存, cron 调度路径此前漏了这步)。
-        # 用 app.state 上的**实时** capset(周期重探会热更新它), 而非启动时捕获的
-        # 旧 capset —— 否则 Key 中途过期/续费后, 调度管道仍按旧档位打端点。
-        app_state = _get_app_state()
-        capset_live = getattr(app_state, "capabilities", None) or capset
-        # 管道运行期间暂停实时行情取数, 防止覆写同一批 parquet 竞态
-        qs = getattr(app_state, "quote_service", None)
-        try:
-            if qs:
-                with qs.paused():
-                    result = run_now(repo, capset_live, on_progress=on_progress)
-            else:
-                result = run_now(repo, capset_live, on_progress=on_progress)
-        finally:
-            # 即便有阶段软失败(run_now 末尾抛 PipelineStageError), 已落盘的日K/enriched
-            # 仍需刷进内存缓存, 否则 live_agg 基准列停留在旧交易日。放 finally 保证部分
-            # 成功也生效; 随后异常继续上抛, 由 _run_tracked 标记任务 failed。
-            repo.refresh_cache()
-        return result
+        # 暂停行情 + 刷缓存 + 取实时能力集都在信封里（与手动触发、维护链共用一份）。
+        return run_pipeline_guarded(repo, capset, on_progress)
 
     scheduler.add_job(
         _only_trading_days(

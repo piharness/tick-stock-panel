@@ -351,6 +351,8 @@ async def test_trading_only_loop_skips_weekend(monkeypatch):
 
     monkeypatch.setattr(ext_pull, "cn_now", lambda: clock["now"])
     monkeypatch.setattr(ext_pull, "datetime", _FakeDateTime)
+    # 交易日探针: 周末由星期挡掉, 周一那一刻由这里放行（不打真网络）
+    monkeypatch.setattr(ext_pull, "_is_trading_day", lambda now=None: True)
 
     async def fake_fetch_ingest(config, data_dir, **_kw):
         config.pull.enabled = False
@@ -374,6 +376,78 @@ async def test_trading_only_loop_skips_weekend(monkeypatch):
     assert cfg.pull.last_status == "success"
     assert clock["now"].date().isoformat() == "2026-03-09"
     assert clock["now"].hour == 9 and clock["now"].minute == 30
+
+
+async def test_trading_only_loop_skips_a_holiday_workday(monkeypatch):
+    """工作日但休市（国庆）→ 到点也不拉, 且**不写 last_run**。
+
+    为什么两层都要有: 周末可以零成本按星期挡掉, 而 10-01 是周四 —— 只判星期的
+    旧实现会在整周假期里每天照拉一遍概念/行业（fanout 逐板块, 单轮几百次请求）,
+    当天却没有任何新数据。为什么不写 last_run: 写了就变成「今天已经拉过」,
+    节后第一天会被这枚假戳挡住。
+    """
+    cfg = ExtConfig(
+        id="c1", label="t", mode="timeseries", fields=[],
+        pull=PullConfig(url="https://x", enabled=True, schedule_time="09:30",
+                        schedule_trading_only=True),
+    )
+    store = _FakeStore(cfg)
+    clock = {"now": datetime(2026, 10, 1, 9, 0, tzinfo=CN_TZ)}  # 国庆, 周四
+
+    class _FakeDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            moment = clock["now"].astimezone(tz) if tz else clock["now"]
+            return cls(moment.year, moment.month, moment.day, moment.hour,
+                       moment.minute, moment.second, moment.microsecond, moment.tzinfo)
+
+    monkeypatch.setattr(ext_pull, "cn_now", lambda: clock["now"])
+    monkeypatch.setattr(ext_pull, "datetime", _FakeDateTime)
+    monkeypatch.setattr(ext_pull, "_is_trading_day", lambda now=None: False)
+
+    pulls: list[str] = []
+
+    async def fake_fetch_ingest(config, data_dir, **_kw):
+        pulls.append(clock["now"].isoformat())
+        config.pull.enabled = False
+        return 1, clock["now"].date().isoformat()
+
+    monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
+
+    sched = ext_pull.PullScheduler()
+    sched._running = True
+    sched._data_dir = "/tmp/nonexistent"
+
+    async def fake_sleep(sec):
+        clock["now"] += timedelta(seconds=sec + 1)
+        if clock["now"].date() > datetime(2026, 10, 3).date():
+            sched._running = False  # 跑够三天就收工, 交给断言
+
+    monkeypatch.setattr(ext_pull.asyncio, "sleep", fake_sleep)
+
+    await asyncio.wait_for(sched._run_daily_at("c1", store, "09:30"), timeout=10)
+
+    assert pulls == [], "国庆整周每天都在拉 —— 节假日守卫没生效"
+    assert cfg.pull.last_run is None, "休市日写了 last_run, 节后第一天会被假戳挡住"
+
+
+def test_holiday_guard_only_applies_when_trading_only(monkeypatch):
+    """没勾「仅交易日」时不得因为休市就停拉: 那是用户明确要的每日节奏。"""
+    monkeypatch.setattr(ext_pull, "_is_trading_day", lambda now=None: False)
+    now = datetime(2026, 10, 1, 9, 30, tzinfo=CN_TZ)
+    assert ext_pull._holiday_skip(PullConfig(url="https://x"), now) is False
+    assert ext_pull._holiday_skip(
+        PullConfig(url="https://x", schedule_trading_only=True), now
+    ) is True
+
+
+def test_holiday_guard_keeps_pulling_when_the_probe_is_unknown(monkeypatch):
+    """探针判不出来(None)按交易日处理: 宁可多拉一次, 不能因日历读不到整天不拉。"""
+    monkeypatch.setattr(ext_pull, "_is_trading_day", lambda now=None: None)
+    now = datetime(2026, 10, 1, 9, 30, tzinfo=CN_TZ)
+    assert ext_pull._holiday_skip(
+        PullConfig(url="https://x", schedule_trading_only=True), now
+    ) is False
 
 
 def test_interval_sleep_wakes_when_switched_to_daily_at(tmp_path, monkeypatch) -> None:

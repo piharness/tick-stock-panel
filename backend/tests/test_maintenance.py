@@ -275,7 +275,11 @@ def _run_all(monkeypatch, snapshots: list[dict]) -> list[str]:
     monkeypatch.setattr(svc, "_snapshot", lambda _d: next(seq))
     monkeypatch.setattr(svc, "reset_cache", lambda: None)
     calls: list[str] = []
-    monkeypatch.setattr(dp, "run_now", lambda *a, **k: calls.append("pipeline") or {})
+    # 维护链走管道**信封**（暂停行情 + 刷缓存），不直调 run_now —— 信封本身由
+    # tests/test_pipeline_envelope.py 负责，这里只关心「哪几条链被执行」。
+    monkeypatch.setattr(
+        dp, "run_pipeline_guarded", lambda *a, **k: calls.append("pipeline") or {},
+    )
     monkeypatch.setattr(
         svc, "_handbook", lambda progress, base=60: calls.append("handbook") or {"exit": 0},
     )

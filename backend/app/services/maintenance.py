@@ -528,7 +528,12 @@ def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
         def pipe_progress(stage: str, pct: int, msg: str, **_kw) -> None:
             progress(f"pipeline:{stage}", max(1, min(_PIPE_MAX - 2, int(pct * (_PIPE_MAX - 2) / 100))), msg)
 
-        out["pipeline"] = daily_pipeline.run_now(repo, capset, on_progress=pipe_progress)
+        # 走管道信封, 不直调 run_now: 暂停实时行情 + 跑完刷内存缓存都由那一处实现
+        # (与 cron / 手动触发同一份)。直调会让盘中维护与实时 flush 抢同一批 parquet,
+        # 并让 live_agg 的昨日连板基准停在旧交易日。
+        out["pipeline"] = daily_pipeline.run_pipeline_guarded(
+            repo, capset, on_progress=pipe_progress,
+        )
         out["executed"].append("pipeline")
         progress("pipeline", _PIPE_MAX, "行情同步完成")
         reset_cache()
