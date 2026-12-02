@@ -133,12 +133,16 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
     [jobs],
   )
 
-  // 今日 job 记录按 kind 取最新一条（用于把执行状态叠加到时刻表上）。
-  // kind 是「时刻表任务 ↔ 执行记录」的关联键，同 kind 的阶梯多级（如手册 3 级）
-  // 归并为「这一类任务今天最后跑成什么样」。
-  const jobByKind = useMemo(() => {
+  // 今日 job 记录按「触发来源」取最新一条（用于把执行状态叠加到时刻表上）。
+  // source 是「时刻表任务 ↔ 执行记录」的精确关联键：调度任务的 source 就是
+  // APScheduler job_id，与 schedule 的 job_id 一一对应；手动/旧记录无 source，
+  // 退回 `manual:<kind>` 不参与调度任务的匹配。
+  const jobBySource = useMemo(() => {
     const m = new Map<string, PipelineJobSummary>()
-    for (const j of today) if (!m.has(j.kind)) m.set(j.kind, j)
+    for (const j of today) {
+      const key = j.source ?? `manual:${j.kind}`
+      if (!m.has(key)) m.set(key, j)
+    }
     return m
   }, [today])
 
@@ -154,8 +158,8 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
   // 时间轴的行：schedule 提供时以「应有任务」为主轴（含还没到点的），否则回退到
   // 纯 job 记录（降级/测试路径，行为与旧版一致）。
   const scheduledRows = useMemo(
-    () => schedule?.map(t => ({ task: t, job: jobByKind.get(t.kind) ?? null })) ?? null,
-    [schedule, jobByKind],
+    () => schedule?.map(t => ({ task: t, job: jobBySource.get(t.job_id) ?? null })) ?? null,
+    [schedule, jobBySource],
   )
 
   return (

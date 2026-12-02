@@ -89,13 +89,17 @@ it('今日无记录 → hero「今日暂无自动任务」', async () => {
   expect(text).toContain('更早的记录')
 })
 
-it('schedule 提供时，未跑的任务显示「待运行」，已跑的任务叠加状态色', async () => {
+it('schedule 提供时，未跑的任务显示「待运行」，已跑的任务按 source 精确叠加状态色', async () => {
   const schedule: ScheduleTask[] = [
     { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
     { job_id: 'decision_slate_finalize', label: '名单定稿', kind: 'slate', at: '16:40' },
     { job_id: 'handbook_refresh', label: '投资手册', kind: 'handbook', at: '16:20' },
   ]
-  const text = await render([job({ kind: 'pipeline', status: 'succeeded' })], schedule)
+  // 只有 daily_pipeline 有对应执行记录（source 精确匹配），其余两个待运行
+  const text = await render(
+    [job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' })],
+    schedule,
+  )
   // schedule 主轴：三个任务都出现
   expect(text).toContain('盘后管道')
   expect(text).toContain('名单定稿')
@@ -105,4 +109,20 @@ it('schedule 提供时，未跑的任务显示「待运行」，已跑的任务�
   expect(text).toContain('成功')
   // 未跑的任务不含 job 记录，不应有「失败」结论
   expect(host.querySelector('.text-danger')).toBeNull()
+})
+
+it('source 区分同 kind 的不同调度任务（主跑 vs 补跑）', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
+    { job_id: 'daily_pipeline_catchup', label: '管道补跑', kind: 'pipeline', at: '20:40' },
+  ]
+  // 主跑成功、补跑失败 —— 两者同 kind 但 source 不同，必须分别匹配
+  const text = await render([
+    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
+    job({ kind: 'pipeline', status: 'failed', stage: 'sync_daily', error: '超时', source: 'daily_pipeline_catchup' }),
+  ], schedule)
+  expect(text).toContain('盘后管道')
+  expect(text).toContain('管道补跑')
+  expect(text).toContain('成功')
+  expect(text).toContain('失败')
 })

@@ -126,3 +126,33 @@ def test_schedule_endpoint_returns_pipeline_schedule(monkeypatch):
     assert out["pipeline_at"] == "15:35"
     assert {t["job_id"] for t in out["tasks"]} >= {dp.SLATE_FINALIZE_JOB_ID,
                                                     dp.PIPELINE_JOB_ID}
+
+
+# ── 4. source 写入链路 ─────────────────────────────────────────────
+
+def test_source_wired_through_tracked_and_handbook():
+    """source 必须从调度 job_id 流到 job 记录，关键调用点不能静默回退成写死的标签。
+
+    用读源码断言绑住（与 test_task_meta_kind_matches_register_impl 同模式）：
+    谁改了 `_run_tracked` 的回退、handbook 的透传、补跑/主跑的 source 区分，谁就红。
+    """
+    assert "source if source is not None else job_label" in inspect.getsource(dp._run_tracked)
+    assert "source=job_id" in inspect.getsource(dp._run_handbook_refresh)
+    assert 'source: str = "daily_pipeline"' in inspect.getsource(dp._scheduled_pipeline_task)
+    assert 'source="daily_pipeline_catchup"' in inspect.getsource(dp._pipeline_catchup)
+    # 手动触发默认 manual
+    from app.api import pipeline as api_pipeline
+    assert 'source: str = "manual"' in inspect.getsource(api_pipeline._submit_job)
+
+
+def test_job_summary_carries_source():
+    """job 记录落盘后，_summary 必须把 source 透给前端（旧记录无 source → None）。"""
+    from app.services.pipeline_jobs import _summary
+
+    base = {
+        "id": "x", "kind": "pipeline", "status": "succeeded", "stage": "done",
+        "progress": 100, "started_at": None, "finished_at": None,
+        "duration_s": None, "result": None, "error": None,
+    }
+    assert _summary({**base, "source": "daily_pipeline"})["source"] == "daily_pipeline"
+    assert _summary(base)["source"] is None

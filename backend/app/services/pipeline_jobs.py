@@ -541,6 +541,7 @@ class JobStore:
         *,
         long_running: bool = False,
         kind: str = "pipeline",
+        source: str | None = None,
     ) -> tuple[str, bool]:
         """按写域单飞创建任务。返回 (job_id, is_new)。
 
@@ -557,6 +558,10 @@ class JobStore:
         kind: 任务类别 (pipeline/adj_factor/instruments/handbook/clear/integrity...)。
             页面的同步历史只展示自己那一类;清库这种破坏性任务绝不能混进盘后历史。
             它同时决定写域 —— 见模块顶部的 `_WRITE_DOMAINS`。
+        source: 触发来源标识，用于把「这一次执行」精确对应回调度任务（前端据此把
+            时刻表里的某个 job_id 与它的执行记录对上号）。阶梯任务传 APScheduler
+            job_id、手动触发传 "manual"、reconciler 传 item id、管道内决策阶段传
+            "pipeline_decision_stage"；None 表示未登记来源（旧记录/非调度任务）。
         """
         if timeout_s is None:
             from app.services import preferences
@@ -594,6 +599,8 @@ class JobStore:
             job = {
                 "id": job_id,
                 "kind": kind,
+                # 触发来源（调度 job_id / "manual" / reconciler item id），旧记录缺省。
+                "source": source,
                 # 落进记录: 执行通道(run_job / run slot)与 reap 都从记录取域,
                 # 不各自再按 kind 查一次表 —— 否则表改了这里不跟着改。
                 "domain": domain,
@@ -1005,6 +1012,7 @@ def _summary(j: dict[str, Any]) -> dict[str, Any]:
         "id": j["id"],
         # 旧记录没有 kind: 一律按 pipeline 读, 不能让历史面板把清库当成盘后同步
         "kind": j.get("kind") or "pipeline",
+        "source": j.get("source"),
         "status": j["status"],
         "stage": j["stage"],
         "progress": j["progress"],

@@ -1367,7 +1367,7 @@ def _run_decision_stage_in_domain(repo, today) -> dict:
         try_acquire_run_slot,
     )
 
-    job_id, is_new = job_store.create(kind="slate")
+    job_id, is_new = job_store.create(kind="slate", source="pipeline_decision_stage")
     if not is_new:
         logger.info("pipeline decision stage 跳过: 决策域已有任务在跑 (job_id=%s)", job_id)
         job_store.record_skipped(
@@ -1421,12 +1421,16 @@ def _push_phase_change_alert(data_dir) -> None:
     logger.info("phase change alert: %s (severity=%s)", msg, severity)
 
 
-def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
+def _run_tracked(fn, job_label: str, *, kind: str = "pipeline", source: str | None = None) -> bool:
     """调度触发时包装 JobStore 跟踪，确保同步历史有记录。
 
     单飞: 若已有活跃(pending∨running)任务(手动同步中), 本次调度直接跳过, 不并发。
     重任务执行槽: 再挡一层僵尸并发(reap 后线程仍活时不得并行写 parquet)。
     返回 True 仅表示任务已成功并且执行槽已释放。
+
+    source: 触发来源（写进 job 记录，供前端把执行记录精确对回调度任务）。缺省回退
+    `job_label` —— 阶梯任务路径里 job_label 恰是 APScheduler job_id，无需再传；
+    reconciler/手动路径传各自的 item id / "manual"。
     """
     from app.services.pipeline_jobs import (
         JobCancelledError,
@@ -1436,7 +1440,7 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
         try_acquire_run_slot,
     )
 
-    job_id, is_new = job_store.create(kind=kind)
+    job_id, is_new = job_store.create(kind=kind, source=source if source is not None else job_label)
     if not is_new:
         logger.info("scheduled %s 跳过: 本写域已有活跃任务 (job_id=%s)", job_label, job_id)
         # 跳过必须留痕: 只写日志的话, 页面上这一级阶梯就是一片空白 —— 而「空白」
@@ -1484,15 +1488,17 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
     return succeeded
 
 
-def _scheduled_pipeline_task(pipeline_fn) -> None:
+def _scheduled_pipeline_task(pipeline_fn, *, source: str = "daily_pipeline") -> None:
     """Run the scheduled lab cycle (weekly mining + daily guardian) after pipeline success.
 
     这是**主路**: 管道刚跑完、重任务槽刚释放，是 lab 链最合适的启动时机。
     它不是唯一入口 —— 管道被挡下/软失败/由维护链代跑时都不会走到这里，那些情况由
     阶梯上的 `scheduled_lab`（`_run_lab_cycle`）兜底；三条链的 claim 幂等，两处都喊
     也只会真正跑一次。
+
+    source: 写进 job 记录的触发来源，区分「主管道」与「20:40 补跑」（两者同 kind）。
     """
-    if not _run_tracked(pipeline_fn, "daily_pipeline"):
+    if not _run_tracked(pipeline_fn, "daily_pipeline", source=source):
         return
     try:
         from app.services.lab_schedule import run_scheduled_lab
@@ -1868,7 +1874,7 @@ def _handbook_refresh_job(repo, on_progress=None) -> dict:
                                on_progress or (lambda *a, **k: None))
 
 
-def _run_handbook_refresh(repo) -> bool:
+def _run_handbook_refresh(repo, job_id: str = HANDBOOK_REFRESH_JOB_ID) -> bool:
     """已覆盖最近交易日就什么都不做；否则走 _run_tracked（单飞 + 重任务槽）。
 
     为什么不等页面：手册链只在有人打开数据页时才补，等于把「自动维护」绑在浏览器上。
@@ -1877,6 +1883,9 @@ def _run_handbook_refresh(repo) -> bool:
     一次 —— 三次都幂等（`run_all` 先算缺口，全最新就只写一条日志），代价远小于当天
     永久缺一天。这条阶梯就是「维护入口自愈」：任一次失败，下一次自己补，不需要人
     记住点哪。
+
+    job_id: 本次触发对应的调度 job_id（主跑 / 兜底 / 末级），写进 job 记录的 source，
+    前端据此区分「16:20 那次」和「18:20 那次」。
     """
     from app.services import maintenance
 
@@ -1910,6 +1919,7 @@ def _run_handbook_refresh(repo) -> bool:
         lambda on_progress=None: _handbook_refresh_job(repo, on_progress),
         "handbook_refresh",
         kind="handbook",
+        source=job_id,
     )
 
 
@@ -1919,7 +1929,7 @@ def _register_handbook_refresh_jobs(scheduler, repo, *, pipeline_at: dict | None
         job_id: _add_ladder_job(
             scheduler,
             job_id,
-            lambda job_id=job_id: _run_handbook_refresh(repo),
+            lambda job_id=job_id: _run_handbook_refresh(repo, job_id),
             pipeline_sched=sched,
         )
         for job_id in (
@@ -2414,7 +2424,7 @@ def _pipeline_catchup(repo, pipeline_fn) -> None:
         logger.info("pipeline catchup: 今日数据已齐, 跳过")
         return
     logger.warning("pipeline catchup: 今日数据缺失, 补跑一次盘后管道")
-    _scheduled_pipeline_task(pipeline_fn)
+    _scheduled_pipeline_task(pipeline_fn, source="daily_pipeline_catchup")
 
 
 def _register_pipeline_catchup_job(scheduler, repo, pipeline_fn, *,
@@ -2596,6 +2606,7 @@ def _slate_reconciler_item(repo):
     def _produce() -> bool:
         return _run_tracked(
             lambda on_progress=None: _run_slate_finalize(repo), "slate", kind="slate",
+            source="daily_slate",
         )
 
     def _inputs() -> dict:
@@ -2661,7 +2672,7 @@ def _five_min_fill_reconciler_item(repo):
     def _produce() -> bool:
         return _run_tracked(
             lambda on_progress=None: _fill_five_min_today(repo, on_progress),
-            "five_min", kind="five_min",
+            "five_min", kind="five_min", source="five_min_fill",
         )
 
     def _inputs() -> dict | None:
@@ -2873,7 +2884,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     scheduler.add_job(
         _only_trading_days(
             "instruments",
-            lambda: _run_tracked(_instruments_task, "instruments_sync", kind="instruments"),
+            lambda: _run_tracked(_instruments_task, "instruments_sync", kind="instruments", source="pre_market_instruments"),
         ),
         trigger=CronTrigger(day_of_week="mon-fri",
                             hour=inst_sched["hour"], minute=inst_sched["minute"],

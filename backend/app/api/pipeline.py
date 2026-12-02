@@ -61,7 +61,7 @@ async def trigger_pipeline_job(repo, capset, quote_service=None) -> dict:
 
 async def _submit_job(
     repo, quote_service, make_run, *, kind: str = "pipeline", allow_reuse: bool = True,
-    long_running: bool = False, pause_quotes: bool = True,
+    long_running: bool = False, pause_quotes: bool = True, source: str = "manual",
 ) -> dict:
     """任务化执行公共机制: 单飞 create → 重任务槽 → 行情暂停 → 缓存失效。
 
@@ -82,7 +82,7 @@ async def _submit_job(
     job_store.reap_stale()
 
     # 单飞: 复用任何活跃 (pending∨running) 任务, is_new=False 时不再调度新任务
-    job_id, is_new = job_store.create(kind=kind, long_running=long_running)
+    job_id, is_new = job_store.create(kind=kind, long_running=long_running, source=source)
     if not is_new:
         if not allow_reuse:
             active = job_store.get(job_id) or {}
