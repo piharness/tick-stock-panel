@@ -312,6 +312,186 @@ def test_success_resets_the_backoff():
     assert out[0]["retry_in_s"] == BACKOFF_STEPS_S[0]
 
 
+# ── 输入指纹 ─────────────────────────────────────────────────────────
+#
+# 这一组守的是「产物还在，但它依据的东西变了」——`verify()` 只答得了「在不在」，
+# 答不了「算的时候用的是不是全套数据」。
+
+def test_item_without_inputs_keeps_the_state_shape(tmp_path):
+    """不跟踪输入的项，状态文件仍只有退避那两个字段（格式只增不改）。"""
+    item, _ = _item()
+    path = tmp_path / "state.json"
+    Reconciler([item], state_path=path).tick()
+
+    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+
+
+def test_produce_records_the_fingerprint(tmp_path):
+    inputs = {"enriched_mtime": 1000.0}
+    ready = {"value": False}
+    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"])
+    path = tmp_path / "state.json"
+    rec = Reconciler([item], clock=_Clock(), state_path=path)
+
+    assert rec.tick()[0]["action"] == "produced"
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]
+    assert saved["inputs"] == {"enriched_mtime": 1000.0}
+    assert saved["produced_at"] == 1000.0
+
+    ready["value"] = True
+    assert rec.tick()[0]["action"] == "ready"
+    assert calls == ["produce"], "指纹没变就不该重跑"
+
+
+def test_existing_artifact_adopts_the_current_inputs_as_baseline(tmp_path):
+    """过渡期别的入口先产出了：第一次看见成品时只能把「现在」当基线。"""
+    inputs = {"enriched_mtime": 1000.0}
+    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: True,
+                        due=lambda: (False, "未到收盘定稿"))
+    path = tmp_path / "state.json"
+    rec = Reconciler([item], clock=_Clock(), state_path=path)
+
+    assert rec.tick()[0]["action"] == "ready"
+    assert json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]["inputs"] == inputs
+    assert calls == []
+
+    inputs["enriched_mtime"] = 2000.0
+    assert rec.tick()[0]["action"] == "stale", "采纳基线之后的变化必须追得回来"
+
+
+def test_changed_inputs_invalidate_the_finished_artifact(tmp_path):
+    """名单那条现场：文件没变、状态仍是 ready，但分区被补齐了 —— 这份不是成品。"""
+    inputs = {"enriched_mtime": 1000.0, "as_of": "2026-12-02"}
+    ready = {"value": False}
+    due = {"value": True}
+    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                        due=lambda: (due["value"], "未到收盘定稿"))
+    path = tmp_path / "state.json"
+    rec = Reconciler([item], clock=_Clock(), state_path=path)
+
+    assert rec.tick()[0]["action"] == "produced"
+    ready["value"] = True
+    due["value"] = False
+    assert rec.tick()[0]["action"] == "ready"
+
+    inputs["enriched_mtime"] = 2000.0
+    out = rec.tick()[0]
+    assert out["action"] == "stale"
+    assert "enriched_mtime" in out["reason"], "原因要能回答「为什么这份不算数」"
+    assert out["due"] == "未到收盘定稿"
+    assert calls == ["produce"], "没到点就重跑 = 旧阶梯那个毛病"
+
+    due["value"] = True
+    assert rec.tick()[0]["action"] == "produced"
+    assert calls == ["produce", "produce"]
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]
+    assert saved["inputs"]["enriched_mtime"] == 2000.0, "重产之后基线要跟着换"
+
+
+def test_fingerprint_survives_restarts(tmp_path):
+    """基线必须跨进程读回，否则每次重启都把旧产物当成「刚产出」。"""
+    inputs = {"partition_mtime": 1000.0}
+    ready = {"value": False}
+    due = {"value": True}
+    item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                    due=lambda: (due["value"], "未到收盘定稿"))
+    path = tmp_path / "state.json"
+    assert Reconciler([item], clock=_Clock(), state_path=path).tick()[0]["action"] == "produced"
+
+    ready["value"] = True
+    due["value"] = False
+    inputs["partition_mtime"] = 2000.0
+    restarted = Reconciler([item], clock=_Clock(), state_path=path)
+
+    assert restarted.tick()[0]["action"] == "stale"
+
+
+def test_broken_inputs_fall_back_to_ready(tmp_path):
+    """取不到指纹时不许把成品判成过期：那会退化成每 60 秒重算一次。"""
+    inputs = {"mtime": 1000.0}
+    healthy = {"value": True}
+    ready = {"value": False}
+
+    def _inputs():
+        if not healthy["value"]:
+            raise OSError("stat 失败")
+        return dict(inputs)
+
+    item, calls = _item(inputs=_inputs, verify=lambda: ready["value"])
+    path = tmp_path / "state.json"
+    rec = Reconciler([item], clock=_Clock(), state_path=path)
+
+    assert rec.tick()[0]["action"] == "produced"
+    ready["value"] = True
+    assert rec.tick()[0]["action"] == "ready"
+
+    healthy["value"] = False
+    assert rec.tick()[0]["action"] == "ready"
+    assert calls == ["produce"], "取不到指纹时不许重跑"
+
+    healthy["value"] = True
+    inputs["mtime"] = 2000.0
+    assert rec.tick()[0]["action"] == "produced", "恢复后沿用旧指纹，仍要能判过期（自愈）"
+    assert calls == ["produce", "produce"]
+
+
+def test_int_and_float_fingerprints_compare_equal(tmp_path):
+    """`1000` 与 `1000.0` 是同一份输入，不能因为类型漂移每分钟重跑一次。"""
+    inputs = {"mtime": 1000}
+    ready = {"value": False}
+    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"])
+    rec = Reconciler([item], clock=_Clock(), state_path=tmp_path / "state.json")
+
+    rec.tick()
+    ready["value"] = True
+    inputs["mtime"] = 1000.0
+
+    assert rec.tick()[0]["action"] == "ready"
+    assert calls == ["produce"]
+
+
+def test_stale_reproduce_still_respects_the_backoff(tmp_path):
+    """指纹变了不等于可以绕过退避：重产失败之后仍要等那一档。"""
+    inputs = {"mtime": 1000.0}
+    ready = {"value": False}
+    n = {"produce": 0}
+
+    def _produce():
+        n["produce"] += 1
+        return n["produce"] == 1
+
+    item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                    produce=_produce)
+    clock = _Clock()
+    rec = Reconciler([item], clock=clock, state_path=tmp_path / "state.json")
+
+    assert rec.tick()[0]["action"] == "produced"
+    ready["value"] = True
+    inputs["mtime"] = 2000.0
+
+    assert rec.tick()[0]["action"] == "failed"
+    clock.advance(60)
+    assert rec.tick()[0]["action"] == "backoff"
+    assert n["produce"] == 2
+
+
+def test_corrupt_inputs_record_keeps_the_backoff(tmp_path):
+    """指纹那部分坏了只该丢指纹，不该把同一行的退避一起丢掉。"""
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"version": 1, "items": {"thing": {
+        "attempts": 2, "last_attempt_at": 1000.0, "inputs": "not-a-dict",
+    }}}), encoding="utf-8")
+    clock = _Clock()
+    clock.now = 1010.0
+    item, calls = _item()
+
+    out = Reconciler([item], clock=clock, state_path=path).tick()[0]
+
+    assert out["action"] == "backoff"
+    assert out["retry_in_s"] == 590
+    assert calls == []
+
+
 # ── 名单这一件的判据 ─────────────────────────────────────────────────
 
 def _repo(tmp_path, latest="2026-12-02"):

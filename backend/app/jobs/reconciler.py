@@ -21,6 +21,19 @@
 `verify()` 必须**读盘**，不许看任务记录。「跑过了」和「产出了」是两件事，而任务记录只
 能证明前者（B1 的现场：任务列表全绿，当天没有名单）。
 
+## 输入指纹：产物还在，但它依据的东西变了
+
+`verify()` 只能回答「产物在不在」。「在，但是拿半套数据算的」它答不了 —— 名单那条现场：
+实时路径 15:10 先建了只有几只自选的当日分区，名单据此写成 `ready`；管道 16:10 把全市场
+补进同一个分区，名单文件一个字节都没变，状态仍是 `ready`，于是永远停在「几只自选」上。
+
+所以每件产物可以声明 `inputs()` —— 一份**上游输入指纹**（`{名字: 值}`）。框架在产出成功
+后记一份，此后每当 `verify()` 为真就比一次：不相等 = 这份产物不再是成品，按「缺」重新产。
+名单原先手写的「`built_at` 必须晚于分区 mtime」就是这个判据的一个特例，接上框架之后
+那几行手写时间戳可以删掉。
+
+两条约束写在 `Item.inputs` 的 docstring 里：只许 stat 级、只许描述上游。
+
 ## 与旧阶梯的关系
 
 过渡期两者并存：阶梯继续按时刻跑，本循环按产出判据跑，两边都幂等、都由写域单飞串行，
@@ -33,9 +46,10 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from app.services.fs_utils import atomic_write_text
 
@@ -52,6 +66,11 @@ TICK_SECONDS = 60
 BACKOFF_STEPS_S: tuple[int, ...] = (300, 600, 1800)
 
 
+def _fingerprint(value: object) -> str:
+    """比较只认规范化后的 JSON 文本：键序与数值表示都要先归一。"""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
 @dataclass(frozen=True)
 class Item:
     """今天该有的一件产出物。
@@ -62,6 +81,14 @@ class Item:
     produce 产出它。必须幂等（同一件事跑两遍不产生第二份证据），返回值真值 = 成功。
     busy    已经有人在做了吗（写域单飞里的其他入口）。为真时本轮不碰 ——
             被别处挡住不是失败，不该留失败记录，也不该退避。
+    inputs  这条产物的**上游输入指纹**，`{名字: 值}`，值要能 JSON 化（mtime / 大小 /
+            日期 / 行数）。框架在产出成功后记一份，此后每轮 `verify()` 为真时比一次：
+            不相等 = 产物还在但依据变了，按「缺」重新产。
+
+            两个硬约束：
+              - **只许 stat 级**。每 `TICK_SECONDS` 调一次，不许读 parquet、不许算汇总。
+              - **只许描述上游**，不许把本条产出物自己的文件算进去 —— 否则产出完立刻
+                又「过期」，退化成每 60 秒重算一次。
     """
 
     id: str
@@ -70,12 +97,17 @@ class Item:
     verify: Callable[[], bool]
     produce: Callable[[], object]
     busy: Callable[[], bool] | None = None
+    inputs: Callable[[], Mapping[str, Any]] | None = None
 
 
 @dataclass
 class _State:
     attempts: int = 0
     last_attempt_at: float = 0.0
+    #: 产出成功时的上游输入指纹。None = 这项不跟踪输入（或还没产出过）。
+    inputs: dict[str, Any] | None = None
+    #: 产出成功的时刻（墙钟）。只做诊断与后续 verify 分层用，不参与判定。
+    produced_at: float = 0.0
 
     @property
     def next_attempt_at(self) -> float:
@@ -84,6 +116,11 @@ class _State:
             return 0.0
         step = BACKOFF_STEPS_S[min(self.attempts, len(BACKOFF_STEPS_S)) - 1]
         return self.last_attempt_at + step
+
+    @property
+    def has_record(self) -> bool:
+        """这条状态值不值得落盘：退避档位或输入指纹，有一个就算。"""
+        return bool(self.attempts) or self.inputs is not None
 
 
 @dataclass
@@ -106,6 +143,15 @@ class Reconciler:
         self._states = self._load_states(self.state_path)
 
     @staticmethod
+    def _parse_inputs(item_id: str, raw: object) -> dict[str, Any] | None:
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            logger.warning("reconciler: %s 的输入指纹结构无效，已忽略", item_id)
+            return None
+        return raw
+
+    @staticmethod
     def _load_states(path: Path) -> dict[str, _State]:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -126,6 +172,8 @@ class Reconciler:
         for item_id, raw in raw_items.items():
             if not isinstance(item_id, str) or not isinstance(raw, dict):
                 continue
+            # 一条记录可以只有输入指纹（产出成功过、退避已清零）。
+            inputs = Reconciler._parse_inputs(item_id, raw.get("inputs"))
             attempts = raw.get("attempts")
             last_attempt_at = raw.get("last_attempt_at")
             valid_attempts = (
@@ -137,51 +185,127 @@ class Reconciler:
                 and math.isfinite(last_attempt_at)
                 and last_attempt_at >= 0
             )
-            if not (valid_attempts and valid_timestamp):
+            backoff_ok = valid_attempts and valid_timestamp
+            if not backoff_ok and inputs is None:
                 logger.warning("reconciler: %s 的退避状态无效，已忽略", item_id)
                 continue
-            states[item_id] = _State(attempts=attempts,
-                                     last_attempt_at=float(last_attempt_at))
+            if not backoff_ok:
+                logger.warning("reconciler: %s 的退避状态无效，只保留输入指纹", item_id)
+            produced_at = raw.get("produced_at")
+            valid_produced_at = (
+                isinstance(produced_at, (int, float))
+                and not isinstance(produced_at, bool)
+                and math.isfinite(produced_at)
+                and produced_at >= 0
+            )
+            states[item_id] = _State(
+                attempts=attempts if backoff_ok else 0,
+                last_attempt_at=float(last_attempt_at) if backoff_ok else 0.0,
+                inputs=inputs,
+                produced_at=float(produced_at) if valid_produced_at else 0.0,
+            )
         return states
 
     def _save_states(self) -> None:
         if self.state_path is None:
             return
-        payload = {
-            "version": 1,
-            "items": {
-                item_id: {
-                    "attempts": state.attempts,
-                    "last_attempt_at": state.last_attempt_at,
-                }
-                for item_id, state in self._states.items()
-                if state.attempts
-            },
-        }
+        items: dict[str, dict[str, Any]] = {}
+        for item_id, state in self._states.items():
+            if not state.has_record:
+                continue
+            entry: dict[str, Any] = {
+                "attempts": state.attempts,
+                "last_attempt_at": state.last_attempt_at,
+            }
+            # `inputs`/`produced_at` 只在跟踪输入时才写。老版本读到多出来的键会忽略，
+            # 所以这是「只增不改」的格式演进，不做 version 升级（升级会让回滚变成读不懂）。
+            if state.inputs is not None:
+                entry["inputs"] = state.inputs
+                entry["produced_at"] = state.produced_at
+            items[item_id] = entry
+        payload = {"version": 1, "items": items}
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(
                 self.state_path,
-                json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+                json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str),
             )
-        except OSError as e:
+        except (OSError, TypeError) as e:
             # 内存态仍保住本进程内的退避；告警明确说明重启后可能失去这层保护。
             logger.warning("reconciler: 退避状态落盘失败（重启后可能丢失退避）: %s", e)
 
     @staticmethod
-    def _reset_state(state: _State) -> None:
+    def _reset_attempts(state: _State) -> None:
+        """只清退避，不动输入指纹 —— 指纹是「这份产物依据什么」的凭据，不是失败历史。"""
         state.attempts = 0
         state.last_attempt_at = 0.0
 
     def _state(self, item_id: str) -> _State:
         return self._states.setdefault(item_id, _State())
 
+    def _current_inputs(self, item: Item) -> dict[str, Any] | None:
+        """取一次输入指纹。异常或非法返回按「不知道」处理，**不据此判过期**。"""
+        if item.inputs is None:
+            return None
+        try:
+            value = item.inputs()
+        except Exception:
+            logger.warning("reconciler: %s inputs() 失败", item.id, exc_info=True)
+            return None
+        if value is None:
+            return None
+        if not isinstance(value, Mapping):
+            logger.warning("reconciler: %s inputs() 返回 %s，应为映射",
+                           item.id, type(value).__name__)
+            return None
+        # 数值统一成 float：`1` 与 `1.0` 是同一份输入，不能因为类型漂移被判成「变了」。
+        normalized = {
+            str(key): (float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+            for key, v in value.items()
+        }
+        try:
+            # 走一遍 JSON 才能保证「存进去的」和「下次读出来的」比得上。
+            return json.loads(json.dumps(normalized, default=str, ensure_ascii=False))
+        except (TypeError, ValueError):
+            logger.warning("reconciler: %s inputs() 的返回值无法 JSON 化", item.id)
+            return None
+
+    def _stale_reason(self, item: Item, state: _State) -> str | None:
+        """产物在，但它依据的上游变了？判不了就返回 None（宁可不重跑）。"""
+        if item.inputs is None or state.inputs is None:
+            return None
+        current = self._current_inputs(item)
+        if current is None:
+            return None
+        if _fingerprint(current) == _fingerprint(state.inputs):
+            return None
+        changed = sorted(
+            key for key in set(current) | set(state.inputs)
+            if current.get(key) != state.inputs.get(key)
+        )
+        return "变化: " + (", ".join(changed) if changed else "结构不同")
+
+    def _capture_inputs(self, item: Item, state: _State) -> None:
+        """产出成功后记下这次依据的上游状态。
+
+        取不到就**沿用上一次的记录**而不是清空：清空等于从此不再跟踪，而留着会在
+        下一轮触发一次「判过期 → 重新产出 → 取到新指纹」，能自愈。
+        """
+        current = self._current_inputs(item)
+        if current is None:
+            if item.inputs is not None:
+                logger.warning("reconciler: %s 本次取不到输入指纹，沿用上一次的记录", item.id)
+            return
+        state.inputs = current
+        state.produced_at = self.clock()
+
     def tick(self) -> list[dict]:
         """巡检一轮，返回本轮每一件的结论（供日志与测试断言）。
 
-        顺序是有意的：先 `busy`、再 `verify`、最后 `due`。
+        顺序是有意的：先 `busy`、再 `verify`、再比指纹、最后 `due`。
           - 别人在做的时候连读盘都省了，也不会因为「还没到点」而误报；
           - 已经有了就不关心到没到点 —— 这是「产出判据」替代「时刻判据」的核心；
+          - 产物在但输入指纹变了，等同于没有（名单拿半套数据算的那次现场）；
           - 只有「缺 + 到点 + 没人做」才动手。
         """
         out: list[dict] = []
@@ -204,12 +328,23 @@ class Reconciler:
         except Exception:
             logger.warning("reconciler: %s verify() 失败", item.id, exc_info=True)
             ready = False
-        if ready:
+
+        stale = self._stale_reason(item, state) if ready else None
+        if ready and stale is None:
             if state.attempts:
                 logger.info("reconciler: %s 已产出（此前 %d 次尝试）", item.id, state.attempts)
-                self._reset_state(state)
+                self._reset_attempts(state)
                 self._save_states()
+            elif item.inputs is not None and state.inputs is None:
+                # 过渡期别的入口也可能先产出。没有基线就无从判过期，只能把「现在」
+                # 采纳为基线；此后上游再变才追得回来。
+                self._capture_inputs(item, state)
+                if state.inputs is not None:
+                    self._save_states()
+                    logger.info("reconciler: %s 首次看见成品，采纳当前输入为基线", item.id)
             return {"id": item.id, "action": "ready"}
+        if stale is not None:
+            logger.info("reconciler: %s 产物还在但输入已变（%s），按缺处理", item.id, stale)
 
         try:
             due, reason = item.due()
@@ -217,6 +352,8 @@ class Reconciler:
             logger.warning("reconciler: %s due() 失败: %s", item.id, e)
             return {"id": item.id, "action": "due_error", "reason": str(e)}
         if not due:
+            if stale is not None:
+                return {"id": item.id, "action": "stale", "reason": stale, "due": reason}
             return {"id": item.id, "action": "not_due", "reason": reason}
 
         now = self.clock()
@@ -236,7 +373,8 @@ class Reconciler:
 
         if not ok:
             return self._after_failure(item, state, "produce 返回失败")
-        self._reset_state(state)
+        self._reset_attempts(state)
+        self._capture_inputs(item, state)
         self._save_states()
         logger.info("reconciler: %s 本轮产出完成", item.id)
         return {"id": item.id, "action": "produced"}
