@@ -69,11 +69,16 @@ def _memory_snapshot() -> dict:
 @router.get("/health")
 def health() -> dict:
     from app import stall_capture
+    from app.jobs import daily_pipeline
     from app.loop_lag import monitor as loop_lag
     from app.pressure import monitor as pressure
 
+    sched = daily_pipeline.scheduler_health()
     return {
-        "status": "ok",
+        # degraded = **自动化停摆**（调度器没起来 / 必需任务被摘掉）。探活仍是 200:
+        # 这里的读者是「想看一眼系统状态的人」，不是「该重启容器」的监督进程 ——
+        # 用一个 5xx 换容器重启，只会把「今天没有自动产出」变成「反复重启」。
+        "status": "ok" if sched["ok"] is not False else "degraded",
         "version": __version__,
         # 三态: none(无key/无效) / free(免费key) / api_key(付费档)
         "mode": tf_client.current_mode(),
@@ -86,6 +91,9 @@ def health() -> dict:
         "pressure": pressure.snapshot(),
         # 卡顿现场: 非 0 说明这轮进程已经拍过栈, 去 logs/stalls/ 看当时卡在哪一行。
         "stalls": stall_capture.stats(),
+        # 「今天该跑的东西有没有人负责」: 这套系统最贵的故障是静默停摆 —— 页面能开、
+        # 探活 200、手动同步也能点，只是从下一个时点起不再有任何自动产出。
+        "scheduler": sched,
     }
 
 

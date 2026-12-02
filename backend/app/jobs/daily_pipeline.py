@@ -2438,6 +2438,112 @@ def _warn_if_review_precedes_pipeline(sched: dict) -> None:
         )
 
 
+#: 任何配置下都必须在调度器里的 job（绝对时刻注册，不随管道时刻/跨日变化）。
+#:
+#: 阶梯那几级**不在此列**: 它们的落点由 `LADDER_OFFSETS` + 管道时刻决定，管道排得
+#: 太晚时「跨日不注册」是预期行为 —— 拿它们当必需项，/health 会对合法配置报红。
+REQUIRED_SCHEDULER_JOBS = (
+    "pre_market_instruments",
+    PIPELINE_JOB_ID,
+    "depth_finalize",
+    "dragon_tiger_daily",
+    "reprobe_capabilities",
+)
+
+#: 启动失败的原因。main 在 except 里写入，`scheduler_health` 原样报出去 ——
+#: 「调度器没起来」这句话必须带上原因，否则运维只知道又失败了。
+_scheduler_error: str | None = None
+
+
+def set_scheduler_error(message: str | None) -> None:
+    global _scheduler_error
+    _scheduler_error = message
+
+
+def scheduler_health() -> dict:
+    """调度器是否真的在跑、必需任务是否齐全 —— /health 与周期自检共用。
+
+    为什么这条要单独报: 调度器没起来时应用**一切正常** —— 探活 200、页面能开、
+    手动同步也能点，只是从下一个时点起不再有任何自动产出。这种坏法外部探针看不
+    出来，日志里也只有启动时的一行 warning。
+
+    三态 `ok`: True=健康 / False=有问题 / None=没有 app.state（裸 FastAPI 或只挂了
+    路由的测试），此时**不判红** —— 那种环境里调度本来就没人负责。
+    """
+    state = _get_app_state()
+    if state is None:
+        return {"state": "unknown", "ok": None, "running": None,
+                "job_count": 0, "missing": [], "error": None}
+
+    scheduler = getattr(state, "scheduler", None)
+    if scheduler is None:
+        return {"state": "down", "ok": False, "running": False, "job_count": 0,
+                "missing": list(REQUIRED_SCHEDULER_JOBS),
+                "error": _scheduler_error or "调度器未启动"}
+
+    try:
+        running = bool(getattr(scheduler, "running", False))
+        job_ids = {job.id for job in scheduler.get_jobs()}
+    except Exception as e:  # noqa: BLE001 — 读不出来就当不健康，但不能抛给探活
+        return {"state": "unreadable", "ok": False, "running": False, "job_count": 0,
+                "missing": [], "error": f"读取调度器失败: {e}"}
+
+    missing = [job_id for job_id in REQUIRED_SCHEDULER_JOBS if job_id not in job_ids]
+    if not running:
+        return {"state": "stopped", "ok": False, "running": False,
+                "job_count": len(job_ids), "missing": missing,
+                "error": "调度器已注册但未在运行（start() 未完成）"}
+    if missing:
+        return {"state": "missing_jobs", "ok": False, "running": True,
+                "job_count": len(job_ids), "missing": missing,
+                "error": f"必需任务缺失: {', '.join(missing)}"}
+    return {"state": "ok", "ok": True, "running": True,
+            "job_count": len(job_ids), "missing": [], "error": None}
+
+
+def report_scheduler_down(data_dir, reason: str) -> None:
+    """调度器停摆 → 一条带 notify 的告警（SSE + 已配置的 webhook/邮件）。
+
+    只记日志不够: 这是「整套自动化停摆」，而页面、探活、手动同步全都正常 ——
+    用户不主动翻日志就永远不会知道。`notify` 是离屏推送的唯一开关（见
+    `alert_store._maybe_dispatch`），它的去重窗口是 10 分钟。
+    """
+    try:
+        from app.services import alert_store
+
+        alert_store.append(Path(data_dir), {
+            "source": "scheduler",
+            "type": "start_failed",
+            "severity": "critical",
+            "notify": True,
+            "ts": int(time.time() * 1000),
+            "message": (
+                f"盘后调度器未运行，自动同步/名单/复盘/守护全部停止：{reason}"
+                "（/health 的 scheduler 字段可复核）"
+            ),
+        })
+    except Exception:  # noqa: BLE001 — 留痕失败不能反噬启动/自检路径
+        logger.exception("scheduler 告警留痕失败")
+
+
+def _check_scheduler_alive() -> None:
+    """周期自检（挂在每小时的 reprobe 上）: 起得来但中途坏掉也要报。
+
+    补的是 `start()` 之后没人再看一眼的那种坏法 —— 任务被摘掉（改期逻辑写错、
+    有人手工 remove_job）时调度器仍然 `running=True`，探活依然绿。
+    """
+    health = scheduler_health()
+    if health["ok"] is not False:
+        return
+    logger.error("调度器自检失败: %s (缺: %s)",
+                 health["error"], ", ".join(health["missing"]) or "—")
+    state = _get_app_state()
+    repo = getattr(state, "repo", None) if state else None
+    data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
+    if data_dir is not None:
+        report_scheduler_down(data_dir, str(health["error"]))
+
+
 def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOScheduler:
     """启动调度器。
 
@@ -2531,6 +2637,10 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                 )
         except Exception as e:  # noqa: BLE001
             logger.warning("周期能力重探失败(保留现有能力集): %s", e)
+        # 顺带每小时看一眼「闹钟还在不在」。放在这里是因为它是唯一一个不属于任何
+        # 业务产物、且稳定每小时跑一次的 job；单独为它加一级阶梯只是多一条需要维护
+        # 的时刻表。坏的时候它自己也会缺，那就由 /health 和启动告警兜。
+        _check_scheduler_alive()
 
     scheduler.add_job(
         _reprobe_capabilities,

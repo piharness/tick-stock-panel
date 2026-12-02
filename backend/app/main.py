@@ -427,9 +427,16 @@ async def _application_lifespan(app: FastAPI):
         daily_pipeline.set_app_state(app.state)  # 供 depth_finalize job 访问 depth_service
         scheduler = daily_pipeline.start_scheduler(repo, capset)
         app.state.scheduler = scheduler
+        daily_pipeline.set_scheduler_error(None)
     except Exception as e:  # noqa: BLE001
-        logger.warning("scheduler not started: %s", e)
+        # 这是「整套自动化停摆」: 应用其余部分全部正常，只是从下一个时点起不再有
+        # 任何自动产出。所以不能只写一行 warning —— 用 exception 留栈、记进 /health、
+        # 再发一条带 notify 的告警（SSE + 已配置的 webhook/邮件）。
+        logger.exception("scheduler not started: %s", e)
         app.state.scheduler = None
+        reason = f"{type(e).__name__}: {e}"
+        daily_pipeline.set_scheduler_error(reason)
+        daily_pipeline.report_scheduler_down(store.data_dir, reason)
 
     # depth sealed: 启动补跑(当天文件不存在) + 盘中轮询(有能力时)
     try:
