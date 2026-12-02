@@ -604,3 +604,65 @@ def test_slate_produce_goes_through_run_tracked(fixed_today, tmp_path, monkeypat
 
     assert item.produce() is True
     assert seen == {"label": "slate", "kind": "slate"}
+
+
+# ── 名单这一件的输入指纹（smoke test）──────────────────────────────────
+#
+# 名单接 inputs() 不是为了独立检出：enriched_mtime 与 verify() 里 built_at 比的是
+# 同一个分区 mtime（见 reconciler 模块 docstring「指纹接替不了 built_at」）。这一组
+# 守的是「真实消费者把框架的落盘 / 跨重启读回 / 采纳基线走通一次」。
+
+def _slate_partition(tmp_path, mtime: float = 1_700_000_000.0) -> float:
+    part = tmp_path / "kline_daily_enriched" / "date=2026-12-02"
+    part.mkdir(parents=True)
+    parquet = part / "part.parquet"
+    parquet.write_bytes(b"x")
+    os.utime(parquet, (mtime, mtime))
+    return parquet.stat().st_mtime
+
+
+def test_slate_item_declares_inputs(fixed_today, tmp_path):
+    """接上框架之后名单这件必须有 inputs()；分区未落盘时 mtime 为 None。"""
+    item = dp._slate_reconciler_item(_repo(tmp_path))
+
+    assert item.inputs is not None
+    assert item.inputs() == {"enriched_mtime": None}
+
+
+def test_slate_inputs_reflect_the_partition_mtime(fixed_today, tmp_path):
+    item = dp._slate_reconciler_item(_repo(tmp_path))
+    written = _slate_partition(tmp_path)
+
+    assert item.inputs() == {"enriched_mtime": written}
+
+
+def test_slate_produce_records_the_inputs_fingerprint(fixed_today, tmp_path, monkeypatch):
+    """真实 item 经 Reconciler 产出后，输入指纹落盘到状态文件。"""
+    written = _slate_partition(tmp_path)
+    monkeypatch.setattr(dp, "_decision_domain_busy", lambda: False)
+    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, *, kind="pipeline": True)
+    item = dp._slate_reconciler_item(_repo(tmp_path, latest="2026-12-02"))
+    path = tmp_path / "user_data" / "reconciler_state.json"
+
+    out = Reconciler([item], clock=_Clock(), state_path=path).tick()[0]
+
+    assert out["action"] == "produced"
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["daily_slate"]
+    assert saved["inputs"] == {"enriched_mtime": written}
+
+
+def test_slate_adopts_baseline_and_reads_back_across_restart(fixed_today, tmp_path, monkeypatch):
+    """过渡期别的入口先产出：首次看见采纳基线，跨重启读回同一份指纹后不再重产。"""
+    written = _slate_partition(tmp_path)
+    _write_slate(tmp_path, "2026-12-02", "ready")
+    monkeypatch.setattr(dp, "_decision_domain_busy", lambda: False)
+    item = dp._slate_reconciler_item(_repo(tmp_path, latest="2026-12-02"))
+    path = tmp_path / "user_data" / "reconciler_state.json"
+
+    first = Reconciler([item], clock=_Clock(), state_path=path)
+    assert first.tick()[0]["action"] == "ready"
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["daily_slate"]
+    assert saved["inputs"] == {"enriched_mtime": written}
+
+    restarted = Reconciler([item], clock=_Clock(), state_path=path)
+    assert restarted.tick()[0]["action"] == "ready", "指纹没变就不该重产"

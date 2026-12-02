@@ -2512,6 +2512,15 @@ def _slate_reconciler_item(repo):
             lambda on_progress=None: _run_slate_finalize(repo), "slate", kind="slate",
         )
 
+    def _inputs() -> dict:
+        # 过渡期冗余：这条 mtime 与 `verify()` 里 `built_at` 比的是同一个分区 mtime。
+        # 它存在的意义不是独立检出（≈0），而是用真实消费者把框架的「落盘 / 跨重启读回 /
+        # 采纳基线」路径走通一次 —— 见 reconciler 模块 docstring「指纹接替不了 built_at」。
+        # 名单的另一半输入是 l1_cohort.py 的代码常量（L1_TOP_N / L1_GAP_MAX / MOM_WINDOW），
+        # 它们在镜像里、没有运行时文件：改策略参数 = 改代码 = 一次 build，不是 stat 级
+        # 文件 mtime 追得到的。那一条失效留给 ③ 的 verify() 级 caliber 比对，不在这里追。
+        return {"enriched_mtime": _enriched_partition_mtime(data_dir, cn_today())}
+
     return Item(
         id="daily_slate",
         label="每日名单",
@@ -2519,6 +2528,7 @@ def _slate_reconciler_item(repo):
         verify=_verify,
         produce=_produce,
         busy=_decision_domain_busy,
+        inputs=_inputs,
     )
 
 
