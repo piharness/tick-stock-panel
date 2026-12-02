@@ -6233,6 +6233,8 @@ export const api = {
     request<{ active_id: string | null; active_kind: JobKind | null; jobs: PipelineJobSummary[] }>(
       `/api/pipeline/jobs?limit=${limit}`,
     ),
+  /** 今日自动化时刻表（纯读）：前端据此把「还没到点」的任务补进今日作战地图。 */
+  pipelineSchedule: () => request<PipelineSchedule>('/api/pipeline/schedule'),
 
   /** 数据维护：行情 + 投资手册两条链的合并状态与单飞更新。 */
   maintenance: () => request<MaintenanceStatus>('/api/maintenance'),
@@ -7510,6 +7512,14 @@ export const api = {
 }
 
 // ===== Pipeline =====
+/** 行情域里一张产物的新鲜度（日K/增强/ETF/指数）。stale=true 表示落后于最近交易日。 */
+export interface MaintenancePart {
+  id: string
+  label: string
+  asof: string | null
+  stale: boolean
+}
+
 /** 一个数据域的新鲜度。stale 为 true 表示「落后于最近交易日」。 */
 export interface MaintenanceDomain {
   id: 'kline' | 'handbook'
@@ -7517,6 +7527,8 @@ export interface MaintenanceDomain {
   asof: string | null
   stale: boolean
   detail: string
+  /** 行情域按数据集拆分的新鲜度（日K/增强/ETF/指数），仅 kline 域返回。 */
+  parts?: MaintenancePart[]
 }
 
 /** 正在跑的重任务（任意来源）。页面据此接管而不是再开一个。 */
@@ -7539,6 +7551,26 @@ export interface MaintenanceStatus {
   job: MaintenanceJob | null
   /** 最近一次失败（成功时为 null）。失败原因要留在页面上，不能只剩「又变旧了」。 */
   last?: { id: string; status: 'succeeded' | 'failed'; error: string | null; finished_at: string | null } | null
+}
+
+/** 今日自动化时刻表里的一条任务。kind 关联 job_store 的执行记录（同 kind 即同一类任务）。 */
+export interface ScheduleTask {
+  job_id: string
+  label: string
+  kind: string
+  /** "HH:MM"（北京时间）。跨日的任务进 dropped，不出现在 tasks 里。 */
+  at: string
+  /** 阶梯任务相对管道启动的分钟偏移（绝对时刻任务无此字段）。 */
+  offset_min?: number
+}
+
+/** GET /api/pipeline/schedule —— 今日自动化时刻表（纯读）。 */
+export interface PipelineSchedule {
+  today: string
+  pipeline_at: string
+  tasks: ScheduleTask[]
+  /** 跨日未注册的阶梯任务 job_id（管道时刻太晚时）。 */
+  dropped: string[]
 }
 
 export type JobKind =

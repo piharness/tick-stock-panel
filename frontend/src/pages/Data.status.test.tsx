@@ -16,6 +16,7 @@ vi.mock('@/lib/api', () => ({ api: {
   regimeCoverage: vi.fn(async () => ({ rows: 0, earliest_date: null, latest_date: null })),
   pipelineJobs: vi.fn(async () => ({ active_id: null, jobs: [] })),
   pipelineJob: vi.fn(async () => null),
+  pipelineSchedule: vi.fn(async () => ({ today: '', pipeline_at: '15:35', tasks: [], dropped: [] })),
   maintenance: vi.fn(async () => ({
     now: '2026-11-23T19:50', expected: '2026-11-23', phase: 'closed', stale: false,
     domains: [

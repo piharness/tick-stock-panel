@@ -36,6 +36,17 @@ async def run_now(request: Request) -> dict:
     )
 
 
+@router.get("/schedule")
+def get_schedule() -> dict:
+    """今日自动化时刻表（纯读、无副作用）。
+
+    与 `/run` 的「执行」正交：这里只回答「今天有哪些自动任务、各在几点跑」，供前端
+    把「还没到点的任务」补进今日作战地图。时刻的权威来自 `LADDER_OFFSETS` + 管道
+    时刻偏好，由 `daily_pipeline.pipeline_schedule()` 与注册处共用同一份定义。
+    """
+    return daily_pipeline.pipeline_schedule()
+
+
 async def trigger_pipeline_job(repo, capset, quote_service=None) -> dict:
     """触发盘后管道后台任务(HTTP 端点与 AI 助手共用同一条触发路径)。
 

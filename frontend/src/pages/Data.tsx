@@ -97,6 +97,21 @@ export function Data() {
     refetchInterval: activeJobId ? false : 60_000,
   })
 
+  // 数据画像新鲜度：订阅 maintenance 的行情域 parts（轮询节奏由 MaintenanceCard 持有，
+  // 这里只订阅同一份缓存，不重复请求、不重复轮询）。
+  const maintenance = useQuery({
+    queryKey: QK.maintenance,
+    queryFn: api.maintenance,
+    staleTime: 3000,
+  })
+
+  // 今日自动化时刻表（纯读，一天不变）：把「还没到点」的任务补进作战地图。
+  const schedule = useQuery({
+    queryKey: QK.pipelineSchedule,
+    queryFn: api.pipelineSchedule,
+    staleTime: 300_000,
+  })
+
   const job = useQuery({
     queryKey: QK.pipelineJob(activeJobId ?? ''),
     queryFn: () => api.pipelineJob(activeJobId!),
@@ -368,6 +383,14 @@ export function Data() {
   // 的 null = 表确为空 (后端空表返回 null 而非 rows:0) → 显示首装引导。
   const statsPending = s?.stats_pending === true
   const hasData = statsPending || !!(s?.instruments?.rows || s?.daily?.rows)
+  // 行情域四张表（日K/增强/ETF/指数）的新鲜度 → 数据画像卡片的「止」日期标色。
+  // 只标「每天应有新数据」的表；除权因子/财务/分钟K/维表不在此列（「最新」语义不同）。
+  const freshOf = useMemo(() => {
+    const parts = maintenance.data?.domains?.find(d => d.id === 'kline')?.parts ?? []
+    const m: Record<string, 'ok' | 'stale'> = {}
+    for (const p of parts) m[p.id] = p.stale ? 'stale' : 'ok'
+    return m
+  }, [maintenance.data])
   // none 档(无 key / 无效 key) → 禁用立即同步 (同步依赖付费档的批量端点)
   const isNoKey = settings.data?.mode === 'none'
   const indexOverviewStats = s ? {
@@ -476,6 +499,7 @@ export function Data() {
             title="日 K"
             hint="增量同步 · 全市场"
             stats={s?.daily}
+            fresh={freshOf.daily}
             loading={isLoading}
             active={activeCard === 'daily'}
             done={doneStages.has('daily')}
@@ -516,6 +540,7 @@ export function Data() {
             title="Enriched"
             hint="复权 OHLCV + 技术指标"
             stats={s?.enriched}
+            fresh={freshOf.enriched}
             loading={isLoading}
             active={activeCard === 'enriched'}
             done={doneStages.has('enriched')}
@@ -537,6 +562,7 @@ export function Data() {
             title="指数"
             hint="CN_Index · 独立存储"
             stats={indexOverviewStats}
+            fresh={freshOf.index}
             loading={isLoading}
             active={activeCard === 'index_daily'}
             done={doneStages.has('index_daily')}
@@ -562,6 +588,7 @@ export function Data() {
             title="ETF"
             hint="场内基金 · 独立存储"
             stats={etfOverviewStats}
+            fresh={freshOf.etf}
             loading={isLoading}
             tierKey="etf"
             capLimits={mergedCaps}
@@ -1027,7 +1054,7 @@ export function Data() {
                 ))}
               </div>
             ) : (
-              <TodayOpsTimeline jobs={historyJobs} onSelect={handleJobClick} />
+              <TodayOpsTimeline jobs={historyJobs} schedule={schedule.data?.tasks} onSelect={handleJobClick} />
             )}
           </div>
         </div>

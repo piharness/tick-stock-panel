@@ -7,7 +7,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { TodayOpsTimeline } from './TodayOpsTimeline'
-import type { PipelineJobSummary } from '@/lib/api'
+import type { PipelineJobSummary, ScheduleTask } from '@/lib/api'
 
 // 用今天的时间戳，保证 isToday 判定为「今日」。
 const now = new Date()
@@ -45,9 +45,9 @@ afterEach(async () => {
   host.remove()
 })
 
-async function render(jobs: PipelineJobSummary[]) {
+async function render(jobs: PipelineJobSummary[], schedule?: ScheduleTask[]) {
   await act(async () => {
-    root.render(<TodayOpsTimeline jobs={jobs} onSelect={() => {}} />)
+    root.render(<TodayOpsTimeline jobs={jobs} schedule={schedule} onSelect={() => {}} />)
   })
   return host.textContent ?? ''
 }
@@ -87,4 +87,22 @@ it('今日无记录 → hero「今日暂无自动任务」', async () => {
   const text = await render([job({ started_at: yesterday })])
   expect(text).toContain('今日暂无自动任务')
   expect(text).toContain('更早的记录')
+})
+
+it('schedule 提供时，未跑的任务显示「待运行」，已跑的任务叠加状态色', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
+    { job_id: 'decision_slate_finalize', label: '名单定稿', kind: 'slate', at: '16:40' },
+    { job_id: 'handbook_refresh', label: '投资手册', kind: 'handbook', at: '16:20' },
+  ]
+  const text = await render([job({ kind: 'pipeline', status: 'succeeded' })], schedule)
+  // schedule 主轴：三个任务都出现
+  expect(text).toContain('盘后管道')
+  expect(text).toContain('名单定稿')
+  expect(text).toContain('投资手册')
+  // pipeline 已跑成功，不显示「待运行」；slate/handbook 未跑 → 待运行
+  expect(text).toContain('待运行')
+  expect(text).toContain('成功')
+  // 未跑的任务不含 job 记录，不应有「失败」结论
+  expect(host.querySelector('.text-danger')).toBeNull()
 })

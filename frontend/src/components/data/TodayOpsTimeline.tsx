@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { CheckCircle2, XCircle, Loader2, CircleSlash, CalendarClock } from 'lucide-react'
 import { formatDuration, isToday } from '@/lib/format'
-import type { PipelineJobSummary } from '@/lib/api'
+import type { PipelineJobSummary, ScheduleTask } from '@/lib/api'
 
 /**
  * 今日自动化执行总览（数据页「同步历史」区块的升级版）。
@@ -115,8 +115,10 @@ const TONE_CLS = {
   idle: 'text-muted',
 } as const
 
-export function TodayOpsTimeline({ jobs, onSelect }: {
+export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
   jobs: PipelineJobSummary[]
+  /** 今日自动化时刻表（可选）：提供时时间轴以「应有任务」为主轴，补齐还没到点的任务。 */
+  schedule?: ScheduleTask[]
   onSelect: (id: string) => void
 }) {
   // 今日（按本地时区判断，与 isToday 对 last_pipeline_run 的用法一致）
@@ -131,6 +133,15 @@ export function TodayOpsTimeline({ jobs, onSelect }: {
     [jobs],
   )
 
+  // 今日 job 记录按 kind 取最新一条（用于把执行状态叠加到时刻表上）。
+  // kind 是「时刻表任务 ↔ 执行记录」的关联键，同 kind 的阶梯多级（如手册 3 级）
+  // 归并为「这一类任务今天最后跑成什么样」。
+  const jobByKind = useMemo(() => {
+    const m = new Map<string, PipelineJobSummary>()
+    for (const j of today) if (!m.has(j.kind)) m.set(j.kind, j)
+    return m
+  }, [today])
+
   const counts = useMemo<Record<EffStatus, number>>(() => {
     const c: Record<EffStatus, number> = { succeeded: 0, failed: 0, running: 0, pending: 0, skipped: 0 }
     for (const j of today) c[effStatus(j)]++
@@ -139,6 +150,13 @@ export function TodayOpsTimeline({ jobs, onSelect }: {
 
   const v = verdict(counts)
   const VIcon = v.icon
+
+  // 时间轴的行：schedule 提供时以「应有任务」为主轴（含还没到点的），否则回退到
+  // 纯 job 记录（降级/测试路径，行为与旧版一致）。
+  const scheduledRows = useMemo(
+    () => schedule?.map(t => ({ task: t, job: jobByKind.get(t.kind) ?? null })) ?? null,
+    [schedule, jobByKind],
+  )
 
   return (
     <div className="rounded-card border border-border overflow-hidden">
@@ -169,8 +187,60 @@ export function TodayOpsTimeline({ jobs, onSelect }: {
         </div>
       </div>
 
-      {/* 今日任务时间轴 */}
-      {today.length > 0 ? (
+      {/* 今日任务时间轴：schedule 提供时以「应有任务」为主轴（含还没到点的），否则回退纯 job 记录 */}
+      {scheduledRows ? (
+        <div className="divide-y divide-border/60">
+          {scheduledRows.map(({ task, job }) => {
+            if (job) {
+              const s = effStatus(job)
+              const m = META[s]
+              const Icon = m.icon
+              const summary = summarize(job)
+              return (
+                <button
+                  key={task.job_id}
+                  onClick={() => onSelect(job.id)}
+                  className="w-full px-5 py-3 hover:bg-elevated/50 transition-colors duration-150 ease-smooth text-left flex items-center gap-3"
+                >
+                  <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{task.at}</span>
+                  <Icon className={`h-4 w-4 shrink-0 ${m.cls} ${m.spin ? 'animate-spin' : ''}`} />
+                  <span className="text-[13px] text-foreground shrink-0">{task.label}</span>
+                  <span className="min-w-0 flex-1 flex items-center gap-2">
+                    {summary && (
+                      <span className="text-[11px] text-secondary font-mono truncate">{summary}</span>
+                    )}
+                    {s === 'failed' && job.error && (
+                      <span className="text-[11px] text-danger truncate">{job.error}</span>
+                    )}
+                    {s === 'skipped' && job.error && (
+                      <span className="text-[11px] text-muted truncate">{job.error}</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 flex items-center gap-2">
+                    <span className="text-[11px] text-muted font-mono tabular-nums">
+                      {job.duration_s != null ? formatDuration(job.duration_s) : ''}
+                    </span>
+                    <span className={`text-[10px] font-medium ${m.cls}`}>{m.label}</span>
+                  </span>
+                </button>
+              )
+            }
+            // 还没到点（或到点但无记录）的任务：灰「待运行」
+            return (
+              <div
+                key={task.job_id}
+                className="w-full px-5 py-3 text-left flex items-center gap-3 opacity-60"
+              >
+                <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{task.at}</span>
+                <CalendarClock className="h-4 w-4 shrink-0 text-muted" />
+                <span className="text-[13px] text-muted shrink-0">{task.label}</span>
+                <span className="flex-1" />
+                <span className="text-[10px] font-medium text-muted">待运行</span>
+              </div>
+            )
+          })}
+        </div>
+      ) : today.length > 0 ? (
         <div className="divide-y divide-border/60">
           {today.map(j => {
             const s = effStatus(j)

@@ -94,7 +94,7 @@ export function StatCard({
   active = false, done = false, skipped = false, stagePct = 0,
   tierKey, capLimits, customProvider,
   auto, onSettings, onShowFields, settingsOpen, subLabel, localBadgeSuffix, fieldTabs,
-  onPull, pullTitle,
+  onPull, pullTitle, fresh,
 }: {
   title: string
   hint: string
@@ -120,6 +120,8 @@ export function StatCard({
   /** 提供时在齿轮左侧渲染拉取入口 (用于不在盘后管道内的数据集, 如财务) */
   onPull?: () => void
   pullTitle?: string
+  /** 数据集新鲜度（仅「每天应有新数据」的行情表传入）：ok=最新，stale=落后。 */
+  fresh?: 'ok' | 'stale'
 }) {
   const empty = loading || !stats || (stats.rows === 0 && !stats.trading_days && !stats.fields)
   const borderCls = active
@@ -324,7 +326,14 @@ export function StatCard({
             </div>
             <div className="flex justify-between text-[11px]">
               <span className="text-muted">{isInstrument ? '标的数' : '止'}</span>
-              <span className="font-mono text-secondary">{isInstrument ? String(stats.rows) : fmtDate(stats.latest_date)}</span>
+              <span className={`font-mono flex items-center gap-1.5 ${
+                fresh === 'stale' ? 'text-warning' : fresh === 'ok' ? 'text-bear' : 'text-secondary'
+              }`}>
+                {!isInstrument && fresh && (
+                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${fresh === 'stale' ? 'bg-warning' : 'bg-bear'}`} />
+                )}
+                {isInstrument ? String(stats.rows) : fmtDate(stats.latest_date)}
+              </span>
             </div>
           </>
         )}

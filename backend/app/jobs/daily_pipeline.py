@@ -2265,6 +2265,26 @@ LADDER_OFFSETS: dict[str, int] = {
 }
 
 
+#: 阶梯任务的展示元数据（label 给前端、kind 关联 job_store 的执行记录）。
+#: 这是 `LADDER_OFFSETS` 的**第二定义点**，用接线测试绑住（tests/test_pipeline_schedule.py）：
+#:   - key 集合必须与 `LADDER_OFFSETS` 完全一致（不遗漏、不多余）；
+#:   - kind 必须与各 `_register_*_jobs` 里 `_run_tracked(kind=...)` 逐字一致。
+#: 谁改注册函数的 kind，谁就得同步改这里，否则接线测试红。
+#: `shortline_audit` / `lab` 不落 job_store（它们不经过 `_run_tracked`），kind 只是
+#: 给前端一个「这类任务不看 job_store、看产出物/日志」的归类，不是错误。
+LADDER_TASK_META: dict[str, dict[str, str]] = {
+    HANDBOOK_REFRESH_JOB_ID: {"label": "投资手册", "kind": "handbook"},
+    SLATE_FINALIZE_JOB_ID: {"label": "名单定稿", "kind": "slate"},
+    SHORTLINE_AUDIT_JOB_ID: {"label": "雷达体检", "kind": "shortline_audit"},
+    SLATE_FINALIZE_RETRY_JOB_ID: {"label": "名单兜底", "kind": "slate"},
+    HANDBOOK_REFRESH_RETRY_JOB_ID: {"label": "手册兜底", "kind": "handbook"},
+    SHORTLINE_AUDIT_RETRY_JOB_ID: {"label": "体检兜底", "kind": "shortline_audit"},
+    HANDBOOK_REFRESH_LATE_JOB_ID: {"label": "手册末级", "kind": "handbook"},
+    PIPELINE_CATCHUP_JOB_ID: {"label": "管道补跑", "kind": "pipeline"},
+    LAB_JOB_ID: {"label": "Lab 兜底", "kind": "lab"},
+}
+
+
 def _ladder_hm(pipeline_sched: dict, job_id: str) -> tuple[int, int] | None:
     """某一级阶梯的 (时, 分)；偏移后越过当日 24:00 返回 None。
 
@@ -2276,6 +2296,65 @@ def _ladder_hm(pipeline_sched: dict, job_id: str) -> tuple[int, int] | None:
     if total >= 24 * 60:
         return None
     return total // 60, total % 60
+
+
+def pipeline_schedule() -> dict:
+    """今日自动化时刻表（**纯读**，无副作用）—— `/api/pipeline/schedule` 的数据源。
+
+    为什么必须是纯读：`apply_pipeline_schedule` 虽然返回同样的 ladder，但它会「先
+    remove 再 add」重新注册 job。为「看一眼时刻表」去重注册，等于把读操作写成了
+    副作用（而且调度器未启动时 `add_job` 行为还不同）。所以这里只做算术：
+    「管道时刻 + 偏移」，与 `_ladder_hm` 共用同一份定义，不复制偏移值。
+
+    绝对时刻任务（盘前维表 / 盘后管道 / 盘口定稿 / 龙虎榜）的时刻各自来自偏好的
+    单一来源；龙虎榜用 `DRAGON_TIGER_SLOTS`（与注册处同源）。reconciler_tick /
+    reprobe_capabilities 是间隔制巡检，不是「时刻表」，不在此列。
+    """
+    sched = _prefs.get_pipeline_schedule()
+    inst = _prefs.get_instruments_schedule()
+    depth = _prefs.get_depth_finalize_time()
+
+    def _fmt(h: int, m: int) -> str:
+        return f"{h:02d}:{m:02d}"
+
+    tasks: list[dict] = [
+        {"job_id": "pre_market_instruments", "label": "盘前维表", "kind": "instruments",
+         "at": _fmt(inst["hour"], inst["minute"])},
+        {"job_id": PIPELINE_JOB_ID, "label": "盘后管道", "kind": "pipeline",
+         "at": _fmt(sched["hour"], sched["minute"])},
+        {"job_id": "depth_finalize", "label": "盘口定稿", "kind": "depth_finalize",
+         "at": _fmt(depth["hour"], depth["minute"])},
+    ]
+    for jid, h, m in DRAGON_TIGER_SLOTS:
+        tasks.append({
+            "job_id": jid,
+            "label": "龙虎榜" if jid == DRAGON_TIGER_JOB_ID else "龙虎榜兜底",
+            "kind": "dragon_tiger",
+            "at": _fmt(h, m),
+        })
+
+    dropped: list[str] = []
+    for job_id in LADDER_OFFSETS:
+        hm = _ladder_hm(sched, job_id)
+        if hm is None:
+            dropped.append(job_id)
+            continue
+        meta = LADDER_TASK_META[job_id]
+        tasks.append({
+            "job_id": job_id,
+            "label": meta["label"],
+            "kind": meta["kind"],
+            "at": _fmt(hm[0], hm[1]),
+            "offset_min": LADDER_OFFSETS[job_id],
+        })
+
+    tasks.sort(key=lambda t: t["at"])
+    return {
+        "today": cn_today().isoformat(),
+        "pipeline_at": _fmt(sched["hour"], sched["minute"]),
+        "tasks": tasks,
+        "dropped": dropped,
+    }
 
 
 def _add_ladder_job(scheduler, job_id: str, fn, *, pipeline_sched: dict) -> str | None:

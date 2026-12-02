@@ -106,6 +106,8 @@ export const QK = {
   minuteGaps:           ['minute-gaps'] as const,
   pipelineJobs:         ['pipeline-jobs'] as const,
   pipelineJob:          (id: string) => ['pipeline-job', id] as const,
+  /** 今日自动化时刻表（纯读）：盘前/盘后/阶梯各任务在几点跑。 */
+  pipelineSchedule:     ['pipeline-schedule'] as const,
   /** 数据维护：行情 + 手册两条链的状态；任务跑动时页面按 2s 轮询。 */
   maintenance:          ['maintenance'] as const,
   extData:              ['ext-data'] as const,
