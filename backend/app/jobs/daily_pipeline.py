@@ -2431,8 +2431,9 @@ def apply_pipeline_schedule(scheduler, repo, capset=None) -> dict:
 RECONCILER_JOB_ID = "reconciler_tick"
 
 #: 收盘后多久算「日线已定稿」。15:00 收盘给它 5 分钟 —— 这只是**最早可能的时刻**，
-#: 真正开不开工看的是「今日 enriched 有没有落盘」（见 `_slate_reconciler_item`）。
-_SLATE_EARLIEST_HM = (15, 5)
+#: 真正开不开工看各自 item 的数据就绪判据（名单看 enriched、5min 补尾看 1min）。
+#: 名字不带 SLATE 前缀：名单与 5min 补尾共用同一个「收盘定稿」时点。
+_POSTCLOSE_EARLIEST_HM = (15, 5)
 
 
 def _decision_domain_busy() -> bool:
@@ -2487,7 +2488,7 @@ def _slate_reconciler_item(repo):
 
     def _due() -> tuple[bool, str]:
         now = cn_now()
-        if (now.hour, now.minute) < _SLATE_EARLIEST_HM:
+        if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
             return False, "未到收盘定稿"
         try:
             latest = repo.latest_enriched_date("stock")
@@ -2569,7 +2570,7 @@ def _five_min_fill_reconciler_item(repo):
 
     def _due() -> tuple[bool, str]:
         now = cn_now()
-        if (now.hour, now.minute) < _SLATE_EARLIEST_HM:
+        if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
             return False, "未到收盘定稿"
         if five_min_fill.minute_partition_stat(data_dir, cn_today().isoformat()) is None:
             return False, "今日 1min 未落盘"
