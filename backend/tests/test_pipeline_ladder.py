@@ -56,6 +56,7 @@ def test_every_rung_has_an_offset():
         dp.SHORTLINE_AUDIT_JOB_ID,
         dp.SHORTLINE_AUDIT_RETRY_JOB_ID,
         dp.PIPELINE_CATCHUP_JOB_ID,
+        dp.LAB_JOB_ID,
     }
     # 偏移必须严格递增的梯队，否则「兜底」会跑在「主跑」前面
     ordered = [dp.LADDER_OFFSETS[j] for j in (
@@ -63,8 +64,11 @@ def test_every_rung_has_an_offset():
         dp.SHORTLINE_AUDIT_JOB_ID, dp.SLATE_FINALIZE_RETRY_JOB_ID,
         dp.HANDBOOK_REFRESH_RETRY_JOB_ID, dp.SHORTLINE_AUDIT_RETRY_JOB_ID,
         dp.HANDBOOK_REFRESH_LATE_JOB_ID, dp.PIPELINE_CATCHUP_JOB_ID,
+        dp.LAB_JOB_ID,
     )]
     assert ordered == sorted(ordered)
+    # lab 必须排在补跑**之后**: 补跑在跑说明数据没齐，那一级本来就该跳过
+    assert dp.LADDER_OFFSETS[dp.LAB_JOB_ID] > dp.LADDER_OFFSETS[dp.PIPELINE_CATCHUP_JOB_ID]
 
 
 def test_default_pipeline_reproduces_the_documented_times():
@@ -80,6 +84,7 @@ def test_default_pipeline_reproduces_the_documented_times():
     assert _hm(s, dp.SHORTLINE_AUDIT_RETRY_JOB_ID) == "20:10"
     assert _hm(s, dp.HANDBOOK_REFRESH_LATE_JOB_ID) == "20:20"
     assert _hm(s, dp.PIPELINE_CATCHUP_JOB_ID) == "20:40"
+    assert _hm(s, dp.LAB_JOB_ID) == "20:45"
 
 
 # ── 2. 跟着管道搬 ───────────────────────────────────────────────────
@@ -232,6 +237,7 @@ async def test_start_scheduler_registers_the_whole_ladder(monkeypatch, tmp_path)
         assert _hm(scheduler, dp.SLATE_FINALIZE_JOB_ID) == "16:40"
         assert _hm(scheduler, dp.HANDBOOK_REFRESH_JOB_ID) == "16:20"
         assert _hm(scheduler, dp.PIPELINE_CATCHUP_JOB_ID) == "20:40"
+        assert _hm(scheduler, dp.LAB_JOB_ID) == "20:45"
         # 不属于阶梯的两类: 盘前维表与龙虎榜（各自的绝对时点）
         assert _hm(scheduler, "pre_market_instruments") == "09:10"
         assert _hm(scheduler, dp.DRAGON_TIGER_JOB_ID) == "19:10"

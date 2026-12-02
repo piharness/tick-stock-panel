@@ -1427,7 +1427,13 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline") -> bool:
 
 
 def _scheduled_pipeline_task(pipeline_fn) -> None:
-    """Run the scheduled lab cycle (weekly mining + daily guardian) after pipeline success."""
+    """Run the scheduled lab cycle (weekly mining + daily guardian) after pipeline success.
+
+    这是**主路**: 管道刚跑完、重任务槽刚释放，是 lab 链最合适的启动时机。
+    它不是唯一入口 —— 管道被挡下/软失败/由维护链代跑时都不会走到这里，那些情况由
+    阶梯上的 `scheduled_lab`（`_run_lab_cycle`）兜底；三条链的 claim 幂等，两处都喊
+    也只会真正跑一次。
+    """
     if not _run_tracked(pipeline_fn, "daily_pipeline"):
         return
     try:
@@ -1439,6 +1445,56 @@ def _scheduled_pipeline_task(pipeline_fn) -> None:
         logger.exception(
             "scheduled lab enqueue failed; daily pipeline remains succeeded"
         )
+
+
+def _run_lab_cycle(repo) -> dict:
+    """盘后 lab 链（周度挖掘 + 每日守护 + 月度主动搜索）的**兜底**触发。
+
+    为什么不能只挂在 `_scheduled_pipeline_task` 里: 那条路径只有「这一路管道真的
+    跑完了」才会执行，而管道可能
+      - 被同域任务挡住（手动同步在跑）→ `_run_tracked` 返回 False；
+      - 阶段软失败（分钟K/指数超时）→ 抛 PipelineStageError → 同样返回 False；
+      - 由维护链（`maintenance.run_all`）或补跑代跑 → 不经过那个函数。
+    于是守护**缺一天**（claim 按北京时间日期）、挖掘**缺一周**（claim 按 ISO 周），
+    而且没有任何重试：第二天的 guardian claim 是另一个 id，补不回来。
+
+    三条链的 claim 都幂等（`run_id` 就是 claim），所以这里无条件再喊一次几乎零成本；
+    唯一要判的是**数据到底齐没齐** —— 拿旧数据跑守护等于用昨天的行情给今天的判断
+    背书，比缺一天更坏。判据与 20:40 补跑同源（`maintenance.market_status`）。
+    """
+    from app.services import maintenance
+
+    try:
+        stale, detail = maintenance.market_status(repo.store.data_dir)
+    except Exception as e:  # noqa: BLE001 — 判定失败不得阻断调度
+        logger.warning("scheduled lab: 行情状态判定失败(本轮跳过): %s", e)
+        return {"status": "status_unavailable", "detail": str(e)}
+    if stale is not False:
+        # None = 判不了（体检脚本不可用）; True = 还缺数据。两种都不开工。
+        logger.info("scheduled lab skipped: 行情未就绪 (%s)", detail or "判不了")
+        return {"status": "data_not_ready", "detail": detail}
+
+    state = _get_app_state()
+    if state is None:
+        logger.warning("scheduled lab skipped: app.state 未就绪")
+        return {"status": "no_app_state"}
+    from app.services.lab_schedule import run_scheduled_lab
+
+    result = run_scheduled_lab(state)
+    logger.info("scheduled lab (兜底) result: %s", result)
+    return result
+
+
+def _register_lab_job(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
+    sched = pipeline_at or _prefs.get_pipeline_schedule()
+    return {
+        LAB_JOB_ID: _add_ladder_job(
+            scheduler,
+            LAB_JOB_ID,
+            _only_trading_days(LAB_JOB_ID, lambda: _run_lab_cycle(repo)),
+            pipeline_sched=sched,
+        )
+    }
 
 
 # ================================================================
@@ -1975,16 +2031,15 @@ def _pipeline_catchup_needed(repo) -> bool:
     from app.services import maintenance
 
     try:
-        st = maintenance.status(repo.store.data_dir)
+        stale, detail = maintenance.market_status(repo.store.data_dir)
     except Exception as e:  # noqa: BLE001 — 判定失败不得阻断调度
         logger.warning("pipeline catchup 状态判定失败(按已齐处理): %s", e)
         return False
-    if st.get("phase") == "unknown":
+    if stale is None:
         logger.info("pipeline catchup: 体检不可用, 不判定为缺失")
         return False
-    kline = (st.get("domains") or [{}])[0]
-    if kline.get("stale"):
-        logger.info("pipeline catchup: 行情域落后 (%s)", kline.get("detail"))
+    if stale:
+        logger.info("pipeline catchup: 行情域落后 (%s)", detail)
         return True
     try:
         if _prefs.get_pipeline_regime_enabled():
@@ -2110,6 +2165,7 @@ def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
 
 PIPELINE_JOB_ID = "daily_pipeline"
 PIPELINE_CATCHUP_JOB_ID = "daily_pipeline_catchup"
+LAB_JOB_ID = "scheduled_lab"
 
 #: 盘后阶梯的**唯一定义点**：job_id → 相对管道启动的分钟偏移。
 #:
@@ -2129,6 +2185,9 @@ PIPELINE_CATCHUP_JOB_ID = "daily_pipeline_catchup"
 #:   275 体检兜底（默认 → 20:10）
 #:   285 手册末级兜底（默认 → 20:20）
 #:   305 管道补跑：按数据状态判一次（默认 → 20:40）
+#:   310 lab 兜底：补跑之后 5 分钟，数据齐且 claim 还缺时才开工（默认 → 20:45）。
+#:       放在补跑**之后**是有意的：补跑正在跑说明数据没齐，这一级本来就该跳过，
+#:       跑完由 `_scheduled_pipeline_task` 接手；反过来排在前面只会白判一次。
 #:
 #: **龙虎榜不在这张表里**：它的时点由上游披露决定（18:00 之后才出榜），与管道
 #: 跑在几点无关。把它挂到管道后面，等于让「今天有没有榜」取决于「管道什么时候跑」。
@@ -2141,6 +2200,7 @@ LADDER_OFFSETS: dict[str, int] = {
     SHORTLINE_AUDIT_RETRY_JOB_ID: 275,
     HANDBOOK_REFRESH_LATE_JOB_ID: 285,
     PIPELINE_CATCHUP_JOB_ID: 305,
+    LAB_JOB_ID: 310,
 }
 
 
@@ -2265,6 +2325,7 @@ def _register_ladder(scheduler, repo, capset, *, pipeline_sched: dict) -> dict:
     ladder.update(_register_pipeline_catchup_job(
         scheduler, repo, _pipeline_task(repo, capset), pipeline_at=pipeline_sched,
     ))
+    ladder.update(_register_lab_job(scheduler, repo, pipeline_at=pipeline_sched))
     return ladder
 
 

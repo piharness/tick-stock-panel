@@ -142,21 +142,32 @@ def run_weekly_mining(app_state: Any, *, now: datetime | None = None) -> dict[st
         raise RuntimeError("scheduled mining manager has no run store")
 
     request = build_default_request(repo, config["mining_budget_profile"])
-    fingerprint = build_data_fingerprint(repo, app_state, request)
     claim = schedule_claim(day)
+
+    # 先判 claim 再算指纹。指纹要枚举全部 enriched 分区、读 instruments 全表、
+    # 并对 app/ 下每个 .py 求哈希 —— 容器 9p 上实测秒级。盘后兜底每轮都会无条件
+    # 喊一次（见 `daily_pipeline._run_lab_cycle`），不能让「本周已经跑过」这条
+    # 最常见路径为了一次不会发生的入队付这笔钱。
+    with _CLAIM_LOCK:
+        if store.get(claim) is not None:
+            return {"status": "already_claimed", "run_id": claim}
+
+    fingerprint = build_data_fingerprint(repo, app_state, request)
     fingerprint = {**fingerprint, "source": "scheduled", "source_claim": claim}
 
     with _CLAIM_LOCK:
-        existing = store.get(claim)
-        if existing is not None:
+        # 双检: 算指纹期间可能已有另一路（手动/上一轮兜底）建好了同一个 claim。
+        if store.get(claim) is not None:
             return {"status": "already_claimed", "run_id": claim}
 
         prerequisite_error = _prerequisite_error(repo, request)
         if prerequisite_error is not None:
-            _record_skipped_prerequisite(store, claim, request, fingerprint, prerequisite_error)
+            skip_id = _record_skipped_prerequisite(
+                store, claim, request, fingerprint, prerequisite_error, day=day,
+            )
             return {
                 "status": "skipped_prerequisite",
-                "run_id": claim,
+                "run_id": skip_id,
                 "error": prerequisite_error,
             }
 
@@ -229,19 +240,32 @@ def _record_skipped_prerequisite(
     request: dict[str, Any],
     fingerprint: dict[str, Any],
     error: str,
-) -> None:
+    *,
+    day: date,
+) -> str:
+    """把「前置条件不足」记成一次**不占 claim** 的可见记录，返回它的 run_id。
+
+    为什么不能直接用周度 claim 当 run_id（旧实现）: claim 是「本周已经处理过」的
+    唯一凭据，拿它写一条 skipped_prerequisite，就等于把这一周永久标成已处理 ——
+    20:45 的兜底触发会读到 `store.get(claim) is not None` 直接 already_claimed，
+    而那条记录的 error 还写着「regime 覆盖不全」。表现是：数据在 17:10 补齐了，
+    本周却再也不会挖。跳过必须是**每条日期一条**（同日重试复用同一条，不刷屏），
+    周度 claim 留给真正开跑的那一次。
+    """
+    skip_id = f"{claim}-skip-{day.isoformat()}"
     try:
-        store.create(request, fingerprint, run_id=claim)
+        store.create(request, fingerprint, run_id=skip_id)
     except Exception:
-        if store.get(claim) is not None:
-            return
+        if store.get(skip_id) is not None:
+            return skip_id
         raise
     store.append_event(
-        claim,
+        skip_id,
         "skipped_prerequisite",
         {"source": "scheduled", "reason": error},
     )
-    store.transition_status(claim, "skipped_prerequisite", error=error)
+    store.transition_status(skip_id, "skipped_prerequisite", error=error)
+    return skip_id
 
 
 def _instrument_metadata(repo: Any, asset_type: str) -> dict[str, Any]:

@@ -425,3 +425,39 @@ def test_enqueue_failure_does_not_escape_successful_pipeline(monkeypatch):
     monkeypatch.setattr("app.services.mining_schedule.run_weekly_mining", fail_enqueue)
 
     daily_pipeline._scheduled_pipeline_task(lambda: None)
+
+
+def test_prerequisite_skip_does_not_consume_the_weekly_claim(scheduled_state, monkeypatch):
+    """「前置不足」是**可重试**的，不能把这一周永久标成已处理。
+
+    旧实现拿周度 claim 当 skipped_prerequisite 记录的 run_id，于是
+    `store.get(claim) is not None` 之后每次调用都返回 already_claimed —— 数据在
+    17:10 补齐了，本周再也不会挖，而页面上那条记录还写着「regime 覆盖不全」。
+    盘后兜底每轮都会无条件喊一次，没有这条属性，兜底等于空转。
+    """
+    attempts = {"n": 0}
+
+    def flaky(_repo, _request):
+        attempts["n"] += 1
+        return "regime data is unavailable" if attempts["n"] == 1 else None
+
+    monkeypatch.setattr(mining_schedule, "_prerequisite_error", flaky)
+
+    first = mining_schedule.run_weekly_mining(scheduled_state, now=_friday())
+    day = mining_schedule.beijing_date(_friday())
+    claim = mining_schedule.schedule_claim(day)
+
+    assert first["status"] == "skipped_prerequisite"
+    assert first["run_id"] != claim, "跳过记录占用了周度 claim —— 本周不会再有第二次"
+    assert first["run_id"].startswith(claim), "记录仍要挂在同一周名下，便于对照"
+    assert scheduled_state.mining_manager.store.get(claim) is None
+    # 跳过本身仍然看得见（跳过也是产出）
+    assert scheduled_state.mining_manager.store.get(first["run_id"])["status"] == (
+        "skipped_prerequisite"
+    )
+
+    second = mining_schedule.run_weekly_mining(scheduled_state, now=_friday())
+
+    assert second["status"] == "enqueued", "数据补齐后同一周再也挖不动了"
+    assert len(scheduled_state.mining_manager.calls) == 1
+
