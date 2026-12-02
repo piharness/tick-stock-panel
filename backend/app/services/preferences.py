@@ -889,14 +889,17 @@ def _pipeline_start_minutes() -> int:
     return sched["hour"] * 60 + sched["minute"]
 
 
-def _review_time(hour: int, minute: int) -> tuple[int, int]:
-    """把落在管道运行窗口内的复盘时刻顺延到 `管道 + 90`（封顶 23:59）。"""
+def _deferred_review_time() -> tuple[int, int]:
+    """复盘应落在的时点 = 管道启动 + 90（封顶 23:59，不跨日）。"""
+    total = min(_pipeline_start_minutes() + REVIEW_AFTER_PIPELINE_MIN, 23 * 60 + 59)
+    return total // 60, total % 60
+
+
+def _review_in_pipeline_window(hour: int, minute: int) -> bool:
+    """这个时刻是否落在「管道正在跑」的窗口里：`[启动, +90)`。"""
     start = _pipeline_start_minutes()
-    target = min(start + REVIEW_AFTER_PIPELINE_MIN, 23 * 60 + 59)
-    current = hour * 60 + minute
-    if start <= current < target:
-        return target // 60, target % 60
-    return hour, minute
+    target = start + REVIEW_AFTER_PIPELINE_MIN
+    return start <= hour * 60 + minute < target
 
 
 def get_review_schedule() -> dict:
@@ -925,34 +928,52 @@ def set_review_schedule(enabled: bool, hour: int, minute: int) -> dict:
 
     enabled=False 时时间仍保存(下次开启可沿用), 但调度器不会注册 job。
 
-    落在盘后管道运行窗口内的时刻会被**顺延**到 `管道 + 90`（返回的就是生效值，
-    前端照它显示）。这是「系统替他改」的唯一一处，理由见 `REVIEW_AFTER_PIPELINE_MIN`：
-    那个区间里的时刻不可能是显式选择，只可能是旧默认值留下的。
+    落在盘后管道运行窗口内的时刻会被**顺延**到「管道 + 90」（返回的就是生效值，
+    前端照它显示）。顺延过的值会带上 `follow_pipeline=True`，之后管道再挪它就跟着
+    挪 —— 否则会出现一个更隐蔽的坏法：被顺延到 17:05 的时刻，在管道改到 20:00 后
+    就变回「早于管道」，而按「早于管道=用户显式选的」这条规则它又不会被再改一次，
+    于是它悄悄变回了一个读旧数据的复盘。
     """
     h = max(0, min(23, hour))
     m = max(0, min(59, minute))
     # 下限 15:00: A股 15:00 收盘, 收盘后才有当日完整数据复盘
     if h * 60 + m < 15 * 60:
         h, m = 15, 0
-    h, m = _review_time(h, m)
-    save({"review_schedule": {"enabled": bool(enabled), "hour": h, "minute": m}})
+    follow_pipeline = False
+    if _review_in_pipeline_window(h, m):
+        h, m = _deferred_review_time()
+        follow_pipeline = True
+    save({"review_schedule": {
+        "enabled": bool(enabled), "hour": h, "minute": m,
+        "follow_pipeline": follow_pipeline,
+    }})
     return {"enabled": bool(enabled), "hour": h, "minute": m}
 
 
 def align_review_schedule_with_pipeline() -> dict | None:
-    """盘后管道时刻变了之后调用：把落在窗口内的复盘时刻顺延，返回 {from, to}。
+    """盘后管道时刻变了之后调用：把复盘时刻重新对齐，返回 {from, to}。
 
-    只动**落在窗口内**的那些（见 `REVIEW_AFTER_PIPELINE_MIN`）。早于管道启动的时刻
-    是用户显式选的「不等管道」模式，晚于窗口的本来就没问题 —— 两种都不动。
+    两种要挪:
+      - `follow_pipeline=True`（曾经由本模块顺延出来的值）→ 无条件跟到新窗口之后;
+      - 用户显式选的时刻**被新管道圈进了窗口**（`_review_in_pipeline_window`）
+        → 挪出来并接管（此后跟着管道走）。
+    显式且落在窗口之前的（「不等管道，先用收盘快照出一版」）不动。
     """
     stored = load().get("review_schedule")
     if not isinstance(stored, dict) or "hour" not in stored or "minute" not in stored:
         return None
+
     h, m = int(stored["hour"]), int(stored["minute"])
-    new_h, new_m = _review_time(h, m)
+    follow = bool(stored.get("follow_pipeline"))
+    if follow or _review_in_pipeline_window(h, m):
+        new_h, new_m = _deferred_review_time()
+        follow = True
+    else:
+        return None
     if (new_h, new_m) == (h, m):
         return None
-    save({"review_schedule": {**stored, "hour": new_h, "minute": new_m}})
+    save({"review_schedule": {**stored, "hour": new_h, "minute": new_m,
+                              "follow_pipeline": follow}})
     return {"from": f"{h:02d}:{m:02d}", "to": f"{new_h:02d}:{new_m:02d}"}
 
 

@@ -2449,9 +2449,10 @@ def _sync_review_job(scheduler, repo, *, pipeline_sched: dict | None = None) -> 
     if pipeline_sched is not None:
         start = pipeline_sched["hour"] * 60 + pipeline_sched["minute"]
         if review["hour"] * 60 + review["minute"] < start:
-            logger.info(
-                "定时复盘 %02d:%02d 早于盘后管道 %02d:%02d —— 按「不等管道」处理"
-                "（复盘读的是收盘快照，不是管道产出的最终口径）",
+            # 走到这里只可能是**显式**选的早时刻（顺延过的值一定在 +90 之后）。
+            logger.warning(
+                "定时复盘 %02d:%02d 早于盘后管道 %02d:%02d —— 复盘读的是收盘快照，"
+                "不是管道产出的最终口径。若这是有意的「不等管道」可忽略此条",
                 review["hour"], review["minute"],
                 pipeline_sched["hour"], pipeline_sched["minute"],
             )

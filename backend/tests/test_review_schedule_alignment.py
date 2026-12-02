@@ -109,6 +109,38 @@ def test_pipeline_move_leaves_a_valid_time_alone(prefs):
     assert prefs.get_review_schedule()["hour"] == 20
 
 
+def test_deferred_time_keeps_following_the_pipeline(prefs):
+    """被顺延过的时刻要一直跟着管道走，不能「挪一次就不再管」。
+
+    这是这条规则最容易写漏的一格：15:40 被顺延到 17:05 之后，若管道再改到 20:00，
+    17:05 相对新管道就变成了「早于管道」，而按「早于管道=用户显式选的」那条规则
+    它又不会被再改一次 —— 于是它悄悄变回了一个读旧数据的复盘。
+    """
+    prefs.set_pipeline_schedule(15, 35)
+    prefs.set_review_schedule(True, 15, 40)          # → 17:05（顺延过）
+    assert prefs.get_review_schedule()["hour"] == 17
+
+    prefs.set_pipeline_schedule(20, 0)               # 管道挪到复盘之后
+    moved = prefs.align_review_schedule_with_pipeline()
+
+    assert moved == {"from": "17:05", "to": "21:30"}
+    assert prefs.get_review_schedule() == {"enabled": True, "hour": 21, "minute": 30}
+
+
+def test_explicit_early_time_survives_a_later_pipeline(prefs):
+    """显式选的 15:00（不等管道）在管道挪到 20:00 后仍然是 15:00。
+
+    两种「早于管道」必须区分: 用户自己选的（保留），和上一次顺延的残留（跟着走）。
+    """
+    prefs.set_pipeline_schedule(15, 35)
+    prefs.set_review_schedule(True, 15, 0)           # 早于管道 → 不动
+
+    prefs.set_pipeline_schedule(20, 0)
+
+    assert prefs.align_review_schedule_with_pipeline() is None
+    assert prefs.get_review_schedule() == {"enabled": True, "hour": 15, "minute": 0}
+
+
 def test_apply_pipeline_schedule_moves_the_review_job(prefs):
     """光改配置不动 trigger，今天的复盘仍按旧时刻烧 —— 必须重新注册。"""
     prefs.set_pipeline_schedule(15, 35)
