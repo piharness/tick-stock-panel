@@ -633,6 +633,30 @@ def _ran_at_or_after(pull: PullConfig, target: datetime) -> bool:
     return dt.astimezone(CN_TZ) >= target
 
 
+def _seconds_since_last_success(
+    pull: PullConfig, now: datetime | None = None,
+) -> float | None:
+    """距上次**成功**拉取多少秒；从未成功 / 状态脏 / 读不出时间 → None。
+
+    只看 `last_status == "success"`：失败（error）与「不在时间窗口内」（skipped）
+    都该在重启后立刻重试 —— 把它们当成「刚拉过」等于把一次失败钉死一整天。
+
+    时钟回拨（`last_run` 在将来）按「刚拉过」处理（0.0），让守卫挡住这一轮；
+    宁可晚一个间隔，也不要在脏时间戳上做「已过期」的判断。
+    """
+    if pull.last_status != "success" or not pull.last_run:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(pull.last_run))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    now = now or datetime.now(UTC)
+    age = (now - dt.astimezone(UTC)).total_seconds()
+    return 0.0 if age < 0 else age
+
+
 def _is_scheduled_day(now: datetime, pull: PullConfig) -> bool:
     """今天 (北京时间) 是否为固定时刻模式的计划日: 周期 + 星期过滤。
 
@@ -874,14 +898,19 @@ class PullScheduler:
 
     async def _sleep_interval_reloading(
         self, config_id: str, store: ExtConfigStore, interval: float,
+        *, wait: float | None = None,
     ) -> None:
         """间隔制睡眠, 但每 60s 重读配置。
 
         用户把间隔制改成固定时刻 (或改间隔/停用) 时, 旧实现要等整段间隔睡完
         才生效 —— 24h 间隔意味着新时刻要推迟一天。这里分片睡眠, 让配置改动
         在一分钟内生效。
+
+        `interval` 是配置里的间隔（判「用户改了间隔」的基线），`wait` 是本轮实际
+        要睡多久。两者必须分开：重启后只剩「间隔 − 已过时间」，拿这个残值当基线
+        会让每个 60s 分片都判成「间隔变了」而提前返回，退化成每分钟一次空转。
         """
-        remaining = float(interval)
+        remaining = float(interval if wait is None else wait)
         while remaining > 0 and self._running:
             chunk = min(_DAILY_POLL_SECONDS, remaining)
             await asyncio.sleep(chunk)
@@ -921,11 +950,34 @@ class PullScheduler:
             )
             return True
 
-        # 先执行一次 (启用即拉取, 让用户立刻看到生效)
-        await self._execute_pull(fresh, store)
-
         # 间隔取自最新配置 (每次重新读取, 修复改间隔不生效)
         interval = max(pull.schedule_minutes * 60, 60)  # 至少 60s
+
+        # 重启守卫: 间隔制不该「每次进程起来都立刻重拉一遍」。
+        # 本仓一天重启 11–37 次，而内置预设是 1440 分钟 + 逐板块 fanout（单轮几百
+        # 个请求）—— 没有这道守卫，「每日一次」实际变成「每次重启一次」，上游看到
+        # 的是一天几十轮全量扫描。判据只用**成功**那次：失败与「不在窗口内被跳过」
+        # 都该在重启后立刻重试，把它们当成「刚拉过」等于把一次失败钉死一整天。
+        age = _seconds_since_last_success(pull)
+        if age is not None and age < interval:
+            wait = interval - age
+            logger.info(
+                "PullScheduler: %s 距上次成功 %ds < 间隔 %ds, 本轮不重拉, %.0fs 后再试",
+                config.id, int(age), int(interval), wait,
+            )
+            next_dt = datetime.now(UTC).timestamp() + wait
+            latest = await run_ext_data_io(store.get, config.id)
+            if latest and latest.pull:
+                latest.pull.next_run = datetime.fromtimestamp(next_dt, tz=UTC).isoformat()
+                await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
+            await self._sleep_interval_reloading(
+                config.id, store, interval, wait=wait,
+            )
+            return self._running
+
+        # 首次启用 / 距上次成功已久 → 立刻拉一次 (让用户看到生效)
+        await self._execute_pull(fresh, store)
+
         # 预告下次运行时间, 供前端展示
         next_dt = datetime.now(UTC).timestamp() + interval
         latest = await run_ext_data_io(store.get, config.id)
@@ -941,7 +993,8 @@ class PullScheduler:
     async def _run_loop(self, config: ExtConfig) -> None:
         """单个配置的定时拉取循环(监督体)。
 
-        策略: 启用后立即执行一次, 之后按 interval 循环。
+        策略: 启用后立即执行一次（**除非刚成功拉过**, 见 `_run_iteration` 的重启守卫），
+        之后按 interval 循环。
         每次循环重读最新配置 (fresh), interval 取自 fresh.pull.schedule_minutes,
         这样用户中途修改间隔也能立即生效 (无需重启)。
         配置了 schedule_time (每日固定时刻) 时走 _run_daily_at 墙钟对齐。
