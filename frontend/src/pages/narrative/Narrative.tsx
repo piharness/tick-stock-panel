@@ -1,13 +1,14 @@
 /**
- * 叙事账本（/narrative）—— 大盘主流叙事的收据簿。
+ * 叙事账本（/narrative）—— 每日决策复盘 + 研究附录。
  *
- * 结构照 /chip 的论证方式，不照它的研究对象：
- *   卷一 换表：从「谁涨了」（资产端，已定价）换到「谁还欠一个更高的价」（负债端）。
- *   卷二 读数：新跑的剂量反应 + 配对安慰剂（冻结数字，来源 ./data.ts）。
- *   卷三 今日账本：实时读数（温度 / 主线 / 资金四路 / 指数波动 / 词频），全部来自
- *         /api/narrative/ledger，本文件不含任何当日数字，也不在这里做二次计算。
- *   卷四 判据：排序可读、水平不可读；容量；杀死条件。
- *   卷五 能/不能：两列都写，防止读者把收据当账单。
+ * 页面分成两层，各司其职：
+ *   主流程（每天读，全部实时）：
+ *     1. 每日复盘（文章）—— 定性 → 变化 → 归因 → 昨天的检验 → 明天的三态 → 长期假设；
+ *     2. 冲击账本 —— 每一次 S1 点火按 T+1/T+3/T+5/T+20 结算，规则说 vs 实际发生；
+ *     3. 结构状态（卷零）—— 广度在哪一档、该配多少，本页唯一带仓位含义的块；
+ *     4. 今日读数（卷三）—— 温度 / 主线 / 资金四路 / 指数波动 / 词频 / 解禁日历。
+ *   研究附录（折叠，冻结不常读）：
+ *     为什么叙事不预测方向（卷一换表/定律/三条腿 + 卷二读数）＋判据（卷四）＋边界（卷五）。
  *
  * 为什么实时块要分块标 as_of：四个源时滞不同（两融 T−6、大宗 T−2、主线 T−0）。
  * 把四块并成一天，等于制造一个不存在的「当日全貌」。
@@ -54,15 +55,15 @@ function RankBar({ pct, label }: { pct: number | null | undefined; label?: strin
   if (pct == null || Number.isNaN(pct)) return null
   const w = Math.max(0, Math.min(100, pct))
   return (
-    <div className="mt-2">
-      <div className="relative h-[3px] w-full rounded-full bg-border">
-        <div className="absolute inset-y-0 left-0 rounded-full bg-accent/60" style={{ width: `${w}%` }} />
+    <div className="mt-2.5">
+      <div className="relative h-[8px] w-full rounded-full bg-elevated">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-accent/70" style={{ width: `${w}%` }} />
         <div
-          className="absolute top-[-2px] h-[7px] w-[2px] rounded-full bg-foreground"
+          className="absolute top-[-3px] h-[14px] w-[2px] rounded-full bg-foreground"
           style={{ left: `calc(${w}% - 1px)` }}
         />
       </div>
-      <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-muted">
+      <div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-muted">
         <span>{label ?? '250 日分位'}</span>
         <span>{w.toFixed(0)}%</span>
       </div>
@@ -258,286 +259,14 @@ export function Narrative() {
         <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} compact />
       </div>
 
-      <details className="mt-10 border-t border-border pt-5">
-        <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">
-          归档 · 叙事收据与结构五卷（2026-11-28 冻结，展开查看）
-        </summary>
-        <p className="mt-3 max-w-none text-[12px] leading-[1.8] text-muted">
-          三条腿（叙事 / 日结算 / 事件）全部为零或不可识别；唯一活口是解禁前 20 日的负漂移（−276bp），
-          只够做排除。下面保留完整论证与数字，方便复核，但不再是每日要读的部分。
-        </p>
-
-      <Structure block={b?.structure} loading={q.isLoading} />
-
-      {/* 结论带：左结论、右动作。整页只有这两件事需要先看到。 */}
-      <div className="mt-6 border-y border-border py-5">
-        <div className="flex flex-wrap items-start justify-between gap-x-10 gap-y-5">
-          <div className="min-w-0 max-w-[52em]">
-            <Tag tone={VERDICT.tone}>{VERDICT.tag}</Tag>
-            <p className="mt-2.5 text-[18px] font-medium leading-[1.45] tracking-[-0.01em] text-foreground">
-              {VERDICT.line}
-            </p>
-            <p className="mt-2 max-w-[48em] text-[13px] leading-[1.75] text-secondary">{VERDICT.body}</p>
-          </div>
-          <div className="shrink-0 border-l border-border pl-4 lg:pl-6">
-            <div className="text-[11px] tracking-[0.12em] text-muted">叙事腿可执行动作</div>
-            <div className="mt-1 font-mono text-[32px] font-medium leading-none tabular-nums text-foreground">
-              {VERDICT.actionValue}
-            </div>
-            <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">
-              仓位见卷零；这里的「1」只算叙事腿的排除规则。
-            </p>
-          </div>
-        </div>
+      {/* 结构状态 + 仓位 —— 每天重算，本页唯一带仓位含义的块。放在实时区，不被归档折叠。 */}
+      <div className="mt-10 border-t border-border pt-5">
+        <Structure block={b?.structure} loading={q.isLoading} />
       </div>
 
-      <div className="mt-6 grid gap-6 border-b border-border pb-6 sm:grid-cols-2 lg:grid-cols-4">
-        {SUMMARY.map(s => (
-          <div key={s.label}>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] tracking-[0.12em] text-muted">{s.label}</span>
-              <Tag tone={s.verdict}>{s.value}</Tag>
-            </div>
-            <p className="mt-2 text-[12px] leading-[1.7] text-secondary">{s.note}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* 目录：13 节的长页，没有它读者只能滚。 */}
-      <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-muted">
-        {[
-          ['structure', '零 · 状态'],
-          ['reframe', '一 · 换表'],
-          ['law', '一 · 定律'],
-          ['legs', '一 · 三条腿'],
-          ['dose', '二 · 剂量反应'],
-          ['pair', '二 · 配对安慰剂'],
-          ['event', '二 · 事件腿'],
-          ['bounds', '二 · 边界'],
-          ['live', '三 · 今日账本'],
-          ['judge', '四 · 判据'],
-          ['kill', '四 · 杀死'],
-          ['scope', '五 · 能/不能'],
-        ].map(([id, label]) => (
-          <a key={id} href={`#${id}`} className="transition-colors hover:text-foreground">{label}</a>
-        ))}
-      </nav>
-
-      {/* ---------------------------------------------------------------- 卷一 */}
-      <div className="mt-14">
-        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷一 · 换表</div>
-      </div>
-
-      <Section
-        id="reframe"
-        no="1A"
-        title="涨幅榜是资产端，收据才是负债端"
-        first
-        source="口径迁移自 docs/structural-edge/chip-ap.md §2"
-        lead={
-          <>
-            同一件事有两张表。涨幅表记「谁涨了多少」——市价每天重估，信息已经在价格里；
-            收据记「谁在什么价位接了多少、还要接多久」——面值写死，没到期就还是一笔账。
-            前一张表能解释过去，后一张表才有余额。
-          </>
-        }
-      >
-        <Note tone="warn" label="两条命题">
-          <p>
-            命题 1：叙事的定价不在「故事有多好」，在<span className="text-foreground">「还有多少人必须在这个价位买」</span>。
-          </p>
-          <p className="mt-1.5">
-            命题 2：一个约束是否留下可交易残差，取决于它多久被结算一次。结算周期趋近于 0 时，
-            漂移被提前支付，剩下的只有回吐。
-          </p>
-        </Note>
-        <p className="mt-5 max-w-none text-[13px] leading-[1.8] text-muted">
-          这条定律把 /chip 的两个相反结果收成一个：两融（逐日盯市）无漂移，质押贴线（事件盯市）
-          +291bp。搬到大盘，问题从「哪条叙事会涨」变成「这条叙事用哪种频率结算」。
-        </p>
-      </Section>
-
-      <Section
-        id="law"
-        no="1B"
-        title="一条定律：结算频率"
-        source="hotmoney-quant-game / chip-ap §6 / state-family-screen"
-        lead="三种结算频率，对应三类可观测对象。页面后续所有读数都落在这张表的三行里。"
-      >
-        <DataTable cols={lawCols} rows={LAW} rowKey={r => r.cadence} minWidth={900} swipeHint />
-      </Section>
-
-      <Section
-        id="legs"
-        no="1C"
-        title="三条腿：把「叙事」拆成能分别证伪的对象"
-        source="本仓已完成的检验，出处见读数列"
-        lead={
-          <>
-            热度是一个复合词：它同时指涨停梯队、ETF 申赎、事件驱动。不拆开就没法证伪——
-            一条腿为零会被另一条腿的噪声掩盖。拆开后三条都能单独杀死。
-          </>
-        }
-      >
-        <DataTable cols={legCols} rows={LEGS} rowKey={r => r.leg} minWidth={1000} swipeHint />
-        <Note tone="muted" label="结论">
-          三条腿里只有事件腿有符号：解禁前 20 日 −276bp（≥10% 组），而且漂移在到期前就付完了。
-          叙事腿仍是零，日结算腿只定价方差。所以这一页产出的是<span className="text-foreground">一条排除规则 + 一份排除清单</span>，
-          不是候选。
-        </Note>
-      </Section>
-
-      {/* ---------------------------------------------------------------- 卷二 */}
-      <div className="mt-16">
-        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷二 · 读数（本次新跑）</div>
-      </div>
-
-      <Section
-        id="dose"
-        no="2A"
-        title="剂量反应：涨停越多，未来越差——差多少"
-        source={`${META.source} · ${META.convention}`}
-        asOf="2026-11-13"
-        lead={
-          <>
-            如果热度是「未付的账单」，涨停越多的概念未来应该越强；如果是「已付的收据」，应该反过来。
-            按当日涨停家数分六档，看未来 5/20 日相对同日全体概念中位的超额。
-            绝对水平不可比（概念截面右偏，均值天然高于中位），可读的只有档与档之间的差。
-          </>
-        }
-      >
-        <DataTable cols={doseCols} rows={DOSE} rowKey={r => r.bucket} minWidth={820} swipeHint />
-        <Note tone="warn" label="怎么读">
-          <p>
-            从 1 档到 ≥10 档是 <span className="font-mono tabular-nums text-foreground">−17.3bp</span>；
-            2026 分段单调（36.6 → 11.3），2025 不单调（40.0 → 28.2，中间 15.7）。
-            方向一致、剂量关系只有一年成立、量级不到单边成本 20bp 的两倍。
-          </p>
-          <p className="mt-1.5">
-            波动比一列几乎不动（1.025–1.045）：热度连方差都不定价。所以「热度高 ⇒ 波动大 ⇒ 可以做波动率」
-            这条路也堵上了。
-          </p>
-        </Note>
-      </Section>
-
-      <Section
-        id="pair"
-        no="2B"
-        title="配对安慰剂：不是「随机选 30 个也一样」"
-        source={`${META.source} · 每日配对 371 天 · 随机 50 次/日`}
-        asOf="2026-11-13"
-        lead={
-          <>
-            裸 t 值会被市场共同因子冲掉。这里按日配对：同一天，主线榜前 30 与随机抽 30 个概念做差，
-            再对 371 个配对差做 NW(5) t。随机抽样只保留「选到哪些概念」这一个自由度。
-          </>
-        }
-      >
-        <DataTable cols={pairCols} rows={PAIR} rowKey={r => r.key} minWidth={720} />
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <DataTable
-            cols={tierCols}
-            rows={TIERS}
-            rowKey={r => r.tier}
-            reason="名次分档：榜一是否比榜 11–30 更有信息。三档的差都在 −33 ~ −41bp，榜一没有额外信息。"
-            minWidth={420}
-          />
-          <div className="text-[12px] leading-[1.8] text-muted">
-            <p>
-              20 日配对差 −33.3bp（t −1.71），负向日 57%；5 日只有 −7.5bp（t −1.10）。
-              效应随时间变长而变负，形态像回吐而不是反转——与「溢价提前支付」一致。
-            </p>
-            <p className="mt-2">
-              但 t 全部不过 2，样本只有 1.5 年。这条读数的用途是<span className="text-foreground">否定「主线榜可以选方向」</span>，
-              不是建立「反向做空主线」。
-            </p>
-          </div>
-        </div>
-      </Section>
-
-      <Section
-        id="event"
-        no="2C"
-        title="事件腿：解禁的抛压发生在到期之前"
-        asOf="2026-06-30"
-        source="events/lockup.parquet（东财 RPT_LIFT_STAGE，16,928 件）· analysis/_diag_narrative_events.py"
-        lead={
-          <>
-            解禁是三条腿里唯一同时具备「余额、日期、方向」的约束：解禁股数 / 流通股数就是余额，
-            FREE_DATE 就是结算日，方向只能是卖。按 /chip 的读法，它应该产生漂移——
-            问题只是漂移发生在到期前还是到期后。
-          </>
-        }
-      >
-        <DataTable cols={evBucketCols} rows={EVENT_BUCKETS} rowKey={r => r.bucket} minWidth={880} swipeHint />
-        <div className="mt-3 text-[11px] leading-[1.7] text-muted">
-          pre20 = open[t−20] → close[t−1]；超额 = 相对同日全市场等权收益。
-          DiD = 事件 − 同股票 ±120 交易日随机日（安慰剂）。事件扎堆，t 按日聚簇 NW(5)。
-          解禁之后的窗口已从读数中撤下：刚过成本、方向只出现过一次，样本太薄。
-        </div>
-        <div className="mt-8 grid gap-x-8 gap-y-6 lg:grid-cols-2">
-          <DataTable
-            cols={evMomCols}
-            rows={EVENT_MOMENTUM}
-            rowKey={r => r.terc}
-            reason="前期动量控制：高比例解禁的股票往往早就涨过。在同一「过去 120 日超额」分位内比较，差仍在 −196 ~ −408bp——不是均值回归。"
-            minWidth={520}
-          />
-          <DataTable
-            cols={evKindCols}
-            rows={EVENT_KIND}
-            rowKey={r => r.kind}
-            reason="按限售类型拆：定增解禁、首发原股东、其他三类同向，说明不是某一种股份的 artifact。"
-            minWidth={420}
-          />
-        </div>
-        <Note tone="warn" label="结论：提前支付，到期结算">
-          <p>
-            解禁前 20 日的超额随比例单调下降（−37 → −94 → −172 → −276bp）：抛压不是在解禁日释放的，
-            而是在解禁日之前就被定价的。解禁之后走成什么样，本页不下结论——那一格刚过成本、方向只出现过一次，
-            已经撤下。
-          </p>
-          <p className="mt-1.5">
-            解禁效应是<span className="text-foreground">横截面</span>的，不是择时的：371 个交易日里，当日解禁市值 / 流通市值
-            与概念未来 20 日超额的相关是 −0.006（几乎没有）。所以它只能用来筛掉个股，不能用来判断「今天该不该买」。
-          </p>
-          <p className="mt-1.5">
-            可执行的只有排除：<span className="text-foreground">未来 20 日解禁占流通比 ≥10% 的股票，不进候选池。</span>
-            也不建议做空——融券成本与借券可得性都不在这个读数里。
-          </p>
-        </Note>
-        <Note tone="muted" label="剔除事件股后：结论不变">
-          把「未来 20 日内有解禁 / 过去 20 日内有定增上市」的股票从概念等权收益里去掉，371 天逐日重算：
-          剂量跨度 {sgn(EXCLUSION_CHECK.doseAll)}bp → {sgn(EXCLUSION_CHECK.doseExcluded)}bp，逐日差中位{' '}
-          {sgn(EXCLUSION_CHECK.deltaMed)}bp。
-          叙事腿的零不是靠事件股撑着的。逐日表见{' '}
-          <span className="font-mono text-[11px]">docs/structural-edge/narrative-371d.csv</span>。
-        </Note>
-        <Note tone="muted" label="定增：面值存在，但不产生漂移">
-          近 12 个月 318 单 / 295 只 / 募资 {SEO_READ.raiseYi.toLocaleString('zh-CN')} 亿；
-          破发率 {SEO_READ.breakRate}%，相对发行价中位 {SEO_READ.vsIssueMed > 0 ? '+' : ''}{SEO_READ.vsIssueMed}%。
-          发行价是合约面值，但锁定期内不能卖——它只在解禁那一天变成供给，所以它的符号并入上表，不单独成信号。
-        </Note>
-      </Section>
-
-      <Section id="bounds" no="2D" title="边界：五条会改变结论的东西" source="写在这里，是为了下一次不用重新想">
-        <ol className="mt-2 space-y-2.5">
-          {BOUNDS.map((t, i) => (
-            <li key={t} className="flex gap-3 text-[13px] leading-[1.8] text-secondary">
-              <span className="mt-[3px] font-mono text-[11px] tabular-nums text-muted">{String(i + 1).padStart(2, '0')}</span>
-              <span>{t}</span>
-            </li>
-          ))}
-        </ol>
-        <Note tone="muted" label="证据等级">
-          B。可复算、有安慰剂、有剂量反应，但只有一个 regime、成分是快照、|t| &lt; 2。
-          够做排除，不够做方向。
-        </Note>
-      </Section>
-
-      {/* ---------------------------------------------------------------- 卷三 */}
-      <div className="mt-16 flex flex-wrap items-baseline justify-between gap-3">
-        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷三 · 今日账本（实时）</div>
+      {/* ---------------------------------------------------------------- 今日读数（实时） */}
+      <div className="mt-10 flex flex-wrap items-baseline justify-between gap-3 border-t border-border pt-5">
+        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">今日读数 · 实时</div>
         <Cadence kind="daily" note={d?.as_of ? `最新数据日 ${d.as_of}` : undefined} />
       </div>
 
@@ -978,6 +707,280 @@ export function Narrative() {
             </div>
           </>
         )}
+      </Section>
+
+      {/* ---------------------------------------------------------------- 研究附录（冻结） */}
+      <details className="mt-10 border-t border-border pt-5">
+        <summary className="cursor-pointer select-none text-[13px] text-muted transition-colors hover:text-foreground">
+          研究附录 · 为什么叙事不预测方向（冻结，展开复核）
+        </summary>
+        <p className="mt-3 max-w-none text-[12px] leading-[1.8] text-muted">
+          三条腿（叙事 / 日结算 / 事件）只有事件腿有符号，结论是「一条排除规则」。实时部分（结构状态 + 今日读数）
+          已在上面展开，这里只留冻结的理论与判据，方便复核，不再每日要读。
+        </p>
+
+      {/* 结论带：左结论、右动作。整页只有这两件事需要先看到。 */}
+      <div className="mt-6 border-y border-border py-5">
+        <div className="flex flex-wrap items-start justify-between gap-x-10 gap-y-5">
+          <div className="min-w-0 max-w-[52em]">
+            <Tag tone={VERDICT.tone}>{VERDICT.tag}</Tag>
+            <p className="mt-2.5 text-[18px] font-medium leading-[1.45] tracking-[-0.01em] text-foreground">
+              {VERDICT.line}
+            </p>
+            <p className="mt-2 max-w-[48em] text-[13px] leading-[1.75] text-secondary">{VERDICT.body}</p>
+          </div>
+          <div className="shrink-0 border-l border-border pl-4 lg:pl-6">
+            <div className="text-[11px] tracking-[0.12em] text-muted">叙事腿可执行动作</div>
+            <div className="mt-1 font-mono text-[32px] font-medium leading-none tabular-nums text-foreground">
+              {VERDICT.actionValue}
+            </div>
+            <p className="mt-2 max-w-[15em] text-[11px] leading-[1.7] text-muted">
+              仓位见上面的结构状态；这里的「1」只算叙事腿的排除规则。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-6 grid gap-6 border-b border-border pb-6 sm:grid-cols-2 lg:grid-cols-4">
+        {SUMMARY.map(s => (
+          <div key={s.label}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] tracking-[0.12em] text-muted">{s.label}</span>
+              <Tag tone={s.verdict}>{s.value}</Tag>
+            </div>
+            <p className="mt-2 text-[12px] leading-[1.7] text-secondary">{s.note}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* 目录：长页，没有它读者只能滚。 */}
+      <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-muted">
+        {[
+          ['reframe', '一 · 换表'],
+          ['law', '一 · 定律'],
+          ['legs', '一 · 三条腿'],
+          ['dose', '二 · 剂量反应'],
+          ['pair', '二 · 配对安慰剂'],
+          ['event', '二 · 事件腿'],
+          ['bounds', '二 · 边界'],
+          ['judge', '四 · 判据'],
+          ['kill', '四 · 杀死'],
+          ['scope', '五 · 能/不能'],
+        ].map(([id, label]) => (
+          <a key={id} href={`#${id}`} className="transition-colors hover:text-foreground">{label}</a>
+        ))}
+      </nav>
+
+      {/* ---------------------------------------------------------------- 卷一 */}
+      <div className="mt-14">
+        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷一 · 换表</div>
+      </div>
+
+      <Section
+        id="reframe"
+        no="1A"
+        title="涨幅榜是资产端，收据才是负债端"
+        first
+        source="口径迁移自 docs/structural-edge/chip-ap.md §2"
+        lead={
+          <>
+            同一件事有两张表。涨幅表记「谁涨了多少」——市价每天重估，信息已经在价格里；
+            收据记「谁在什么价位接了多少、还要接多久」——面值写死，没到期就还是一笔账。
+            前一张表能解释过去，后一张表才有余额。
+          </>
+        }
+      >
+        <Note tone="warn" label="两条命题">
+          <p>
+            命题 1：叙事的定价不在「故事有多好」，在<span className="text-foreground">「还有多少人必须在这个价位买」</span>。
+          </p>
+          <p className="mt-1.5">
+            命题 2：一个约束是否留下可交易残差，取决于它多久被结算一次。结算周期趋近于 0 时，
+            漂移被提前支付，剩下的只有回吐。
+          </p>
+        </Note>
+        <p className="mt-5 max-w-none text-[13px] leading-[1.8] text-muted">
+          这条定律把 /chip 的两个相反结果收成一个：两融（逐日盯市）无漂移，质押贴线（事件盯市）
+          +291bp。搬到大盘，问题从「哪条叙事会涨」变成「这条叙事用哪种频率结算」。
+        </p>
+      </Section>
+
+      <Section
+        id="law"
+        no="1B"
+        title="一条定律：结算频率"
+        source="hotmoney-quant-game / chip-ap §6 / state-family-screen"
+        lead="三种结算频率，对应三类可观测对象。页面后续所有读数都落在这张表的三行里。"
+      >
+        <DataTable cols={lawCols} rows={LAW} rowKey={r => r.cadence} minWidth={900} swipeHint />
+      </Section>
+
+      <Section
+        id="legs"
+        no="1C"
+        title="三条腿：把「叙事」拆成能分别证伪的对象"
+        source="本仓已完成的检验，出处见读数列"
+        lead={
+          <>
+            热度是一个复合词：它同时指涨停梯队、ETF 申赎、事件驱动。不拆开就没法证伪——
+            一条腿为零会被另一条腿的噪声掩盖。拆开后三条都能单独杀死。
+          </>
+        }
+      >
+        <DataTable cols={legCols} rows={LEGS} rowKey={r => r.leg} minWidth={1000} swipeHint />
+        <Note tone="muted" label="结论">
+          三条腿里只有事件腿有符号：解禁前 20 日 −276bp（≥10% 组），而且漂移在到期前就付完了。
+          叙事腿仍是零，日结算腿只定价方差。所以这一页产出的是<span className="text-foreground">一条排除规则 + 一份排除清单</span>，
+          不是候选。
+        </Note>
+      </Section>
+
+      {/* ---------------------------------------------------------------- 卷二 */}
+      <div className="mt-16">
+        <div className="text-[11px] font-medium tracking-[0.18em] text-muted">卷二 · 读数（本次新跑）</div>
+      </div>
+
+      <Section
+        id="dose"
+        no="2A"
+        title="剂量反应：涨停越多，未来越差——差多少"
+        source={`${META.source} · ${META.convention}`}
+        asOf="2026-11-13"
+        lead={
+          <>
+            如果热度是「未付的账单」，涨停越多的概念未来应该越强；如果是「已付的收据」，应该反过来。
+            按当日涨停家数分六档，看未来 5/20 日相对同日全体概念中位的超额。
+            绝对水平不可比（概念截面右偏，均值天然高于中位），可读的只有档与档之间的差。
+          </>
+        }
+      >
+        <DataTable cols={doseCols} rows={DOSE} rowKey={r => r.bucket} minWidth={820} swipeHint />
+        <Note tone="warn" label="怎么读">
+          <p>
+            从 1 档到 ≥10 档是 <span className="font-mono tabular-nums text-foreground">−17.3bp</span>；
+            2026 分段单调（36.6 → 11.3），2025 不单调（40.0 → 28.2，中间 15.7）。
+            方向一致、剂量关系只有一年成立、量级不到单边成本 20bp 的两倍。
+          </p>
+          <p className="mt-1.5">
+            波动比一列几乎不动（1.025–1.045）：热度连方差都不定价。所以「热度高 ⇒ 波动大 ⇒ 可以做波动率」
+            这条路也堵上了。
+          </p>
+        </Note>
+      </Section>
+
+      <Section
+        id="pair"
+        no="2B"
+        title="配对安慰剂：不是「随机选 30 个也一样」"
+        source={`${META.source} · 每日配对 371 天 · 随机 50 次/日`}
+        asOf="2026-11-13"
+        lead={
+          <>
+            裸 t 值会被市场共同因子冲掉。这里按日配对：同一天，主线榜前 30 与随机抽 30 个概念做差，
+            再对 371 个配对差做 NW(5) t。随机抽样只保留「选到哪些概念」这一个自由度。
+          </>
+        }
+      >
+        <DataTable cols={pairCols} rows={PAIR} rowKey={r => r.key} minWidth={720} />
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <DataTable
+            cols={tierCols}
+            rows={TIERS}
+            rowKey={r => r.tier}
+            reason="名次分档：榜一是否比榜 11–30 更有信息。三档的差都在 −33 ~ −41bp，榜一没有额外信息。"
+            minWidth={420}
+          />
+          <div className="text-[12px] leading-[1.8] text-muted">
+            <p>
+              20 日配对差 −33.3bp（t −1.71），负向日 57%；5 日只有 −7.5bp（t −1.10）。
+              效应随时间变长而变负，形态像回吐而不是反转——与「溢价提前支付」一致。
+            </p>
+            <p className="mt-2">
+              但 t 全部不过 2，样本只有 1.5 年。这条读数的用途是<span className="text-foreground">否定「主线榜可以选方向」</span>，
+              不是建立「反向做空主线」。
+            </p>
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        id="event"
+        no="2C"
+        title="事件腿：解禁的抛压发生在到期之前"
+        asOf="2026-06-30"
+        source="events/lockup.parquet（东财 RPT_LIFT_STAGE，16,928 件）· analysis/_diag_narrative_events.py"
+        lead={
+          <>
+            解禁是三条腿里唯一同时具备「余额、日期、方向」的约束：解禁股数 / 流通股数就是余额，
+            FREE_DATE 就是结算日，方向只能是卖。按 /chip 的读法，它应该产生漂移——
+            问题只是漂移发生在到期前还是到期后。
+          </>
+        }
+      >
+        <DataTable cols={evBucketCols} rows={EVENT_BUCKETS} rowKey={r => r.bucket} minWidth={880} swipeHint />
+        <div className="mt-3 text-[11px] leading-[1.7] text-muted">
+          pre20 = open[t−20] → close[t−1]；超额 = 相对同日全市场等权收益。
+          DiD = 事件 − 同股票 ±120 交易日随机日（安慰剂）。事件扎堆，t 按日聚簇 NW(5)。
+          解禁之后的窗口已从读数中撤下：刚过成本、方向只出现过一次，样本太薄。
+        </div>
+        <div className="mt-8 grid gap-x-8 gap-y-6 lg:grid-cols-2">
+          <DataTable
+            cols={evMomCols}
+            rows={EVENT_MOMENTUM}
+            rowKey={r => r.terc}
+            reason="前期动量控制：高比例解禁的股票往往早就涨过。在同一「过去 120 日超额」分位内比较，差仍在 −196 ~ −408bp——不是均值回归。"
+            minWidth={520}
+          />
+          <DataTable
+            cols={evKindCols}
+            rows={EVENT_KIND}
+            rowKey={r => r.kind}
+            reason="按限售类型拆：定增解禁、首发原股东、其他三类同向，说明不是某一种股份的 artifact。"
+            minWidth={420}
+          />
+        </div>
+        <Note tone="warn" label="结论：提前支付，到期结算">
+          <p>
+            解禁前 20 日的超额随比例单调下降（−37 → −94 → −172 → −276bp）：抛压不是在解禁日释放的，
+            而是在解禁日之前就被定价的。解禁之后走成什么样，本页不下结论——那一格刚过成本、方向只出现过一次，
+            已经撤下。
+          </p>
+          <p className="mt-1.5">
+            解禁效应是<span className="text-foreground">横截面</span>的，不是择时的：371 个交易日里，当日解禁市值 / 流通市值
+            与概念未来 20 日超额的相关是 −0.006（几乎没有）。所以它只能用来筛掉个股，不能用来判断「今天该不该买」。
+          </p>
+          <p className="mt-1.5">
+            可执行的只有排除：<span className="text-foreground">未来 20 日解禁占流通比 ≥10% 的股票，不进候选池。</span>
+            也不建议做空——融券成本与借券可得性都不在这个读数里。
+          </p>
+        </Note>
+        <Note tone="muted" label="剔除事件股后：结论不变">
+          把「未来 20 日内有解禁 / 过去 20 日内有定增上市」的股票从概念等权收益里去掉，371 天逐日重算：
+          剂量跨度 {sgn(EXCLUSION_CHECK.doseAll)}bp → {sgn(EXCLUSION_CHECK.doseExcluded)}bp，逐日差中位{' '}
+          {sgn(EXCLUSION_CHECK.deltaMed)}bp。
+          叙事腿的零不是靠事件股撑着的。逐日表见{' '}
+          <span className="font-mono text-[11px]">docs/structural-edge/narrative-371d.csv</span>。
+        </Note>
+        <Note tone="muted" label="定增：面值存在，但不产生漂移">
+          近 12 个月 318 单 / 295 只 / 募资 {SEO_READ.raiseYi.toLocaleString('zh-CN')} 亿；
+          破发率 {SEO_READ.breakRate}%，相对发行价中位 {SEO_READ.vsIssueMed > 0 ? '+' : ''}{SEO_READ.vsIssueMed}%。
+          发行价是合约面值，但锁定期内不能卖——它只在解禁那一天变成供给，所以它的符号并入上表，不单独成信号。
+        </Note>
+      </Section>
+
+      <Section id="bounds" no="2D" title="边界：五条会改变结论的东西" source="写在这里，是为了下一次不用重新想">
+        <ol className="mt-2 space-y-2.5">
+          {BOUNDS.map((t, i) => (
+            <li key={t} className="flex gap-3 text-[13px] leading-[1.8] text-secondary">
+              <span className="mt-[3px] font-mono text-[11px] tabular-nums text-muted">{String(i + 1).padStart(2, '0')}</span>
+              <span>{t}</span>
+            </li>
+          ))}
+        </ol>
+        <Note tone="muted" label="证据等级">
+          B。可复算、有安慰剂、有剂量反应，但只有一个 regime、成分是快照、|t| &lt; 2。
+          够做排除，不够做方向。
+        </Note>
       </Section>
 
       {/* ---------------------------------------------------------------- 卷四 */}

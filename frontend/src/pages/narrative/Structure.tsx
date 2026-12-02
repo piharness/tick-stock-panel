@@ -14,9 +14,10 @@
  *   - 日频按广度调仓年换手 16.8×，双边 20bp 后 CAGR 0.82% → 只用于事件日定仓。
  */
 import type { NarrativeStructure } from '@/lib/api'
+import type { EChartsOption } from 'echarts'
 import { cn } from '@/lib/cn'
 import {
-  Section, DataTable, Note, Tag, StatGrid, Empty,
+  Section, DataTable, Note, Tag, StatGrid, Empty, Chart, ChartCard, useAxis,
 } from '../structural-edge/ui'
 import {
   STATE_BACKTEST, STATE_CASES, STATE_KILL, STATE_META, STATE_ZONES,
@@ -104,6 +105,52 @@ export function Structure({
   const cur = zoneOf(v)
   const hasShock = b && b.state && b.state !== 'none'
 
+  // 九档状态图：柱 = 全A等权（红正绿负），线 = 沪深300。数据是冻结的九档，这里只做可视化。
+  const axis = useAxis()
+  const zoneOption: EChartsOption = {
+    grid: { left: 6, right: 6, top: 30, bottom: 6, containLabel: true },
+    tooltip: { trigger: 'axis', valueFormatter: (v) => `${v}%` },
+    legend: {
+      data: ['全A等权', '沪深300'],
+      top: 0,
+      textStyle: { color: axis.axisText, fontSize: 11 },
+      itemWidth: 14,
+      itemHeight: 8,
+    },
+    xAxis: {
+      type: 'category',
+      data: STATE_ZONES.map(z => `${z.zone}%`),
+      axisLabel: { color: axis.axisText, fontSize: 10 },
+      axisLine: { lineStyle: { color: axis.axisLine } },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { color: axis.axisText, fontSize: 10, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: axis.axisLine } },
+    },
+    series: [
+      {
+        name: '全A等权',
+        type: 'bar',
+        data: STATE_ZONES.map(z => ({
+          value: +z.ew.toFixed(2),
+          itemStyle: { color: z.ew >= 0 ? axis.barUp : axis.barDown, opacity: 0.9 },
+        })),
+        barMaxWidth: 20,
+      },
+      {
+        name: '沪深300',
+        type: 'line',
+        data: STATE_ZONES.map(z => +z.hs.toFixed(2)),
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: { color: axis.barFocus, width: 2 },
+        itemStyle: { color: axis.barFocus },
+      },
+    ],
+  }
+
   const headline =
     !b?.ok ? '结构块不可用'
       : hasShock
@@ -189,6 +236,14 @@ export function Structure({
               <span>低位 &lt;20%：{STATE_META.lowShare}% 时间</span>
               <span>中间 20–50%：{STATE_META.midShare}% 时间，期望 0.0–1.1%</span>
               <span>高位 ≥50%：{STATE_META.highShare}% 时间</span>
+            </div>
+            <div className="mt-5">
+              <ChartCard
+                title="九档：当日广度 → 未来 20 日"
+                hint="柱=全A等权（红正绿负）· 蓝线=沪深300"
+              >
+                <Chart option={zoneOption} height={230} />
+              </ChartCard>
             </div>
           </div>
 
