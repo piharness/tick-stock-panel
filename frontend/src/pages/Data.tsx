@@ -42,7 +42,8 @@ import { findDataSource } from '@/lib/dataSources'
 // 拆分出的子组件
 import { StatCard, type FieldTab, type CapLimitValue } from '@/components/data/StatCard'
 import { ActiveJobCard } from '@/components/data/ActiveJobCard'
-import { SectionTitle, HistoryRow } from '@/components/data/SectionTitle'
+import { SectionTitle } from '@/components/data/SectionTitle'
+import { TodayOpsTimeline } from '@/components/data/TodayOpsTimeline'
 import { SettingsModal } from '@/components/data/SettingsModal'
 import { ScheduleEditor } from '@/components/data/ScheduleEditor'
 import { ExtendHistoryPanel } from '@/components/data/ExtendHistoryPanel'
@@ -1006,12 +1007,12 @@ export function Data() {
           </div>
         </div>
 
-        {/* 同步历史 */}
+        {/* 自动化执行：今日作战地图（hero 判定 + 三态色时间轴）+ 更早记录折叠 */}
         <div>
-          <SectionTitle icon={Clock}>同步历史</SectionTitle>
-          <div className="mt-3 rounded-card border border-border overflow-hidden">
+          <SectionTitle icon={Clock}>自动化执行</SectionTitle>
+          <div className="mt-3">
             {history.isLoading ? (
-              <div className="px-5 py-6 space-y-3">
+              <div className="rounded-card border border-border px-5 py-6 space-y-3">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <div key={i} className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
@@ -1025,16 +1026,8 @@ export function Data() {
                   </div>
                 ))}
               </div>
-            ) : historyJobs.length > 0 ? (
-              <div className="divide-y divide-border">
-                {historyJobs.map((j) => (
-                  <HistoryRow key={j.id} job={j} onClick={() => handleJobClick(j.id)} />
-                ))}
-              </div>
             ) : (
-              <div className="px-5 py-8 text-center text-sm text-muted">
-                暂无同步记录 — 点右上角"立即同步"开始。
-              </div>
+              <TodayOpsTimeline jobs={historyJobs} onSelect={handleJobClick} />
             )}
           </div>
         </div>
