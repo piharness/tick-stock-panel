@@ -1079,15 +1079,14 @@ def run_now(
     decision_summary: dict = {}
     try:
         emit("decision_ledger", 94, "决策账本结算/发卡…")
-        from app.decision.producer import run_decision_stage
-        app_state = _get_app_state()
-        decision_summary = run_decision_stage(
-            repo,
-            getattr(app_state, "strategy_engine", None) if app_state else None,
-            today=today,
-        )
-        if decision_summary.get("status") != "disabled":
-            emit("decision_ledger", 94, f"决策账本完成 ({decision_summary.get('status')})")
+        decision_summary = _run_decision_stage_in_domain(repo, today)
+        status = decision_summary.get("status")
+        if status == "skipped_busy":
+            emit("decision_ledger", 94, "决策账本：决策域有任务在跑，本轮跳过")
+            logger.info("decision_ledger: 决策域忙，跳过 (job=%s)",
+                        decision_summary.get("busy_job"))
+        elif status != "disabled":
+            emit("decision_ledger", 94, f"决策账本完成 ({status})")
             logger.info("decision_ledger: %s", decision_summary)
     except Exception as e:
         logger.warning("decision_ledger failed (soft): %s", e)
@@ -1334,6 +1333,65 @@ def _refresh_instruments_view(repo: KlineRepository) -> None:
     """单独刷新 instruments 视图。"""
     d = repo.store.data_dir.as_posix()
     repo.refresh_view("instruments", f"{d}/instruments/**/*.parquet")
+
+
+def _run_decision_stage(repo, today) -> dict:
+    """决策阶段本体（名单 → 结算 → 两条腿发卡）。调用方负责域单飞与任务记账。"""
+    from app.decision.producer import run_decision_stage
+
+    state = _get_app_state()
+    engine = getattr(state, "strategy_engine", None) if state else None
+    return run_decision_stage(repo, engine, today=today)
+
+
+def _run_decision_stage_in_domain(repo, today) -> dict:
+    """管道内跑决策阶段 —— **进决策域**，与 16:40/18:10 的名单阶梯同一把单飞。
+
+    为什么必须入域: 这个阶段写的三样东西（名单 / 结算台账 / 卡）与
+    `kind="slate"` 的写集完全相同。它此前是管道（行情域）里的一个 Step，而写域
+    拆分后决策域是**直达**的 —— 16:40 那一级不再被「管道还在跑」挡住，于是两条
+    路径可以同时 build_slate / settle / 发卡：一条可能读到管道写到一半的分区，
+    另一条读到的是上一版名单，`write_slate` 谁后写谁赢。
+
+    修法不是加锁（那会成为第二个定义点），而是让两处用**同一把**域单飞：被占用
+    就跳过并留痕，18:10 那一级自然接手 —— 这正是阶梯存在的意义。
+
+    与 `_run_tracked` 的差别只有一条: **失败要继续上抛**。残缺账本是 fail-closed
+    信号，不能只落在一条子任务记录上；管道的 stage_errors 仍要看见它。
+    """
+    from app.services.pipeline_jobs import (
+        JobCancelledError,
+        job_store,
+        release_run_slot,
+        run_job,
+        try_acquire_run_slot,
+    )
+
+    job_id, is_new = job_store.create(kind="slate")
+    if not is_new:
+        logger.info("pipeline decision stage 跳过: 决策域已有任务在跑 (job_id=%s)", job_id)
+        job_store.record_skipped(
+            kind="slate",
+            reason=f"管道内决策阶段跳过: 决策域已有任务在运行 (job_id={job_id})",
+        )
+        return {"status": "skipped_busy", "busy_job": job_id}
+    if not try_acquire_run_slot(job_id):
+        job_store.fail(job_id, "决策域执行槽被占用(疑似上次任务卡死)")
+        return {"status": "skipped_busy", "busy_job": None}
+
+    try:
+        out = run_job(job_id, lambda: _run_decision_stage(repo, today))
+        job_store.succeed(job_id, out)
+        return out
+    except JobCancelledError:
+        # 被人从任务列表取消: 终态已由 terminate 写好, 这里不覆盖, 也算不上管道失败
+        logger.warning("pipeline decision stage cancelled: job_id=%s", job_id)
+        return {"status": "cancelled"}
+    except Exception as e:
+        job_store.fail(job_id, f"pipeline decision stage failed: {e}")
+        raise
+    finally:
+        release_run_slot(job_id)
 
 
 def _push_phase_change_alert(data_dir) -> None:
@@ -1909,12 +1967,9 @@ def _run_slate_finalize(repo) -> dict:
     —— 管道 +155 分钟, 默认 18:10 —— 才是下一次机会）, 记成成功等于把「缺一天」
     写成「已交付」。
     """
-    from app.decision.producer import run_decision_stage
     from app.decision.slate import READY_STATES
 
-    state = _get_app_state()
-    engine = getattr(state, "strategy_engine", None) if state else None
-    out = run_decision_stage(repo, engine, today=cn_today())
+    out = _run_decision_stage(repo, cn_today())
     slate_summary = out.get("slate") or {}
     logger.info("slate finalize: stage=%s slate=%s as_of=%s rows=%s",
                 out.get("status"), slate_summary.get("status"),
@@ -1933,10 +1988,11 @@ def _run_slate_finalize(repo) -> dict:
 def _register_slate_finalize_jobs(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
     """注册两个时点 (定稿后补跑 + 迟交兜底), 工作日 mon-fri Asia/Shanghai。
 
-    走 `_run_tracked`：与盘后管道共用重任务槽位。第一级时管道若仍在跑
-    （分钟K同步可能拖到一小时后），这里会被跳过并在任务列表里留一条 failed——
-    比并发写账本安全。注意写域拆分后决策域是**直达**的，所以「被管道挡住」只发生在
-    同一域内，跨域并发由 `settle` 的进程内锁兜住。
+    单飞的对手**不是**「管道在不在跑」，而是「管道里的决策阶段在不在跑」：
+    写域拆分后决策域是直达的，管道跑分钟K/指数时这一级照样能起（那是好事，
+    名单不必等一小时的行情管道）。真正必须互斥的是同一个写集 —— 管道 Step 2.9
+    现在也进决策域（`_run_decision_stage_in_domain`），两处共用 create()，
+    撞上时这里被 `_run_tracked` 跳过并留一条 failed 痕迹。
     """
     sched = pipeline_at or _prefs.get_pipeline_schedule()
     return {

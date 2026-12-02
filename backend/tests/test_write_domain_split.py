@@ -432,3 +432,92 @@ def test_active_data_job_covers_clear_but_not_decision(env):
     pipe_id, _ = store.create(kind="pipeline")
     assert pipeline_jobs.active_data_job() == (pipe_id, MARKET_DOMAIN)
     store.fail(pipe_id, "done")
+
+
+# ── 管道内的决策阶段也必须进决策域（12-02） ─────────────────────────
+
+def test_pipeline_decision_stage_yields_to_a_running_slate_job(env, monkeypatch):
+    """16:40 那一级在跑时，管道内的决策阶段必须让路，不许并发写名单/账本。
+
+    这个阶段原先只是管道（行情域）里的一个 Step。写域拆分后决策域直达，16:40
+    不再被「管道还在跑」挡住 —— 于是两条路径可以同时 build_slate / settle / 发卡，
+    谁后写谁赢。修法是让两处用同一把域单飞，而不是加第二把锁。
+    """
+    store, _ = env
+    busy_id, _ = store.create(kind="slate")
+    calls: list[str] = []
+    monkeypatch.setattr(dp, "_run_decision_stage",
+                        lambda repo, today: calls.append("stage") or {})
+
+    out = dp._run_decision_stage_in_domain(object(), object())
+
+    assert out["status"] == "skipped_busy"
+    assert out["busy_job"] == busy_id
+    assert calls == [], "决策域已有任务在跑，管道仍然进阶段了 —— 两处写集会撞"
+    skipped = [j for j in store.list_recent(5)
+               if j["kind"] == "slate" and j.get("stage") == "skipped"]
+    assert skipped, "跳过必须留痕（否则页面上这一级只是空白）"
+    assert "决策域" in (skipped[0].get("error") or "")
+
+
+def test_pipeline_decision_stage_runs_in_the_decision_domain(env, monkeypatch):
+    """管道里的决策阶段本身要记在**决策域**，不是行情域。"""
+    store, _ = env
+    monkeypatch.setattr(dp, "_run_decision_stage",
+                        lambda repo, today: {"status": "created",
+                                             "slate": {"status": "ready"}})
+
+    out = dp._run_decision_stage_in_domain(object(), object())
+
+    assert out["status"] == "created"
+    job_id = next(j["id"] for j in store.list_recent(3) if j["kind"] == "slate")
+    job = store.get(job_id)  # list_recent 是摘要，domain 要看完整记录
+    assert job["domain"] == DECISION_DOMAIN, "决策阶段记进了行情域 —— 单飞对手就找错了"
+    assert job["status"] == "succeeded"
+
+
+def test_pipeline_decision_stage_blocks_the_ladder(env, monkeypatch):
+    """反方向：阶段在跑时，那一级名单阶梯必须被挡下（而不是并发跑第二遍）。"""
+    seen: dict[str, bool] = {}
+
+    def stage(_repo, _today):
+        seen["ladder_ok"] = dp._run_tracked(
+            lambda on_progress=None: {"slate": "ready"}, "slate", kind="slate",
+        )
+        return {"status": "created"}
+
+    monkeypatch.setattr(dp, "_run_decision_stage", stage)
+    dp._run_decision_stage_in_domain(object(), object())
+
+    assert seen["ladder_ok"] is False, "阶段占着决策域，名单阶梯却照样开跑"
+
+
+def test_pipeline_decision_stage_failure_still_propagates(env, monkeypatch):
+    """残缺账本是 fail-closed 信号：子任务记 failed 的同时必须继续上抛给管道。"""
+    store, _ = env
+
+    def boom(_repo, _today):
+        raise RuntimeError("账本残缺")
+
+    monkeypatch.setattr(dp, "_run_decision_stage", boom)
+
+    with pytest.raises(RuntimeError, match="账本残缺"):
+        dp._run_decision_stage_in_domain(object(), object())
+
+    job = next(j for j in store.list_recent(3) if j["kind"] == "slate")
+    assert job["status"] == "failed"
+    assert "账本残缺" in (job.get("error") or "")
+
+def test_run_now_routes_the_decision_step_through_the_domain():
+    """管道 Step 2.9 必须走域包装；直接调 producer 就又回到跨域并发。
+
+    读源码是这里唯一可行的接线判据：`run_now` 有近千行、牵一发动全身，为了这一行
+    接线去真跑整条管道得不偿失；而改坏了这一行，上面三个用例全绿、只有这条会红。
+    """
+    import inspect
+
+    src = inspect.getsource(dp.run_now)
+    assert "_run_decision_stage_in_domain(repo, today)" in src
+    assert "from app.decision.producer import run_decision_stage" not in src, (
+        "Step 2.9 又直接调 producer 了 —— 那是行情域里的裸调用，与 16:40 并发"
+    )
