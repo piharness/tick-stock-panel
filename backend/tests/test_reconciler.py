@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 from types import SimpleNamespace
 
+import polars as pl
 import pytest
 
 from app.jobs import daily_pipeline as dp
@@ -666,3 +667,100 @@ def test_slate_adopts_baseline_and_reads_back_across_restart(fixed_today, tmp_pa
 
     restarted = Reconciler([item], clock=_Clock(), state_path=path)
     assert restarted.tick()[0]["action"] == "ready", "指纹没变就不该重产"
+
+
+# ── 5分钟面板这一件的判据 ─────────────────────────────────────────────
+
+def _write_minute_part(tmp_path, table, day, symbols, *, with_volume=False):
+    """写最小分钟分区：够 `active_symbols_1min` / `_symbols_in_5min` 判 symbol 集即可。"""
+    d = tmp_path / table / f"date={day}"
+    d.mkdir(parents=True, exist_ok=True)
+    if with_volume:
+        n = len(symbols)
+        df = pl.DataFrame({
+            "symbol": list(symbols),
+            "volume": [100.0] * n,
+            "amount": [1000.0] * n,
+        })
+    else:
+        df = pl.DataFrame({"symbol": list(symbols)})
+    df.write_parquet(d / "part.parquet")
+
+
+def test_five_min_not_due_before_the_close(fixed_today, tmp_path):
+    fixed_today["value"] = datetime(2026, 12, 2, 15, 0)
+    _write_minute_part(tmp_path, "kline_minute", "2026-12-02", {"000001.SZ"}, with_volume=True)
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    due, reason = item.due()
+
+    assert due is False and "收盘" in reason
+
+
+def test_five_min_not_due_without_1min(fixed_today, tmp_path):
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    due, reason = item.due()
+
+    assert due is False and "1min" in reason
+
+
+def test_five_min_due_after_close_with_1min(fixed_today, tmp_path):
+    _write_minute_part(tmp_path, "kline_minute", "2026-12-02", {"000001.SZ"}, with_volume=True)
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    assert item.due() == (True, "")
+
+
+def test_five_min_verify_reads_the_partitions_not_the_job_log(fixed_today, tmp_path):
+    """5min 覆盖 1min 当日有成交集才算「已产出」；缺一只就还是缺。"""
+    _write_minute_part(tmp_path, "kline_minute", "2026-12-02",
+                       {"000001.SZ", "600000.SH"}, with_volume=True)
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    assert item.verify() is False
+    _write_minute_part(tmp_path, "kline_5min", "2026-12-02", {"000001.SZ"})
+    assert item.verify() is False, "只补了一半仍算缺"
+    _write_minute_part(tmp_path, "kline_5min", "2026-12-02", {"000001.SZ", "600000.SH"})
+    assert item.verify() is True
+
+
+def test_five_min_verify_ignores_suspended_remnants(fixed_today, tmp_path):
+    """1min 里的停牌残留（零成交）不算「该有 5min」——按 symbol 集合会误报缺口。"""
+    d = tmp_path / "kline_minute" / "date=2026-12-02"
+    d.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({
+        "symbol": ["000001.SZ", "000002.SZ"],
+        "volume": [100.0, 0.0],
+        "amount": [1000.0, 0.0],
+    }).write_parquet(d / "part.parquet")
+    _write_minute_part(tmp_path, "kline_5min", "2026-12-02", {"000001.SZ"})
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    assert item.verify() is True, "000002 零成交（停牌残留）不该有 5min"
+
+
+def test_five_min_produce_goes_through_run_tracked(fixed_today, tmp_path, monkeypatch):
+    """产出必须走 `_run_tracked`：那是行情域单飞与任务记账的唯一入口。"""
+    seen: dict = {}
+
+    def _fake(fn, label, *, kind="pipeline"):
+        seen["label"] = label
+        seen["kind"] = kind
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake)
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    assert item.produce() is True
+    assert seen == {"label": "five_min", "kind": "five_min"}
+
+
+def test_five_min_inputs_reflect_1min_partition(fixed_today, tmp_path):
+    """指纹是 1min 当日分区的 (mtime, size)；未落盘时为 None。"""
+    item = dp._five_min_fill_reconciler_item(_repo(tmp_path))
+
+    assert item.inputs() is None
+    _write_minute_part(tmp_path, "kline_minute", "2026-12-02", {"000001.SZ"}, with_volume=True)
+    st = item.inputs()
+    assert st is not None and set(st) == {"minute_mtime", "minute_size"}

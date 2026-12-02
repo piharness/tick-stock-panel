@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,48 +37,12 @@ os.environ.setdefault("TICK_DATA_DIR", str(ROOT / "data"))
 
 import polars as pl  # noqa: E402
 
+# 15/30/60 重采样的唯一定义点在 app/services/five_min_fill（reconciler 共用同一份）。
+from app.services.five_min_fill import resample_5m as resample  # noqa: E402
+
 DATA = Path(os.environ["TICK_DATA_DIR"])
 SRC = DATA / "kline_5min"
 TARGETS = {15: DATA / "kline_15min", 30: DATA / "kline_30min", 60: DATA / "kline_60min"}
-MORNING = dtime(9, 30)
-AFTERNOON = dtime(13, 0)
-
-
-def _bucket_label(ts: datetime, minutes: int) -> datetime:
-    t = ts.time()
-    if t <= dtime(11, 30):
-        start = MORNING
-    else:
-        start = AFTERNOON
-    idx = (ts.hour * 60 + ts.minute - (start.hour * 60 + start.minute)) // 5
-    k = minutes // 5
-    bucket = -(-idx // k) * k          # ceil(idx / k) * k
-    base = datetime.combine(ts.date(), start) + timedelta(minutes=bucket * 5)
-    return base
-
-
-def resample(df5: pl.DataFrame, minutes: int) -> pl.DataFrame:
-    if df5.is_empty():
-        return df5
-    lab = df5.with_columns(
-        pl.col("datetime").map_elements(lambda x: _bucket_label(x, minutes),
-                                        return_dtype=pl.Datetime("us")).alias("bucket")
-    ).sort(["symbol", "bucket", "datetime"])
-    out = (
-        lab.group_by(["symbol", "bucket"], maintain_order=True)
-        .agg([
-            pl.col("open").first().alias("open"),
-            pl.col("high").max().alias("high"),
-            pl.col("low").min().alias("low"),
-            pl.col("close").last().alias("close"),
-            pl.col("volume").sum().alias("volume"),
-            pl.col("amount").sum().alias("amount"),
-        ])
-        .rename({"bucket": "datetime"})
-        .select(["symbol", "datetime", "open", "high", "low", "close", "volume", "amount"])
-        .sort(["symbol", "datetime"])
-    )
-    return out
 
 
 def _dates(table: Path) -> list[str]:

@@ -2441,6 +2441,12 @@ def _decision_domain_busy() -> bool:
     return job_store.active_id(DECISION_DOMAIN) is not None
 
 
+def _market_domain_busy() -> bool:
+    from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
+
+    return job_store.active_id(MARKET_DOMAIN) is not None
+
+
 def _slate_built_ts(slate: dict) -> float | None:
     """名单的 `built_at` → epoch 秒。解析失败按「不知道」处理（不当成过期）。"""
     raw = slate.get("built_at")
@@ -2532,6 +2538,69 @@ def _slate_reconciler_item(repo):
     )
 
 
+def _fill_five_min_today(repo, on_progress=None) -> int:
+    """reconciler 的 produce 执行体：补今天 5min 缺口，再顺带补 15/30/60。返回落盘行数。"""
+    from app.services.five_min_fill import fill_1560, fill_tail
+
+    data_dir = repo.store.data_dir
+    day = cn_today().isoformat()
+    n = fill_tail(data_dir, day, on_progress)
+    n += fill_1560(data_dir, day)
+    return n
+
+
+def _five_min_fill_reconciler_item(repo):
+    """5min 面板这一件产出物的判据。
+
+    `verify` 读的是 **kline_5min 当日分区本身**（覆盖 1min 当日有成交集），不是任务记录。
+    `due` 的两个条件缺一不可：
+      - 收盘定稿后（15:05）—— 盘中 1min 还在长，补出来是半截；
+      - 今日 1min 已落盘 —— 这是 5min 派生的唯一上游。
+
+    `inputs` 指纹是 1min 当日分区的 (mtime, size)：盘中 live 同步每 6s 写一次，收盘后
+    postclose 再整段重写一次。所以「盘中补出的半截 5min」会在 1min 分区被 postclose
+    重写后指纹失配 → 判 stale → 用完整 1min 重补。这正是框架「指纹接替不了 verify」那
+    一条的第二个真实消费者。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import five_min_fill
+
+    data_dir = repo.store.data_dir
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if (now.hour, now.minute) < _SLATE_EARLIEST_HM:
+            return False, "未到收盘定稿"
+        if five_min_fill.minute_partition_stat(data_dir, cn_today().isoformat()) is None:
+            return False, "今日 1min 未落盘"
+        return True, ""
+
+    def _verify() -> bool:
+        return five_min_fill.is_filled(data_dir, cn_today().isoformat())
+
+    def _produce() -> bool:
+        return _run_tracked(
+            lambda on_progress=None: _fill_five_min_today(repo, on_progress),
+            "five_min", kind="five_min",
+        )
+
+    def _inputs() -> dict | None:
+        st = five_min_fill.minute_partition_stat(data_dir, cn_today().isoformat())
+        if st is None:
+            return None
+        return {"minute_mtime": st[0], "minute_size": st[1]}
+
+    return Item(
+        id="five_min_fill",
+        label="5分钟面板",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_market_domain_busy,
+        inputs=_inputs,
+    )
+
+
 def _register_reconciler(scheduler, repo):
     """注册收敛循环（每 TICK_SECONDS 一轮）。
 
@@ -2542,7 +2611,7 @@ def _register_reconciler(scheduler, repo):
     from app.jobs.reconciler import TICK_SECONDS, Reconciler
 
     reconciler = Reconciler(
-        [_slate_reconciler_item(repo)],
+        [_slate_reconciler_item(repo), _five_min_fill_reconciler_item(repo)],
         state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
     )
     scheduler.add_job(
