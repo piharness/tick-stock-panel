@@ -1,0 +1,1 @@
+function a(n){return n.map(t=>({symbol:t.symbol,name:t.name??void 0}))}const c=n=>n.symbol;function r(n,t){const o=new Set,e=[];for(const s of n){const u=t(s);o.has(u)||(o.add(u),e.push(s))}return e}function m(n,t,o){return(n+t+o)%o}export{c as n,a as t,r as u,m as w};

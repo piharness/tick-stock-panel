@@ -14,7 +14,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, type EtfWatchAccount, type EtfWatchPayload, type PositionArtTail } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { boundary, ENV_LABEL, envGate, envVerdicts, mandate, refusals, type Refusal } from './data'
+import { boundary, core, ENV_LABEL, envGate, envVerdicts, mandate, refusals, type Refusal } from './data'
 import { accountReading, v1Reading } from './live'
 import { CrossLink, TabLayout } from './Shell'
 import { Cadence, Note, DataTable, type Col, Section, StatGrid, Tag } from './ui'
@@ -31,12 +31,68 @@ export function MandatePanel({ payload, account }: { payload: EtfWatchPayload | 
         { id: 'env', no: '05', label: '制度环境' },
       ]}
     >
+      <CoreHero />
       <ThesisBlock />
       <RefusalBlock />
       <CompositionBlock />
       <BoundaryBlock payload={payload} account={account} />
       <EnvBlock />
     </TabLayout>
+  )
+}
+
+// ---------------------------------------------------------------- 绝对核心
+
+/**
+ * 首屏 hero —— 这一页的「绝对核心」。
+ *
+ * 图书馆是「文档」，不是「仪表」：所以这里不用卡片，用发丝线 + 22px 判语。
+ * 与 /handbook 的 Today hero 同构（22px 判定 + 发丝线），但材质保持本页的
+ * 发丝线网格，不引入卡片阴影（ui-design-language：一页最多一层带边框容器）。
+ *
+ * 五个要素是 buyQuestions / exits 的展示索引（见 data.ts core 的注释），
+ * 不在这里重复口径 —— 读者要看完整数字，点进「规则」章。
+ */
+function CoreHero() {
+  return (
+    <div className="border-t border-border pb-8 pt-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <div className="text-[11px] font-medium tracking-[0.14em] text-muted">绝对核心 · 唯一可执行策略</div>
+        <Cadence kind="frozen" />
+      </div>
+
+      <div className="mt-2 text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground">
+        {core.headline}
+      </div>
+      <p className="mt-2 max-w-[46em] text-[13px] leading-[1.7] text-secondary">{core.lead}</p>
+
+      {/* 五要素：发丝线并成一排，横向可比 */}
+      <div className="mt-6 grid grid-cols-2 gap-x-7 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">
+        {core.pillars.map(p => (
+          <div key={p.k} className="border-t border-border pt-3">
+            <div className="text-[10px] leading-4 text-muted">{p.k}</div>
+            <div className="mt-2 text-[14px] font-semibold leading-[1.3] tracking-[-0.01em] tabular-nums text-foreground">
+              {p.v}
+            </div>
+            <div className="mt-1.5 text-[11px] leading-[1.6] text-muted">{p.d}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* 你是谁：散户的客观约束 */}
+      <div className="mt-8 border-t border-border pt-5">
+        <div className="text-[14px] font-semibold text-foreground">{core.retail.title}</div>
+        <p className="mt-1.5 max-w-[46em] text-[11px] leading-[1.7] text-muted">{core.retail.lead}</p>
+        <div className="mt-4 grid gap-x-8 gap-y-5 sm:grid-cols-3">
+          {core.retail.rows.map(r => (
+            <div key={r.c} className="border-t border-border/70 pt-3">
+              <div className="text-[13px] font-medium text-foreground">{r.c}</div>
+              <div className="mt-1 text-[11px] leading-[1.65] text-secondary">{r.d}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   )
 }
 

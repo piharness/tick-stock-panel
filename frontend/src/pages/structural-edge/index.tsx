@@ -86,7 +86,7 @@ export function Library() {
           wrapSubtitle
           title="策略图书馆 · 事件低吸"
           eyebrow="策略图书馆 · 理论与证据 · 低频更新"
-          subtitle="这里只放结论：总则与规则冻结，证据只在重跑实验时变，反证只追加。读到旧数，说明没人重跑实验，不代表市场还在那个状态。每天该看的机会在「机会雷达」。"
+          subtitle="绝对核心只有一句：行业 ETF 高波砸盘接一手，20 日就走。其余内容——约束集、证据、规则、反证——都为这一件事服务。数字只在重跑实验时变，反证只追加；每天该看的机会在「机会雷达」。"
           meta={<LibraryMeta payloadAsOf={payload ? payload.meta.asof : null} artAsOf={art.data?.as_of ?? null} />}
           tabs={<PageTabs active={active} onChange={go} />}
         >
