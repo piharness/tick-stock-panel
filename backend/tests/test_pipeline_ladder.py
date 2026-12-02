@@ -238,6 +238,10 @@ async def test_start_scheduler_registers_the_whole_ladder(monkeypatch, tmp_path)
         assert _hm(scheduler, dp.HANDBOOK_REFRESH_JOB_ID) == "16:20"
         assert _hm(scheduler, dp.PIPELINE_CATCHUP_JOB_ID) == "20:40"
         assert _hm(scheduler, dp.LAB_JOB_ID) == "20:45"
+        # 收敛循环：interval 而不是 cron —— 它按产出判据巡检，没有「时刻」可对表
+        assert dp.RECONCILER_JOB_ID in {j.id for j in scheduler.get_jobs()}
+        rec = next(j for j in scheduler.get_jobs() if j.id == dp.RECONCILER_JOB_ID)
+        assert "interval" in str(rec.trigger).lower()
         # 不属于阶梯的两类: 盘前维表与龙虎榜（各自的绝对时点）
         assert _hm(scheduler, "pre_market_instruments") == "09:10"
         assert _hm(scheduler, dp.DRAGON_TIGER_JOB_ID) == "19:10"

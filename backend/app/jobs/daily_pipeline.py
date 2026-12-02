@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -26,7 +26,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
 from app.indicators.pipeline import filter_halt_days, run_pipeline
-from app.market_time import cn_today
+from app.market_time import cn_now, cn_today
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
 from app.tickflow.capabilities import Cap, CapabilitySet
@@ -2424,6 +2424,128 @@ def apply_pipeline_schedule(scheduler, repo, capset=None) -> dict:
     return {"pipeline": sched, "ladder": ladder, "dropped": dropped}
 
 
+# ================================================================
+# 产出物收敛（reconciler）：第一批只迁名单
+# ================================================================
+
+RECONCILER_JOB_ID = "reconciler_tick"
+
+#: 收盘后多久算「日线已定稿」。15:00 收盘给它 5 分钟 —— 这只是**最早可能的时刻**，
+#: 真正开不开工看的是「今日 enriched 有没有落盘」（见 `_slate_reconciler_item`）。
+_SLATE_EARLIEST_HM = (15, 5)
+
+
+def _decision_domain_busy() -> bool:
+    from app.services.pipeline_jobs import DECISION_DOMAIN, job_store
+
+    return job_store.active_id(DECISION_DOMAIN) is not None
+
+
+def _slate_built_ts(slate: dict) -> float | None:
+    """名单的 `built_at` → epoch 秒。解析失败按「不知道」处理（不当成过期）。"""
+    raw = slate.get("built_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return None
+
+
+def _enriched_partition_mtime(data_dir, today) -> float | None:
+    """今日 enriched 分区的最后写入时间。分区不在（还没落）→ None。"""
+    path = Path(data_dir) / "kline_daily_enriched" / f"date={today}" / "part.parquet"
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _slate_reconciler_item(repo):
+    """每日名单这一件产出物的判据。
+
+    `verify` 读的是**名单文件本身**（`read_slate(今天)` + `READY_STATES`），不是任务记录：
+    任务 succeeded 只说明「跑过」，而单份名单文件不会自己变新。
+
+    `due` 的两个条件缺一不可：
+      - 收盘定稿后（15:05）—— 之前拿到的是竞价快照，算出来的名单本身就不成立；
+      - 今日 enriched 已落盘 —— 这是 `build_slate` 的唯一输入。少了这一条，就是旧阶梯
+        16:40 那种「管道还在跑」的时刻去读写到一半的分区。
+
+    这一条同时替代了 B1 里那个尴尬的中间态：旧路径在数据没到时也会开跑，只能把
+    `skipped_not_closed` 记成失败（红）或记成成功（绿）—— 两个都不对。现在它根本不开跑。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = repo.store.data_dir
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if (now.hour, now.minute) < _SLATE_EARLIEST_HM:
+            return False, "未到收盘定稿"
+        try:
+            latest = repo.latest_enriched_date("stock")
+        except Exception as e:  # noqa: BLE001 — 判不了就是「还没到」，不是失败
+            return False, f"enriched 就绪判定失败: {e}"
+        today = cn_today()
+        if latest is None or latest < today:
+            return False, f"今日 enriched 未落盘（最新={latest}）"
+        return True, ""
+
+    def _verify() -> bool:
+        from app.decision.slate import READY_STATES, read_slate
+
+        slate = read_slate(data_dir, cn_today().isoformat())
+        if not slate or slate.get("status") not in READY_STATES:
+            return False
+        # 「成立」还不够：实时路径先建一个只有几只自选的当日分区时算出来的名单，
+        # 状态一样是 ready。分区在那之后被重写（管道补齐全市场）就意味着这份名单
+        # 已经过期。这里比时间戳，不比内容 —— 内容比对要读完整张面板。
+        built = _slate_built_ts(slate)
+        written = _enriched_partition_mtime(data_dir, cn_today())
+        # 时间戳不可知（老文件/解析失败）时按「没过期」处理：宁可少跑一次，
+        # 也不要在读不出时间的情况下把一份成立的名单判成缺。
+        return not (built is not None and written is not None and written > built + 1)
+
+    def _produce() -> bool:
+        return _run_tracked(
+            lambda on_progress=None: _run_slate_finalize(repo), "slate", kind="slate",
+        )
+
+    return Item(
+        id="daily_slate",
+        label="每日名单",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_decision_domain_busy,
+    )
+
+
+def _register_reconciler(scheduler, repo):
+    """注册收敛循环（每 TICK_SECONDS 一轮）。
+
+    放在调度器里而不是自己起线程：它和别的 job 一样会出现在任务列表、随调度器启停、
+    调度器死了 `/health` 已经会报（B8）。`max_instances=1` + `coalesce=True` 保证
+    上一轮还在产出时不会堆叠。
+    """
+    from app.jobs.reconciler import TICK_SECONDS, Reconciler
+
+    reconciler = Reconciler([_slate_reconciler_item(repo)])
+    scheduler.add_job(
+        reconciler.tick,
+        trigger=IntervalTrigger(seconds=TICK_SECONDS),
+        id=RECONCILER_JOB_ID,
+        misfire_grace_time=TICK_SECONDS,
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    logger.info("reconciler scheduled: 每 %ds 巡检 %s",
+                TICK_SECONDS, ", ".join(item.label for item in reconciler.items))
+    return reconciler
+
+
 def _sync_review_job(scheduler, repo, *, pipeline_sched: dict | None = None) -> None:
     """把定时复盘摆到「管道时刻变了之后」的正确位置。
 
@@ -2468,6 +2590,7 @@ REQUIRED_SCHEDULER_JOBS = (
     "depth_finalize",
     "dragon_tiger_daily",
     "reprobe_capabilities",
+    "reconciler_tick",
 )
 
 #: 启动失败的原因。main 在 except 里写入，`scheduler_health` 原样报出去 ——
@@ -2628,6 +2751,10 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 预注册见 docs/structural-edge/prereg-heat-sort.md：只登记与重算产出物，
     # 不做任何裁决 —— 裁决在登记满 120 个交易日后按文档判据执行。
     ladder = _register_ladder(scheduler, repo, capset, pipeline_sched=sched)
+
+    # 产出物收敛（第一批：名单）。与阶梯并存：两边都幂等、都由决策域单飞串行，
+    # 同时存在不会写坏任何东西 —— 这是「先并存、跑过一轮真实交易日再删阶梯」的过渡安排。
+    _register_reconciler(scheduler, repo)
 
     # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。
     # 只热更新 app.state.capabilities(API 端点、盘后管道 run_pipeline_guarded 均读它);
