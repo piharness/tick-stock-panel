@@ -257,7 +257,7 @@ export function Narrative() {
       <DailyReview data={b?.review} loading={q.isLoading} />
 
       <div className="mt-10 border-t border-border pt-5">
-        <ShockLedger block={b?.shocks} structure={b?.structure} loading={q.isLoading} compact />
+        <ShockLedger block={b?.shocks} loading={q.isLoading} />
       </div>
 
       {/* 结构状态 + 仓位 —— 每天重算，本页唯一带仓位含义的块。放在实时区，不被归档折叠。 */}

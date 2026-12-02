@@ -56,8 +56,8 @@ def _load_prior(path: Path) -> list[dict]:
         return []
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 — 先验损坏就空，不白屏
-        logger.warning("先验读取失败 %s: %s", path, obj if False else "")
+    except Exception as e:  # noqa: BLE001 — 先验损坏就空，不白屏
+        logger.warning("先验读取失败 %s: %s", path, e)
         return []
     return obj.get("events", []) if isinstance(obj, dict) else []
 
@@ -255,6 +255,12 @@ def sync(data_dir: Path) -> dict:
 
     path = ledger_path(data_dir)
     led = _load(path)
+    # 迁移（幂等）：历史回放段（< live_start）从台账挪到 prior.json。先写 prior 再瘦身台账，
+    # 顺序保证任何一步失败都不丢事件——prior 写成功、台账瘦身失败，下次 sync 会重试。
+    prior_events = [e for e in led["events"] if e["date"] < shock_rules.LEDGER_LIVE_START]
+    if prior_events:
+        _save_prior(prior_path(data_dir), prior_events)
+        led["events"] = [e for e in led["events"] if e["date"] >= shock_rules.LEDGER_LIVE_START]
     known = {e["date"]: e for e in led["events"]}
     added = 0
 
@@ -375,6 +381,8 @@ def build(data_dir: Path) -> dict:
         except Exception as exc:  # noqa: BLE001 — 解剖失败不该让账本消失
             logger.warning("audit 装配失败 %s: %s", e.get("date"), exc)
             e["audit"] = None
+    # 历史回放段（冻结先验）单独返回，不混进 events、不进记分板。
+    prior_events = sorted(_load_prior(prior_path(data_dir)), key=lambda e: e["date"], reverse=True)
     stale = led.get("updated_at") != dates[-1]
     return {
         "ok": True,
@@ -384,6 +392,7 @@ def build(data_dir: Path) -> dict:
         "live_start": shock_rules.LEDGER_LIVE_START,
         "stale": stale,
         "events": events,
+        "prior_events": prior_events,
         "scoreboard": _scoreboard(events),
         "prior": shock_rules.PRIOR,
         "note": shock_rules.LEDGER_START_NOTE,

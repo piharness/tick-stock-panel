@@ -1554,6 +1554,8 @@ export interface NarrativeShocks extends NarrativeBlock {
   live_start?: string
   stale?: boolean
   events?: NarrativeShockEvent[]
+  /** 历史回放段（< live_start），冻结先验，默认折叠展示。 */
+  prior_events?: NarrativeShockEvent[]
   scoreboard?: {
     n_events: number
     n_settled: number

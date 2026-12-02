@@ -208,3 +208,40 @@ def test_sync_历史回放段不进台账(tmp_path):
     assert r["added"] == 0
     led = json.loads(sl.ledger_path(tmp_path).read_text(encoding="utf-8"))
     assert len(led["events"]) == 0
+
+
+def test_sync_把历史回放迁到先验文件(tmp_path):
+    """台账里若已有历史回放段（< live_start），sync 要把它挪到 prior.json、台账只留实测。"""
+    h = shock_rules.detect(_hist())  # 2026 年，一次实测冲击
+    px = _px(h["date"].to_list())
+    (tmp_path / "regime_history").mkdir()
+    h.write_parquet(tmp_path / "regime_history" / "part.parquet")
+    sl.narrative_ledger._index_px = lambda _d: px  # type: ignore[assignment]
+    sl.narrative_ledger._recent_amount = lambda *a, **k: {}  # type: ignore[assignment]
+
+    # 预置一条 2005 年的历史事件进台账（模拟回填泄漏）
+    (tmp_path / "shock_ledger").mkdir()
+    prior_ev = {
+        "date": "2005-06-24", "verdict": "confirmed", "verdict_at": "2005-06-27",
+        "regime": "repair", "cap_pct": 40,
+        "frozen": {"limit_up": 90, "first_board": 60, "first_board_share_pct": 66.7,
+                   "above20_pct": 45.0, "max_consec": 4, "med_ret_pct": 4.5},
+        "thresholds": {"above20_min_pct": 50.0, "price_above": 2400.0,
+                       "amt_min_yi": 12000.0, "stop_below": 2350.0, "stop_pct": -2.0},
+        "settle": {"t1": {"ret_pct": 0.5}, "t3": {"ret_pct": 2.0, "confirmed": True},
+                   "t5": {"ret_pct": 3.0}, "t20": {"ret_pct": 8.0}},
+        "settled_through": "2005-06-27",
+    }
+    sl._save(sl.ledger_path(tmp_path), {
+        "version": 1, "rules_version": shock_rules.RULES_VERSION, "events": [prior_ev],
+    })
+
+    r = sl.sync(tmp_path)
+    assert r["added"] == 1  # 只新增 2026 那笔实测
+
+    led = json.loads(sl.ledger_path(tmp_path).read_text(encoding="utf-8"))
+    assert len(led["events"]) == 1
+    assert all(e["date"] >= shock_rules.LEDGER_LIVE_START for e in led["events"])
+
+    prior = json.loads(sl.prior_path(tmp_path).read_text(encoding="utf-8"))
+    assert [e["date"] for e in prior["events"]] == ["2005-06-24"]

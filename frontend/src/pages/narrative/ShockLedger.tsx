@@ -1,17 +1,15 @@
 /**
  * 冲击账本 —— 每一次 S1 点火都记一条，按 T+1 / T+3 / T+5 / T+20 结算。
  *
- * 两件事分开：
- *   「现在」用 structure 块（它每日本地重算，回答点火/确认/失败与仓位上限）；
- *   「每一次」用 shocks 块（它只读账本文件，回答历史上点火之后到底怎么样了）。
- * 两者共用 `shock_rules` 的同一套阈值，所以不会出现「页面说失败、台账说确认」。
- *
- * 台账只覆盖 regime_history 的起点（2025-05-07）之后；2014 年以来的 80 次冲击
- * 作为冻结先验并列，不混进实测。样本不足 10 条时明说「累积中」——
- * 拿 3 条当验证，比没有账本更糟。
+ * 分层展示：
+ *   进行中（open）单独拎成状态条，点破「上一笔已结算、这一笔是当前」；
+ *   实测段（2025-05-07 起）全展开，是「规则被兑现还是被证伪」的前向台账；
+ *   历史回放段（< 2025-05-07）折叠，是冻结先验，不参与记分板。
+ * 与结构状态（卷零）共用 `shock_rules` 同一套阈值，不会出现「页面说失败、台账说确认」。
+ * 样本不足 10 条时明说「累积中」——拿 3 条当验证，比没有账本更糟。
  */
 import type { ReactNode } from 'react'
-import type { NarrativeAudit, NarrativeShockEvent, NarrativeShocks, NarrativeStructure } from '@/lib/api'
+import type { NarrativeAudit, NarrativeShockEvent, NarrativeShocks } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Note, Tag, type Tone } from '../structural-edge/ui'
 
@@ -40,146 +38,6 @@ function cellTone(v: number | null | undefined) {
 function VerdictTag({ v }: { v: string }) {
   const tone = v === 'confirmed' ? 'ok' : v === 'failed' ? 'danger' : 'muted'
   return <Tag tone={tone}>{VERDICT_LABEL[v] ?? v}</Tag>
-}
-
-/** 一条门槛：名字、门槛值、当前值（可为空）、是否已过。 */
-function Gate({
-  label, need, now, pass, note,
-}: {
-  label: string
-  need: string
-  now?: string | null
-  pass?: boolean | null
-  note?: string
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-border/60 py-[7px] last:border-0">
-      <div className="min-w-0">
-        <div className="text-[12px] text-foreground">{label}</div>
-        {note ? <div className="mt-0.5 text-[11px] leading-[1.6] text-muted">{note}</div> : null}
-      </div>
-      <div className="shrink-0 text-right">
-        <div className="font-mono text-[13px] tabular-nums text-foreground">{need}</div>
-        {now ? (
-          <div
-            className={cn(
-              'mt-0.5 font-mono text-[11px] tabular-nums',
-              pass === true ? 'text-bull' : pass === false ? 'text-bear' : 'text-muted',
-            )}
-          >
-            {now}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
-}
-
-function TodayCard({ s }: { s?: NarrativeStructure }) {
-  const st = s?.state ?? 'none'
-  const cap = s?.position_cap_pct ?? 0
-  const m = s?.metrics
-  const cp = s?.confirm
-  const cd = s?.confirm_detail
-  const curAbove = m?.above20_pct
-  const needAbove = cp?.above20_min_pct ?? cd?.above20_need_pct
-
-  const title =
-    st === 'ignition' ? '点火已记录 · 未到确认窗口'
-      : st === 'confirmed' ? '三日确认通过 · 可以加仓'
-        : st === 'failed' ? '三日确认失败 · 清仓'
-          : st === 'exited' ? `已退出 · ${s?.exit_reason ?? '触发止损'}`
-            : '当前没有进行中的冲击'
-
-  const rule =
-    st === 'ignition' ? 'text-warning'
-      : st === 'confirmed' ? 'text-bull'
-        : st === 'failed' || st === 'exited' ? 'text-bear'
-          : 'text-muted'
-
-  return (
-    <div className="mt-6 border border-border">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className={cn('text-[13px] font-medium', rule)}>{title}</span>
-            {s?.shock_date ? (
-              <span className="font-mono text-[11px] tabular-nums text-muted">冲击 {s.shock_date}</span>
-            ) : null}
-            {s?.regime ? <Tag tone="muted">{REGIME_LABEL[s.regime]}</Tag> : null}
-            {s?.climax ? <Tag tone="danger">高潮日</Tag> : null}
-          </div>
-          <div className="mt-1.5 text-[11px] leading-[1.7] text-muted">
-            {st === 'ignition'
-              ? '第 1 天只能判「是不是一次冲击」，判不了结构。仓位只给首仓上限，确认后再加。'
-              : st === 'confirmed'
-                ? '确认只对 20 日交易有显著区分（p=0.001），对 60 日不显著（p=0.36）。'
-                : st === 'failed'
-                  ? '确认失败不是预测，是规则输出：三条门槛任一不过，就不该留在场内。'
-                  : st === 'exited'
-                    ? '退出由止损规则触发；退出 5 个交易日后回到「无结构」，不把旧仓当现仓。'
-                    : '最近 130 个交易日没有满足条件的冲击；此时不给仓位，也不猜方向。'}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="text-[11px] tracking-[0.12em] text-muted">仓位上限</div>
-          <div className="mt-0.5 font-mono text-[26px] font-medium leading-none tabular-nums text-foreground">
-            {cap}
-            <span className="ml-0.5 text-[14px] font-normal text-muted">%</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-0 px-4 py-2 sm:grid-cols-2 sm:gap-x-10">
-        <div>
-          <Gate
-            label="① 沪深300 高于冲击日收盘"
-            need={cp ? cp.price_above.toFixed(2) : '—'}
-            now={
-              cd?.ret3_pct != null ? `${sgn(cd.ret3_pct)}%`
-                : s?.price_vs_shock_pct != null ? `${sgn(s.price_vs_shock_pct)}%`
-                  : null
-            }
-            pass={
-              cd?.ret3_pct != null ? cd.ret3_pct > 0
-                : s?.price_vs_shock_pct != null ? s.price_vs_shock_pct > 0
-                  : null
-            }
-            note={
-              cp
-                ? `现价 ${s?.price_now ?? '—'} · 跌破 ${cp.stop_below?.toFixed(0)}（${sgn(cp.stop_pct)}%）无条件清`
-                : undefined
-            }
-          />
-          <Gate
-            label="② MA20 上方占比"
-            need={needAbove != null ? `${needAbove.toFixed(1)}%` : '—'}
-            now={curAbove != null ? `现 ${curAbove.toFixed(1)}%` : null}
-            pass={curAbove != null && needAbove != null ? curAbove >= needAbove : null}
-            note={needAbove != null && curAbove != null
-              ? `还差 ${Math.max(0, needAbove - curAbove).toFixed(1)}pp`
-              : undefined}
-          />
-        </div>
-        <div>
-          <Gate
-            label="③ 三日均量 / 冲击日"
-            need={cp ? `${cp.amt_min_yi.toLocaleString('zh-CN')} 亿` : '—'}
-            now={cd?.amt_keep != null ? `${cd.amt_keep.toFixed(2)}×` : null}
-            pass={cd?.amt_keep != null ? cd.amt_keep >= 0.8 : null}
-            note={cp ? `判定窗口约 ${cp.date_approx}（第 3 个交易日收盘）` : undefined}
-          />
-          <Gate
-            label="确认后的持有条件"
-            need="广度 ≥35%"
-            now={curAbove != null ? `现 ${curAbove.toFixed(1)}%` : null}
-            pass={curAbove != null ? curAbove >= 35 : null}
-            note="另两条：自峰值回撤 12%、持有超过 120 个交易日"
-          />
-        </div>
-      </div>
-    </div>
-  )
 }
 
 const NARR: Record<string, { label: string; tone: Tone }> = {
@@ -452,7 +310,7 @@ function EventRow({ e }: { e: NarrativeShockEvent }) {
 }
 
 /** 进行中的冲击：一句话状态。账本里唯一「现在」要读的东西，单独拎出来，不埋进历史表。 */
-function OpenStrip({ e }: { e: NarrativeShockEvent }) {
+function OpenStrip({ e, prevSettled }: { e: NarrativeShockEvent; prevSettled?: NarrativeShockEvent }) {
   const s = e.settle
   const f = e.frozen
   const days = s.latest?.days
@@ -480,6 +338,13 @@ function OpenStrip({ e }: { e: NarrativeShockEvent }) {
         ) : null}
         。第 3 个交易日收盘结算：广度 ≥{e.thresholds.above20_min_pct}%。
       </p>
+      {prevSettled ? (
+        <p className="mt-1.5 text-[11px] leading-[1.7] text-muted">
+          上一笔 {prevSettled.date} 已于 {prevSettled.verdict_at ?? '—'}{' '}
+          {prevSettled.verdict === 'confirmed' ? '确认通过' : prevSettled.verdict === 'failed' ? '确认失败' : '结算'}
+          ，已归档；当前进行中的是这笔 {e.date}。
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -504,51 +369,31 @@ function ScoreRow({
   )
 }
 
-export function ShockLedger({
-  block, structure, loading, compact = false,
-}: {
-  block?: NarrativeShocks
-  structure?: NarrativeStructure
-  loading?: boolean
-  /** compact：作为「底层账本」嵌在复盘下面，不再重复今日卡与说明。 */
-  compact?: boolean
-}) {
+export function ShockLedger({ block, loading }: { block?: NarrativeShocks; loading?: boolean }) {
   const events = block?.events ?? []
   const liveStart = block?.live_start ?? '2025-05-07'
   const openEvents = events.filter(e => e.verdict === 'open')
   const liveEvents = events.filter(e => e.verdict !== 'open' && e.date >= liveStart)
-  const priorEvents = events.filter(e => e.date < liveStart)
+  // 历史回放段：优先读后端单独返回的 prior_events（已迁移），旧数据回退到按日期切。
+  const priorEvents = block?.prior_events ?? events.filter(e => e.date < liveStart)
+  const prevSettled = liveEvents[0]
   const audit = events.find(e => e.audit)?.audit
   const sb = block?.scoreboard
   const read = sb?.status === 'readable'
 
   return (
-    <div className={compact ? 'mt-3' : 'mt-8'}>
+    <div className="mt-3">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="text-[11px] font-medium tracking-[0.18em] text-muted">
-        {compact ? '账本 · 每次点火的结算' : '卷零 · 冲击账本'}
-      </div>
+          账本 · 每次点火的结算
+        </div>
         <div className="font-mono text-[11px] tabular-nums text-muted">
           {block?.coverage
-            ? `${block.coverage.start} ~ ${block.coverage.end} · ${block.coverage.days} 个交易日 · 规则 v${block.rules_version}`
+            ? `实测 ${liveStart} ~ ${block.coverage.end} · 规则 v${block.rules_version}`
             : loading ? '读取中' : '—'}
           {block?.stale ? <span className="ml-2 text-warning">落后一天</span> : null}
         </div>
       </div>
-
-      {!compact ? (
-        <>
-          <h2 className="mt-3 text-[22px] font-medium leading-[1.3] tracking-[-0.01em] text-foreground">
-            每一次点火，都要在三日之后给一个交代
-          </h2>
-          <p className="mt-2 max-w-[52em] text-[13px] leading-[1.8] text-secondary">
-            这一页不预测下周。它只做一件事：把每一次满足条件的冲击日记下来，
-            在 T+1 / T+3 / T+5 / T+20 各结算一次，然后把「规则说的」和「实际发生的」并排放。
-            先验是 2014 年以来 116 次冲击的冻结统计；实测从 {block?.coverage?.start ?? '2025-05'} 起累积。
-          </p>
-          <TodayCard s={structure} />
-        </>
-      ) : null}
 
       {block && block.ok === false ? (
         <div className="mt-6 border-l-2 border-warning pl-4 text-[13px] text-secondary">
@@ -556,7 +401,7 @@ export function ShockLedger({
         </div>
       ) : null}
 
-      {openEvents.map(e => <OpenStrip key={e.date} e={e} />)}
+      {openEvents.map(e => <OpenStrip key={e.date} e={e} prevSettled={prevSettled} />)}
 
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[760px] border-collapse text-left">

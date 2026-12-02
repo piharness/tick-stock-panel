@@ -121,6 +121,8 @@ const ledger = vi.hoisted(() => ({
           },
           verdict: 'failed', verdict_at: '2026-04-13', settled_through: '2026-11-27',
         },
+      ],
+      prior_events: [
         {
           date: '2014-10-29', rules_version: 1, regime: 'repair', cap_pct: 40,
           frozen: {
@@ -254,6 +256,7 @@ it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   expect(text).toContain('待结算')
   // 冲击账本：进行中的单独拎出，历史回放折叠
   expect(text).toContain('进行中')
+  expect(text).toContain('上一笔')
   expect(text).toContain('展开全部历史')
   expect(text).toContain('冻结先验')
   expect(text).toContain('仓位 25% · 叙事 1 条排除')
