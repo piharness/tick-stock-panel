@@ -81,6 +81,17 @@ def _temp(data_dir: Path) -> dict:
     keep = ["limit_up", "limit_down", "broken_limit", "max_consecutive", "seal_rate",
             "up_ratio", "total_amount", "ladder_completeness", "score"]
     pct = {k: _pct_rank(tail[k], last.get(k)) for k in keep if k in df.columns}
+    # 250 日历史序列：给前端画「今天在分布里的位置」。只带画图要用的列，不带全表。
+    history = [
+        {
+            "date": _iso(r["date"]),
+            "limit_up": int(r["limit_up"]) if r.get("limit_up") is not None else None,
+            "total_amount_yi": round(float(r["total_amount"] or 0) / 1e8, 0) if "total_amount" in r else None,
+            "above20_pct": round(float(r["above_ma20_pct"] or 0) * 100, 1) if "above_ma20_pct" in r else None,
+            "seal_rate_pct": round(float(r["seal_rate"] or 0) * 100, 1) if "seal_rate" in r else None,
+        }
+        for r in tail.to_dicts()
+    ]
     return {
         "ok": True,
         "as_of": _iso(last["date"]),
@@ -101,6 +112,7 @@ def _temp(data_dir: Path) -> dict:
         "ge2_count": last.get("ge2_count"),
         "promo_rate": last.get("promo_rate"),
         "pct": pct,
+        "history": history,
         "sample_days": tail.height,
     }
 

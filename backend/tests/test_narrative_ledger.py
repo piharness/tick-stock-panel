@@ -201,3 +201,28 @@ def test_excluded_lockups_空表不崩():
     out = nl._excluded_lockups(empty, "2026-11-27")
     assert out["n"] == 0
     assert out["rows"] == []
+
+
+def test_temp_返回250日历史序列(tmp_path):
+    """温度块要能画「今天在分布里的位置」，`_temp` 必须带 250 日历史序列。"""
+    import datetime as dt
+
+    n = 260
+    dates = [dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(n)]
+    h = pl.DataFrame({
+        "date": dates,
+        "limit_up": [50 + (i % 5) for i in range(n)],
+        "total_amount": [1.0e12] * n,
+        "above_ma20_pct": [0.3] * n,
+        "seal_rate": [0.8] * n,
+    })
+    (tmp_path / "regime_history").mkdir()
+    h.write_parquet(tmp_path / "regime_history" / "part.parquet")
+
+    out = nl._temp(tmp_path)
+    assert out["ok"] is True
+    assert len(out["history"]) == 250
+    assert out["history"][-1]["limit_up"] == 54
+    assert out["history"][-1]["total_amount_yi"] == 10000.0  # 1e12 元 → 1e8 亿
+    assert out["history"][-1]["above20_pct"] == 30.0
+    assert out["history"][-1]["seal_rate_pct"] == 80.0

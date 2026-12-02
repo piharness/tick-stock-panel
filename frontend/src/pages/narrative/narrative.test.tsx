@@ -23,6 +23,11 @@ const ledger = vi.hoisted(() => ({
       ladder_completeness: 0.5, up_count: 5204, down_count: 168, total_amount_yi: 20065,
       first_board: 302, ge2_count: 126, promo_rate: 0.41,
       pct: { limit_up: 100, seal_rate: 98.4, total_amount: 36, score: 94.4, max_consecutive: 80.8 },
+      history: [
+        { date: '2026-11-25', limit_up: 80, total_amount_yi: 13000, above20_pct: 10.0, seal_rate_pct: 60.0 },
+        { date: '2026-11-26', limit_up: 67, total_amount_yi: 13260, above20_pct: 7.1, seal_rate_pct: 55.0 },
+        { date: '2026-11-27', limit_up: 428, total_amount_yi: 20065, above20_pct: 18.4, seal_rate_pct: 86.6 },
+      ],
       sample_days: 250,
     },
     structure: {
@@ -52,7 +57,8 @@ const ledger = vi.hoisted(() => ({
     review: {
       ok: true, date: '2026-11-27', today: '2026-11-29', clock: { now: '21:01', phase: 'weekend', today: '2026-11-29' },
       prev_date: '2026-11-26', kind: 'shock',
-      headline: '点火：428 家涨停，18.4% 站在 MA20 上方',
+      headline: '点火：428 家涨停，首仓 25%，等回踩',
+      verdict: 'S1 点火：β 行情、不是题材接力（首板 93%、最高 6 板）。首仓只给 25%，不追高，等回踩开盘价。',
       facts: {
         date: '2026-11-27', prev_date: '2026-11-26', median_pct: 7.01, prev_median_pct: -0.79,
         above20: 18.4, prev_above20: 7.1, d_above_pp: 11.3, limit_up: 428, prev_limit_up: 67,
@@ -219,6 +225,8 @@ it('首屏：结构状态 + 结论带 + 四个摘要 + 叙事腿动作', () => {
   const text = host.textContent ?? ''
   expect(text).toContain('今天发生了什么，明天做什么')
   expect(text).toContain('点火：428 家涨停')
+  expect(text).toContain('β 行情')
+  expect(text).toContain('首仓 25%')
   expect(text).toContain('没有行情')
   expect(text).toContain('今天是什么日子')
   expect(text).toContain('明天怎么办')
@@ -293,6 +301,8 @@ it('实时块：温度 / 主线 / 资金 / 指数 / 词频都按 as_of 显示', 
   expect(text).toContain('428')
   expect(text).toContain('86.6%')
   expect(text).toContain('5,204')
+  // 温度 250 日历史分布图
+  expect(text).toContain('涨停家数 · 近 250 日')
   // 主线
   expect(text).toContain('共封装光学(CPO)')
   expect(text).toContain('克来机电')

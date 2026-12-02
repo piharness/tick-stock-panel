@@ -180,6 +180,12 @@ export function DailyReview({ data, loading }: { data?: NarrativeReview; loading
         {data.headline}
       </h2>
 
+      {data.verdict ? (
+        <p className="mt-4 max-w-[46em] border-l-2 border-accent pl-4 text-[14px] font-medium leading-[1.8] text-foreground">
+          {data.verdict}
+        </p>
+      ) : null}
+
       <div className="mt-3 max-w-[46em] border-b border-border pb-1" />
 
       {(data.sections ?? []).map((sec, idx) => (

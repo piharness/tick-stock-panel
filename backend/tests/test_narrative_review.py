@@ -68,6 +68,21 @@ def test_无事件日不硬凑判断():
     assert sec["playbook"]["checks"]
 
 
+def test_verdict_点火日结论先行():
+    v = nr._verdict(_f(), "shock", None)
+    assert "β 行情" in v and "25%" in v
+    assert "第三天" in v
+
+
+def test_verdict_无事件日维持原仓():
+    v = nr._verdict(_f(shock=False), "quiet", None)
+    assert "维持原仓位" in v
+
+
+def test_verdict_同数据同文字():
+    assert nr._verdict(_f(), "shock", None) == nr._verdict(_f(), "shock", None)
+
+
 def _write_hist(tmp, n=80, spike_at=None):
     from app.services import shock_rules
 

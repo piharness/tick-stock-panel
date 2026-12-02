@@ -1190,6 +1190,14 @@ export interface NarrativeTemp extends NarrativeBlock {
   ge2_count?: number | null
   promo_rate?: number | null
   pct?: Record<string, number | null>
+  /** 250 日历史序列：给前端画「今天在分布里的位置」。 */
+  history?: Array<{
+    date: string
+    limit_up: number | null
+    total_amount_yi: number | null
+    above20_pct: number | null
+    seal_rate_pct: number | null
+  }>
   sample_days?: number
 }
 
@@ -1369,6 +1377,8 @@ export interface NarrativeReviewFacts {
   amount_yi: number
   prev_amount_yi: number
   amt_ratio: number | null
+  limit_up_pct?: number | null
+  amount_pct?: number | null
   shock: boolean
   regime: NarrativeStructureRegime
   pos250: number | null
@@ -1399,6 +1409,8 @@ export interface NarrativeReview extends NarrativeBlock {
   prev_date?: string
   kind?: NarrativeReviewKind
   headline?: string
+  /** 结论先行的一两句话：今天是什么、说明什么、明天怎么办。 */
+  verdict?: string
   facts?: NarrativeReviewFacts
   sections?: NarrativeReviewSection[]
   playbook?: {

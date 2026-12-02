@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 
 REVIEW_DIR = "narrative/reviews"
 KEEP_DAYS = 120
-ENGINE_VERSION = 1
+# 复盘文字引擎版本：改模板/结论/标题就 +1，旧存档读到不匹配会自动重算。
+ENGINE_VERSION = 2
 
 # ---- 冻结的次日分布（2014-01 ~ 2026-11，来源 analysis/_shock_nextday.py）----
 NEXT = {
@@ -204,6 +205,11 @@ def _facts(data_dir: Path) -> dict | None:
     prev = {k: h[k][i - 1] for k in h.columns}
     d5 = {k: h[k][i - 5] for k in h.columns} if i >= 5 else prev
 
+    # 250 日分位：把「428 家涨停」变成「250 日最高分位」——稀有度比数值本身更有信息。
+    tail250 = h.tail(250)
+    limit_up_pct = narrative_ledger._pct_rank(tail250["limit_up"], row.get("limit_up")) if "limit_up" in h.columns else None
+    amount_pct = narrative_ledger._pct_rank(tail250["total_amount"], row.get("total_amount")) if "total_amount" in h.columns else None
+
     # 成交额：最近 60 日按分区重算（regime_history 有 4 天重复计入 1.3–1.5×，
     # 直接把 11-27 的量比从 1.25 压到 1.13）。量比 = 当日 / 前 20 日均值。
     amt_today = float(row["total_amount"])
@@ -240,6 +246,8 @@ def _facts(data_dir: Path) -> dict | None:
         "amount_yi": round(amt_today / 1e8, 0),
         "prev_amount_yi": round(amt_prev / 1e8, 0),
         "amt_ratio": _f(amt_ratio, 2),
+        "limit_up_pct": limit_up_pct,
+        "amount_pct": amount_pct,
         "shock": bool(row["shock"]),
         "regime": str(row["regime"]),
         "pos250": _f(pos250, 1),
@@ -586,6 +594,52 @@ def _last_date(data_dir: Path) -> str | None:
     return d.isoformat() if hasattr(d, "isoformat") else str(d)
 
 
+def _verdict(f: dict, kind: str, led_event: dict | None) -> str:
+    """一句话结论：今天是什么、说明什么、明天怎么办。
+
+    与 sections 的分工：sections 是「展开论证」，这里是「结论先行」。数字只引用
+    sections 里已展开的量，不新增阈值（避免同一阈值两个定义点）。确定性生成：
+    同样的 f 必须得到同样的句子，否则「昨天说过的」无法被今天检验。
+    """
+    lu_pct = f.get("limit_up_pct")
+    amount_pct = f.get("amount_pct")
+    rare = ""
+    if lu_pct is not None and lu_pct >= 99:
+        rare = f"，涨停 {f['limit_up']} 家是 250 日最高分位（{lu_pct:.0f}%）"
+    elif lu_pct is not None and lu_pct >= 90:
+        rare = f"，涨停 {f['limit_up']} 家落在 250 日 {lu_pct:.0f}% 分位"
+
+    if kind == "shock":
+        sh = _shape(f)
+        nature = "β 行情、不是题材接力" if (sh["wide"] and sh["shallow"]) else "普涨、但没走出接力"
+        return (
+            f"S1 点火：{nature}（首板 {sh['share']:.0f}%、最高 {f['max_consec']} 板）{rare}。"
+            f"首仓只给 {shock_rules.CAP[f['regime']]}%，不追高，等回踩开盘价；"
+            f"真正决定成败的是第三天收盘的确认，不提前加。"
+        )
+    if kind == "confirming":
+        ev = led_event or {}
+        th = ev.get("thresholds") or {}
+        return (
+            f"{ev.get('date', '上次冲击')} 的确认窗口：广度 {f['above20']}% 距门槛 "
+            f"{th.get('above20_min_pct', '—')}% 还差一步，价格已站上门槛上方。等第三天收盘，不提前下注。"
+        )
+    if kind == "confirmed":
+        return (
+            f"三日确认通过：按 {shock_rules.CAP_CONFIRMED}% 上限持有，止损上移。"
+            "它只对 20 日有区分（p=0.001），对 60 日没有——所以是持有，不是加仓。"
+        )
+    if kind == "failed":
+        return "三日确认失败：清仓。这是规则输出，不是预测——三条门槛任一不过就不该留在场内。"
+    if kind == "washout":
+        return f"低位弱势：广度只有 {f['above20']}%，没有点火也没有确认。不参与，等下一次急涨再谈仓位。"
+    amt = f"（250 日 {amount_pct:.0f}% 分位）" if amount_pct is not None else ""
+    return (
+        f"无事件：广度 {f['above20']}%、成交 {f['amount_yi']:.0f} 亿{amt}。"
+        "维持原仓位，观察广度能否守住这一档。"
+    )
+
+
 def build(data_dir: Path) -> dict:
     """生成（或读取）最新交易日的复盘。同一份数据必须得到同一篇文字。
 
@@ -629,12 +683,12 @@ def build(data_dir: Path) -> dict:
     sections.append(_s_prior(f, led))
 
     headline = {
-        "shock": f"点火：{f['limit_up']} 家涨停，{f['above20']}% 站在 MA20 上方",
-        "confirming": f"确认窗口：广度 {f['above20']}%，还差一点",
-        "confirmed": "三日确认通过",
-        "failed": "三日确认失败",
-        "washout": f"低位弱势：广度只有 {f['above20']}%",
-        "quiet": f"无事件：广度 {f['above20']}%，涨停 {f['limit_up']} 家",
+        "shock": f"点火：{f['limit_up']} 家涨停，首仓 {shock_rules.CAP[f['regime']]}%，等回踩",
+        "confirming": f"确认窗口：广度 {f['above20']}%，等第三天收盘",
+        "confirmed": "三日确认通过：持有，止损上移",
+        "failed": "三日确认失败：清仓",
+        "washout": f"低位弱势：广度 {f['above20']}%，不参与",
+        "quiet": f"无事件：广度 {f['above20']}%，维持原仓位",
     }.get(kind, "复盘")
 
     obj = {
@@ -646,6 +700,7 @@ def build(data_dir: Path) -> dict:
         "engine_version": ENGINE_VERSION,
         "kind": kind,
         "headline": headline,
+        "verdict": _verdict(f, kind, cur),
         "facts": f,
         "sections": sections,
         "playbook": nxt.get("playbook"),

@@ -22,7 +22,7 @@ import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { PageFrame, RailBlock, ReaderLayout } from '@/components/ui'
 import {
-  Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, Empty, Cadence, type Col,
+  Section, DataTable, Note, Tag, Tiles, Tile, StatGrid, Empty, Cadence, Chart, ChartCard, useAxis, type Col,
 } from '../structural-edge/ui'
 import {
   META, VERDICT, SUMMARY, LAW, LEGS, DOSE, PAIR, TIERS, BOUNDS, KILL, SCOPE, LIVE_BLOCKS,
@@ -227,6 +227,7 @@ export function Narrative() {
   const d: NarrativeLedger | undefined = q.data
   const b = d?.blocks
 
+  const axis = useAxis()
   const liveRows = LIVE_BLOCKS.map(x => ({ ...x, block: b?.[x.key as keyof NarrativeLedger['blocks']] }))
 
   return (
@@ -340,6 +341,53 @@ export function Narrative() {
                 <RankBar pct={b.temp.pct?.total_amount} />
               </div>
             </div>
+
+            {b?.temp?.history && b.temp.history.length > 1 ? (
+              <div className="mt-7">
+                <ChartCard
+                  title="涨停家数 · 近 250 日"
+                  hint={`今日 ${num(b.temp.limit_up)} 家 · 分位 ${b.temp.pct?.limit_up ?? '—'}%`}
+                >
+                  <Chart
+                    height={180}
+                    option={{
+                      grid: { left: 6, right: 6, top: 8, bottom: 22, containLabel: true },
+                      tooltip: { trigger: 'axis' },
+                      xAxis: {
+                        type: 'category',
+                        data: b.temp.history.map(h => h.date.slice(5)),
+                        axisLabel: { color: axis.axisText, fontSize: 10, interval: Math.max(0, Math.floor(b.temp.history.length / 5)) },
+                        axisLine: { lineStyle: { color: axis.axisLine } },
+                        axisTick: { show: false },
+                        boundaryGap: false,
+                      },
+                      yAxis: {
+                        type: 'value',
+                        axisLabel: { color: axis.axisText, fontSize: 10 },
+                        splitLine: { lineStyle: { color: axis.axisLine } },
+                      },
+                      series: [
+                        {
+                          type: 'line',
+                          data: b.temp.history.map(h => h.limit_up),
+                          showSymbol: false,
+                          lineStyle: { color: axis.barFocus, width: 1.5 },
+                          areaStyle: { color: axis.barFocus, opacity: 0.08 },
+                          markPoint: {
+                            symbol: 'circle',
+                            symbolSize: 8,
+                            itemStyle: { color: axis.barUp, borderColor: axis.dark ? '#1a1a18' : '#ffffff', borderWidth: 2 },
+                            label: { show: false },
+                            data: [{ name: '今日', xAxis: b.temp.history.length - 1, yAxis: b.temp.history[b.temp.history.length - 1].limit_up ?? 0 }],
+                          },
+                        },
+                      ],
+                    }}
+                  />
+                </ChartCard>
+              </div>
+            ) : null}
+
             {(b.temp.pct?.limit_up ?? 0) >= 99 && (
               <Note tone="warn" label="今天是极值日">
                 涨停家数在 250 个交易日里排到 {b.temp.pct?.limit_up}% 分位。极值日不能外推：
