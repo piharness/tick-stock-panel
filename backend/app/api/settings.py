@@ -2265,6 +2265,8 @@ def update_review_schedule(req: ReviewScheduleIn, request: Request) -> dict:
     - enabled=False: 移除 job(停止定时复盘)
     - 校验: 开启时若 AI Key 未配置则拒绝(复盘依赖 AI), 提示用户先配置。
     - 时间下限 15:00(A股收盘), 由 preferences 层强制。
+    - 落在盘后管道运行窗口内的时刻会被顺延到「管道 + 90」（返回的是生效值，
+      前端照它显示）—— 那个区间里的时刻只可能来自「管道 5 分钟就跑完」的旧假设。
     """
     from app.services import preferences
 

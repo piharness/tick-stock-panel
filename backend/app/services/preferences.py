@@ -874,18 +874,49 @@ def set_depth_finalize_time(hour: int, minute: int) -> dict:
 PUSH_CHANNELS = {"feishu", "wecom", "custom", "email"}
 
 
-def get_review_schedule() -> dict:
-    """定时复盘调度 {"enabled": False, "hour": 15, "minute": 40}。默认关闭。
+#: 复盘要等盘后管道跑完：管道实测 33–73 分钟，「启动 + 90」留出余量。
+#:
+#: 判据只用一条：**落在 [管道启动, 管道启动+90) 区间内的时刻**顺延到 +90。
+#: 为什么不一律「必须晚于管道」——早于管道启动的时刻是显式选择（「不等管道，先用
+#: 收盘快照出一版」，见 `set_review_schedule` 的 15:00 下限），那是有意义的用法。
+#: 而落在窗口里的时刻只可能来自「以为管道 5 分钟就跑完」的默认值：那时管道正在
+#: 重写当日分区，复盘读到的是写到一半的数据 —— 这既不是用户想要的，也不是他选的。
+REVIEW_AFTER_PIPELINE_MIN = 90
 
-    默认 15:40: 盘后管道默认 15:35 启动, 留 5 分钟缓冲, 复盘使用管道
-    产出的最终口径数据 (含盘后量校正的日K/enriched)。强制下限 15:00 —
-    偏好收盘后即时复盘 (走实时快照缓存, 不等管道) 的用户可自行调早。
+
+def _pipeline_start_minutes() -> int:
+    sched = get_pipeline_schedule()
+    return sched["hour"] * 60 + sched["minute"]
+
+
+def _review_time(hour: int, minute: int) -> tuple[int, int]:
+    """把落在管道运行窗口内的复盘时刻顺延到 `管道 + 90`（封顶 23:59）。"""
+    start = _pipeline_start_minutes()
+    target = min(start + REVIEW_AFTER_PIPELINE_MIN, 23 * 60 + 59)
+    current = hour * 60 + minute
+    if start <= current < target:
+        return target // 60, target % 60
+    return hour, minute
+
+
+def get_review_schedule() -> dict:
+    """定时复盘调度 {"enabled": False, "hour": HH, "minute": MM}。默认关闭。
+
+    未保存过时刻时，默认值是「管道启动 + 90 分钟」，**不是**写死的 15:40 —— 后者是
+    「管道 5 分钟就跑完」时代的假设，而管道实测 33–73 分钟：默认值每天都会在管道
+    跑到一半时开读，读到的还是写到一半的分区。
+
+    用户保存过的时刻一律照原样返回（含早于管道的「不等管道」模式）；落在窗口内的
+    由 `set_review_schedule` 在写入时顺延，见 `REVIEW_AFTER_PIPELINE_MIN`。
     """
-    d = load().get("review_schedule", {"enabled": False, "hour": 15, "minute": 40})
+    stored = load().get("review_schedule")
+    if not isinstance(stored, dict) or "hour" not in stored or "minute" not in stored:
+        total = min(_pipeline_start_minutes() + REVIEW_AFTER_PIPELINE_MIN, 23 * 60 + 59)
+        return {"enabled": False, "hour": total // 60, "minute": total % 60}
     return {
-        "enabled": bool(d.get("enabled", False)),
-        "hour": d.get("hour", 15),
-        "minute": d.get("minute", 40),
+        "enabled": bool(stored.get("enabled", False)),
+        "hour": stored.get("hour", 15),
+        "minute": stored.get("minute", 40),
     }
 
 
@@ -893,14 +924,36 @@ def set_review_schedule(enabled: bool, hour: int, minute: int) -> dict:
     """保存定时复盘调度。强制时间下限 15:00(A股收盘)。
 
     enabled=False 时时间仍保存(下次开启可沿用), 但调度器不会注册 job。
+
+    落在盘后管道运行窗口内的时刻会被**顺延**到 `管道 + 90`（返回的就是生效值，
+    前端照它显示）。这是「系统替他改」的唯一一处，理由见 `REVIEW_AFTER_PIPELINE_MIN`：
+    那个区间里的时刻不可能是显式选择，只可能是旧默认值留下的。
     """
     h = max(0, min(23, hour))
     m = max(0, min(59, minute))
     # 下限 15:00: A股 15:00 收盘, 收盘后才有当日完整数据复盘
     if h * 60 + m < 15 * 60:
         h, m = 15, 0
+    h, m = _review_time(h, m)
     save({"review_schedule": {"enabled": bool(enabled), "hour": h, "minute": m}})
     return {"enabled": bool(enabled), "hour": h, "minute": m}
+
+
+def align_review_schedule_with_pipeline() -> dict | None:
+    """盘后管道时刻变了之后调用：把落在窗口内的复盘时刻顺延，返回 {from, to}。
+
+    只动**落在窗口内**的那些（见 `REVIEW_AFTER_PIPELINE_MIN`）。早于管道启动的时刻
+    是用户显式选的「不等管道」模式，晚于窗口的本来就没问题 —— 两种都不动。
+    """
+    stored = load().get("review_schedule")
+    if not isinstance(stored, dict) or "hour" not in stored or "minute" not in stored:
+        return None
+    h, m = int(stored["hour"]), int(stored["minute"])
+    new_h, new_m = _review_time(h, m)
+    if (new_h, new_m) == (h, m):
+        return None
+    save({"review_schedule": {**stored, "hour": new_h, "minute": new_m}})
+    return {"from": f"{h:02d}:{m:02d}", "to": f"{new_h:02d}:{new_m:02d}"}
 
 
 # 复盘系统提示词长度上限: 默认模板约 2.4k 字符, 留足自定义余量同时防止误存超长文本

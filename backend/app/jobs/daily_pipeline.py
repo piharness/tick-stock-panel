@@ -2196,13 +2196,18 @@ def _register_dragon_tiger_jobs(scheduler, repo) -> None:
 def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
     """注册/更新定时复盘 job(工作日 mon-fri, Asia/Shanghai)。
 
-    供 start_scheduler(启动时) 和 settings API(改时间时) 共用。
-    用 replace_existing=True, 重复注册只更新 trigger。
+    供 start_scheduler(启动时) / settings API(改时间时) / `_sync_review_job`(管道改期)
+    共用。用 replace_existing=True, 重复注册只更新 trigger。
+
+    未启动的调度器里 `replace_existing=True` 不替换（两条都进 `_pending_jobs`，
+    替换发生在 `start()`），所以照样先撤一次 —— 同 `_add_ladder_job`。
 
     注意: _run_scheduled_review 是协程函数, 必须把函数对象本身(配合 args)传给
     add_job, 而非用 lambda 包裹 —— 否则 APScheduler 会把 lambda 当同步函数在线程池
     执行, 仅得到一个未 await 的协程对象, 复盘实际不会运行。
     """
+    if scheduler.get_job(REVIEW_JOB_ID) is not None:
+        scheduler.remove_job(REVIEW_JOB_ID)
     scheduler.add_job(
         _run_scheduled_review,
         args=[repo],
@@ -2407,7 +2412,8 @@ def apply_pipeline_schedule(scheduler, repo, capset=None) -> dict:
     if not repo:
         logger.warning("apply_pipeline_schedule: 没有 repo, 只改了管道时点, 阶梯未重排")
 
-    _warn_if_review_precedes_pipeline(sched)
+    # 复盘不跟着管道搬就会重现 B6 的老症状（改完时间，今天的复盘仍按旧时刻烧）。
+    _sync_review_job(scheduler, repo, pipeline_sched=sched)
     dropped = [job_id for job_id, at in ladder.items() if at is None]
     logger.info(
         "pipeline rescheduled to %02d:%02d; 阶梯 %s%s",
@@ -2418,24 +2424,37 @@ def apply_pipeline_schedule(scheduler, repo, capset=None) -> dict:
     return {"pipeline": sched, "ladder": ladder, "dropped": dropped}
 
 
-def _warn_if_review_precedes_pipeline(sched: dict) -> None:
-    """复盘时间早于管道时提醒一句（不改用户的选择）。
+def _sync_review_job(scheduler, repo, *, pipeline_sched: dict | None = None) -> None:
+    """把定时复盘摆到「管道时刻变了之后」的正确位置。
 
-    复盘的时点归用户在复盘页自己定（下限 15:00），这里只负责让「它现在跑在管道
-    之前、读到的是上一版数据」这件事不再沉默 —— 静默的错位比报错贵得多。
+    两件事，缺一件就重现老症状：
+      1. **时刻顺延**：落在管道运行窗口内的时刻（多是历史默认值 15:40 留下的）由
+         `preferences.align_review_schedule_with_pipeline` 改到「管道 + 90」，并说一声；
+      2. **重新注册 job**：只改 preferences 不动 trigger，今天的复盘仍按旧时刻烧，
+         明天重启才生效 —— 这正是 B6 那条「改了时间但没把下游一起搬」的翻版。
+
+    早于管道启动的时刻不动：那是用户显式选的「不等管道、先用收盘快照出一版」。
     """
-    try:
-        review = _prefs.get_review_schedule()
-    except Exception:  # noqa: BLE001
-        return
+    moved = _prefs.align_review_schedule_with_pipeline()
+    if moved:
+        logger.warning(
+            "定时复盘时刻由 %s 顺延到 %s（原时刻落在盘后管道的运行窗口内）",
+            moved["from"], moved["to"],
+        )
+    review = _prefs.get_review_schedule()
     if not review["enabled"]:
         return
-    if review["hour"] * 60 + review["minute"] < sched["hour"] * 60 + sched["minute"]:
-        logger.warning(
-            "定时复盘 %02d:%02d 早于盘后管道 %02d:%02d —— 它读到的是上一版数据;"
-            " 请在复盘页把时间调到最后一次管道之后",
-            review["hour"], review["minute"], sched["hour"], sched["minute"],
-        )
+    if scheduler is not None and repo is not None:
+        _register_review_job(scheduler, repo, review["hour"], review["minute"])
+    if pipeline_sched is not None:
+        start = pipeline_sched["hour"] * 60 + pipeline_sched["minute"]
+        if review["hour"] * 60 + review["minute"] < start:
+            logger.info(
+                "定时复盘 %02d:%02d 早于盘后管道 %02d:%02d —— 按「不等管道」处理"
+                "（复盘读的是收盘快照，不是管道产出的最终口径）",
+                review["hour"], review["minute"],
+                pipeline_sched["hour"], pipeline_sched["minute"],
+            )
 
 
 #: 任何配置下都必须在调度器里的 job（绝对时刻注册，不随管道时刻/跨日变化）。
@@ -2652,13 +2671,9 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
 
     # 定时复盘 (AI 大盘复盘报告): 工作日到点自动生成并归档。
     # 默认关闭 —— 仅当用户在复盘页开启时才注册 job。
-    # 复用 recap_market_once(非流式) + market_recap_reports.save_report(落盘)。
-    # quote_service / depth_service 通过 _get_app_state() 延迟取用。
-    review_sched = preferences.get_review_schedule()
-    if review_sched["enabled"]:
-        _register_review_job(scheduler, repo, review_sched["hour"], review_sched["minute"])
-        logger.info("scheduled_review enabled @%02d:%02d mon-fri",
-                    review_sched["hour"], review_sched["minute"])
+    # 时刻归用户定（下限 15:00），但落在管道运行窗口内的会被顺延并重新注册 ——
+    # 见 `_sync_review_job`：只改配置不动 trigger，等于今天的复盘仍按旧时刻烧。
+    _sync_review_job(scheduler, repo, pipeline_sched=sched)
 
     scheduler.start()
     # 这一行是「今天到底定了几个闹钟」的唯一摘要。漏掉一个时点，运维就只能靠
@@ -2670,7 +2685,6 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                 inst_sched["hour"], inst_sched["minute"], sched["hour"], sched["minute"],
                 depth_sched["hour"], depth_sched["minute"],
                 ", ".join(f"{k}@{v or '跨日'}" for k, v in ladder.items()))
-    _warn_if_review_precedes_pipeline(sched)
     return scheduler
 
 
