@@ -162,9 +162,10 @@ def partition_index(
 
     签名之外的兜底：文件时间戳有 10ms 级粒度（Windows 约 15ms），同一时刻批量
     建目录时签名可能不变。日分区只会**接着最后一天往后长**，命中后再 stat 一次
-    `最新日 + 1 天`；月分区（`kline_daily`）只会**接着最后一个月往后长**，命中后
-    stat 一次 `下一月`。两种布局各探一次（纯日/纯月布局仍只有一次 stat），存在
-    就说明漏看了，就地重建。换掉"新分区永远不可见"这类静默丢行。
+    `最新日 + 1 天`；月分区（`kline_daily`）接着最后一个月往后长，命中后先探
+    `下一月`，不存在再探 `下两月`（跨月补数可能跳月）。下月存在时仍只有一次
+    stat，只有下月缺席才多一次。存在就说明漏看了，就地重建。换掉"新分区
+    永远不可见"这类静默丢行。
 
     返回 `None` 表示目录读不到（表不存在/权限），调用方回退整表 glob；返回空元组
     表示目录可读但没有分区 —— 正确答案就是空，不要回退去全扫。
@@ -186,7 +187,12 @@ def partition_index(
         if newest_day is not None:
             grew = (base / f"date={(newest_day + timedelta(days=1)).isoformat()}").is_dir()
         if not grew and newest_month is not None:
-            grew = (base / f"date={month_label(_next_month_start(newest_month))}").is_dir()
+            probe = _next_month_start(newest_month)
+            for _ in range(2):
+                if (base / f"date={month_label(probe)}").is_dir():
+                    grew = True
+                    break
+                probe = _next_month_start(probe)
         if not grew:
             return entries
 

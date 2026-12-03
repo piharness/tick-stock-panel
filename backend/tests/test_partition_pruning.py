@@ -191,6 +191,19 @@ def test_partition_index_sees_new_day_even_when_dir_time_does_not_move(repo, tmp
     assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 4))) == 3
 
 
+def _freeze_signature(monkeypatch, base: Path) -> None:
+    """冻结 base 的 (mtime_ns, size)，逼 partition_index 只能靠「往后探」发现新分区。"""
+    frozen = base.stat()
+    real_stat = Path.stat
+
+    def _frozen_stat(self, *args, **kwargs):
+        if self == base:
+            return frozen
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _frozen_stat)
+
+
 def test_partition_index_sees_new_month_even_when_dir_time_does_not_move(tmp_path, monkeypatch):
     """月分区的同日兜底: kline_daily 按月长, 新月份目录可能不推进父目录签名。
 
@@ -204,15 +217,7 @@ def test_partition_index_sees_new_month_even_when_dir_time_does_not_move(tmp_pat
     # 冻结签名: 之后新增月份目录也不让 (mtime_ns, size) 变化, 逼 partition_index
     # 只能靠「下一月」探测发现新分区 (照现有日分区用例还原 mtime 的做法在
     # 目录 size 可能变化时测不出这条路径)。
-    frozen = base.stat()
-    real_stat = Path.stat
-
-    def _frozen_stat(self, *args, **kwargs):
-        if self == base:
-            return frozen
-        return real_stat(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "stat", _frozen_stat)
+    _freeze_signature(monkeypatch, base)
 
     assert [e[2].name for e in partition_index(base)] == ["date=2026-10", "date=2026-11"]
 
@@ -220,4 +225,23 @@ def test_partition_index_sees_new_month_even_when_dir_time_does_not_move(tmp_pat
 
     assert [e[2].name for e in partition_index(base)] == [
         "date=2026-10", "date=2026-11", "date=2026-12",
+    ]
+
+
+def test_partition_index_sees_skipped_month_even_when_dir_time_does_not_move(tmp_path, monkeypatch):
+    """跨月补数可能跳月：下月不存在、下下月存在时也必须重扫。
+
+    只探「下一月」会漏掉 2027-01（没有 2026-12）；探到「下两月」才补上。
+    """
+    base = tmp_path / "kline_daily"
+    for month in ("2026-10", "2026-11"):
+        (base / f"date={month}").mkdir(parents=True)
+    _freeze_signature(monkeypatch, base)
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-10", "date=2026-11"]
+
+    (base / "date=2027-01").mkdir()  # 故意跳过 2026-12
+
+    assert [e[2].name for e in partition_index(base)] == [
+        "date=2026-10", "date=2026-11", "date=2027-01",
     ]
