@@ -7714,6 +7714,30 @@ export interface EtfIntentSummary {
   orphans: { symbol: string; accounts: string[]; note: string }[]
 }
 
+/** 市场状态门：把 F3 的五档 regime + 历史低位买 EV 翻成「今天能不能出手」的可读判定。 */
+export interface EtfMarketGateState {
+  state: string
+  ev_bp: number | null
+  p_neg: number | null
+  win: number | null
+  months: number | null
+  event: string | null
+}
+
+export interface EtfMarketGate {
+  asof: string | null
+  state: string | null
+  hs300: number | null
+  ma60: number | null
+  vol_pct: number | null
+  trend_up: boolean | null
+  f3_active: boolean | null
+  ev: { ev_bp: number | null; p_neg: number | null; win: number | null; months: number | null; n: number | null } | null
+  verdict: string | null
+  reason: string | null
+  states: EtfMarketGateState[]
+}
+
 export interface EtfIntradayPayload {
   built_at: string
   /** 5min 面板覆盖到的最后一个交易日（形状/时点表的样本末日）。 */
@@ -7755,6 +7779,8 @@ export interface EtfIntradayPayload {
     month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
   } | null
   today: EtfIntradayToday
+  /** 市场状态门（F3 分辨率升级）：五档 regime + 历史低位买 EV + 今天能否出手。 */
+  market_gate?: EtfMarketGate | null
   /** 预算与执行计划：仓位由「六格」决定，不再由 LAYER_RULES 的 pos 决定。 */
   strategy?: EtfStrategyPlan | null
   /** 策略主张：跨日累积，与 today（当日快照）不是同一件事。 */

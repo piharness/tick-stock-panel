@@ -364,6 +364,71 @@ def industry_layer() -> dict:
                 map=[dict(ind=k, **v) for k, v in sorted(tc.items(), key=lambda kv: -kv[1]["trend_ann"])])
 
 
+# ---------- 市场状态门（F3 的分辨率升级） ----------
+# 把 F3 的「五档 regime」+ 该状态下历史「低位买 20 日 EV」翻成「今天能不能出手」的可读判定。
+# 只读两份已存在产物，不新增阈值、不改规则：
+#   - data/etf_watch/latest.json 的 market（state / hs300 / ma60 / vol_pct / trend_up / f3_active）
+#   - analysis/_diag_industry_etf_asym_result.json 的 state_x_pos（pos=="低位" 的 per-state EV）
+# 这是对 F3 的**分辨率升级**（不是改规则）：原 F3 只有「上行·低波」一刀，本函数把五档
+# 各自的证据都摊出来，并显式标注「下行·低波」这个影子红旗（事件层 0/2 月，N 不足、未成规则，
+# 见 analysis/_diag_159530_decompose_findings.md §5.3）。
+_STATE_ORDER = ["下行·高波", "过渡", "上行·高波", "下行·低波", "上行·低波"]
+_VERDICT = {
+    "上行·低波": ("空仓", "F3 拦截：牛市里的落后是产业抛弃（低位买 p_neg 99%）"),
+    "下行·低波": ("降仓观察", "影子红旗：面板 +22bp 但事件层 0/2 月为负，N 不足、未成规则"),
+    "上行·高波": ("可出手", "面板 +57bp 但 p_neg 26%、事件层偏弱，样本 12 月"),
+    "下行·高波": ("出手", "历史低位买最优：+253bp / p_neg 6%"),
+    "过渡": ("出手", "历史低位买 +147bp / p_neg 4%"),
+}
+_EVENT_FLAG = {
+    "下行·低波": "事件层 0/2 月为负（−6.2%，0 胜）",
+    "上行·高波": "事件层 2 月为负（−2.3%）",
+}
+
+
+def market_gate() -> dict:
+    watch_p = DATA / "etf_watch" / "latest.json"
+    out = dict(asof=None, state=None, hs300=None, ma60=None, vol_pct=None,
+               trend_up=None, f3_active=None, ev=None, verdict=None, reason=None,
+               states=[])
+    if not watch_p.exists():
+        out["reason"] = "etf_watch/latest.json 不存在，先跑 analysis/etf_watch.py"
+        return out
+    w = json.loads(watch_p.read_text(encoding="utf-8"))
+    mkt = w.get("market") or {}
+    out.update(asof=w.get("meta", {}).get("asof"),
+               state=mkt.get("state"), hs300=mkt.get("hs300_close"),
+               ma60=mkt.get("ma60"), vol_pct=mkt.get("vol_pct"),
+               trend_up=mkt.get("trend_up"), f3_active=mkt.get("f3_active"))
+
+    asym_p = Path(__file__).resolve().parent / "_diag_industry_etf_asym_result.json"
+    state_ev: dict[str, dict] = {}
+    if asym_p.exists():
+        d = json.loads(asym_p.read_text(encoding="utf-8"))
+        for r in d.get("state_x_pos", []):
+            if r.get("pos") == "低位" and r.get("state"):
+                b = r.get("boot") or {}
+                state_ev[r["state"]] = dict(
+                    ev_bp=r.get("ev_bp"), p_neg=b.get("p_neg"), win=r.get("win"),
+                    months=b.get("months"), n=r.get("n"))
+
+    st = out["state"]
+    ev = state_ev.get(st)
+    out["ev"] = ev
+    if st in _VERDICT:
+        out["verdict"], out["reason"] = _VERDICT[st]
+    elif st is None:
+        out["verdict"], out["reason"] = "—", "market 字段缺失"
+    else:
+        out["verdict"], out["reason"] = "—", f"未知状态 {st}"
+    out["states"] = [
+        dict(state=s, ev_bp=state_ev[s].get("ev_bp"), p_neg=state_ev[s].get("p_neg"),
+             win=state_ev[s].get("win"), months=state_ev[s].get("months"),
+             event=_EVENT_FLAG.get(s)) for s in _STATE_ORDER if s in state_ev
+    ]
+    return out
+
+
 def research_snapshots() -> dict:
     """读三份研究快照（恢复能力 / 半仓网格 / 日内 T 的行业差异）。
 
@@ -518,6 +583,10 @@ def main() -> None:
     print("[etf_intraday] industry layer ...", flush=True)
     layer = industry_layer()
 
+    print("[etf_intraday] market gate ...", flush=True)
+    gate = market_gate()
+    print(f"  state={gate['state']} verdict={gate['verdict']}", flush=True)
+
     # 意向表在主产出链里推进：它要「今天的 asof」才能建第一条意向，
     # 而 asof 的产地就是 industry_layer()。单独跑 `analysis/etf_intents.py --sync`
     # 等价（读的是本脚本刚写的 latest.json），只在补录 paper 成交时用。
@@ -595,6 +664,7 @@ def main() -> None:
         month_consistency=analysis["month_sign_consistency"],
         shape=shape,
         today=layer,
+        market_gate=gate,
         strategy=plan,
         intents=intents,
         stock=stock,

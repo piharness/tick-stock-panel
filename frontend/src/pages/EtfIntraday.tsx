@@ -20,6 +20,7 @@ import {
   type EtfIntradayMapRow,
   type EtfIntradayPayload,
   type EtfIntradayShapeCell,
+  type EtfMarketGate,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { Badge, Callout, PageFrame, Panel, StatStrip, Tabs } from '@/components/ui'
@@ -205,6 +206,67 @@ function IntentPanel({ rows, orphans }: {
 }
 
 // ---------- 视图 1：今天 ----------
+function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
+  if (!g || !g.state) return null
+  const tone = g.verdict === '空仓' ? 'danger' : g.verdict === '降仓观察' ? 'warn' : 'accent'
+  return (
+    <Panel title="市场状态门" hint={`asof ${g.asof ?? '--'} · F3 分辨率升级（不改规则）`} flush>
+      <div className="px-3 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px]">
+        <div className="flex items-center gap-2">
+          <span className="text-muted">今日市场</span>
+          <b className="text-text">{g.state}</b>
+          <Badge tone={tone}>{g.verdict}</Badge>
+        </div>
+        <span className="text-muted tabular-nums">沪深300 {g.hs300 ?? '--'}</span>
+        <span className="text-muted tabular-nums">MA60 {g.ma60 ?? '--'}</span>
+        <span className="text-muted tabular-nums">
+          波动分位 {g.vol_pct == null ? '--' : `${(g.vol_pct * 100).toFixed(0)}%`}
+        </span>
+        {g.f3_active && <span className="text-warning">F3 拦截中</span>}
+      </div>
+      <div className="px-3 pb-1.5 text-[11px] text-muted">
+        {g.reason}。
+        {g.ev?.ev_bp != null && (
+          <>
+            {' '}该状态下历史「低位买 20 日」EV <Signed v={g.ev.ev_bp} />
+            （p_neg {g.ev.p_neg}% · 胜率 {g.ev.win}% · {g.ev.months} 月）。
+          </>
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr>
+              <Th align="left">市场状态</Th>
+              <Th>低位买 EV</Th>
+              <Th>p_neg</Th>
+              <Th>胜率</Th>
+              <Th align="left">事件层红旗</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {g.states.map(s => (
+              <tr key={s.state}>
+                <Td align="left">
+                  {s.state === g.state
+                    ? <b className="text-text">{s.state}</b>
+                    : <span className="text-muted">{s.state}</span>}
+                </Td>
+                <Td><Signed v={s.ev_bp} /></Td>
+                <Td className="tabular-nums">{s.p_neg == null ? '--' : `${s.p_neg}%`}</Td>
+                <Td className="tabular-nums">{s.win == null ? '--' : `${s.win}%`}</Td>
+                <Td align="left" className="text-[11px]">
+                  {s.event ? <span className="text-warning">{s.event}</span> : <span className="text-muted">—</span>}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  )
+}
+
 function TodayView({ d, holdings, onPreview }: {
   d: EtfIntradayPayload
   holdings: Record<string, { codes: string[]; names: string[] }> | undefined
@@ -251,6 +313,8 @@ function TodayView({ d, holdings, onPreview }: {
           原因写在「策略」页。
         </span>
       </Callout>
+
+      <MarketGate g={d.market_gate} />
 
       <IntentPanel rows={d.intents.rows} orphans={d.intents.orphans} />
 
