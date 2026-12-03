@@ -60,22 +60,13 @@ def _client(tmp_path: Path) -> TestClient:
 def test_fresh_domains_have_no_stale():
     st = svc.build_status(_audit(), "2026-11-23", None)
     assert st["stale"] is False
-    assert [d["stale"] for d in st["domains"]] == [False, False]
+    assert [d["stale"] for d in st["domains"]] == [False]
     assert st["expected"] == "2026-11-23"
-
-
-def test_handbook_behind_names_the_missing_parts():
-    st = svc.build_status(_audit(replay_end="2026-11-20", account_asof="2026-11-20"), "2026-11-23", None)
-    assert st["stale"] is True
-    handbook = st["domains"][1]
-    assert handbook["stale"] is True
-    assert "回放" in handbook["detail"] and "账户" in handbook["detail"]
 
 
 def test_kline_behind_is_reported_separately():
     st = svc.build_status(_audit(), "2026-11-20", None)
     assert st["domains"][0]["stale"] is True
-    assert st["domains"][1]["stale"] is False
 
 
 def test_audit_unavailable_fails_closed():
@@ -137,14 +128,14 @@ def test_kline_asof_takes_pipeline_products_not_just_daily(tmp_path: Path, monke
 
 
 def test_active_job_is_surfaced_for_takeover(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(svc, "audit_snapshot", lambda **_k: _audit(replay_end="2026-11-20"))
-    monkeypatch.setattr(svc, "_kline_last", lambda _d: "2026-11-23")
-    monkeypatch.setattr(svc, "_active_job", lambda: {"id": "abc123", "status": "running", "stage": "handbook", "pct": 70, "message": "回放"})
+    monkeypatch.setattr(svc, "audit_snapshot", lambda **_k: _audit())
+    monkeypatch.setattr(svc, "_kline_last", lambda _d: "2026-11-20")
+    monkeypatch.setattr(svc, "_active_job", lambda: {"id": "abc123", "status": "running", "stage": "pipeline", "pct": 70, "message": "日K同步"})
 
     body = _client(tmp_path).get("/api/maintenance").json()
     assert body["job"]["id"] == "abc123"
     assert body["stale"] is True
-    assert body["domains"][0]["asof"] == "2026-11-23"
+    assert body["domains"][0]["asof"] == "2026-11-20"
 
 
 def test_audit_exit_one_still_parses_json(tmp_path: Path):
@@ -183,60 +174,6 @@ def test_pending_job_is_not_lost_by_list_truncation(monkeypatch):
     assert job["message"].startswith("等待")
 
 
-def test_scheduled_refresh_skips_when_already_current(monkeypatch):
-    """定时器也走同一判断：已覆盖最近交易日就不建任务，不污染同步历史。"""
-    from app.jobs import daily_pipeline as dp
-
-    monkeypatch.setattr(svc, "status", lambda _d: {"stale": False, "expected": "2026-11-23"})
-    called: list[str] = []
-    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, **kw: called.append(label) or True)
-
-    class _Store:
-        data_dir = Path(".")
-
-    class _Repo:
-        store = _Store()
-
-    assert dp._run_handbook_refresh(_Repo()) is False
-    assert called == []
-
-
-def test_scheduled_refresh_runs_tracked_when_stale(monkeypatch):
-    from app.jobs import daily_pipeline as dp
-
-    monkeypatch.setattr(svc, "status", lambda _d: {"stale": True, "expected": "2026-11-23"})
-    called: list[str] = []
-    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, **kw: called.append(label) or True)
-
-    class _Store:
-        data_dir = Path(".")
-
-    class _Repo:
-        store = _Store()
-
-    assert dp._run_handbook_refresh(_Repo()) is True
-    assert called == ["handbook_refresh"]
-
-
-def test_scheduled_refresh_reaps_stalled_job_before_deciding(monkeypatch):
-    """阶梯不能被人挡在门外：上一次任务卡死时，调度这一刻先回收再判断。"""
-    from app.jobs import daily_pipeline as dp
-    from app.services import pipeline_jobs
-
-    reaped: list[str] = []
-    monkeypatch.setattr(pipeline_jobs.job_store, "reap_stale", lambda: reaped.append("reap"))
-    monkeypatch.setattr(svc, "status", lambda _d: {"stale": False, "expected": "2026-11-24"})
-
-    class _Store:
-        data_dir = Path(".")
-
-    class _Repo:
-        store = _Store()
-
-    assert dp._run_handbook_refresh(_Repo()) is False
-    assert reaped == ["reap"]
-
-
 def test_run_skips_without_creating_a_job(tmp_path: Path, monkeypatch):
     """全最新时不建空任务：空任务会占住单飞槽，让真正的更新排不上。"""
     monkeypatch.setattr(svc, "audit_snapshot", lambda **_k: _audit())
@@ -251,18 +188,16 @@ def test_run_skips_without_creating_a_job(tmp_path: Path, monkeypatch):
 
 
 def _domain_status(
-    *, kline_stale: bool, handbook_stale: bool, phase: str = "closed",
+    *, kline_stale: bool, phase: str = "closed",
     expected: str = "2026-11-24",
 ) -> dict:
     return {
         "phase": phase,
         "expected": expected,
-        "stale": kline_stale or handbook_stale,
+        "stale": kline_stale,
         "domains": [
             {"id": "kline", "label": "行情数据", "asof": "2026-11-23", "stale": kline_stale,
              "detail": "落后：增强 2026-11-23、ETF 2026-11-23", "parts": []},
-            {"id": "handbook", "label": "投资手册", "asof": "2026-11-23", "stale": handbook_stale,
-             "detail": "落后：回放", "parts": []},
         ],
     }
 
@@ -280,82 +215,50 @@ def _run_all(monkeypatch, snapshots: list[dict]) -> list[str]:
     monkeypatch.setattr(
         dp, "run_pipeline_guarded", lambda *a, **k: calls.append("pipeline") or {},
     )
-    monkeypatch.setattr(
-        svc, "_handbook", lambda progress, base=60: calls.append("handbook") or {"exit": 0},
-    )
     return calls
 
 
-def test_plan_puts_pipeline_before_handbook():
-    plan = svc.build_plan(_domain_status(kline_stale=True, handbook_stale=True))
-    assert [p["action"] for p in plan] == ["pipeline", "handbook"]
+def test_plan_puts_pipeline_first():
+    plan = svc.build_plan(_domain_status(kline_stale=True))
+    assert [p["action"] for p in plan] == ["pipeline"]
     assert "增强" in plan[0]["reason"]  # 说清缺哪张表，不是笼统「行情落后」
 
 
-def test_run_all_runs_pipeline_then_handbook_and_verifies(monkeypatch):
+def test_run_all_runs_pipeline_and_verifies(monkeypatch):
     calls = _run_all(monkeypatch, [
-        _domain_status(kline_stale=True, handbook_stale=True),
-        _domain_status(kline_stale=False, handbook_stale=True),
-        _domain_status(kline_stale=False, handbook_stale=False),
+        _domain_status(kline_stale=True),
+        _domain_status(kline_stale=False),
     ])
 
     out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
 
-    assert calls == ["pipeline", "handbook"]
-    assert out["executed"] == ["pipeline", "handbook"]
+    assert calls == ["pipeline"]
+    assert out["executed"] == ["pipeline"]
     assert out["converged"] is True
 
 
-def test_run_all_reruns_handbook_when_pipeline_moves_etf_forward(monkeypatch):
-    """跑之前的计划不算数：行情推进一天会让手册立刻落后，必须当场重新判定。"""
-    calls = _run_all(monkeypatch, [
-        _domain_status(kline_stale=True, handbook_stale=False),
-        _domain_status(kline_stale=False, handbook_stale=True),
-        _domain_status(kline_stale=False, handbook_stale=False),
-    ])
-
-    out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
-
-    assert calls == ["pipeline", "handbook"]
-    assert out["executed"] == ["pipeline", "handbook"]
-
-
-def test_run_all_stops_before_handbook_when_market_not_converged(monkeypatch):
+def test_run_all_stops_when_market_not_converged(monkeypatch):
     """管道「没抛异常」不等于每张产物都到了 expected（供应迟交时 ETF 写 0 行）。"""
     calls = _run_all(monkeypatch, [
-        _domain_status(kline_stale=True, handbook_stale=True),
-        _domain_status(kline_stale=True, handbook_stale=True),  # 管道跑完 ETF 仍缺
+        _domain_status(kline_stale=True),
+        _domain_status(kline_stale=True),  # 管道跑完 ETF 仍缺
     ])
 
     with pytest.raises(svc.MaintenanceNotConverged) as exc:
         svc.run_all(None, None, Path("."), lambda *a, **k: None)
 
-    assert calls == ["pipeline"]          # 不能拿旧 ETF 去跑手册
+    assert calls == ["pipeline"]
     assert "行情链未补齐" in str(exc.value)
     assert "ETF 2026-11-23" in str(exc.value)
 
 
 def test_run_all_skips_when_nothing_stale(monkeypatch):
-    calls = _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    calls = _run_all(monkeypatch, [_domain_status(kline_stale=False)])
 
     out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
 
     assert calls == []
     assert out["skipped"] is True and out["converged"] is True
-
-
-def test_run_all_marks_unknown_when_the_day_rolls_over_mid_run(monkeypatch):
-    """跑到一半跨过收盘+10 分钟：期望日变了，不能拿新期望判这一轮（否则天天假失败）。"""
-    calls = _run_all(monkeypatch, [
-        _domain_status(kline_stale=False, handbook_stale=True, expected="2026-11-24"),
-        _domain_status(kline_stale=False, handbook_stale=True, expected="2026-11-25"),
-    ])
-
-    out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
-
-    assert calls == ["handbook"]
-    assert out["converged"] is None
-    assert "2026-11-25" in out["note"]
 
 
 # ─────────────────────────── 探针：单飞 + 陈旧可用 ───────────────────────────
@@ -566,7 +469,7 @@ def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
 
     from app.services import sector_rotation
 
-    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    _run_all(monkeypatch, [_domain_status(kline_stale=False)])
     seen: list[str] = []
     monkeypatch.setattr(
         sector_rotation, "materialize",
@@ -586,7 +489,7 @@ def test_run_all_survives_materialize_failure(tmp_path, monkeypatch):
 
     from app.services import sector_rotation
 
-    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    _run_all(monkeypatch, [_domain_status(kline_stale=False)])
 
     def boom(_repo):
         raise RuntimeError("物化炸了")
@@ -610,7 +513,7 @@ def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
 
     from app.services import sector_rotation
 
-    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    _run_all(monkeypatch, [_domain_status(kline_stale=False)])
     seen: list[str] = []
     monkeypatch.setattr(
         sector_rotation, "materialize",
@@ -630,7 +533,7 @@ def test_run_all_survives_materialize_failure(tmp_path, monkeypatch):
 
     from app.services import sector_rotation
 
-    _run_all(monkeypatch, [_domain_status(kline_stale=False, handbook_stale=False)])
+    _run_all(monkeypatch, [_domain_status(kline_stale=False)])
 
     def boom(_repo):
         raise RuntimeError("物化炸了")

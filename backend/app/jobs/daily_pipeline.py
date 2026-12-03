@@ -1857,93 +1857,6 @@ def _register_shortline_audit_jobs(scheduler, repo, *, pipeline_at: dict | None 
 
 
 # ================================================================
-# 投资手册自动维护（扫描 → 账户/现金腿 → 回放）
-# ================================================================
-
-HANDBOOK_REFRESH_JOB_ID = "handbook_refresh"
-HANDBOOK_REFRESH_RETRY_JOB_ID = "handbook_refresh_retry"
-HANDBOOK_REFRESH_LATE_JOB_ID = "handbook_refresh_late"
-
-
-def _handbook_refresh_job(repo, on_progress=None) -> dict:
-    from app.services import maintenance
-
-    state = _get_app_state()
-    capset = getattr(state, "capabilities", None) if state else None
-    return maintenance.run_all(repo, capset, repo.store.data_dir,
-                               on_progress or (lambda *a, **k: None))
-
-
-def _run_handbook_refresh(repo, job_id: str = HANDBOOK_REFRESH_JOB_ID) -> bool:
-    """已覆盖最近交易日就什么都不做；否则走 _run_tracked（单飞 + 重任务槽）。
-
-    为什么不等页面：手册链只在有人打开数据页时才补，等于把「自动维护」绑在浏览器上。
-    三级阶梯（相对管道启动 +45 / +165 / +285 分钟，默认 16:20 / 18:20 / 20:20）：
-    第一级给盘后管道留出跑完的时间，第二级兜「管道仍在跑」与供应商迟交，第三级再兜
-    一次 —— 三次都幂等（`run_all` 先算缺口，全最新就只写一条日志），代价远小于当天
-    永久缺一天。这条阶梯就是「维护入口自愈」：任一次失败，下一次自己补，不需要人
-    记住点哪。
-
-    job_id: 本次触发对应的调度 job_id（主跑 / 兜底 / 末级），写进 job 记录的 source，
-    前端据此区分「16:20 那次」和「18:20 那次」。
-    """
-    from app.services import maintenance
-
-    # 阶梯要在「没人开页面」时也生效：卡死的上一次任务不会自己消失，不先回收就会
-    # 永远被单飞挡在门外（16:20/18:20/20:20 三次全跳过，当天彻底缺一天）。
-    # reap 本身幂等：任务在正常跑且进度在推进时不会被动。
-    try:
-        from app.services.pipeline_jobs import job_store
-
-        job_store.reap_stale()
-    except Exception:  # noqa: BLE001 —— 回收失败不该阻断本轮判断
-        logger.exception("handbook refresh: 回收卡死任务失败")
-
-    try:
-        st = maintenance.status(repo.store.data_dir)
-    except Exception:  # noqa: BLE001 — 状态读不到就按需要更新处理，不能在调度器里抛
-        logger.exception("handbook refresh: 状态读取失败，按需要更新处理")
-        st = {"stale": True, "domains": []}
-    if not st.get("stale"):
-        logger.info("handbook refresh skipped: 已覆盖最近交易日 (%s)", st.get("expected"))
-        return False
-    if st.get("domains"):
-        logger.info(
-            "handbook refresh plan: %s",
-            " → ".join(
-                f"{d['id']}({'落后' if d['stale'] else 'ok'}: {d['detail']})"
-                for d in st["domains"]
-            ),
-        )
-    return _run_tracked(
-        lambda on_progress=None: _handbook_refresh_job(repo, on_progress),
-        "handbook_refresh",
-        kind="handbook",
-        source=job_id,
-    )
-
-
-def _register_handbook_refresh_jobs(scheduler, repo, *, pipeline_at: dict | None = None) -> dict:
-    sched = pipeline_at or _prefs.get_pipeline_schedule()
-    ladder = {
-        job_id: _add_ladder_job(
-            scheduler,
-            job_id,
-            lambda job_id=job_id: _run_handbook_refresh(repo, job_id),
-            pipeline_sched=sched,
-        )
-        for job_id in (
-            HANDBOOK_REFRESH_JOB_ID,
-            HANDBOOK_REFRESH_RETRY_JOB_ID,
-            HANDBOOK_REFRESH_LATE_JOB_ID,
-        )
-    }
-    logger.info("handbook refresh scheduled @%s mon-fri",
-                "/".join(v or "跨日跳过" for v in ladder.values()))
-    return ladder
-
-
-# ================================================================
 # 每日名单二次成型 (data/user_data/daily_slate/slate-<as_of>.json)
 # ================================================================
 
@@ -2263,13 +2176,10 @@ LAB_JOB_ID = "scheduled_lab"
 #: **龙虎榜不在这张表里**：它的时点由上游披露决定（18:00 之后才出榜），与管道
 #: 跑在几点无关。把它挂到管道后面，等于让「今天有没有榜」取决于「管道什么时候跑」。
 LADDER_OFFSETS: dict[str, int] = {
-    HANDBOOK_REFRESH_JOB_ID: 45,
     SLATE_FINALIZE_JOB_ID: 65,
     SHORTLINE_AUDIT_JOB_ID: 95,
     SLATE_FINALIZE_RETRY_JOB_ID: 155,
-    HANDBOOK_REFRESH_RETRY_JOB_ID: 165,
     SHORTLINE_AUDIT_RETRY_JOB_ID: 275,
-    HANDBOOK_REFRESH_LATE_JOB_ID: 285,
     PIPELINE_CATCHUP_JOB_ID: 305,
     LAB_JOB_ID: 310,
 }
@@ -2283,13 +2193,10 @@ LADDER_OFFSETS: dict[str, int] = {
 #: `shortline_audit` / `lab` 不落 job_store（它们不经过 `_run_tracked`），kind 只是
 #: 给前端一个「这类任务不看 job_store、看产出物/日志」的归类，不是错误。
 LADDER_TASK_META: dict[str, dict[str, str]] = {
-    HANDBOOK_REFRESH_JOB_ID: {"label": "投资手册", "kind": "handbook"},
     SLATE_FINALIZE_JOB_ID: {"label": "名单定稿", "kind": "slate"},
     SHORTLINE_AUDIT_JOB_ID: {"label": "雷达体检", "kind": "shortline_audit"},
     SLATE_FINALIZE_RETRY_JOB_ID: {"label": "名单兜底", "kind": "slate"},
-    HANDBOOK_REFRESH_RETRY_JOB_ID: {"label": "手册兜底", "kind": "handbook"},
     SHORTLINE_AUDIT_RETRY_JOB_ID: {"label": "体检兜底", "kind": "shortline_audit"},
-    HANDBOOK_REFRESH_LATE_JOB_ID: {"label": "手册末级", "kind": "handbook"},
     PIPELINE_CATCHUP_JOB_ID: {"label": "管道补跑", "kind": "pipeline"},
     LAB_JOB_ID: {"label": "Lab 兜底", "kind": "lab"},
 }
@@ -2471,7 +2378,6 @@ def _register_ladder(scheduler, repo, capset, *, pipeline_sched: dict) -> dict:
     ladder: dict[str, str | None] = {}
     ladder.update(_register_slate_finalize_jobs(scheduler, repo, pipeline_at=pipeline_sched))
     ladder.update(_register_shortline_audit_jobs(scheduler, repo, pipeline_at=pipeline_sched))
-    ladder.update(_register_handbook_refresh_jobs(scheduler, repo, pipeline_at=pipeline_sched))
     ladder.update(_register_pipeline_catchup_job(
         scheduler, repo, _pipeline_task(repo, capset), pipeline_at=pipeline_sched,
     ))
@@ -2535,6 +2441,225 @@ def _market_domain_busy() -> bool:
     from app.services.pipeline_jobs import MARKET_DOMAIN, job_store
 
     return job_store.active_id(MARKET_DOMAIN) is not None
+
+
+def _etf_produce_busy() -> bool:
+    """ETF 产出要读行情 parquet，也要和另一件 ETF 产出互斥（同一写集域单飞）。"""
+    from app.services.pipeline_jobs import ETF_DOMAIN, MARKET_DOMAIN, job_store
+
+    return (
+        job_store.active_id(MARKET_DOMAIN) is not None
+        or job_store.active_id(ETF_DOMAIN) is not None
+    )
+
+
+def _stat_stamp(path: Path) -> dict | None:
+    """一个上游文件的 (mtime, size)。缺失返回 None；只 stat，不读内容。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return {"mtime": st.st_mtime_ns, "size": st.st_size}
+
+
+def _expected_session_and_phase(data_dir: Path) -> tuple[str | None, str]:
+    """「今天该覆盖到哪个交易日」与「现在是盘中/盘后/休市」。
+
+    只认 analysis/handbook_audit.py 的交易日历（含节假日），不拿 cn_today() 当锚：
+    盘中应覆盖上一交易日、休市日应覆盖上一交易日，直接等于今天会误判缺件。
+    """
+    from app.services import maintenance
+
+    facts = (maintenance.audit_snapshot() or {}).get("facts") or {}
+    return facts.get("expected_session"), facts.get("phase") or "unknown"
+
+
+def _market_ready(data_dir: Path) -> tuple[bool, str]:
+    """行情是否已齐（日K / enriched / ETF / 指数都到 expected）。False=还没好。"""
+    from app.services import maintenance
+
+    try:
+        stale, detail = maintenance.market_status(data_dir)
+    except Exception as e:  # noqa: BLE001 — 判定失败等于「还没好」
+        return False, f"行情状态判定失败: {e}"
+    if stale is not False:
+        return False, detail or "行情未就绪"
+    return True, ""
+
+
+def _etf_due(data_dir: Path, need_upstream: bool) -> tuple[bool, str]:
+    """ETF 产出的公共 due：收盘后、非休市、行情已齐、（可选的）上游扫描已就绪。"""
+    now = cn_now()
+    if now.weekday() >= 5:
+        return False, "周末"
+    exp, phase = _expected_session_and_phase(data_dir)
+    if exp is None:
+        return False, "交易日历不可用"
+    if phase == "holiday":
+        return False, "休市"
+    if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
+        return False, "未到收盘定稿"
+    ready, reason = _market_ready(data_dir)
+    if not ready:
+        return False, reason
+    if need_upstream:
+        up = _etf_watch_latest(data_dir)
+        if not up or up.get("meta", {}).get("asof") != exp:
+            return False, f"上游扫描未到 {exp}"
+    return True, ""
+
+
+def _etf_watch_latest(data_dir: Path) -> dict | None:
+    p = Path(data_dir) / "etf_watch" / "latest.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _etf_intraday_latest(data_dir: Path) -> dict | None:
+    p = Path(data_dir) / "etf_intraday" / "latest.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _etf_intents(data_dir: Path) -> dict | None:
+    p = Path(data_dir) / "etf_intraday" / "intents.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _etf_watch_reconciler_item(repo):
+    """ETF 盘后扫描这一件产出物的判据。
+
+    `verify` 读扫描快照自身（`meta.asof == expected`）且当日冻结快照已存在，不是任务记录。
+    `due` 复用「收盘定稿 + 行情已齐 + 交易日历」的公共判据 —— 刻意不用「今日分区存在」：
+    15:05–15:35 的实时快照、以及节假日都会让那个判据误开工。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    exp, _phase = _expected_session_and_phase(data_dir)
+
+    def _verify() -> bool:
+        if exp is None:
+            return False
+        latest = _etf_watch_latest(data_dir)
+        if not latest or latest.get("meta", {}).get("asof") != exp:
+            return False
+        return (Path(data_dir) / "etf_watch" / "daily" / f"{exp}.json").exists()
+
+    def _produce() -> bool:
+        exp_now, _ = _expected_session_and_phase(data_dir)
+
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_watch.py",
+                args=["--asof", exp_now] if exp_now else None,
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_watch",
+            )
+            if not _verify():
+                raise RuntimeError(f"扫描未落到最近交易日（期望 {exp_now}）")
+            return {"asof": exp_now}
+
+        return _run_tracked(_job, "etf_watch", kind="etf_watch", source="etf_watch")
+
+    def _inputs() -> dict:
+        base = Path(data_dir)
+        return {
+            "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),
+            "idx_part": _stat_stamp(base / "kline_index_enriched" / f"date={exp}" / "part.parquet"),
+            "backfill_etf": _stat_stamp(base / "backfill_20261117" / "etf_daily_full.parquet"),
+            "backfill_idx": _stat_stamp(base / "backfill_20261117" / "index_daily_full.parquet"),
+            "instruments_etf": _stat_stamp(base / "instruments_etf" / "instruments_etf.parquet"),
+        }
+
+    return Item(
+        id="etf_watch",
+        label="ETF 扫描",
+        due=lambda: _etf_due(data_dir, need_upstream=False),
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
+def _etf_intraday_reconciler_item(repo):
+    """ETF 决策台读数的产出物判据。
+
+    `verify` 用「和上游扫描同 asof、且不早于扫描落盘」验收，而不是「等于今天」——
+    节假日 `asof` 是上一个交易日，两者都等于它才算成品；意向表的 `asof` 也必须跟上，
+    否则「seen_days」会永远停在 1。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        watch = _etf_watch_latest(data_dir)
+        intra = _etf_intraday_latest(data_dir)
+        intents = _etf_intents(data_dir)
+        if not watch or watch.get("meta", {}).get("asof") != exp:
+            return False
+        if not intra or (intra.get("today") or {}).get("asof") != exp:
+            return False
+        if not intents or intents.get("asof") != exp:
+            return False
+        w = Path(data_dir) / "etf_watch" / "latest.json"
+        i = Path(data_dir) / "etf_intraday" / "latest.json"
+        try:
+            if w.stat().st_mtime_ns > i.stat().st_mtime_ns:
+                return False
+        except OSError:
+            return False
+        return True
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_intraday.py",
+                args=["--reuse-stock"],
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_intraday",
+            )
+            if not _verify():
+                raise RuntimeError("决策台读数未与上游扫描对齐")
+            latest = _etf_intraday_latest(data_dir)
+            return {"asof": (latest or {}).get("today", {}).get("asof")}
+
+        return _run_tracked(_job, "etf_intraday", kind="etf_intraday", source="etf_intraday")
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        base = Path(data_dir)
+        return {
+            "watch_latest": _stat_stamp(base / "etf_watch" / "latest.json"),
+            "etf_5min": _stat_stamp(base / "etf_5min_sina" / "etf_5min.parquet"),
+            "instruments_etf": _stat_stamp(base / "instruments_etf" / "instruments_etf.parquet"),
+            "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),
+            "index_full": _stat_stamp(base / "backfill_20261117" / "index_daily_full.parquet"),
+        }
+
+    return Item(
+        id="etf_intraday",
+        label="ETF 决策台",
+        due=lambda: _etf_due(data_dir, need_upstream=True),
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
 
 
 def _slate_built_ts(slate: dict) -> float | None:
@@ -2702,7 +2827,12 @@ def _register_reconciler(scheduler, repo):
     from app.jobs.reconciler import TICK_SECONDS, Reconciler
 
     reconciler = Reconciler(
-        [_slate_reconciler_item(repo), _five_min_fill_reconciler_item(repo)],
+        [
+            _slate_reconciler_item(repo),
+            _five_min_fill_reconciler_item(repo),
+            _etf_watch_reconciler_item(repo),
+            _etf_intraday_reconciler_item(repo),
+        ],
         state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
     )
     scheduler.add_job(

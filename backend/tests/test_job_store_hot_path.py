@@ -121,7 +121,7 @@ def test_record_skipped_does_not_reuse_the_running_job_id(tmp_path):
     assert is_new
     before = store.get(running)["status"]
 
-    skipped = store.record_skipped(kind="handbook", reason="跳过")
+    skipped = store.record_skipped(kind="minute", reason="跳过")
     assert skipped != running
     assert store.get(running)["status"] == before, "正在跑的任务被跳过记录改坏了"
 
@@ -143,11 +143,11 @@ def test_run_tracked_leaves_a_record_when_single_flight_blocks(tmp_path, monkeyp
         return real(kind=kind, reason=reason)
 
     monkeypatch.setattr(store, "record_skipped", _spy)
-    assert dp._run_tracked(lambda on_progress=None: None, "handbook_refresh",
-                           kind="handbook") is False
-    assert calls and calls[0]["kind"] == "handbook"
+    assert dp._run_tracked(lambda on_progress=None: None, "minute_sync",
+                           kind="minute") is False
+    assert calls and calls[0]["kind"] == "minute"
     kinds = {j["kind"] for j in store.list_recent(20)}
-    assert "handbook" in kinds, "被跳过的那一级在任务列表里必须看得见"
+    assert "minute" in kinds, "被跳过的那一级在任务列表里必须看得见"
 
 
 # ── B8: 只在可能超限时才枚举目录 ────────────────────────────────────

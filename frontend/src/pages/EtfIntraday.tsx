@@ -10,11 +10,12 @@
  *   2) T+1：日内 T 只能是「先卖旧仓 → 尾盘买回」；
  *   3) 「研究快照」不是每日数据：恢复统计与半仓网格来自 _diag_*.py，不随行情更新。
  */
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Clock, Loader2 } from 'lucide-react'
 import {
   api,
+  type EtfIntentRow,
   type EtfIntradayByTime,
   type EtfIntradayIndD,
   type EtfIntradayMapRow,
@@ -34,6 +35,16 @@ const TABS = [
   { key: 'notes', label: '口径', note: '样本与证伪' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
+
+// 深链（旧 /handbook、/library 书签会带 hash 重定向过来）→ 视图。
+const TAB_HASHES: Record<string, TabKey> = Object.fromEntries(
+  TABS.map(t => [t.key, t.key]),
+) as Record<string, TabKey>
+
+function tabFromHash(): TabKey {
+  const h = window.location.hash.replace(/^#/, '')
+  return TAB_HASHES[h] ?? (h ? 'notes' : 'today')
+}
 
 // ---------- 格式化 ----------
 function bp(v: number | null | undefined, digits = 1) {
@@ -161,6 +172,78 @@ function Scatter({ rows }: { rows: EtfIntradayMapRow[] }) {
   )
 }
 
+// ---------- 意向表：主张 vs 事实 ----------
+const INTENT_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
+  open: 'accent', filled: 'accent', closed: undefined,
+  invalidated: 'warn', expired: 'warn',
+}
+const INTENT_LABEL: Record<string, string> = {
+  open: '未入场', filled: '已成交', closed: '已结案',
+  invalidated: '已失效', expired: '已过期',
+}
+
+function IntentPanel({ rows, orphans }: {
+  rows: EtfIntentRow[]
+  orphans: { symbol: string; accounts: string[]; note: string }[]
+}) {
+  const active = rows.filter(r => r.state === 'open' || r.state === 'filled')
+  return (
+    <Panel title="策略主张（意向）" hint={`${rows.length} 条主张 · ${active.length} 条进行中`} flush>
+      {rows.length === 0 ? (
+        <div className="px-3 py-3 text-[12px] text-muted">
+          还没有任何意向 —— 有「核心 / 卫星」候选且被扫描确认后才会建立。这是常态。
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <Th align="left">行业</Th>
+                <Th align="left">状态</Th>
+                <Th>档</Th>
+                <Th>已挂</Th>
+                <Th>确认</Th>
+                <Th>计划</Th>
+                <Th>成交日</Th>
+                <Th>浮盈</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => {
+                const gap = r.seen_days - r.scan_count
+                return (
+                  <tr key={r.id}>
+                    <Td align="left">{r.industry}</Td>
+                    <Td align="left">
+                      <Badge tone={INTENT_TONE[r.state]}>{INTENT_LABEL[r.state] ?? r.state}</Badge>
+                      {r.paper_still_held && <Badge tone="warn" className="ml-1">超期未平</Badge>}
+                    </Td>
+                    <Td className="text-muted">{r.tier}</Td>
+                    <Td className="tabular-nums">{r.seen_days} 日</Td>
+                    <Td className="tabular-nums">
+                      {r.scan_count}
+                      {gap > 0 && <span className="ml-1 text-warning">(漏 {gap})</span>}
+                    </Td>
+                    <Td className="tabular-nums text-muted">{r.hold_days ? `${r.hold_days} 日` : '--'}</Td>
+                    <Td className="tabular-nums text-muted">{r.fill_date ?? '--'}</Td>
+                    <Td>{r.ret_pct == null ? <span className="text-muted">--</span> : <Signed v={r.ret_pct} />}</Td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {orphans.length > 0 && (
+        <div className="px-3 py-2 text-[11px] text-warning border-t border-border">
+          模拟盘有 ETF 持仓、但决策台没有对应意向：{orphans.map(o => o.symbol).join('、')}
+          （人工下单或 auto_rules 建仓，未计入主张）。
+        </div>
+      )}
+    </Panel>
+  )
+}
+
 // ---------- 视图 1：今天 ----------
 function TodayView({ d, holdings, paper, onPreview }: {
   d: EtfIntradayPayload
@@ -198,6 +281,8 @@ function TodayView({ d, holdings, paper, onPreview }: {
           {nHeld === 0 && '——今天还没入场，下表全部是「未执行」'}。
         </span>
       </Callout>
+
+      <IntentPanel rows={d.intents.rows} orphans={d.intents.orphans} />
 
       <Panel title="可下注" hint="按档位 → 位置排序" flush>
         <div className="overflow-x-auto">
@@ -294,7 +379,7 @@ function TodayView({ d, holdings, paper, onPreview }: {
                             </div>
                           ) : (
                             <div className="text-[11px] text-muted">
-                              没有持仓数据（新基金建仓期，或 holdings 未抓）。跑 `analysis/etf_holdings.py` 可补。
+                              没有持仓数据（新基金建仓期，或前十大重仓尚未抓取）。
                             </div>
                           )}
                         </td>
@@ -403,10 +488,9 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
             sub: `最高 / 最低（%）；该段只占全天 ${seg[0]?.share ?? 16.7}% 时间`,
           },
           {
-            label: '5min 数据滞后',
-            value: `${d.lag_sessions} 日`,
-            tone: d.lag_sessions > 0 ? 'warn' : 'neutral',
-            sub: `面板到 ${d.data_date}，日线到 ${d.daily_last}`,
+            label: '5min 样本止于',
+            value: `${d.data_date}`,
+            sub: `研究快照 · 固定窗口，不随行情每天变`,
           },
         ]}
       />
@@ -755,8 +839,8 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
       <Panel title="这份读数是怎么来的">
         <div className="px-4 py-3 space-y-3 text-[12.5px] text-muted leading-relaxed">
           <p>
-            <b className="text-text">产出者</b>：<code className="text-[11px]">analysis/etf_intraday.py</code>（盘后 CLI）。
-            页面只读 <code className="text-[11px]">/api/etf-intraday</code>，不重算任何口径。
+            <b className="text-text">产出者</b>：<code className="text-[11px]">analysis/etf_intraday.py</code>
+            （行情就绪后自动运行）。页面只读 <code className="text-[11px]">/api/etf-intraday</code>，不重算任何口径。
             今日候选的位置/形态/容量来自 <code className="text-[11px]">data/etf_watch/latest.json</code>（上游唯一产地），
             本页只加「象限 → 门槛」这一层判定。
           </p>
@@ -765,9 +849,9 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
             {d.meta.n_unit} 个「ETF×日」，日均 {d.meta.per_day} 只；窗口 {d.meta.start} ~ {d.meta.end}。
           </p>
           <p>
-            <b className="text-text">数据新鲜度</b>：5min 面板到 <b className="text-text">{d.data_date}</b>，
-            ETF 日线到 <b className="text-text">{d.daily_last}</b>，相差 {d.lag_sessions} 个交易日。
-            5min 是新浪 1023 根硬顶逐日累积的，不是每日自动更新。
+            <b className="text-text">两套数据日</b>：<b className="text-text">决策</b>更新到最近应收盘交易日，
+            <b className="text-text">研究样本</b>（形状 / 时点 / 个股对照）是固定窗口 {d.data_date}，不随行情每天变；
+            {d.daily_last} 之后若日线推进而 5min 未覆盖，只影响研究表，不影响当天候选。
           </p>
         </div>
       </Panel>
@@ -813,12 +897,11 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
         </ol>
       </Panel>
 
-      <Panel title="复现">
+      <Panel title="自动更新">
         <div className="px-4 py-3 space-y-2 text-[11.5px] text-muted font-mono leading-relaxed">
-          <div>backend/.venv/Scripts/python.exe analysis/etf_watch.py      # 先有当日扫描</div>
-          <div>backend/.venv/Scripts/python.exe analysis/etf_intraday.py   # 再产出本页读数</div>
-          <div>pytest backend/tests/test_etf_intraday_api.py -q</div>
-          <div>curl http://127.0.0.1:3018/api/etf-intraday | jq '.today.counts'</div>
+          <div>行情收盘并落盘后，自动依次执行：扫描（etf_watch）→ 决策台出表（etf_intraday）→ 推进意向表。</div>
+          <div>个股研究快照（27 个月对照）与 5min 研究窗口是固定样本，只在重跑研究脚本时更新，不随每日行情刷新。</div>
+          <div>状态可见于「数据 → 同步历史」：ETF 扫描 / ETF 决策台 两条任务。</div>
         </div>
       </Panel>
 
@@ -832,12 +915,22 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
 
 // ---------- 页面 ----------
 export function EtfIntraday() {
-  const [tab, setTab] = useState<TabKey>('today')
+  const [tab, setTab] = useState<TabKey>(tabFromHash)
   const { data, isLoading, error } = useQuery({
     queryKey: QK.etfIntraday,
     queryFn: api.etfIntraday,
     staleTime: 5 * 60_000,
+    // 打开本页时每 5 分钟静默刷新一次：盘后自动产出会覆盖文件，页面无需手动刷新。
+    // 低负载（每次只读一个 100KB 出头、带 ETag 缓存的 JSON）。
+    refetchInterval: 5 * 60_000,
   })
+
+  // 深链：旧 /handbook、/library 书签带 hash 重定向进来，跟着 hash 切视图、支持回退。
+  useEffect(() => {
+    const apply = () => setTab(tabFromHash())
+    window.addEventListener('hashchange', apply)
+    return () => window.removeEventListener('hashchange', apply)
+  }, [])
   const { data: holdings } = useQuery({
     queryKey: QK.etfIntradayHoldings,
     queryFn: api.etfIntradayHoldings,
@@ -851,7 +944,6 @@ export function EtfIntraday() {
     retry: false,
   })
   const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
-  const stale = !!data && data.lag_sessions > 0
   const today = useMemo(() => data?.today, [data])
 
   return (
@@ -862,12 +954,11 @@ export function EtfIntraday() {
       meta={
         data ? (
           <span className="flex items-center gap-2">
-            <span>扫描 {today?.asof ?? '--'}</span>
+            <span>决策 {today?.asof ?? '--'}</span>
             <span className="text-border">·</span>
-            <span>5min {data.data_date}</span>
+            <span>研究样本 {data.data_date}</span>
             <span className="text-border">·</span>
             <span>{data.meta.n_unit} 个 ETF×日</span>
-            {stale && <Badge tone="warn">滞后 {data.lag_sessions} 个交易日</Badge>}
           </span>
         ) : null
       }
@@ -880,13 +971,18 @@ export function EtfIntraday() {
           正在读取盘后读数…
         </div>
       )}
-      {error && !isLoading && (
+      {error && !data && !isLoading && (
         <div className="py-16 text-center">
           <div className="text-[13px] text-warning mb-2">还没有行业 ETF 读数</div>
           <div className="text-[11.5px] text-muted">
-            先跑 <code>backend/.venv/Scripts/python.exe analysis/etf_intraday.py</code>
+            行情收盘并落盘后会自动扫描并出表，稍等片刻刷新即可，无需手动执行脚本。
           </div>
         </div>
+      )}
+      {data && error && (
+        <Callout tone="warn" icon={AlertTriangle}>
+          刷新失败，当前显示的是上次读数（数据日 {today?.asof ?? '--'}）。稍后会按新数据自动更新。
+        </Callout>
       )}
       {data && !isLoading && (
         <>

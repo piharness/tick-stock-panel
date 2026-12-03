@@ -1,16 +1,14 @@
-"""数据维护：把「行情同步」与「投资手册链」合成一个可观测、可触发的动作。
+"""数据维护：把「行情同步」做成一个可观测、可触发的动作。
 
-为什么不是前端点两次按钮：
-  两条链有先后依赖（手册读行情），又写同一批 parquet。前端串两次请求，中途关页就
-  留下半套数据；并发点两次会撞重任务槽。这里用同一个 job **顺序**执行：
-  行情落后 → 先跑盘后管道，再跑手册链（扫描 → 账户/现金腿 → 回放）。
+2026-12-03 起本模块只维护**行情域**。原「投资手册链」（扫描 → 账户/现金腿 → 回放）
+随 /handbook、/library 归档退役，其后台任务与这里的自动触发一并移除；行业 ETF 决策台
+的盘后产出（etf_watch → etf_intraday/intents）改由 `daily_pipeline` 的产出物收敛循环
+按数据就绪判据自动驱动，不在本模块里重算。
 
 为什么状态要单独算：
-  「数据旧了」有两个来源 —— 行情没同步、或行情有但分析脚本没跑。前者看本地分区，
-  后者看四个产物（扫描/回放/账户/现金腿）。两者都不能用产物互相比得出来：
-  2026-11-23 的假绿就是「ETF 帧与指数帧一起停在 11-20」，差值为 0。
-  所以 expected_session 只认交易日历（analysis/trading_calendar.py），
-  由 handbook_audit.py --json 产出，后端只消费，不复制第二套日历。
+  「数据旧了」的唯一来源是行情没同步到位。行情域 asof = 日K / enriched / ETF / 指数
+  四张产物的最小值（任一缺格就落后），expected_session 只认交易日历，由
+  analysis/handbook_audit.py 提供，后端只消费，不复制第二套日历。
 
 副作用边界：
   - GET 只读产物与目录名，不写任何文件；
@@ -24,7 +22,7 @@ import os
 import subprocess
 import sys
 import threading
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -267,7 +265,7 @@ def build_status(
     last: dict[str, Any] | None = None,
     parts: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
-    """纯函数：把「日历期望 + 本地覆盖 + 四个产物」折叠成页面要的两行状态。
+    """纯函数：把「日历期望 + 本地覆盖」折叠成行情域的一行状态。
 
     缺产物时给 stale=True 而不是抛错：页面要能说「未生成」，不是空白。
     parts: 行情链每张产物的数据日（日K/增强/ETF/指数），用来把「落后」说到具体那张表
@@ -285,23 +283,7 @@ def build_status(
             return True
         return not value or value[:10] < expected
 
-    scan = facts.get("asof")
-    replay = facts.get("replay_end")
-    account = facts.get("account_asof")
-    cash = facts.get("cash_leg_asof")
-
     kline_stale = behind(kline_last)
-    handbook_parts = {"扫描": scan, "回放": replay, "账户": account, "现金腿": cash}
-    missing_parts = [name for name, value in handbook_parts.items() if behind(value)]
-    handbook_stale = bool(missing_parts)
-    handbook_asof = min((v for v in handbook_parts.values() if v), default=None)
-
-    if unknown:
-        detail = "无法判断：体检脚本不可用"
-    elif handbook_stale:
-        detail = f"落后：{'、'.join(missing_parts)}"
-    else:
-        detail = " · ".join(f"{name} {value}" for name, value in handbook_parts.items())
 
     if unknown:
         kline_detail = "无法判断：体检脚本不可用"
@@ -330,19 +312,12 @@ def build_status(
                 for pid, value in (parts or {}).items()
             ],
         },
-        {
-            "id": "handbook",
-            "label": "投资手册",
-            "asof": handbook_asof,
-            "stale": handbook_stale,
-            "detail": detail,
-        },
     ]
     return {
         "now": facts.get("now"),
         "expected": expected,
         "phase": phase,
-        "stale": kline_stale or handbook_stale,
+        "stale": kline_stale,
         "domains": domains,
         "job": job,
         "last": last if (last or {}).get("status") == "failed" else None,
@@ -354,17 +329,11 @@ class MaintenanceNotConverged(RuntimeError):
 
 
 def build_plan(st: dict[str, Any]) -> list[dict[str, str]]:
-    """从状态生成执行计划（顺序即依赖：先行情，后手册）。
-
-    只读两个域各自的 stale，不复制判定逻辑。行情缺一天时不能先跑手册：手册读的是
-    ETF 日K，在旧行情上跑出来的仍是昨天的结论，报错还会指向 etf_watch（指错方向）。
-    """
-    kline, handbook = st["domains"][0], st["domains"][1]
+    """从状态生成执行计划。本模块只维护行情域，计划最多一步：补行情。"""
+    kline = st["domains"][0]
     plan: list[dict[str, str]] = []
     if kline["stale"]:
         plan.append({"action": "pipeline", "reason": kline["detail"]})
-    if handbook["stale"]:
-        plan.append({"action": "handbook", "reason": handbook["detail"]})
     return plan
 
 
@@ -392,43 +361,53 @@ def status(data_dir: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------- 执行体
 
 
-#: 正在跑手册链的子进程，按 job 记账。
+#: 正在跑 analysis 脚本的子进程，按 job 记账。
 #: 不记的话：子进程卡住时父线程阻塞在 stdout 读上（没有任何 progress 回调），
 #: terminate 只置取消标志也解不开；子进程还会变成孤儿，继续占用 CPU / 写 JSON。
-_HANDBOOK_CHILDREN: dict[str, subprocess.Popen] = {}
-_HANDBOOK_LOCK = threading.Lock()
+_ANALYSIS_CHILDREN: dict[str, subprocess.Popen] = {}
+_ANALYSIS_LOCK = threading.Lock()
 
 
-def kill_handbook_child(job_id: str) -> bool:
-    """terminate 钩子：终止该任务正在跑的手册链子进程。
+def kill_analysis_child(job_id: str) -> bool:
+    """terminate 钩子：终止该任务正在跑的 analysis 脚本子进程。
 
     杀掉后管道 EOF ⇒ 阻塞在 stdout 的父线程读完退出，作业线程才能释放
     （否则 reap 之后线程仍然占着 worker 线程与资源）。
     """
-    with _HANDBOOK_LOCK:
-        proc = _HANDBOOK_CHILDREN.pop(job_id, None)
+    with _ANALYSIS_LOCK:
+        proc = _ANALYSIS_CHILDREN.pop(job_id, None)
     if proc is None or proc.poll() is not None:
         return False
     proc.kill()
-    logger.warning("terminate: 已终止 job %s 的手册链子进程 pid=%s", job_id, proc.pid)
+    logger.warning("terminate: 已终止 job %s 的 analysis 子进程 pid=%s", job_id, proc.pid)
     return True
 
 
-def _handbook(progress, base: int = _PIPE_MAX) -> dict[str, Any]:
-    """在容器内跑整条手册链。逐行上报，取消时先杀子进程再抛。"""
-    script = root() / "analysis/handbook_refresh.py"
+def run_analysis_script(
+    script: Path,
+    *,
+    args: list[str] | None = None,
+    progress,
+    stage: str,
+    base: int = 0,
+) -> dict[str, Any]:
+    """在容器内跑一个 analysis/ 脚本子进程，逐行上报，取消时先杀子进程再抛。
+
+    与旧「手册链」的唯一区别是它只跑**一个**脚本、不带业务阶段解析：ETF 扫描与
+    日内产出各自独立成件，进度只负责把 stdout 尾行透出去，不做第二套判定。
+    """
     if not script.exists():
-        raise RuntimeError("analysis/handbook_refresh.py 不存在：镜像没有内置 analysis/")
+        raise RuntimeError(f"{script} 不存在：镜像没有内置 analysis/")
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-    proc = subprocess.Popen(  # noqa: S603 —— 固定脚本路径，无用户输入
-        [sys.executable, str(script), "--force"],
+    proc = subprocess.Popen(
+        [sys.executable, str(script), *(args or [])],
         cwd=str(root()), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", env=env, bufsize=1,
     )
     job_id = current_job_id()
     if job_id:
-        with _HANDBOOK_LOCK:
-            _HANDBOOK_CHILDREN[job_id] = proc
+        with _ANALYSIS_LOCK:
+            _ANALYSIS_CHILDREN[job_id] = proc
     pct = base
     tail: list[str] = []
     try:
@@ -437,28 +416,21 @@ def _handbook(progress, base: int = _PIPE_MAX) -> dict[str, Any]:
             line = raw.strip()
             if not line:
                 continue
-            tail = (tail + [line])[-20:]
-            # 只认脚本自己打印的阶段头：不解析业务数字，避免这里成为第二套判定。
-            if line.startswith("==="):
-                if "扫描" in line:
-                    pct = base + 6
-                elif "账户" in line:
-                    pct = base + 18
-                elif "回放" in line:
-                    pct = base + 30
-                elif "体检" in line:
-                    pct = 96
-            progress("handbook", min(pct, 99), line[-180:])
+            tail = ([*tail, line])[-20:]
+            # 每条输出推进一点，上限 95；最后 5% 留给终态。不解析业务数字 ——
+            # 子进程的退出码与后续 verify() 才是判定，进度只负责「还在动」。
+            pct = min(95, pct + 1)
+            progress(stage, pct, line[-180:])
         code = proc.wait()
     except JobCancelledError:
         proc.kill()
         raise
     finally:
         if job_id:
-            with _HANDBOOK_LOCK:
-                _HANDBOOK_CHILDREN.pop(job_id, None)
+            with _ANALYSIS_LOCK:
+                _ANALYSIS_CHILDREN.pop(job_id, None)
     if code != 0:
-        raise RuntimeError(f"手册链失败（exit {code}）：{tail[-1] if tail else '无输出'}")
+        raise RuntimeError(f"{script.name} 失败（exit {code}）：{tail[-1] if tail else '无输出'}")
     return {"exit": code, "tail": tail[-5:]}
 
 
@@ -491,12 +463,11 @@ def _materialize_derived(repo) -> None:
 
 
 def run_all(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
-    """job 执行体：算缺口 → 只跑缺的（行情 → 手册）→ 跑完复核 → 物化派生结论。
+    """job 执行体：算缺口 → 只跑缺的行情 → 跑完复核 → 物化派生结论。
 
-    物化放在最外层包一层，是为了让它只有**一个**收口：本体有 4 条正常返回路径
+    物化放在最外层包一层，是为了让它只有**一个**收口：本体有多条正常返回路径
     （全最新 / 体检不可用 / 跨日 / 收敛），逐条加调用迟早漏一条 —— 而漏掉的那条
-    恰好是「什么也没干」的路径，也就是重启后最常走的那条。三条执行纪律见
-    `_run_plan` 的 docstring。
+    恰好是「什么也没干」的路径，也就是重启后最常走的那条。
     """
     out = _run_plan(repo, capset, data_dir, progress)
     _materialize_derived(repo)
@@ -507,35 +478,29 @@ def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
     """按缺口执行的一轮维护（`run_all` 的本体）。
 
     三条纪律（自愈的完整定义）:
-      1. 只跑落后的域；全最新直接返回，不重跑任何脚本、不动业务数据
+      1. 只跑落后的行情域；全最新直接返回，不重跑任何脚本、不动业务数据
          （`_materialize_derived` 只写 `_cache/derived/`）。
-      2. 体检不可用时不碰付费行情（判不了该不该拉就别拉），只跑手册链。
+      2. 体检不可用时不碰付费行情（判不了该不该拉就别拉）。
       3. 跑完必须复核：管道「没抛异常」不等于每张产物都到了 expected —— 供应商
-         迟交时 ETF 会写 0 行、日志还报「完成」。没补齐就停在行情，不拿旧 ETF 去
-         跑手册；报错里写明缺哪张表、缺到哪天，而不是让用户去读手册链的 exit 1。
+         迟交时 ETF 会写 0 行、日志还报「完成」。没补齐就报错，写明缺哪张表。
     """
     from app.jobs import daily_pipeline
 
     st = _snapshot(data_dir)
     plan = build_plan(st)
     if not plan:
-        progress("maintenance", 100, "行情与手册都已是最新，未执行任何脚本")
+        progress("maintenance", 100, "行情已是最新，未执行任何脚本")
         return {"skipped": True, "converged": True, "plan": [], "executed": [], "status": st}
 
     out: dict[str, Any] = {"status": st, "plan": plan, "executed": []}
     state = st
-    _PLAN_LABELS = {"pipeline": "补行情", "handbook": "补手册"}
-    progress("maintenance", 1, "计划：" + " → ".join(_PLAN_LABELS.get(i["action"], i["action"]) for i in plan))
+    progress("maintenance", 1, "计划：补行情")
 
     # 体检不可用时不动行情：判不了「该不该同步」就贸然拉全市场，代价远大于收益。
-    # 手册链仍可跑（它自己会在末尾报出体检失败的原因），但绝不顺带触发付费数据同步。
     if st.get("phase") == "unknown":
-        progress("maintenance", 5, "体检不可用：跳过行情同步，只重跑手册链")
-        out["handbook"] = _handbook(progress)
+        progress("maintenance", 100, "体检不可用：跳过行情同步")
         reset_cache()
-        progress("maintenance", 100, "维护完成（行情未动）")
-        # 体检不可用 ⇒ 无从判断是否收敛，如实留空而不是给一个假的 True
-        return {**out, "executed": ["handbook"], "converged": None}
+        return {**out, "executed": [], "converged": None}
 
     if state["domains"][0]["stale"]:
         progress("pipeline", 1, "行情同步：开始")
@@ -556,31 +521,13 @@ def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
         out["post_pipeline"] = state["domains"][0]
         if state["domains"][0]["stale"]:
             raise MaintenanceNotConverged(
-                f"行情链未补齐（{state['domains'][0]['detail']}）。已跳过手册链："
-                "手册读的是 ETF 日K，行情缺一天时跑出来的仍是昨天的结论。"
+                f"行情链未补齐（{state['domains'][0]['detail']}）。"
                 "若这张表本就不该有（数据源没有该能力），请在 设置 → 数据源 关闭对应拉取开关"
                 "—— 否则每轮都会按「落后」处理"
             )
 
-    # 行情推进一天会让手册立刻落后 ⇒ 在这里重新判定，而不是沿用跑之前的计划。
-    if state["domains"][1]["stale"]:
-        out["handbook"] = _handbook(progress)
-        out["executed"].append("handbook")
-        reset_cache()
-        state = _snapshot(data_dir)
-
     out["converged"] = not state["stale"]
     if not out["converged"]:
-        if state.get("expected") and state["expected"] != st.get("expected"):
-            # 跑到一半跨过了「收盘 +10 分钟」：期望数据日变了，不能拿新期望判这一轮。
-            # 如实标未知，新日期交给下一轮（16:20/18:20/20:20 的阶梯会接上）。
-            out["converged"] = None
-            out["note"] = (
-                f"运行期间期望数据日从 {st.get('expected')} 变为 {state['expected']}，"
-                "下一轮按新日期判定"
-            )
-            progress("maintenance", 100, "维护完成（跨交易日，下一轮补新日期）")
-            return out
         blockers = "；".join(
             f"{d['label']}：{d['detail']}" for d in state["domains"] if d["stale"]
         )

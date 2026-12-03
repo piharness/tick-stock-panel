@@ -40,13 +40,8 @@ def test_task_meta_kind_matches_register_impl():
     `LADDER_TASK_META`，否则这条读源码断言红（沿用 test_write_domain_split 的
     「读源码接线断言」先例）。
     """
-    assert 'kind="handbook"' in inspect.getsource(dp._run_handbook_refresh)
     assert 'kind="slate"' in inspect.getsource(dp._register_slate_finalize_jobs)
 
-    handbook_jobs = (dp.HANDBOOK_REFRESH_JOB_ID, dp.HANDBOOK_REFRESH_RETRY_JOB_ID,
-                     dp.HANDBOOK_REFRESH_LATE_JOB_ID)
-    for job_id in handbook_jobs:
-        assert dp.LADDER_TASK_META[job_id]["kind"] == "handbook"
     for job_id in (dp.SLATE_FINALIZE_JOB_ID, dp.SLATE_FINALIZE_RETRY_JOB_ID):
         assert dp.LADDER_TASK_META[job_id]["kind"] == "slate"
     # 补跑走 `_scheduled_pipeline_task → _run_tracked(pipeline_fn, "daily_pipeline")`（默认 pipeline）
@@ -61,13 +56,10 @@ def test_pipeline_schedule_default_times(monkeypatch):
     by_id = {t["job_id"]: t for t in out["tasks"]}
 
     assert out["pipeline_at"] == "15:35"
-    assert by_id[dp.HANDBOOK_REFRESH_JOB_ID]["at"] == "16:20"
     assert by_id[dp.SLATE_FINALIZE_JOB_ID]["at"] == "16:40"
     assert by_id[dp.SHORTLINE_AUDIT_JOB_ID]["at"] == "17:10"
     assert by_id[dp.SLATE_FINALIZE_RETRY_JOB_ID]["at"] == "18:10"
-    assert by_id[dp.HANDBOOK_REFRESH_RETRY_JOB_ID]["at"] == "18:20"
     assert by_id[dp.SHORTLINE_AUDIT_RETRY_JOB_ID]["at"] == "20:10"
-    assert by_id[dp.HANDBOOK_REFRESH_LATE_JOB_ID]["at"] == "20:20"
     assert by_id[dp.PIPELINE_CATCHUP_JOB_ID]["at"] == "20:40"
     assert by_id[dp.LAB_JOB_ID]["at"] == "20:45"
     assert out["dropped"] == []
@@ -92,15 +84,12 @@ def test_pipeline_schedule_cross_midnight_drops(monkeypatch):
     # 22:00 + 偏移越过 24:00 的全部进 dropped（含 lab：+310min = 次日 03:10）
     assert set(out["dropped"]) == {
         dp.SLATE_FINALIZE_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_RETRY_JOB_ID,
         dp.SHORTLINE_AUDIT_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_LATE_JOB_ID,
         dp.PIPELINE_CATCHUP_JOB_ID,
         dp.LAB_JOB_ID,
     }
-    # 不跨日的三级仍在时刻表里
+    # 不跨日的两级仍在时刻表里
     by_id = {t["job_id"]: t for t in out["tasks"]}
-    assert by_id[dp.HANDBOOK_REFRESH_JOB_ID]["at"] == "22:45"
     assert by_id[dp.SLATE_FINALIZE_JOB_ID]["at"] == "23:05"
 
 
@@ -110,7 +99,6 @@ def test_pipeline_schedule_moves_with_pipeline(monkeypatch):
     out = dp.pipeline_schedule()
     by_id = {t["job_id"]: t for t in out["tasks"]}
     assert by_id[dp.SLATE_FINALIZE_JOB_ID]["at"] == "18:05"
-    assert by_id[dp.HANDBOOK_REFRESH_JOB_ID]["at"] == "17:45"
     # 龙虎榜不搬（等上游披露，不跟管道）
     assert by_id[dp.DRAGON_TIGER_JOB_ID]["at"] == "19:10"
 
@@ -130,14 +118,13 @@ def test_schedule_endpoint_returns_pipeline_schedule(monkeypatch):
 
 # ── 4. source 写入链路 ─────────────────────────────────────────────
 
-def test_source_wired_through_tracked_and_handbook():
+def test_source_wired_through_tracked_and_catchup():
     """source 必须从调度 job_id 流到 job 记录，关键调用点不能静默回退成写死的标签。
 
     用读源码断言绑住（与 test_task_meta_kind_matches_register_impl 同模式）：
-    谁改了 `_run_tracked` 的回退、handbook 的透传、补跑/主跑的 source 区分，谁就红。
+    谁改了 `_run_tracked` 的回退、补跑/主跑的 source 区分，谁就红。
     """
     assert "source if source is not None else job_label" in inspect.getsource(dp._run_tracked)
-    assert "source=job_id" in inspect.getsource(dp._run_handbook_refresh)
     assert 'source: str = "daily_pipeline"' in inspect.getsource(dp._scheduled_pipeline_task)
     assert 'source="daily_pipeline_catchup"' in inspect.getsource(dp._pipeline_catchup)
     # 手动触发默认 manual

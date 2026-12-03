@@ -114,17 +114,27 @@ def audit(now: datetime | None = None) -> tuple[list[Row], dict]:
     now = now or datetime.now()
     exp, why = expected_session(now)
 
+    rows: list[Row] = [Row("交易日历", OK if exp else FAIL, why)]
+    base_facts = {
+        "now": now.isoformat(timespec="minutes"),
+        "expected_session": exp.isoformat() if exp else None,
+        # 页面据此决定要不要「无感更新」：收盘后/休市可自动，盘中只提示不自动跑。
+        "phase": ("closed" if now.time() >= CLOSE_READY else "pre_close")
+        if CAL.is_market_day(now.date()) else "holiday",
+    }
+    if exp is None:
+        return rows, base_facts
+
     latest = _load("latest.json")
     if latest is None:
-        return [Row("扫描快照", FAIL, "latest.json 缺失：先跑 analysis/etf_watch.py")], {}
+        # 交易日历是绝对锚，不依赖任何产物。缺 latest 也照常给 facts —— 否则「今天该到
+        # 哪一天」跟着产物一起失踪，盘后自动链会永远判不了 due、永久无法引导第一次产出。
+        rows.append(Row("扫描快照", FAIL, "latest.json 缺失：先跑 analysis/etf_watch.py"))
+        return rows, {**base_facts, "asof": None, "missing": []}
 
     account = _load("account.json")
     cash_leg = _load("cash_leg.json")
     replay = _load("replay.json")
-
-    rows: list[Row] = [Row("交易日历", OK if exp else FAIL, why)]
-    if exp is None:
-        return rows, {}
 
     scan_asof = (latest.get("meta") or {}).get("asof")
     rows.append(_behind("扫描快照", scan_asof, exp, (latest.get("meta") or {}).get("generated_at")))

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -245,6 +246,14 @@ def append_ledger(records: list[dict]) -> None:
     with LEDGER.open("a", encoding="utf-8") as f:
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    """快照落盘走临时文件 + 原子替换，避免 API 读到写一半的 JSON（500）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def settle_events(events: list[dict], settles: list[dict], nav: pd.DataFrame) -> list[dict]:
@@ -618,8 +627,8 @@ def main() -> None:
     if day_file.exists():
         print(f"\n[skip] {day_file.name} 已存在（快照不可改写；要重算请先移走它）")
     else:
-        day_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    (OUT_DIR / "latest.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(day_file, payload)
+    _atomic_write_json(OUT_DIR / "latest.json", payload)
     append_ledger(payload["new_events"] + new_settles)
     print(f"\n写入 {day_file.relative_to(ROOT)} + latest.json，账本追加 "
           f"{len(payload['new_events'])} 事件 / {len(new_settles)} 结算")

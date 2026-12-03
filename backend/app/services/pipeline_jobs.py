@@ -49,9 +49,7 @@ JobStatus = Literal["pending", "running", "succeeded", "failed"]
 # 不同域 = 写集不相交, 共用一个槽是纯度不必要的串行化。
 #   market   : kline_* / kline_daily_enriched / instruments / 视图 / 清库
 #   decision : data/user_data/daily_slate + 结算账本 + 卡 (只读 enriched)
-#
-# handbook 归 market 而不是独立域: 它的「补行情」段直接调 daily_pipeline.run_now,
-# 与管道写的是同一批文件 —— 给它独立域等于允许两条管道并发读改写。
+#   etf      : data/etf_watch/ + data/etf_intraday/（盘后决策台产出，轻量）
 #
 # 未登记的 kind 一律落到 market: 新任务最可能是写 parquet 的, 串行是安全的方向。
 MARKET_DOMAIN = "market"
@@ -61,6 +59,10 @@ DECISION_DOMAIN = "decision"
 #: 再建」的两步, 两步之间别的域可以起一条任务, 然后清库把它正在读的文件删掉。
 #: 挂到这个域之后, 互斥由 create() 在锁内一次判定, 不靠调用方自觉。
 GLOBAL_DOMAIN = "global"
+#: 决策台盘后产出（etf_watch / etf_intraday）的写域。它写的是
+#: `data/etf_watch/` 与 `data/etf_intraday/`，既不写行情 parquet，也不写名单/卡，
+#: 与 market / decision 的写集都不相交 ⇒ 独立轻量域，不进 `_HEAVY_DOMAINS`。
+ETF_DOMAIN = "etf"
 
 _WRITE_DOMAINS: dict[str, str] = {
     "pipeline": MARKET_DOMAIN,
@@ -71,10 +73,11 @@ _WRITE_DOMAINS: dict[str, str] = {
     "adj_factor": MARKET_DOMAIN,
     "instruments": MARKET_DOMAIN,
     "integrity": MARKET_DOMAIN,
-    "handbook": MARKET_DOMAIN,
     "five_min": MARKET_DOMAIN,
     "clear": GLOBAL_DOMAIN,
     "slate": DECISION_DOMAIN,
+    "etf_watch": ETF_DOMAIN,
+    "etf_intraday": ETF_DOMAIN,
 }
 _DEFAULT_DOMAIN = MARKET_DOMAIN
 
@@ -555,7 +558,7 @@ class JobStore:
         timeout_s: reap_stale 判定「进度停滞卡死」的阈值。None 时读取用户配置。
         long_running: timeout_s 为 None 时,是否读取长任务配置;普通任务默认
             1200s,分钟K全市场同步等长任务默认 1800s。
-        kind: 任务类别 (pipeline/adj_factor/instruments/handbook/clear/integrity...)。
+        kind: 任务类别 (pipeline/adj_factor/instruments/etf_watch/clear/integrity...)。
             页面的同步历史只展示自己那一类;清库这种破坏性任务绝不能混进盘后历史。
             它同时决定写域 —— 见模块顶部的 `_WRITE_DOMAINS`。
         source: 触发来源标识，用于把「这一次执行」精确对应回调度任务（前端据此把

@@ -20,7 +20,7 @@ import type { PipelineJobSummary, ScheduleTask } from '@/lib/api'
 const KIND_LABEL: Record<string, string> = {
   pipeline: '盘后管道',
   slate: '名单定稿',
-  handbook: '投资手册',
+  handbook: '旧手册（已归档）',
   adj_factor: '除权因子',
   minute: '分钟 K',
   rebuild: 'Enriched 重算',
@@ -29,6 +29,8 @@ const KIND_LABEL: Record<string, string> = {
   extend: '历史扩展',
   instruments: '个股维表',
   clear: '清库',
+  etf_watch: 'ETF 扫描',
+  etf_intraday: 'ETF 决策台',
 }
 
 type EffStatus = 'succeeded' | 'failed' | 'running' | 'pending' | 'skipped'

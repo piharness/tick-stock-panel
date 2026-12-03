@@ -17,8 +17,12 @@
 
 ## 用法
 
-    backend/.venv/Scripts/python.exe analysis/etf_intraday.py            # 产出 JSON
+    backend/.venv/Scripts/python.exe analysis/etf_intraday.py            # 全量产出 JSON（含个股研究）
     backend/.venv/Scripts/python.exe analysis/etf_intraday.py --print    # 顺带打印摘要
+    backend/.venv/Scripts/python.exe analysis/etf_intraday.py --reuse-stock
+        # 每日调度用：个股研究是「研究快照」，不在每日重算，复用上一份 latest.json；
+        # 首次没有快照时仍会完整计算（等价全量）。只省约 54s 的静态个股交叉验证，
+        # 当日候选 / 意向 / ETF 池照常重算。
 
 数据日期取自 `etf_5min_sina` 的最大日期，与 `kline_etf_daily` 的最大日期分开报：
 5min 是爬取累积的（2026-10-22 起才 1600 只全覆盖），日线才是每日更新的那条腿。
@@ -28,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -386,6 +391,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--print", action="store_true", help="打印摘要")
     ap.add_argument("--no-stock", action="store_true", help="跳过个股对照（省 60-90s）")
+    ap.add_argument("--reuse-stock", action="store_true",
+                    help="复用上一份 latest.json 的个股研究快照（每日调度用；首次无快照时仍全量算）")
     args = ap.parse_args()
 
     diag = _load_diag()
@@ -425,8 +432,18 @@ def main() -> None:
 
     # 个股对照：27 个月的机制验证。页面上的「个股」数字必须来自这里，
     # 不能在 tsx 里硬编码 —— 否则页面与诊断脚本就有了两个真相。
+    # 每日调度用 --reuse-stock：它是一份「研究快照」，不随行情每天变，
+    # 复用上一份能省约 54s 且不产生第二个写入者（还是本脚本在写）。
     stock = None
-    if not args.no_stock:
+    if args.reuse_stock and not args.no_stock:
+        try:
+            prev = json.loads(OUT.read_text(encoding="utf-8"))
+            if isinstance(prev.get("stock"), dict):
+                stock = prev["stock"]
+                print("[etf_intraday] stock cross-check: reuse snapshot", flush=True)
+        except (OSError, json.JSONDecodeError):
+            stock = None
+    if stock is None and not args.no_stock:
         print("[etf_intraday] stock cross-check ...", flush=True)
         us, bs, ms = diag.load_stock()
         sa = diag.analyse(us, bs)
@@ -473,7 +490,10 @@ def main() -> None:
         ),
     )
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+    tmp = OUT.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=float),
+                   encoding="utf-8")
+    os.replace(tmp, OUT)
     print(f"[etf_intraday] wrote {OUT}  {OUT.stat().st_size/1024:.0f} KB", flush=True)
     print(f"  data_date={data_date} daily_last={daily_last} pool={len(pool)}", flush=True)
 

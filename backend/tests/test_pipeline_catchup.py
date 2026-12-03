@@ -43,7 +43,6 @@ def _status(*, stale: bool, detail: str = "落后：ETF") -> dict:
         "stale": stale,
         "domains": [
             {"id": "kline", "label": "行情数据", "stale": stale, "detail": detail},
-            {"id": "handbook", "label": "投资手册", "stale": False, "detail": "ok"},
         ],
     }
 

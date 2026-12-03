@@ -8481,6 +8481,8 @@ export interface EtfIntentRow {
   state: EtfIntentState
   hold_days: number | null
   seen_days: number
+  /** 实际被扫描确认的次数；漏跑时 < seen_days（数据质量信号，不是策略信号）。 */
+  scan_count: number
   first_seen: string
   fill_date: string | null
   /** 相对成交价的浮动收益（%），未成交时 null。 */

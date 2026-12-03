@@ -94,23 +94,23 @@ class _FakeChild:
         self.running = False
 
 
-def test_kill_handbook_child(monkeypatch) -> None:
-    monkeypatch.setattr(svc_maintenance, "_HANDBOOK_CHILDREN", {})
+def test_kill_analysis_child(monkeypatch) -> None:
+    monkeypatch.setattr(svc_maintenance, "_ANALYSIS_CHILDREN", {})
     running = _FakeChild()
-    svc_maintenance._HANDBOOK_CHILDREN["job-z"] = running
+    svc_maintenance._ANALYSIS_CHILDREN["job-z"] = running
 
-    assert svc_maintenance.kill_handbook_child("job-z") is True
+    assert svc_maintenance.kill_analysis_child("job-z") is True
     assert running.killed is True
-    assert "job-z" not in svc_maintenance._HANDBOOK_CHILDREN
-    assert svc_maintenance.kill_handbook_child("job-z") is False  # 幂等
+    assert "job-z" not in svc_maintenance._ANALYSIS_CHILDREN
+    assert svc_maintenance.kill_analysis_child("job-z") is False  # 幂等
 
     finished = _FakeChild(running=False)
-    svc_maintenance._HANDBOOK_CHILDREN["job-w"] = finished
-    assert svc_maintenance.kill_handbook_child("job-w") is False
+    svc_maintenance._ANALYSIS_CHILDREN["job-w"] = finished
+    assert svc_maintenance.kill_analysis_child("job-w") is False
     assert finished.killed is False
 
 
-@pytest.mark.parametrize("hook_name", ["quote-pause", "handbook-child"])
+@pytest.mark.parametrize("hook_name", ["quote-pause", "analysis-child"])
 def test_main_registers_both_terminate_hooks(hook_name: str) -> None:
     """接线由 main 负责：漏注册就等于没修（这里守住名字）。"""
     source = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")

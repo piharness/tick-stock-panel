@@ -595,7 +595,7 @@ def test_slate_produce_goes_through_run_tracked(fixed_today, tmp_path, monkeypat
     """产出必须走 `_run_tracked`：那是决策域单飞与任务记账的唯一入口。"""
     seen: dict = {}
 
-    def _fake(fn, label, *, kind="pipeline"):
+    def _fake(fn, label, *, kind="pipeline", source=None):
         seen["label"] = label
         seen["kind"] = kind
         return True
@@ -641,7 +641,7 @@ def test_slate_produce_records_the_inputs_fingerprint(fixed_today, tmp_path, mon
     """真实 item 经 Reconciler 产出后，输入指纹落盘到状态文件。"""
     written = _slate_partition(tmp_path)
     monkeypatch.setattr(dp, "_decision_domain_busy", lambda: False)
-    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, *, kind="pipeline": True)
+    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, *, kind="pipeline", source=None: True)
     item = dp._slate_reconciler_item(_repo(tmp_path, latest="2026-12-02"))
     path = tmp_path / "user_data" / "reconciler_state.json"
 
@@ -744,7 +744,7 @@ def test_five_min_produce_goes_through_run_tracked(fixed_today, tmp_path, monkey
     """产出必须走 `_run_tracked`：那是行情域单飞与任务记账的唯一入口。"""
     seen: dict = {}
 
-    def _fake(fn, label, *, kind="pipeline"):
+    def _fake(fn, label, *, kind="pipeline", source=None):
         seen["label"] = label
         seen["kind"] = kind
         return True
@@ -764,3 +764,122 @@ def test_five_min_inputs_reflect_1min_partition(fixed_today, tmp_path):
     _write_minute_part(tmp_path, "kline_minute", "2026-12-02", {"000001.SZ"}, with_volume=True)
     st = item.inputs()
     assert st is not None and set(st) == {"minute_mtime", "minute_size"}
+
+
+# ── ETF 决策台这两件的判据 ────────────────────────────────────────────
+
+def _etf_repo(tmp_path):
+    return SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+
+def _etf_facts(phase: str = "closed", expected: str = "2026-12-02") -> dict:
+    return {"expected_session": expected, "phase": phase}
+
+
+def _etf_watch_json(tmp_path, asof: str) -> None:
+    d = tmp_path / "etf_watch"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "latest.json").write_text(json.dumps({"meta": {"asof": asof}}), encoding="utf-8")
+
+
+def _etf_intraday_json(tmp_path, asof: str) -> None:
+    d = tmp_path / "etf_intraday"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "latest.json").write_text(json.dumps({"today": {"asof": asof}}), encoding="utf-8")
+    (d / "intents.json").write_text(json.dumps({"asof": asof}), encoding="utf-8")
+
+
+def _monkey_etf_env(monkeypatch, tmp_path, *, phase="closed", ready=True):
+    from app.services import maintenance
+
+    monkeypatch.setattr(maintenance, "audit_snapshot",
+                        lambda **_k: {"facts": _etf_facts(phase)})
+    monkeypatch.setattr(maintenance, "market_status",
+                        lambda _d: (False if ready else True, "" if ready else "行情未齐"))
+
+
+def test_etf_watch_not_due_before_close(fixed_today, tmp_path, monkeypatch):
+    fixed_today["value"] = datetime(2026, 12, 2, 15, 0)
+    _monkey_etf_env(monkeypatch, tmp_path)
+    item = dp._etf_watch_reconciler_item(_etf_repo(tmp_path))
+
+    due, reason = item.due()
+
+    assert due is False and "收盘" in reason
+
+
+def test_etf_watch_not_due_when_market_not_ready(fixed_today, tmp_path, monkeypatch):
+    fixed_today["value"] = datetime(2026, 12, 2, 16, 30)
+    _monkey_etf_env(monkeypatch, tmp_path, ready=False)
+    item = dp._etf_watch_reconciler_item(_etf_repo(tmp_path))
+
+    due, reason = item.due()
+
+    assert due is False and "行情" in reason
+
+
+def test_etf_watch_due_after_close_when_market_ready(fixed_today, tmp_path, monkeypatch):
+    fixed_today["value"] = datetime(2026, 12, 2, 16, 30)
+    _monkey_etf_env(monkeypatch, tmp_path)
+    item = dp._etf_watch_reconciler_item(_etf_repo(tmp_path))
+
+    assert item.due() == (True, "")
+
+
+def test_etf_watch_verify_reads_snapshot_and_daily(fixed_today, tmp_path, monkeypatch):
+    _monkey_etf_env(monkeypatch, tmp_path)
+    item = dp._etf_watch_reconciler_item(_etf_repo(tmp_path))
+
+    assert item.verify() is False
+    _etf_watch_json(tmp_path, "2026-12-02")
+    assert item.verify() is False, "当日冻结快照缺失仍不算成品"
+    (tmp_path / "etf_watch" / "daily" / "2026-12-02.json").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "etf_watch" / "daily" / "2026-12-02.json").write_text("{}", encoding="utf-8")
+    assert item.verify() is True
+
+
+def test_etf_watch_produce_goes_through_run_tracked(fixed_today, tmp_path, monkeypatch):
+    _monkey_etf_env(monkeypatch, tmp_path)
+    seen: dict = {}
+
+    def _fake(fn, label, *, kind="pipeline", source=None):
+        seen["label"] = label
+        seen["kind"] = kind
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake)
+    item = dp._etf_watch_reconciler_item(_etf_repo(tmp_path))
+
+    assert item.produce() is True
+    assert seen == {"label": "etf_watch", "kind": "etf_watch"}
+
+
+def test_etf_intraday_verify_requires_aligned_intents(fixed_today, tmp_path, monkeypatch):
+    """意向表 asof 必须跟上扫描，否则 seen_days 永远停在 1。"""
+    _monkey_etf_env(monkeypatch, tmp_path)
+    _etf_watch_json(tmp_path, "2026-12-02")
+    item = dp._etf_intraday_reconciler_item(_etf_repo(tmp_path))
+
+    assert item.verify() is False
+    _etf_intraday_json(tmp_path, "2026-12-01")
+    assert item.verify() is False, "asof 落后于上游扫描不算成品"
+    _etf_intraday_json(tmp_path, "2026-12-02")
+    # 保证 intraday 文件 mtime 不早于 watch 文件（刚刚重写）
+    assert item.verify() is True
+
+
+def test_etf_intraday_produce_goes_through_run_tracked(fixed_today, tmp_path, monkeypatch):
+    _monkey_etf_env(monkeypatch, tmp_path)
+    _etf_watch_json(tmp_path, "2026-12-02")
+    seen: dict = {}
+
+    def _fake(fn, label, *, kind="pipeline", source=None):
+        seen["label"] = label
+        seen["kind"] = kind
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake)
+    item = dp._etf_intraday_reconciler_item(_etf_repo(tmp_path))
+
+    assert item.produce() is True
+    assert seen == {"label": "etf_intraday", "kind": "etf_intraday"}

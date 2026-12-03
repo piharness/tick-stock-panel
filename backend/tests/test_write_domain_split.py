@@ -11,9 +11,8 @@
 1. 同域仍然严格串行(拆的是域之间的耦合, 不是把互斥拆掉);
 2. 跨域真的能并行 —— 而且**必须三手同粒度**: 单飞、重任务槽、重任务容量。
    少拆任何一手, 阻塞点只是从 create() 挪到 acquire()/slot();
-3. handbook 仍在行情域: 它的「补行情」段直接跑盘后管道
-   (`daily_pipeline.run_pipeline_guarded`), 给它独立域等于允许两条管道并发读改写
-   同一批文件。
+3. ETF 决策台产出是独立的轻量域: 它写 `data/etf_watch/` 与 `data/etf_intraday/`，
+   不写行情 parquet、不写名单/卡，既不进重任务域，也不属于「会动行情数据」的域。
 """
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ from app.services import heavy_job_limiter, preferences
 from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.pipeline_jobs import (
     DECISION_DOMAIN,
+    ETF_DOMAIN,
     GLOBAL_DOMAIN,
     MARKET_DOMAIN,
     JobStore,
@@ -66,14 +66,17 @@ def test_clear_is_its_own_exclusive_domain():
     assert domain_of_kind("clear") == GLOBAL_DOMAIN != MARKET_DOMAIN
 
 
-def test_handbook_is_market_because_it_runs_the_pipeline():
-    """handbook 的「补行情」段就是 run_now — 独立成域会让两条管道并发写同一批文件。"""
-    from app.services import maintenance
+def test_etf_is_its_own_light_domain():
+    """ETF 决策台产出写 `data/etf_watch/` + `data/etf_intraday/`，独立轻量域。
 
-    src = maintenance.run_all.__doc__ or ""
-    assert domain_of_kind("handbook") == MARKET_DOMAIN
-    # 文档里写着这条因果, 防止有人「顺手」把它挪走
-    assert "行情" in src
+    不进 `_HEAVY_DOMAINS`（不需要独占内存预算）、也不进 `DATA_DOMAINS`（不碰行情
+    parquet，数据页不该为它降级）；把它并入 market/decision 只是省事式的串行化。
+    """
+    assert domain_of_kind("etf_watch") == ETF_DOMAIN
+    assert domain_of_kind("etf_intraday") == ETF_DOMAIN
+    assert ETF_DOMAIN not in pipeline_jobs._HEAVY_DOMAINS
+    assert ETF_DOMAIN not in pipeline_jobs.DATA_DOMAINS
+    assert ETF_DOMAIN != MARKET_DOMAIN and ETF_DOMAIN != DECISION_DOMAIN
 
 
 def test_unknown_kind_falls_back_to_market():
@@ -262,26 +265,25 @@ def test_run_tracked_still_accepts_other_status_dicts(env):
         assert ok is True, status
 
 
-def test_handbook_still_yields_to_the_market_pipeline(env):
-    """反方向也要钉住: handbook 在行情域, 管道跑着时它必须**跳过并留痕**。
-
-    没有这条负控, 「按域拆」很容易演成「全都放开」—— 而 handbook 会重跑
-    run_now, 两条管道并发写同一批 parquet 的代价是不可逆的。
-    """
+def test_etf_kinds_are_serialized_within_the_etf_domain(env):
+    """两件 ETF 产出写同一个域，必须互斥；行情域在跑时它们仍能起（写集不相交）。"""
     store, _ = env
     pipe_id, _ = store.create(kind="pipeline")
-    try:
-        ok = dp._run_tracked(
-            lambda on_progress=None: {"should": "not run"},
-            "handbook_refresh", kind="handbook",
-        )
-    finally:
-        store.fail(pipe_id, "cleanup")
+    watch_id, watch_new = store.create(kind="etf_watch")
+    intra_id, intra_new = store.create(kind="etf_intraday")
 
-    assert ok is False
-    skipped = [j for j in store.list_recent(10) if j["kind"] == "handbook"]
-    assert skipped and skipped[0]["status"] == "failed"
-    assert "跳过" in skipped[0]["error"]
+    assert watch_new is True, "ETF 产出不该被行情管道挡在 create() 外面"
+    assert intra_new is False, "etf_watch 与 etf_intraday 同域，必须串行"
+    assert intra_id == watch_id
+
+    store.fail(watch_id, "done")
+    store.fail(pipe_id, "done")
+
+
+def test_unknown_kind_falls_back_to_market():
+    """未登记的 kind 一律按行情处理: 新任务最可能是写 parquet 的, 串行是安全方向。"""
+    assert domain_of_kind("never-heard-of-it") == MARKET_DOMAIN
+    assert domain_of_kind(None) == MARKET_DOMAIN
 
 
 def test_market_run_tracked_still_waits_for_capacity(env):

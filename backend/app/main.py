@@ -401,9 +401,9 @@ async def _application_lifespan(app: FastAPI):
     from app.services.pipeline_jobs import register_terminate_hook
 
     register_terminate_hook("quote-pause", qs.force_resume)
-    from app.services.maintenance import kill_handbook_child
+    from app.services.maintenance import kill_analysis_child
 
-    register_terminate_hook("handbook-child", kill_handbook_child)
+    register_terminate_hook("analysis-child", kill_analysis_child)
     # 清库会临时停掉全量分钟增量线程（独立写 kline_minute，不占 run slot）。
     # 清库任务被判死时 finally 不执行，必须由钩子恢复，否则它永久停摆。
     from app.api.data import restore_minute_refresh

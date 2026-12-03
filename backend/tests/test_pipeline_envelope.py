@@ -141,7 +141,6 @@ def test_maintenance_runs_the_pipeline_through_the_envelope(monkeypatch, tmp_pat
         "stale": True,
         "domains": [
             {"id": "kline", "label": "行情数据", "stale": True, "detail": "落后：ETF"},
-            {"id": "handbook", "label": "投资手册", "stale": False, "detail": "ok"},
         ],
     }
     fresh = {
@@ -149,7 +148,6 @@ def test_maintenance_runs_the_pipeline_through_the_envelope(monkeypatch, tmp_pat
         "stale": False,
         "domains": [
             {"id": "kline", "label": "行情数据", "stale": False, "detail": "ok"},
-            {"id": "handbook", "label": "投资手册", "stale": False, "detail": "ok"},
         ],
     }
     states = iter([stale, fresh])

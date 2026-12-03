@@ -48,9 +48,6 @@ def _ids(scheduler) -> set[str]:
 def test_every_rung_has_an_offset():
     """阶梯表必须覆盖全部下级 job —— 加一级却忘了登记偏移，它就会悄悄用默认时刻。"""
     assert set(dp.LADDER_OFFSETS) == {
-        dp.HANDBOOK_REFRESH_JOB_ID,
-        dp.HANDBOOK_REFRESH_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_LATE_JOB_ID,
         dp.SLATE_FINALIZE_JOB_ID,
         dp.SLATE_FINALIZE_RETRY_JOB_ID,
         dp.SHORTLINE_AUDIT_JOB_ID,
@@ -60,10 +57,9 @@ def test_every_rung_has_an_offset():
     }
     # 偏移必须严格递增的梯队，否则「兜底」会跑在「主跑」前面
     ordered = [dp.LADDER_OFFSETS[j] for j in (
-        dp.HANDBOOK_REFRESH_JOB_ID, dp.SLATE_FINALIZE_JOB_ID,
+        dp.SLATE_FINALIZE_JOB_ID,
         dp.SHORTLINE_AUDIT_JOB_ID, dp.SLATE_FINALIZE_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_RETRY_JOB_ID, dp.SHORTLINE_AUDIT_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_LATE_JOB_ID, dp.PIPELINE_CATCHUP_JOB_ID,
+        dp.SHORTLINE_AUDIT_RETRY_JOB_ID, dp.PIPELINE_CATCHUP_JOB_ID,
         dp.LAB_JOB_ID,
     )]
     assert ordered == sorted(ordered)
@@ -76,13 +72,10 @@ def test_default_pipeline_reproduces_the_documented_times():
     s = _sched()
     dp._register_ladder(s, _repo(), None, pipeline_sched={"hour": 15, "minute": 35})
 
-    assert _hm(s, dp.HANDBOOK_REFRESH_JOB_ID) == "16:20"
     assert _hm(s, dp.SLATE_FINALIZE_JOB_ID) == "16:40"
     assert _hm(s, dp.SHORTLINE_AUDIT_JOB_ID) == "17:10"
     assert _hm(s, dp.SLATE_FINALIZE_RETRY_JOB_ID) == "18:10"
-    assert _hm(s, dp.HANDBOOK_REFRESH_RETRY_JOB_ID) == "18:20"
     assert _hm(s, dp.SHORTLINE_AUDIT_RETRY_JOB_ID) == "20:10"
-    assert _hm(s, dp.HANDBOOK_REFRESH_LATE_JOB_ID) == "20:20"
     assert _hm(s, dp.PIPELINE_CATCHUP_JOB_ID) == "20:40"
     assert _hm(s, dp.LAB_JOB_ID) == "20:45"
 
@@ -94,13 +87,10 @@ def test_ladder_moves_with_the_pipeline():
     s = _sched()
     dp._register_ladder(s, _repo(), None, pipeline_sched={"hour": 17, "minute": 0})
 
-    assert _hm(s, dp.HANDBOOK_REFRESH_JOB_ID) == "17:45"
     assert _hm(s, dp.SLATE_FINALIZE_JOB_ID) == "18:05"
     assert _hm(s, dp.SHORTLINE_AUDIT_JOB_ID) == "18:35"
     assert _hm(s, dp.SLATE_FINALIZE_RETRY_JOB_ID) == "19:35"
-    assert _hm(s, dp.HANDBOOK_REFRESH_RETRY_JOB_ID) == "19:45"
     assert _hm(s, dp.SHORTLINE_AUDIT_RETRY_JOB_ID) == "21:35"
-    assert _hm(s, dp.HANDBOOK_REFRESH_LATE_JOB_ID) == "21:45"
     assert _hm(s, dp.PIPELINE_CATCHUP_JOB_ID) == "22:05"
     # 负控: 旧实现里这一级恒为 16:40（在管道启动前 20 分钟）
     assert _hm(s, dp.SLATE_FINALIZE_JOB_ID) != "16:40"
@@ -180,15 +170,13 @@ def test_rungs_that_cross_midnight_are_dropped_not_scheduled(monkeypatch, caplog
     s = _sched()
     ladder = dp._register_ladder(s, _repo(), None, pipeline_sched={"hour": 22, "minute": 0})
 
-    assert ladder[dp.HANDBOOK_REFRESH_JOB_ID] == "22:45"
     assert ladder[dp.SLATE_FINALIZE_JOB_ID] == "23:05"
     assert ladder[dp.SHORTLINE_AUDIT_JOB_ID] == "23:35"
     for job_id in (
         dp.SLATE_FINALIZE_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_RETRY_JOB_ID,
         dp.SHORTLINE_AUDIT_RETRY_JOB_ID,
-        dp.HANDBOOK_REFRESH_LATE_JOB_ID,
         dp.PIPELINE_CATCHUP_JOB_ID,
+        dp.LAB_JOB_ID,
     ):
         assert ladder[job_id] is None
         assert job_id not in _ids(s)
@@ -235,7 +223,6 @@ async def test_start_scheduler_registers_the_whole_ladder(monkeypatch, tmp_path)
     try:
         assert _hm(scheduler, dp.PIPELINE_JOB_ID) == "15:35"
         assert _hm(scheduler, dp.SLATE_FINALIZE_JOB_ID) == "16:40"
-        assert _hm(scheduler, dp.HANDBOOK_REFRESH_JOB_ID) == "16:20"
         assert _hm(scheduler, dp.PIPELINE_CATCHUP_JOB_ID) == "20:40"
         assert _hm(scheduler, dp.LAB_JOB_ID) == "20:45"
         # 收敛循环：interval 而不是 cron —— 它按产出判据巡检，没有「时刻」可对表
@@ -245,6 +232,8 @@ async def test_start_scheduler_registers_the_whole_ladder(monkeypatch, tmp_path)
         # 不属于阶梯的两类: 盘前维表与龙虎榜（各自的绝对时点）
         assert _hm(scheduler, "pre_market_instruments") == "09:10"
         assert _hm(scheduler, dp.DRAGON_TIGER_JOB_ID) == "19:10"
+        # 归档的旧手册链不得再注册任何一级
+        assert "handbook_refresh" not in {j.id for j in scheduler.get_jobs()}
     finally:
         scheduler.shutdown(wait=False)
 

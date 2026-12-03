@@ -24,7 +24,7 @@ const autoKey = (expected: string | null) => `tsp:maintenance:auto:${expected ??
 const STAGE: Record<string, string> = {
   init: '准备',
   maintenance: '维护',
-  handbook: '投资手册',
+  handbook: '旧手册（已归档）',
 }
 const stageText = (stage: string) =>
   stage.startsWith('pipeline') ? '行情同步' : STAGE[stage] ?? stage
@@ -185,7 +185,7 @@ export function MaintenanceCard() {
       )}
 
       <p className="mt-2 text-[10px] leading-relaxed text-secondary/80">
-        落后时进入本页会自动补跑一次；行情落后先同步行情，再跑手册链（扫描 → 账户 → 回放）。数据已是最新时不启动任何任务。
+        落后时进入本页会自动补跑一次行情同步；行业 ETF 决策台在行情就绪后自动扫描与出表，无需手动触发。数据已是最新时不启动任何任务。
       </p>
     </section>
   )
