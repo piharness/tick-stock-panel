@@ -67,15 +67,17 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator
 
 from app.tickflow.partitions import (
     is_monthly_daily_table,
     iter_partition_dirs,
+    month_label,
     parse_partition_range,
     partition_dates,
+    partition_index,
 )
 
 CATALOG_VERSION = 1
@@ -204,11 +206,71 @@ def read_parts(data_dir: Path | str, table: str) -> tuple[Part, ...] | None:
     return parts
 
 
+def _payload_matches_head(payload: dict[str, Any], head: Head) -> bool:
+    """head 与 parts 是不是同一次提交。先 parts 后 head ⇒ 可能读到新 parts + 旧 head。"""
+    return (
+        payload.get("generation") == head.generation
+        and len(payload.get("days") or ()) == head.days
+        and len(payload.get("parts") or ()) == head.partitions
+    )
+
+
+def _next_month(day: date) -> date:
+    if day.month == 12:
+        return date(day.year + 1, 1, 1)
+    return date(day.year, day.month + 1, 1)
+
+
+def _catalog_tail_grew(data_dir: Path | str, table: str, head: Head) -> bool:
+    """目录提交之后是否又长出了新分区。
+
+    只探「下一个 / 下两个」分区目录，不 stat 分区内容：内容重写（盘中每 6s 一次）
+    也会改 mtime，用 mtime 判断会把正常覆盖误判成漂移。新目录则不会由内容重写产生。
+    """
+    if head.last is None:
+        return False
+    base = Path(data_dir) / TABLES.get(table, table)
+    if head.layout == "monthly":
+        probe = _next_month(head.last)
+        for _ in range(2):
+            if (base / f"date={month_label(probe)}").is_dir():
+                return True
+            probe = _next_month(probe)
+        return False
+    probe = head.last + timedelta(days=1)
+    for _ in range(2):
+        if (base / f"date={probe.isoformat()}").is_dir():
+            return True
+        probe += timedelta(days=1)
+    return False
+
+
+def _live_daily_days(data_dir: Path | str, table: str, head: Head) -> list[date] | None:
+    """目录已漂移时，日表用分区清单直接给权威日期；月表交给调用方的慢路径。"""
+    if head.layout != "daily":
+        return None
+    base = Path(data_dir) / TABLES.get(table, table)
+    entries = partition_index(base)
+    if entries is None:
+        return None
+    days: list[date] = []
+    for first, last, _path in entries:
+        if first is None or last is None or first != last:
+            return None  # 日表里混进月分区/认不出的目录: 不猜
+        days.append(first)
+    return sorted(set(days))
+
+
 def read_days(data_dir: Path | str, table: str) -> list[date] | None:
     """全表真实覆盖的交易日 (升序)。替代 ``list_partition_dates`` 的请求路径用法。
 
     读的是清单里已经摊平的 ``days``, 不重新对 591 个分区做并集 —— 那要构造上万个
     date 对象, 实测比读文件本身还贵 (41ms vs 7ms)。
+
+    **强一致**: head/parts 必须同属一次提交, 且目录提交之后没有长出新的分区目录
+    (日表探次日/再次日, 月表探下一月/下两月)。任一不成立就返回 None (fail-closed),
+    调用方回退到自己的慢路径; 日表会用 ``partition_index`` 直接给出权威日期,
+    不把旧清单当答案。
     """
     head = read_head(data_dir, table)
     if head is None:
@@ -217,14 +279,30 @@ def read_days(data_dir: Path | str, table: str) -> list[date] | None:
     with _PARTS_LOCK:
         hit = _DAYS_ORDER_CACHE.get(str(path))
     if hit is not None and hit[0] == head.generation:
-        return list(hit[1])
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        days = list(hit[1])
+    else:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not _payload_matches_head(payload, head):
+            # 提交顺序是先 parts 后 head: 读到「新 parts + 旧 head」时重读一次。
+            rewound = read_head(data_dir, table)
+            if rewound is None or rewound.generation == head.generation:
+                return None
+            head = rewound
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, KeyError, TypeError):
+                return None
+            if not _payload_matches_head(payload, head):
+                return None
         days = tuple(d for d in (_as_date(v) for v in payload.get("days") or ()) if d is not None)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    with _PARTS_LOCK:
-        _DAYS_ORDER_CACHE[str(path)] = (head.generation, days)
+        with _PARTS_LOCK:
+            _DAYS_ORDER_CACHE[str(path)] = (head.generation, days)
+
+    if _catalog_tail_grew(data_dir, table, head):
+        return _live_daily_days(data_dir, table, head)
     return list(days)
 
 
@@ -385,10 +463,21 @@ def verify(data_dir: Path | str, table: str | None = None) -> list[str]:
                 f"{name}: 分区数 目录={head.partitions} 磁盘={len(on_disk)}"
             )
             continue
-        known = {p.name for p in (read_parts(data_dir, name) or ())}
+        known_parts = read_parts(data_dir, name) or ()
+        known = {p.name for p in known_parts}
         missing = sorted(p.name for p in on_disk if p.name not in known)
         if missing:
             problems.append(f"{name}: 目录漏记 {len(missing)} 个分区, 例 {missing[:3]}")
+        by_name = {p.name: p for p in known_parts}
+        for part in on_disk:
+            committed = by_name.get(part.name)
+            if committed is None:
+                continue
+            actual = partition_dates(part)
+            if actual != set(committed.days):
+                problems.append(
+                    f"{name}: {part.name} 覆盖日 目录={len(committed.days)} 磁盘={len(actual)}"
+                )
     return problems
 
 

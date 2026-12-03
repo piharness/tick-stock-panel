@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 
 import polars as pl
@@ -160,3 +161,65 @@ def test_verify_detects_drift(tmp_path, repo):
 
     problems = catalog.verify(tmp_path, "daily")
     assert any("分区数" in line for line in problems), problems
+
+
+def test_verify_detects_new_day_inside_month(tmp_path, repo):
+    """月分区里多了一天但不能靠目录名发现时, --verify 必须读 date 列报出来。"""
+    repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
+    assert catalog.verify(tmp_path, "daily") == []
+
+    part = tmp_path / TABLE / "date=2026-11" / "part.parquet"
+    existing = pl.read_parquet(part)
+    extra = _daily_frame(dt.date(2026, 12, 1))
+    pl.concat([existing, extra], how="diagonal_relaxed").write_parquet(part)
+
+    problems = catalog.verify(tmp_path, "daily")
+    assert any("覆盖日" in line for line in problems), problems
+
+
+def test_read_days_normal_path_does_not_enumerate(tmp_path, repo, monkeypatch):
+    """正常读路径只 stat, 不重新枚举目录 —— 否则目录就失去存在意义。"""
+    repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("read_days 正常路径枚举了分区目录")
+
+    monkeypatch.setattr(catalog, "partition_index", _boom)
+    assert catalog.read_days(tmp_path, "daily") == [dt.date(2026, 11, 30)]
+
+
+def test_read_days_fails_closed_on_bypass_partition(tmp_path, repo):
+    """月表目录被绕过写入者塞进一个新月份: 不许再返回旧 days。"""
+    repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
+    assert catalog.read_days(tmp_path, "daily") == [dt.date(2026, 11, 30)]
+
+    (tmp_path / TABLE / "date=2027-01").mkdir(parents=True)
+    assert catalog.read_days(tmp_path, "daily") is None
+
+
+def test_read_days_daily_layout_returns_live_days_on_drift(tmp_path, repo):
+    """日表目录漂移时直接用分区清单给权威日期, 不返回旧清单。"""
+    repo.append_enriched(_daily_frame(dt.date(2026, 12, 1)))
+    catalog.rebuild(tmp_path, ["enriched"])
+    assert catalog.read_days(tmp_path, "enriched") == [dt.date(2026, 12, 1)]
+
+    # 绕过 record_write 直接建第二天分区
+    (tmp_path / "kline_daily_enriched" / "date=2026-12-02").mkdir(parents=True)
+
+    assert catalog.read_days(tmp_path, "enriched") == [
+        dt.date(2026, 12, 1), dt.date(2026, 12, 2),
+    ]
+
+
+def test_read_days_rejects_torn_parts_generation(tmp_path, repo):
+    """parts 与 head 不是同一次提交 (新 parts + 旧 head) 时必须返回 None。"""
+    repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
+    assert catalog.read_days(tmp_path, "daily") == [dt.date(2026, 11, 30)]
+
+    catalog.invalidate("daily")
+    parts = catalog.parts_path(tmp_path, "daily")
+    payload = json.loads(parts.read_text(encoding="utf-8"))
+    payload["generation"] = "torn-generation"
+    parts.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert catalog.read_days(tmp_path, "daily") is None
