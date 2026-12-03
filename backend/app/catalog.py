@@ -141,6 +141,9 @@ _PARTS_LOCK = threading.Lock()
 _PARTS_CACHE: dict[str, tuple[str, tuple[Part, ...]]] = {}
 #: 摊平后的交易日序列, 与 _PARTS_CACHE 同 generation 失效。
 _DAYS_ORDER_CACHE: dict[str, tuple[str, tuple[date, ...]]] = {}
+#: 月分区覆盖日缓存: (分区路径) → (文件签名, 真实日期)。月分区必须读 date 列。
+_TAIL_LOCK = threading.Lock()
+_TAIL_CACHE: dict[str, tuple[tuple, tuple[date, ...]]] = {}
 #: 进程内「这个分区已经登记过哪些日子」: 让高频覆盖写 (盘中每 6s 一次)
 #: 不必为了回答"有没有新日期"去读 60KB 的 parts.json。
 _SEEN_LOCK = threading.Lock()
@@ -261,16 +264,80 @@ def _live_daily_days(data_dir: Path | str, table: str, head: Head) -> list[date]
     return sorted(set(days))
 
 
+def _partition_signature(part: Path) -> tuple | None:
+    try:
+        return tuple(
+            (f.name, f.stat().st_mtime_ns, f.stat().st_size)
+            for f in sorted(part.glob("*.parquet"))
+        )
+    except OSError:
+        return None
+
+
+def _tail_month_days(part: Path) -> tuple[date, ...] | None:
+    """读月分区真实 date 列（按文件签名缓存）。月分区名不含日, 只能读数据。"""
+    sig = _partition_signature(part)
+    if sig is None:
+        return None
+    key = str(part)
+    with _TAIL_LOCK:
+        hit = _TAIL_CACHE.get(key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    days = tuple(sorted(partition_dates(part)))
+    with _TAIL_LOCK:
+        _TAIL_CACHE[key] = (sig, days)
+    return days
+
+
+def _new_month_parts(base: Path, head: Head) -> list[Path]:
+    """目录提交之后新长出的月分区（下一月、下两月）。"""
+    out: list[Path] = []
+    probe = _next_month(head.last)
+    for _ in range(2):
+        part = base / f"date={month_label(probe)}"
+        if part.is_dir():
+            out.append(part)
+        probe = _next_month(probe)
+    return out
+
+
+def _read_monthly_days(
+    data_dir: Path | str,
+    table: str,
+    head: Head,
+    catalog_days: list[date],
+) -> list[date] | None:
+    """月表: 最新月的 date 列 + 新的下一/下两月，替换目录里该月的 days。
+
+    月分区名只到月, 「同月内多一天」只能读 date 列才能发现；最新月永远读一次,
+    新的下一/下两月也要读, 否则新月第一天会看不见。
+    """
+    if head.last is None:
+        return list(catalog_days)
+    base = Path(data_dir) / TABLES.get(table, table)
+    latest = base / f"date={month_label(head.last)}"
+    if not latest.is_dir():
+        return None
+    start = date(head.last.year, head.last.month, 1)
+    merged = {d for d in catalog_days if d < start}
+    for part in (latest, *_new_month_parts(base, head)):
+        got = _tail_month_days(part)
+        if got is None:
+            return None
+        merged.update(got)
+    return sorted(merged)
+
+
 def read_days(data_dir: Path | str, table: str) -> list[date] | None:
     """全表真实覆盖的交易日 (升序)。替代 ``list_partition_dates`` 的请求路径用法。
 
     读的是清单里已经摊平的 ``days``, 不重新对 591 个分区做并集 —— 那要构造上万个
     date 对象, 实测比读文件本身还贵 (41ms vs 7ms)。
 
-    **强一致**: head/parts 必须同属一次提交, 且目录提交之后没有长出新的分区目录
-    (日表探次日/再次日, 月表探下一月/下两月)。任一不成立就返回 None (fail-closed),
-    调用方回退到自己的慢路径; 日表会用 ``partition_index`` 直接给出权威日期,
-    不把旧清单当答案。
+    **强一致**: head/parts 必须同属一次提交; 日表还要求目录提交后没有长出新的
+    日分区, 月表直接读最新月与下一/下两月的 date 列 —— 「同月内多一天」不再依赖
+    目录名。读不到/对不齐就返回 None (fail-closed), 调用方回退到自己的慢路径。
     """
     head = read_head(data_dir, table)
     if head is None:
@@ -301,6 +368,8 @@ def read_days(data_dir: Path | str, table: str) -> list[date] | None:
         with _PARTS_LOCK:
             _DAYS_ORDER_CACHE[str(path)] = (head.generation, days)
 
+    if head.layout == "monthly":
+        return _read_monthly_days(data_dir, table, head, days)
     if _catalog_tail_grew(data_dir, table, head):
         return _live_daily_days(data_dir, table, head)
     return list(days)
@@ -483,7 +552,8 @@ def verify(data_dir: Path | str, table: str | None = None) -> list[str]:
 
 def invalidate(table: str | None = None) -> None:
     """清进程内缓存 (测试与"目录被整体替换"用)。"""
-    with _HEAD_LOCK, _PARTS_LOCK, _SEEN_LOCK:
+    with _HEAD_LOCK, _PARTS_LOCK, _TAIL_LOCK, _SEEN_LOCK:
+        _TAIL_CACHE.clear()
         if table is None:
             _HEAD_CACHE.clear()
             _PARTS_CACHE.clear()

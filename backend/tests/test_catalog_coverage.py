@@ -189,12 +189,32 @@ def test_read_days_normal_path_does_not_enumerate(tmp_path, repo, monkeypatch):
 
 
 def test_read_days_fails_closed_on_bypass_partition(tmp_path, repo):
-    """月表目录被绕过写入者塞进一个新月份: 不许再返回旧 days。"""
+    """月表目录被绕过写入者塞进一个新月份: 必须读到那个月, 不返回旧 days。"""
     repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
     assert catalog.read_days(tmp_path, "daily") == [dt.date(2026, 11, 30)]
 
-    (tmp_path / TABLE / "date=2027-01").mkdir(parents=True)
-    assert catalog.read_days(tmp_path, "daily") is None
+    stray = tmp_path / TABLE / "date=2027-01"
+    stray.mkdir(parents=True)
+    _daily_frame(dt.date(2027, 1, 5)).write_parquet(stray / "part.parquet")
+
+    assert catalog.read_days(tmp_path, "daily") == [
+        dt.date(2026, 11, 30), dt.date(2027, 1, 5),
+    ]
+
+
+def test_read_days_discovers_new_day_inside_latest_month(tmp_path, repo):
+    """月分区里多一天时, 目录名看不出来; read_days 必须读 date 列。"""
+    repo.append_daily(_daily_frame(dt.date(2026, 11, 30)))
+    assert catalog.read_days(tmp_path, "daily") == [dt.date(2026, 11, 30)]
+
+    part = tmp_path / TABLE / "date=2026-11" / "part.parquet"
+    existing = pl.read_parquet(part)
+    extra = _daily_frame(dt.date(2026, 11, 29))
+    pl.concat([existing, extra], how="diagonal_relaxed").write_parquet(part)
+
+    assert catalog.read_days(tmp_path, "daily") == [
+        dt.date(2026, 11, 29), dt.date(2026, 11, 30),
+    ]
 
 
 def test_read_days_daily_layout_returns_live_days_on_drift(tmp_path, repo):
