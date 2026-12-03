@@ -22,6 +22,8 @@ from pathlib import Path
 
 import polars as pl
 
+from app.market_time import cn_today
+
 # 仅股票日K迁月分区; index/etf 日K、enriched、分钟K保持日分区。
 MONTHLY_DAILY_TABLES = frozenset({"kline_daily"})
 
@@ -39,6 +41,32 @@ def _next_month_start(day: date) -> date:
     if day.month == 12:
         return date(day.year + 1, 1, 1)
     return date(day.year, day.month + 1, 1)
+
+
+def _month_start(day: date) -> date:
+    return date(day.year, day.month, 1)
+
+
+def _month_growth_probe(base: Path, newest_month: date | None) -> bool:
+    """月分区是否长出了缓存没看见的新月份。
+
+    先探下一月、下两月（连续增长 / 跳一个月），仍没有就按**当前自然月**兜底
+    （跨多月补数）。当前月落在前两次探测范围内时不重复 stat。
+    """
+    if newest_month is None:
+        # 没有月分区可作锚点：只有月表值得探当前月；日表每次多一次 stat 不划算。
+        if not is_monthly_daily_table(base.name):
+            return False
+        return (base / f"date={month_label(_month_start(cn_today()))}").is_dir()
+
+    probe = _next_month_start(newest_month)
+    for _ in range(2):
+        if (base / f"date={month_label(probe)}").is_dir():
+            return True
+        probe = _next_month_start(probe)
+
+    current = _month_start(cn_today())
+    return current >= probe and (base / f"date={month_label(current)}").is_dir()
 
 
 def partition_dirname(table: str, day: date) -> str:
@@ -163,9 +191,10 @@ def partition_index(
     签名之外的兜底：文件时间戳有 10ms 级粒度（Windows 约 15ms），同一时刻批量
     建目录时签名可能不变。日分区只会**接着最后一天往后长**，命中后再 stat 一次
     `最新日 + 1 天`；月分区（`kline_daily`）接着最后一个月往后长，命中后先探
-    `下一月`，不存在再探 `下两月`（跨月补数可能跳月）。下月存在时仍只有一次
-    stat，只有下月缺席才多一次。存在就说明漏看了，就地重建。换掉"新分区
-    永远不可见"这类静默丢行。
+    `下一月`、再探 `下两月`（跨月补数可能跳月），仍没有就按**当前自然月**兜底
+    （跨多月补数）。下月存在时只有一次 stat；当前月落在前两次探测范围内时不重复
+    stat。当前自然月取北京时间 `cn_today()`，服务器时区不参与判定。存在就说明
+    漏看了，就地重建。换掉"新分区永远不可见"这类静默丢行。
 
     返回 `None` 表示目录读不到（表不存在/权限），调用方回退整表 glob；返回空元组
     表示目录可读但没有分区 —— 正确答案就是空，不要回退去全扫。
@@ -186,13 +215,8 @@ def partition_index(
         grew = False
         if newest_day is not None:
             grew = (base / f"date={(newest_day + timedelta(days=1)).isoformat()}").is_dir()
-        if not grew and newest_month is not None:
-            probe = _next_month_start(newest_month)
-            for _ in range(2):
-                if (base / f"date={month_label(probe)}").is_dir():
-                    grew = True
-                    break
-                probe = _next_month_start(probe)
+        if not grew:
+            grew = _month_growth_probe(base, newest_month)
         if not grew:
             return entries
 

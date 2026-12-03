@@ -20,6 +20,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from app.tickflow import partitions as parts
 from app.tickflow.partitions import partition_index
 from app.tickflow.repository import DataStore, KlineRepository
 
@@ -244,4 +245,39 @@ def test_partition_index_sees_skipped_month_even_when_dir_time_does_not_move(tmp
 
     assert [e[2].name for e in partition_index(base)] == [
         "date=2026-10", "date=2026-11", "date=2027-01",
+    ]
+
+
+def test_partition_index_sees_first_month_when_dir_time_does_not_move(tmp_path, monkeypatch):
+    """还没有任何月分区时，第一个月目录也不能靠签名发现（迁移窗口）。"""
+    base = tmp_path / "kline_daily"
+    base.mkdir()
+    _freeze_signature(monkeypatch, base)
+
+    assert partition_index(base) == ()
+
+    (base / "date=2026-12").mkdir()
+    monkeypatch.setattr(parts, "cn_today", lambda: dt.date(2026, 12, 15))
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-12"]
+
+
+def test_partition_index_sees_current_month_after_a_long_gap(tmp_path, monkeypatch):
+    """跳两个月以上: 下一月/下两月都不存在时，按当前自然月兜底。
+
+    缓存停在 2026-10，补数直接建了 2027-02（11/12/01 全缺）；只探两月会漏，
+    第三次探「当前自然月」才能看见。
+    """
+    base = tmp_path / "kline_daily"
+    for month in ("2026-09", "2026-10"):
+        (base / f"date={month}").mkdir(parents=True)
+    _freeze_signature(monkeypatch, base)
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-09", "date=2026-10"]
+
+    (base / "date=2027-02").mkdir()  # 跳过 2026-11/12、2027-01
+    monkeypatch.setattr(parts, "cn_today", lambda: dt.date(2027, 2, 15), raising=False)
+
+    assert [e[2].name for e in partition_index(base)] == [
+        "date=2026-09", "date=2026-10", "date=2027-02",
     ]
