@@ -38,7 +38,11 @@ from app.services.fs_utils import atomic_write_text
 logger = logging.getLogger(__name__)
 
 #: 金级资产清单（写 manifest 的表）。这是「错了会算错一笔交易」的唯一定义点。
-MANIFEST_ASSETS: frozenset[str] = frozenset({"kline_daily"})
+#: 日K 三族（个股/ETF/指数）都走 repository 的唯一落盘出口 `_atomic_write_parquet`，
+#: 加进清单即自动写 manifest；enriched 走 `publication.write_parquet`，铺开时另挂。
+MANIFEST_ASSETS: frozenset[str] = frozenset(
+    {"kline_daily", "kline_etf_daily", "kline_index_daily"},
+)
 
 #: manifest 格式版本。只增不改（新增字段不 bump；语义变化才 bump）。
 SCHEMA_VERSION = 1
@@ -71,6 +75,33 @@ def _date_bounds(frame: pl.DataFrame) -> tuple[str | None, str | None]:
     return _iso(lo), _iso(hi)
 
 
+def _date_days(frame: pl.DataFrame) -> list[str]:
+    """frame 的 date 列去重排序（ISO 字符串）。
+
+    月分区一个自然月约 22 个交易日，体量可忽略；这是对账器做「应有日 − 实有日」
+    差集所需的**精确覆盖集合**（date_min/max 只是区间，辨不出月分区中间的洞）。
+    """
+    seen: set[str] = set()
+    for value in frame["date"].drop_nulls().to_list():
+        if isinstance(value, date):
+            seen.add(value.isoformat())
+        elif value is not None:
+            seen.add(str(value)[:10])
+    return sorted(seen)
+
+
+def covers_day(payload: dict[str, Any], day: str) -> bool:
+    """manifest 是否覆盖某交易日。优先 `days` 集合（精确）；无 `days` 的老 manifest
+    退回 date_min..date_max 区间近似（会把中间洞误判为覆盖，仅作兼容）。"""
+    days = payload.get("days")
+    if days:
+        return day in {str(d)[:10] for d in days}
+    lo, hi = payload.get("date_min"), payload.get("date_max")
+    if not lo or not hi:
+        return False
+    return str(lo)[:10] <= day <= str(hi)[:10]
+
+
 def record_manifest(out: Path, frame: pl.DataFrame | None) -> None:
     """在 ``out``（part.parquet）旁写 manifest。只对金级资产、且 frame 非空生效。
 
@@ -98,6 +129,7 @@ def record_manifest(out: Path, frame: pl.DataFrame | None) -> None:
         "rows": frame.height,
         "date_min": date_min,
         "date_max": date_max,
+        "days": _date_days(frame),
         "size_bytes": size_bytes,
         "written_at": time.time(),
         "legacy": False,

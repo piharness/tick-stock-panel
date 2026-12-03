@@ -732,6 +732,16 @@ def _trading_calendar() -> set[date] | None:
         return _CAL[1]
 
 
+def trading_calendar() -> set[date] | None:
+    """公开封装：A 股交易日集合（fuyao 近一年）；对账器等消费。"""
+    return _trading_calendar()
+
+
+def recent_trading_days(today: date, lookback_days: int = SCAN_WINDOW_DAYS) -> list[date]:
+    """公开封装：近 lookback 个交易日（升序）；对账器的「应有清单」。"""
+    return _candidate_days(today, lookback_days)
+
+
 def scan_recent_integrity(
     data_dir: Path,
     *,

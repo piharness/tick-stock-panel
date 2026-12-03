@@ -70,3 +70,37 @@ def test_read_manifest_corrupt_returns_none(tmp_path: Path):
     (part_dir / "manifest.json").write_text("not json", encoding="utf-8")
 
     assert manifest.read_manifest(part_dir) is None
+
+
+def test_append_etf_daily_writes_manifest(tmp_path: Path):
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_etf_daily(_daily_df(["510300.SH"], "2026-12-03"))
+
+    part_dir = tmp_path / "kline_etf_daily" / "date=2026-12-03"
+    m = manifest.read_manifest(part_dir)
+    assert m is not None
+    assert m["asset"] == "kline_etf_daily"
+    assert m["days"] == ["2026-12-03"]
+
+
+def test_append_index_daily_writes_manifest(tmp_path: Path):
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_index_daily(_daily_df(["000001.SH"], "2026-12-03"))
+
+    part_dir = tmp_path / "kline_index_daily" / "date=2026-12-03"
+    m = manifest.read_manifest(part_dir)
+    assert m is not None
+    assert m["asset"] == "kline_index_daily"
+
+
+def test_manifest_days_field_is_exact_not_range(tmp_path: Path):
+    """days 精确到日，能辨出月分区中间的洞（date_min/max 区间辨不出）。"""
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_daily(_daily_df(["600519.SH"], "2026-12-01"))
+    repo.append_daily(_daily_df(["000001.SZ"], "2026-12-03"))  # 中间缺 12-02
+
+    m = manifest.read_manifest(tmp_path / "kline_daily" / "date=2026-12")
+    assert m["days"] == ["2026-12-01", "2026-12-03"]
+    assert manifest.covers_day(m, "2026-12-01") is True
+    assert manifest.covers_day(m, "2026-12-03") is True
+    assert manifest.covers_day(m, "2026-12-02") is False

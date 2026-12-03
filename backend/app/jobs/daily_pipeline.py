@@ -2581,6 +2581,18 @@ def _market_data_reconciler_item(repo, capset):
                     return False
         except Exception:  # noqa: BLE001 — 判定不了就不补，免得无谓重跑
             pass
+        # 对账：asof 到了但中间缺一天（跨日缺口隐身）也要补跑。用 manifest 判洞，
+        # 一次通用差集替代逐日读 parquet；判不了（日历不可用等）不阻断，data_integrity 兜底。
+        try:
+            from app.services import data_integrity, reconcile
+
+            expected = [d.isoformat() for d in data_integrity.recent_trading_days(cn_today())]
+            holes = reconcile.market_daily_holes(data_dir, expected)
+            if holes:
+                logger.info("market_data 对账发现洞：%s", holes)
+                return False
+        except Exception:  # noqa: BLE001 — 对账失败不阻断，data_integrity 仍是兜底
+            logger.warning("market_data 对账失败，跳过洞检测", exc_info=True)
         return True
 
     def _produce() -> bool:
