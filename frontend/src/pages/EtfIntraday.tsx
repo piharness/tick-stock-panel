@@ -118,7 +118,7 @@ function TimingCurve({ etf, stock }: { etf: EtfIntradayByTime[]; stock: EtfIntra
 function Th({ children, align = 'right' }: { children?: React.ReactNode; align?: 'left' | 'right' }) {
   return (
     <th
-      className={`px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted border-b border-border ${
+      className={`px-2 py-2 text-[10px] font-medium uppercase tracking-wide text-muted border-b border-border ${
         align === 'left' ? 'text-left' : 'text-right'
       }`}
     >
@@ -129,7 +129,7 @@ function Th({ children, align = 'right' }: { children?: React.ReactNode; align?:
 
 function Td({ children, align = 'right', className = '' }: { children?: React.ReactNode; align?: 'left' | 'right'; className?: string }) {
   return (
-    <td className={`px-3 py-[7px] text-[12px] border-b border-border/60 ${align === 'left' ? 'text-left' : 'text-right'} ${className}`}>
+    <td className={`px-2 py-[7px] text-[12px] border-b border-border/60 ${align === 'left' ? 'text-left' : 'text-right'} ${className}`}>
       {children}
     </td>
   )
@@ -144,21 +144,22 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
   const t1445 = d.by_time.find(p => p.hm === '14:45')
   const t1130 = d.by_time.find(p => p.hm === '11:30')
   const stk1445 = d.stock?.by_time.find(p => p.hm === '14:45')
+  const stk1130 = d.stock?.by_time.find(p => p.hm === '11:30')
 
   return (
     <div className="space-y-4">
       <StatStrip
         items={[
           {
-            label: '14:45 买入 vs 当日收盘',
-            value: `${bp(t1445?.mean)}bp`,
-            tone: t1445 && t1445.mean < 0 ? 'accent' : 'neutral',
-            sub: `中位 ${bp(t1445?.med)}bp · 个股 ${bp(stk1445?.mean)}bp`,
+            label: '14:45 买入 vs 当日收盘（个股）',
+            value: `${bp(stk1445?.mean)}bp`,
+            tone: 'accent',
+            sub: `27 个月主证据 · 中位 ${bp(stk1445?.med)}bp；ETF(3 月) ${bp(t1445?.mean)}bp`,
           },
           {
-            label: '11:30 卖出 vs 当日收盘',
-            value: `${bp(t1130?.mean)}bp`,
-            sub: `中位 ${bp(t1130?.med)}bp · 全天最贵窗口之一`,
+            label: '11:30 卖出 vs 当日收盘（个股）',
+            value: `${bp(stk1130?.mean)}bp`,
+            sub: `中位 ${bp(stk1130?.med)}bp；ETF(3 月) ${bp(t1130?.mean)}bp`,
           },
           {
             label: '开盘 30 分钟出极值',
@@ -531,24 +532,27 @@ function PoolView({ d }: { d: EtfIntradayPayload }) {
       </div>
 
       <Panel flush>
+        <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
             <tr>
+              <Th align="left">适合度</Th>
               <Th align="left">标的</Th>
               <Th align="left">行业</Th>
               <Th>20 日均额</Th>
               <Th>日内振幅</Th>
-              <Th>45 日</Th>
-              <Th>历史 T 价差 · 胜率</Th>
-              <Th>评分</Th>
+              <Th>T 价差 / 胜率</Th>
             </tr>
           </thead>
           <tbody>
             {rows.slice(0, limit).map(r => (
               <tr key={r.symbol}>
                 <Td align="left">
+                  <Score score={r.score} />
+                </Td>
+                <Td align="left">
                   <div className="leading-tight">
-                    <div className="truncate max-w-[190px]">{r.name}</div>
+                    <div className="truncate max-w-[150px]">{r.name}</div>
                     <div className="text-[10px] text-muted tabular-nums">{r.symbol}</div>
                   </div>
                 </Td>
@@ -556,23 +560,19 @@ function PoolView({ d }: { d: EtfIntradayPayload }) {
                 <Td className="tabular-nums">{r.amt_yi.toFixed(2)} 亿</Td>
                 <Td className="tabular-nums">{r.rng_bp.toFixed(0)}bp</Td>
                 <Td>
-                  <Signed v={r.ret_45d_bp} digits={0} />
-                </Td>
-                <Td>
                   <span className="tabular-nums">
                     <Signed v={r.d_mean_bp} />
-                    <span className="text-muted text-[10px] ml-1">
+                    <span className="text-muted text-[10px] mx-1">·</span>
+                    <span className="text-muted text-[10px] tabular-nums">
                       {r.d_win != null ? `${r.d_win.toFixed(0)}%` : '--'}
                     </span>
                   </span>
-                </Td>
-                <Td>
-                  <Score score={r.score} />
                 </Td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
         {rows.length > limit && (
           <button
             onClick={() => setLimit(l => l + 60)}
@@ -629,8 +629,8 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
           {d.stock && (
             <p>
               <b className="text-text">个股对照</b>：{String(d.stock.meta.n_days ?? '')} 个交易日、
-              {String(d.stock.meta.n_unit ?? '')} 个「股票×日」、{String((d.stock.meta as Record<string, unknown>).months ?? '')}
-              ，只用于验证「形状」是不是这一段行情的偶然。
+              {String(d.stock.meta.n_unit ?? '')} 个「股票×日」（{String(d.stock.meta.start ?? '')} ~{' '}
+              {String(d.stock.meta.end ?? '')}），只用于验证「形状」是不是这一段行情的偶然。
             </p>
           )}
           <p>
