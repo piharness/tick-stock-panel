@@ -66,7 +66,6 @@ export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
             label: '策略 ETF',
             value: positions.length ? `${positions.length} 只` : '空仓',
             sub: positions.length ? fmtMoney(s.leg1.value) : '等待下一个段首信号',
-            tone: positions.length ? 'accent' : 'neutral',
           },
           {
             label: '债券 511010',
@@ -195,7 +194,7 @@ function CompositionBar({ equity, leg1, bond, cash }: {
             <span className="font-mono tabular-nums text-secondary">{(x.pct * 100).toFixed(1)}%</span>
           </span>
         ))}
-        <span className="text-muted/70">权益 = 腿 1 + 债券 + 现金</span>
+        <span className="text-muted">权益 = 腿 1 + 债券 + 现金</span>
       </div>
     </div>
   )
@@ -271,7 +270,7 @@ function PositionCard({ p, name, onOpenSymbol }: {
                   // 走完的格不是「成绩」，用中性墨色；只有临近到期（≤3 日）才交给 accent ——
                   // 那时它才真的要求动作（按规则收盘卖出）。
                   i < p.held!
-                    ? (p.remaining! <= 3 ? 'bg-accent' : 'bg-secondary/60')
+                    ? (p.remaining! <= 3 ? 'bg-accent' : 'bg-secondary')
                     : 'bg-border',
                 )}
               />
