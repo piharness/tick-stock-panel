@@ -145,3 +145,49 @@ def test_append_index_enriched_writes_manifest(tmp_path: Path):
     m = manifest.read_manifest(part_dir)
     assert m is not None
     assert m["asset"] == "kline_index_enriched"
+
+
+def _minute_df(symbols: list[str], day: str) -> pl.DataFrame:
+    """分钟族 canonical 列：datetime（无 date），与 CANONICAL_MINUTE_COLS 对齐。"""
+    ts = dt.datetime.fromisoformat(f"{day}T09:35:00")
+    return pl.DataFrame({
+        "symbol": symbols,
+        "datetime": [ts] * len(symbols),
+        "open": [10.0] * len(symbols),
+        "high": [11.0] * len(symbols),
+        "low": [9.0] * len(symbols),
+        "close": [10.5] * len(symbols),
+        "volume": [1000.0] * len(symbols),
+        "amount": [10000.0] * len(symbols),
+    })
+
+
+def test_minute_atomic_write_writes_manifest(tmp_path: Path):
+    """分钟 frame 无 date 列，record_manifest 用 datetime 分支推导覆盖日。"""
+    from app.services.kline_sync import _atomic_write_parquet
+
+    out = tmp_path / "kline_minute" / "date=2026-12-03" / "part.parquet"
+    out.parent.mkdir(parents=True)
+    _atomic_write_parquet(_minute_df(["600519.SH", "000001.SZ"], "2026-12-03"), out)
+
+    m = manifest.read_manifest(out.parent)
+    assert m is not None
+    assert m["asset"] == "kline_minute"
+    assert m["partition"] == "date=2026-12-03"
+    assert m["rows"] == 2
+    assert m["days"] == ["2026-12-03"]
+    assert m["date_min"] == "2026-12-03"
+    assert m["date_max"] == "2026-12-03"
+
+
+def test_5min_atomic_write_writes_manifest(tmp_path: Path):
+    from app.services.kline_sync import _atomic_write_parquet
+
+    out = tmp_path / "kline_5min" / "date=2026-12-03" / "part.parquet"
+    out.parent.mkdir(parents=True)
+    _atomic_write_parquet(_minute_df(["600519.SH"], "2026-12-03"), out)
+
+    m = manifest.read_manifest(out.parent)
+    assert m is not None
+    assert m["asset"] == "kline_5min"
+    assert m["days"] == ["2026-12-03"]

@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,14 +38,18 @@ from app.services.fs_utils import atomic_write_text
 logger = logging.getLogger(__name__)
 
 #: 金级资产清单（写 manifest 的表）。这是「错了会算错一笔交易」的唯一定义点。
-#: 写出口两处，加进清单即自动写 manifest：
+#: 写出口三处，加进清单即自动写 manifest：
 #:   - 日K 三族 + 指数 enriched：走 repository 唯一落盘出口 `_atomic_write_parquet`；
 #:   - 个股/ETF enriched：走 `EnrichedPublication.write_parquet`（发布通道），
-#:     已在该处挂了 record_manifest。
+#:     已在该处挂了 record_manifest；
+#:   - 分钟族（kline_minute/kline_5min）：走 `kline_sync._atomic_write_parquet`，
+#:     frame 无 `date` 列（canonical 用 `datetime`），由 record_manifest 的
+#:     datetime 分支推导覆盖日。
 MANIFEST_ASSETS: frozenset[str] = frozenset(
     {
         "kline_daily", "kline_etf_daily", "kline_index_daily",
         "kline_daily_enriched", "kline_etf_enriched", "kline_index_enriched",
+        "kline_minute", "kline_5min",
     },
 )
 
@@ -95,6 +99,21 @@ def _date_days(frame: pl.DataFrame) -> list[str]:
     return sorted(seen)
 
 
+def _datetime_days(frame: pl.DataFrame) -> list[str]:
+    """分钟表的覆盖日（从 datetime 列推导，ISO 字符串去重排序）。
+
+    分钟分区 frame 无 date 列（CANONICAL_MINUTE_COLS 用 datetime），按
+    ``datetime.dt.date()`` 去重；单日分区退化为一个元素。
+    """
+    seen: set[str] = set()
+    for value in frame["datetime"].drop_nulls().dt.date().unique().to_list():
+        if isinstance(value, date):
+            seen.add(value.isoformat())
+        elif value is not None:
+            seen.add(str(value)[:10])
+    return sorted(seen)
+
+
 def covers_day(payload: dict[str, Any], day: str) -> bool:
     """manifest 是否覆盖某交易日。优先 `days` 集合（精确）；无 `days` 的老 manifest
     退回 date_min..date_max 区间近似（会把中间洞误判为覆盖，仅作兼容）。"""
@@ -112,14 +131,24 @@ def record_manifest(out: Path, frame: pl.DataFrame | None) -> None:
 
     只失败不抛出：manifest 缺失只让读方降级为「未自证」，不该让一次数据写入失败。
     缺 manifest = 缺产物，这是 fail-closed 的安全方向。
+
+    覆盖日推导：日K族用 `date` 列；分钟族（kline_minute/kline_5min）frame 无 `date`
+    列（canonical 用 `datetime`），退 `datetime.dt.date()` 去重。
     """
     partition_dir = out.parent
     table = partition_dir.parent.name
     if table not in MANIFEST_ASSETS:
         return
-    if frame is None or frame.is_empty() or "date" not in frame.columns:
+    if frame is None or frame.is_empty():
         return
-    date_min, date_max = _date_bounds(frame)
+    if "date" in frame.columns:
+        date_min, date_max = _date_bounds(frame)
+        days = _date_days(frame)
+    elif "datetime" in frame.columns:
+        days = _datetime_days(frame)
+        date_min, date_max = (days[0], days[-1]) if days else (None, None)
+    else:
+        return
     if date_min is None:
         return
     try:
@@ -134,7 +163,7 @@ def record_manifest(out: Path, frame: pl.DataFrame | None) -> None:
         "rows": frame.height,
         "date_min": date_min,
         "date_max": date_max,
-        "days": _date_days(frame),
+        "days": days,
         "size_bytes": size_bytes,
         "written_at": time.time(),
         "legacy": False,

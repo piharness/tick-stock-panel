@@ -125,9 +125,13 @@ def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
     # 与 repository._atomic_write_parquet 同一个承诺: 字节落地的那一次提交里
     # 带上覆盖。分钟分区 (kline_minute) 在目录管辖内, 复权/维表不在 (record 内部
     # 按目录名判定, 不在管辖内是空操作)。
+    from app import manifest
     from app.table_writer import record
 
     record(out, df)
+    # 金级分钟族 (kline_minute/kline_5min) 的自证 manifest。adj_factor 的单文件
+    # all.parquet 会推得 table="data" (清单外) → record_manifest 自动空操作。
+    manifest.record_manifest(out, df)
 
 
 # 标准列(无论 SDK 返回什么形状,我们把它规范成这套)

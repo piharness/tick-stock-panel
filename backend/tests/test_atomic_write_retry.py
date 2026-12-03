@@ -116,7 +116,10 @@ def test_repository_atomic_write_survives_transient_lock(tmp_path, monkeypatch):
     repository.KlineRepository._atomic_write_parquet(_minute_frame(), out)
 
     assert out.exists()
-    assert state["calls"] == 2
+    # kline_minute 现为金级资产: 3 次 os.replace = replace_with_retry 的
+    # 1 失败 + 1 成功, 再加 record_manifest 落 manifest.json 的原子写。
+    assert state["calls"] == 3
+    assert (out.parent / "manifest.json").exists()
 
 
 def test_write_minute_partition_survives_reader_race(tmp_path, monkeypatch):
