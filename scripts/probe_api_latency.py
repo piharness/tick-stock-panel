@@ -73,8 +73,6 @@ PROBES: list[tuple[str, str]] = [
     # ② 响应用的进程内缓存：历史日是快照，当日绝不缓存（见 docs/caching-strategy.md）
     ("/api/kline/minute?symbol=000001.SZ&date=2026-11-20", "normal"),
     ("/api/shortline-radar", "normal"),
-    # ③ stale-while-revalidate：写入打脏、下一读后台重算，读路径永不阻塞
-    ("/api/stock-analysis/crowding-verdict", "normal"),
     # ── 分析类 (点一次算一次) ──
     ("/api/decision/slate", "heavy"),
     ("/api/market-recap/dragon-tiger", "heavy"),

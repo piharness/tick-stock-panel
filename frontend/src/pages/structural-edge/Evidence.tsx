@@ -592,23 +592,6 @@ function WaitBlock() {
         </div>
       </div>
 
-      <div className="mt-9 border-t border-border pt-4">
-        <div className="text-[14px] font-medium text-foreground">{grade.narrativeLead}</div>
-        <DataTable
-          cols={[
-            { head: '闸门', render: (x: (typeof grade.narrative)[number]) => <span className="whitespace-nowrap font-medium">{x.q}</span> },
-            { head: '检验结果', render: (x: (typeof grade.narrative)[number]) => <span className="text-secondary">{x.a}</span> },
-          ]}
-          rows={grade.narrative}
-          rowKey={x => x.q}
-          dense
-        />
-        <p className="mt-3 max-w-[46em] text-[12px] leading-[1.7] text-muted">
-          闸门条目本身在案卷 D。这里只说结论：叙事定不了方向，也定不了时点——它只能定「这只票属于哪个故事」，
-          而故事不构成买点。
-        </p>
-      </div>
-
       <Note tone="warn" label="如果一定要给一个时点">
         {grade.verdict}
       </Note>

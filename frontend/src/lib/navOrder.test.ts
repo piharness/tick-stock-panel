@@ -17,32 +17,30 @@ import {
 // 2026-11 明确决策: /battle 插在 / 之后 (入口级页面), 其余路径整体后移一位。
 // 2026-11 明确决策: /decisions 追加在 /data 之后 (复盘入口, 但不越过数据维护页)。
 // 2026-11 明确决策: /case-lab 追加在 /decisions 之后 (学习入口, 动线 看盘 → 复盘 → 学习)。
-// 2026-11 明确决策: /common-sense 追加在 /case-lab 之后 (基本功入口, 动线 … → 学习 → 常识沉淀)。
-// 2026-11 明确决策: /structural-edge 追加在 /common-sense 之后 (研究结论看板, 不是看盘入口)。
+// 2026-12-03 明确决策: /common-sense（市场常识）整页删除，不再占默认序。
+// 2026-12-03 明确决策: /battle（博弈链路）与 /case-lab（操盘档案）整页删除，不再占默认序。
+// 2026-11 明确决策: /structural-edge 追加在 /case-lab 之后 (研究结论看板, 不是看盘入口)。
 // 2026-11 明确决策: /position-art 追加在 /structural-edge 之后 (规则验证页, 动线 学习 → 结论 → 反证自己)。
 // 2026-11-22 明确决策: 两页合并为「投资手册」, 路径 /handbook, 沿用 /structural-edge 的位置;
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
-//   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /common-sense 之后。
+//   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /case-lab 之后。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library，新增 /chip、/etf-intraday 后共 25 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(25)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(25)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday 后共 22 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(22)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(22)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
     expect(DEFAULT_NAV_PATHS[0]).toBe('/')
-    expect(DEFAULT_NAV_PATHS[1]).toBe('/battle')
-    expect(DEFAULT_NAV_PATHS[6]).toBe('/stock-analysis')
-    expect(DEFAULT_NAV_PATHS[11]).toBe('/monitor')
-    expect(DEFAULT_NAV_PATHS[12]).toBe('/regime')
-    expect(DEFAULT_NAV_PATHS[17]).toBe('/review')
-    expect(DEFAULT_NAV_PATHS[19]).toBe('/data')
-    expect(DEFAULT_NAV_PATHS[20]).toBe('/decisions')
-    expect(DEFAULT_NAV_PATHS[21]).toBe('/case-lab')
-    expect(DEFAULT_NAV_PATHS[22]).toBe('/common-sense')
-    // 2026-12-03: /handbook 与 /library 归档，/chip 前移两位；同日删除 /narrative。
-    expect(DEFAULT_NAV_PATHS[23]).toBe('/chip')
-    expect(DEFAULT_NAV_PATHS[24]).toBe('/etf-intraday')
+    expect(DEFAULT_NAV_PATHS[5]).toBe('/stock-analysis')
+    expect(DEFAULT_NAV_PATHS[10]).toBe('/monitor')
+    expect(DEFAULT_NAV_PATHS[11]).toBe('/regime')
+    expect(DEFAULT_NAV_PATHS[16]).toBe('/review')
+    expect(DEFAULT_NAV_PATHS[18]).toBe('/data')
+    expect(DEFAULT_NAV_PATHS[19]).toBe('/decisions')
+    // 2026-12-03: /handbook 与 /library 归档，同日删除 /common-sense、/battle、/case-lab；/chip 前移，同日删除 /narrative。
+    expect(DEFAULT_NAV_PATHS[20]).toBe('/chip')
+    expect(DEFAULT_NAV_PATHS[21]).toBe('/etf-intraday')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {
@@ -54,7 +52,7 @@ describe('navOrder: 迁移前默认排序基准', () => {
   })
 
   it('未知道径返回 Infinity, 排在已知路径之后', () => {
-    expect(defaultNavIndex('/data')).toBe(19)
+    expect(defaultNavIndex('/data')).toBe(18)
     expect(defaultNavIndex('/company/risk')).toBe(Number.POSITIVE_INFINITY)
     expect(defaultNavIndex('/analysis/custom1')).toBe(Number.POSITIVE_INFINITY)
   })

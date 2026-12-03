@@ -14,7 +14,6 @@ import {
 // framer-motion 等重库) → 大幅减小首屏 bundle。命名导出用 .then 映射为 default。
 // Layout / Onboarding / Auth 为应用外壳与入口, 保持同步加载。
 const Watchlist = lazy(() => import('./pages/Watchlist').then(m => ({ default: m.Watchlist })))
-const Battleflow = lazy(() => import('./pages/Battleflow').then(m => ({ default: m.Battleflow })))
 const Screener = lazy(() => import('./pages/Screener').then(m => ({ default: m.Screener })))
 const Backtest = lazy(() => import('./pages/Backtest').then(m => ({ default: m.Backtest })))
 const Factors = lazy(() => import('./pages/Factors').then(m => ({ default: m.Factors })))
@@ -26,9 +25,8 @@ const Branding = lazy(() => import('./pages/Branding').then(m => ({ default: m.B
 const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
 const Regime = lazy(() => import('./pages/Regime').then(m => ({ default: m.Regime })))
 const Decision = lazy(() => import('./pages/Decision').then(m => ({ default: m.Decision })))
-const CaseLab = lazy(() => import('./pages/CaseLab').then(m => ({ default: m.CaseLab })))
-const CommonSense = lazy(() => import('./pages/CommonSense').then(m => ({ default: m.CommonSense })))
 // 2026-12-03 归档：/handbook 与 /library 并入 /etf-intraday，两个 lazy import 已移除。
+// 2026-12-03 归档：/common-sense（市场常识）整页删除，lazy import 已移除。
 // 组件代码保留在 pages/structural-edge/，只是不再进路由与导航。
 // 筹码久期是独立研究线（理论稿，未验证），不并进「事件低吸」图书馆：两者的对象与读者都不同。
 const ChipTheory = lazy(() => import('./pages/chip/ChipTheory').then(m => ({ default: m.ChipTheory })))
@@ -45,7 +43,6 @@ const CORE_ROUTE_PATHS = new Set([
   '/overview',
   '/analysis',
   '/analysis/:menuId',
-  '/battle',
   '/watchlist',
   '/screener',
   '/backtest',
@@ -53,8 +50,6 @@ const CORE_ROUTE_PATHS = new Set([
   '/mining',
   '/data',
   '/decisions',
-  '/case-lab',
-  '/common-sense',
   '/chip',
   '/etf-intraday',
   // 旧路径仍在用（书签/文档），保留在冲突清单里；它们只做重定向。
@@ -163,7 +158,6 @@ export const router = createBrowserRouter([
       { path: 'overview', element: <Navigate to="/" replace /> },
       { path: 'analysis', element: <Navigate to="/settings?tab=pages&section=ext-pages" replace /> },
       { path: 'analysis/:menuId', element: <AnalysisDetail /> },
-      { path: 'battle', element: <Battleflow /> },
       { path: 'watchlist', element: <Watchlist /> },
       { path: 'screener', element: <Screener /> },
       { path: 'backtest', element: <Backtest /> },
@@ -173,8 +167,6 @@ export const router = createBrowserRouter([
       { path: 'indices', element: <Indices /> },
     { path: 'regime', element: <Regime /> },
     { path: 'decisions', element: <Decision /> },
-    { path: 'case-lab', element: <CaseLab /> },
-    { path: 'common-sense', element: <CommonSense /> },
     // 2026-12-03 归档：两页并入 /etf-intraday，旧链接重定向到对应锚点。
     { path: 'handbook', element: <Navigate to="/etf-intraday#today" replace /> },
     { path: 'library', element: <Navigate to="/etf-intraday#notes" replace /> },

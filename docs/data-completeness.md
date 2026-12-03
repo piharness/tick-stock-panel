@@ -62,7 +62,7 @@ audit 拦掉，错误值才需要 manifest 级证据。
 `instruments*`（维表，覆盖写天然最新）、`depth5*`（盘口，定版线已 audit）、
 `financials`（手动）、`mainline_history`/`shock_ledger`/`narrative`/`paper`/`etf_watch`
 （盘后派生，各有 audit/幂等/预登记）、龙虎榜/席位/两融/大宗/股东/事件/竞价（外部，
-天然 as_of）、`ext_data`/`case_lab`/`entry_check`/`shortline`（半自动/运行态）、
+天然 as_of）、`ext_data`/`entry_check`/`shortline`（半自动/运行态）、
 `job_store`/`user_data`/`logs`/`cache`/`integrity_backups`/`regime_breadth`/
 `backtest_matrix_cache`/`upgrade_guard`（运行态）。
 

@@ -131,10 +131,6 @@ export const QK = {
   klineLatest:          (symbol: string) => ['kline-latest', symbol] as const,
   stockLevels:          (symbol: string, days?: number) => ['stock-levels', symbol, days ?? 120] as const,
   stockRiskGuard:       (symbol: string) => ['stock-risk-guard', symbol] as const,
-  delistingCountdown:   ['delisting-countdown'] as const,
-  crowdingVerdict:      ['crowding-verdict'] as const,
-  dragonTigerStats:     ['dragon-tiger-stats'] as const,
-  dragonTigerVerdict:   ['dragon-tiger-verdict'] as const,
   stockShareholder:     (symbol: string) => ['stock-shareholder', symbol] as const,
   stockEntryPoint:      (symbol: string) => ['stock-entry-point', symbol] as const,
   klineMinute:          (symbol: string, date: string) =>
@@ -180,16 +176,6 @@ export const QK = {
 
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,
-
-  // 操盘档案 (个人学习页) — 参数影响结果的都进键
-  caseLabFingerprints:  () => ['case-lab', 'fingerprints'] as const,
-  caseLabStats:         () => ['case-lab', 'stats'] as const,
-  caseLabScan:          (lookback: number) => ['case-lab', 'scan', lookback] as const,
-  caseLabDissect:       (symbol: string, start: string, end: string) =>
-                         ['case-lab', 'dissect', symbol, start, end] as const,
-  caseLabCases:         () => ['case-lab', 'cases'] as const,
-  caseLabCase:          (id: string) => ['case-lab', 'case', id] as const,
-  caseLabReconcile:     (id: string, tolDays: number) => ['case-lab', 'reconcile', id, tolDays] as const,
 
   // 概念涨幅轮动矩阵
   rpsRotation:          (days: number) => ['rps-rotation', days] as const,

@@ -6,11 +6,11 @@
  * 既排到 11 个扩展页之后, 也在「已保存排序」用户那里被 push 到末尾 ——
  * 页面能用, 但入口沉底。现在改为 Layout 从本清单派生, 少写一个就是类型错误。
  *
- * 顺序 = 侧栏默认顺序 (与迁移前一致, /battle 与 /decisions 的插入位置是有意决策)。
+ * 顺序 = 侧栏默认顺序 (与迁移前一致)。
  */
 export const CORE_NAV_PATHS = [
-  '/', '/battle', '/watchlist', '/screener', '/factors', '/backtest',
-  '/regime', '/indices', '/data', '/decisions', '/case-lab', '/common-sense',
+  '/', '/watchlist', '/screener', '/factors', '/backtest',
+  '/regime', '/indices', '/data', '/decisions',
   '/chip',
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
@@ -29,7 +29,6 @@ export type CoreNavPath = (typeof CORE_NAV_PATHS)[number]
  */
 export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/': '看板',
-  '/battle': '博弈链路',
   '/watchlist': '自选',
   '/screener': '策略',
   '/factors': '因子',
@@ -38,8 +37,6 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/indices': '指数',
   '/data': '数据',
   '/decisions': '决策账本',
-  '/case-lab': '操盘档案',
-  '/common-sense': '市场常识',
   '/chip': '筹码久期',
   '/etf-intraday': 'ETF 决策台',
 }
@@ -58,21 +55,13 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
  * 不会报错, 只会让那个页面在侧栏里静默沉底。
  */
 export const DEFAULT_NAV_PATHS = [
-  // 2026-11 新增 /battle（博弈链路）插在 / 之后：它承担"今天该看什么"的入口
-  // 职责，沉底会让新用户找不到。这是有意的顺序决策，其余路径相对次序未动。
-  '/', '/battle', '/watchlist', '/screener', '/factors', '/backtest',
+  '/', '/watchlist', '/screener', '/factors', '/backtest',
   '/stock-analysis', '/limit-ladder', '/concept-analysis', '/industry-analysis', '/financials',
   '/monitor', '/regime', '/abnormal', '/lots', '/paper', '/signals', '/review',
   '/indices', '/data',
   // 2026-11 新增 /decisions（决策账本）排在 /data 之后：它是每日复盘入口,
   // 但排在数据维护页之前会让「配置完数据」这条路径断开。位置与 Layout 声明一致。
   '/decisions',
-  // 2026-11 新增 /case-lab（操盘档案）排在最后：它是「学」的一站，不是「看盘」的一站。
-  // 与「决策账本」相邻而位于其后，动线是 看盘 → 复盘 → 学习。
-  '/case-lab',
-  // 2026-11 新增 /common-sense（市场常识）排在末尾，与「操盘档案」相邻：
-  // 它是「基本功」的一站，动线是 看盘 → 复盘 → 学习 → 常识沉淀。
-  '/common-sense',
   // 2026-12-03 归档：/handbook（机会雷达）与 /library（策略图书馆）的核心功能
   // 已并入 /etf-intraday（行业 ETF 决策台）——每日扫描 → 候选分层 → 执行时点 → 持有形状，
   // 一条线在一个页面里走完。旧路径只做 router 重定向，不再占默认序；

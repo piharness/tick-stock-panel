@@ -2,6 +2,10 @@
 
 > 2026-11-24。承接 `docs/api-performance.md`（那篇记录的是 12 个"接口超时"的
 > 实际根因与修复）。这篇回答一个更前置的问题：**该不该引入 Redis 级的外部缓存**。
+>
+> **2026-12-03 注**：`/common-sense`（市场常识）已整页删除，下文涉及的
+> `delisting-countdown`、`crowding-verdict`（含 `build_crowding_verdict` /
+> `clear_crowding_cache`）等端点/函数随之一并移除，相关数字为历史记录。
 
 ## 结论
 

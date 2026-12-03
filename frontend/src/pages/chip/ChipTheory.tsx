@@ -1899,7 +1899,6 @@ export function ChipTheory() {
         no="F"
         title="迁移（E4）单列：形式可迁移，符号不迁移"
         lead="H11/H12 只证明了一个数据集。E4 不是「再找一个显著」，而是一个带负控的符号排序：形式（发起 > 存量）应该迁移；符号由解除方式决定，所以不应该跨工具无差别迁移——已结清的账单约为 0。"
-        source="analysis/_diag_block_trade_transfer.py · data/.scratch/leverage/block_trade_transfer.json"
       >
         <DataTable
           cols={transferCols}
@@ -1935,7 +1934,6 @@ export function ChipTheory() {
         no="F2"
         title="买卖方类型：符号不可识别"
         lead="深折价不是同一种交易。小样本（138 件）里营业部 +41bp、机构专用 −97bp；把样本扩到 2013–2026、任意大宗日 + 20 日冷却后，机构专用卖方 807 件：点估计 −169bp（t −1.22），匹配后 −143bp（t −0.50），且 2019 后归零。符号仍不可识别。"
-        source="analysis/_diag_block_trade_transfer.py · _diag_block_trade_type_big.py · 2013-01 ~ 2026-08"
       >
         <DataTable
           cols={typeSplitCols}
@@ -1980,7 +1978,7 @@ export function ChipTheory() {
         no="F3"
         title="2012–18 机制拆解：质押 / 定增 / 都不是"
         lead="把 2012–18 的机构专用卖方深折价拆成「活质押 / 定增锁定期 / 两者都不是」。质押零重叠；定增全是机构卖方但不能单独识别；负号在两者都不是的组里仍在。"
-        source="analysis/_diag_block_type_mechanism.py · _fetch_pledge_seo_history.py · 41,834 条质押 + 3,084 条定增"
+        source="analysis/_fetch_pledge_seo_history.py · 41,834 条质押 + 3,084 条定增"
       >
         <DataTable
           cols={mechanismCols}

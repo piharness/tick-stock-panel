@@ -147,7 +147,7 @@ export function ArchivePanel() {
 // ---------------------------------------------------------------- A 被迫流
 
 function ForcedFlowArchive() {
-  const { axisText, axisLine, barUp, barAlt } = useAxis()
+  const { axisText, axisLine, barUp } = useAxis()
 
   const delistOption = useMemo<EChartsOption>(() => ({
     tooltip: { trigger: 'axis', formatter: (p: unknown) => {
@@ -159,18 +159,6 @@ function ForcedFlowArchive() {
     yAxis: { type: 'value', name: '退市率 %', max: 100, nameTextStyle: { fontSize: 11.5, color: axisText }, axisLabel: { color: axisText }, splitLine: { lineStyle: { color: axisLine } } },
     series: [{ type: 'bar', data: forcedFlows.delist.map(d => d.rate), barWidth: '46%', itemStyle: { color: barUp }, label: { show: true, position: 'top', formatter: '{c}%', fontSize: 11.5, color: axisText } }],
   }), [axisText, axisLine, barUp])
-
-  const rebalanceOption = useMemo<EChartsOption>(() => ({
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['生效前 20 日', '生效后 20 日'], top: 0, textStyle: { fontSize: 11.5, color: axisText } },
-    grid: { left: 44, right: 20, top: 34, bottom: 34 },
-    xAxis: { type: 'category', data: ['调入', '调出'], axisLabel: { color: axisText }, axisLine: { lineStyle: { color: axisLine } } },
-    yAxis: { type: 'value', name: '超额 bp', nameTextStyle: { fontSize: 11.5, color: axisText }, axisLabel: { color: axisText }, splitLine: { lineStyle: { color: axisLine } } },
-    series: [
-      { name: '生效前 20 日', type: 'bar', data: [forcedFlows.rebalance.pre_add, forcedFlows.rebalance.pre_remove], barWidth: '30%', itemStyle: { color: barAlt } },
-      { name: '生效后 20 日', type: 'bar', data: [forcedFlows.rebalance.fwd_add, forcedFlows.rebalance.fwd_remove_med], barWidth: '30%', itemStyle: { color: barUp }, label: { show: true, position: 'top', formatter: '{c}', fontSize: 11.5, color: axisText } },
-    ],
-  }), [axisText, axisLine, barAlt, barUp])
 
   const flowCols: Col<(typeof forcedFlows.rows)[number]>[] = [
     { head: '被迫流', render: r => <span className="font-medium">{r.f}</span> },
@@ -189,7 +177,7 @@ function ForcedFlowArchive() {
   ]
 
   return (
-    <Fold id="archive-a" title="A · 被迫流账本：六类跑完，moat 真、edge 负" hint="6 类被迫流 · 5 个实验 · 4 证伪 / 1 成立">
+    <Fold id="archive-a" title="A · 被迫流账本：五类跑完，moat 真、edge 负" hint="5 类被迫流 · 3 个实验 · 2 证伪 / 1 成立">
       <p className="mt-4 max-w-[46em] text-[14px] leading-[1.8] text-secondary">{forcedFlows.lead}</p>
 
       <DataTable cols={flowCols} rows={forcedFlows.rows} rowKey={r => r.f} />
@@ -198,15 +186,9 @@ function ForcedFlowArchive() {
 
       <DataTable cols={expCols} rows={forcedFlows.experiments} rowKey={r => r.name} />
 
-      <div className="mt-7 grid gap-x-8 gap-y-7 md:grid-cols-2">
-        <div>
-          <div className="text-[12px] leading-[1.6] text-muted">跌破 1 元后 60 日退市率，按跌破前回撤深度分桶（1.5 元阈值 · post2020）</div>
-          <Chart option={delistOption} height={240} />
-        </div>
-        <div>
-          <div className="text-[12px] leading-[1.6] text-muted">指数调样：调入/调出股 生效前后 20 日超额（bp，真实名单）</div>
-          <Chart option={rebalanceOption} height={240} />
-        </div>
+      <div className="mt-7">
+        <div className="text-[12px] leading-[1.6] text-muted">跌破 1 元后 60 日退市率，按跌破前回撤深度分桶（1.5 元阈值 · post2020）</div>
+        <Chart option={delistOption} height={240} />
       </div>
 
       <Note tone="ok" label="唯一被证实的正价值">{forcedFlows.positive}</Note>

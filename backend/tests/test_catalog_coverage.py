@@ -9,7 +9,7 @@
 根因不是"缓存 TTL 不够长", 是**有写入路径绕过了通知**:
 ``services/kline_sync.py`` 在"目标月分区是全新"时把 staging 文件直接搬成
 ``part-stream-*.parquet`` 再 ``continue``, 不经过 ``append_daily`` —— 于是也绕过了
-``_note_dates_written``。这条路径一个月只走一次, 恰好是每月第一个交易日。
+交易日历的目录通知。这条路径一个月只走一次, 恰好是每月第一个交易日。
 
 ## 这里钉什么
 

@@ -3385,23 +3385,6 @@ class KlineRepository:
             except BaseException:
                 publication.abandon()
                 raise
-        self._note_dates_written(out, merged)
-
-    def _note_dates_written(self, out: Path, frame: pl.DataFrame) -> None:
-        """写入副作用: 让依赖「全史横截面」的展示型结论失效。
-
-        覆盖统计不在这里做了 —— 已经下沉到 `_atomic_write_parquet` (唯一落盘
-        出口), 那里三条路径都经过, 不需要每个调用方各自记得。
-        """
-        table = out.parent.parent.name
-
-        if table == enriched_dirname("stock"):
-            try:
-                from app.services.market_percentiles import mark_crowding_stale
-
-                mark_crowding_stale(self.store.data_dir)
-            except Exception as e:  # noqa: BLE001
-                logger.debug("mark_crowding_stale failed: %s", e)
 
     def merge_live_daily_asset(self, asset_type: str, df: pl.DataFrame) -> None:
         """按 symbol 合并当天指定资产日K分区。用于少量自选实时，不覆盖全市场。"""

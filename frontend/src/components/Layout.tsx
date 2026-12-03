@@ -51,16 +51,13 @@ import {
   IconStrategy,
   IconFactors,
   IconBacktest,
-  IconFlow,
   IconRegime,
   IconIndices,
   IconData,
   IconDecision,
-  IconCaseLab,
   IconChip,
   IconEtf,
   IconAnalysis,
-  IconCommonSense,
   type BrandIconProps,
 } from './BrandIcons'
 import { Logo } from './Logo'
@@ -98,7 +95,6 @@ type CoreIndex = (typeof CORE_INDEXES)[number]
  */
 const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> = {
   '/':          IconDashboard,
-  '/battle':    IconFlow,
   '/watchlist': IconWatchlist,
   '/screener':  IconStrategy,
   '/factors':   IconFactors,
@@ -107,14 +103,11 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/indices':   IconIndices,
   '/data':      IconData,
   '/decisions': IconDecision,
-  '/case-lab':  IconCaseLab,
-  '/common-sense': IconCommonSense,
   // 筹码久期：研究结论页，左侧筹码堆 + 右侧平仓线（贴线点）。
   '/chip': IconChip,
   '/etf-intraday': IconEtf,
 }
 
-// 博弈链路紧跟看板：它是"今天该看什么"的入口，先有流程再有页面。
 const nav = CORE_NAV_PATHS.map(to => ({ to, label: CORE_NAV_LABELS[to], icon: CORE_NAV_ICONS[to] }))
 
 /** 亮/暗主题切换 — 状态存 localStorage, 生效见 lib/theme.ts */

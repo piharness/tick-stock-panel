@@ -62,7 +62,6 @@ type ArchKind = 'core' | 'ext'
  */
 const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/':               { kind: 'core', reason: '总览页 — 聚合核心数据的多维视图' },
-  '/battle':         { kind: 'core', reason: '博弈链路入口 — 当日观察顺序与对手盘拆解' },
   '/watchlist':      { kind: 'core', reason: '订阅锚点 — 监控/提醒/看板的数据范围基准' },
   '/screener':       { kind: 'core', reason: '策略引擎 — 策略/评分/信号定义' },
   '/factors':        { kind: 'core', reason: '因子平台 — 因子检验与回测联动' },
@@ -71,8 +70,6 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/indices':        { kind: 'core', reason: '行情数据底座 — 指数日K/分时出口' },
   '/data':           { kind: 'core', reason: '数据底座 — 同步管道与数据源路由' },
   '/decisions':      { kind: 'core', reason: '决策账本 — 制卡/结算/校准的权威记录' },
-  '/case-lab':       { kind: 'core', reason: '操盘档案 — 判据库与案例库, 痕迹对账叙事' },
-  '/common-sense':   { kind: 'core', reason: '市场常识 — 行业内规则/博弈/法规的确定性沉淀' },
   '/chip':           { kind: 'core', reason: '筹码久期 — 独立研究线的理论稿：期限结构/久期/七条未测预测' },
   '/etf-intraday':   { kind: 'core', reason: '行业 ETF 决策台 — 候选分层/执行时点/持有形状/行业地图' },
 }

@@ -236,14 +236,6 @@ export const grade = {
       verdict: '「等降息」现在等的是一个不存在的条件；而历史上它作为信号也是负的。这条必要不充分条件，既不必要，也不充分。',
     },
   ],
-  narrativeLead: '「中美 AI 竞争」：五问五不过（四道逻辑门 + 一次相关性实测；分母、层级、时序未用）',
-  narrative: [
-    { q: '① 恒等式', a: '过。讲的是未来现金流（国产替代/算力资本开支），不是已经发生的价格。' },
-    { q: '② 方向', a: '不过。同一叙事下，这六只 2026 上半年涨 2–4 倍、下半年跌 37–54%。叙事定不了方向。' },
-    { q: '③ 量级', a: '不过。无法给出「多少亿利润」的量级，也就无法判断是否已被定价。' },
-    { q: '④ 相关性实测', a: '不过。若「国产替代」是独立逻辑，应与纳指脱钩；实测科创半导体×纳指 0.35，创业板AI×纳指 0.57、×沪深300 0.77。' },
-    { q: '⑤ 证伪', a: '不过。涨=国产替代加速，跌=美国制裁加码，任何结果都能解释 ⇒ 信仰，不是假设。' },
-  ],
   verdict:
     '如果一定要给一个时点：它不是日期，是条件组 —— 回撤在 −35~−50%、波动分位 >66%、市场不在「上行·低波」、这只 ETF 日均成交 >5,000 万。四个条件同时成立时，按规则就是触发日，次日进场。但仓位按六格定（每笔权益/6），不按叙事信心定。',
 }
@@ -253,9 +245,8 @@ export const grade = {
 // ============================================================
 export const forcedFlows = {
   lead:
-    '原始命题是「枚举 A 股每一类被迫交易方，做它的耐心无约束对手方」。六类跑完：moat 是真的（约束集真空确实只归你），但 edge 是负的 —— 没有人抢，有时是因为抢了会亏。',
+    '原始命题是「枚举 A 股每一类被迫交易方，做它的耐心无约束对手方」。五类跑完：moat 是真的（约束集真空确实只归你），但 edge 是负的 —— 没有人抢，有时是因为抢了会亏。',
   rows: [
-    { f: '指数定期调样', who: '指数基金（契约锁死）', moat: '小+容量', verdict: '无 edge', tone: 'danger' as Tone, d: '被公告日抢跑 + 动量主导 + 被动资金占比小' },
     { f: '退市 / ST 清仓', who: '基金合同+风控', moat: '丑+容量（四层全过）', verdict: 'moat 真 · edge 负', tone: 'warn' as Tone, d: '无条件买跌 −49%；保壳死于 2020 退市新规' },
     { f: '龙虎榜席位流', who: '短线资金', moat: '干净+容量够', verdict: '不可交易', tone: 'muted' as Tone, d: '上榜后 H20 −400~−500bp 均值回归' },
     { f: '涨跌停制度', who: '散户', moat: '快', verdict: '归量化', tone: 'muted' as Tone, d: '打板溢价 17 年无趋势，溢价全搬到隔夜' },
@@ -264,10 +255,8 @@ export const forcedFlows = {
   ],
   experiments: [
     { name: 'moat 过滤器', script: '_diag_moat_filter.py', q: '你已有的 edge 归谁', verdict: '成立', tone: 'ok' as Tone, detail: 'silent 四层全过；T+2 日内腿速度层淘汰' },
-    { name: '指数调样（naive）', script: '_diag_index_rebalance.py', q: '调样反转存在吗', verdict: '证伪', tone: 'muted' as Tone, detail: '高换手反转是普适的，调样窗口内反而更弱' },
     { name: '退市无条件买跌', script: '_diag_delisting_forced_sell.py', q: '砸坑→回补', verdict: '证伪', tone: 'muted' as Tone, detail: '跌破 1 元 20 日 EV −49%（生存偏差修正后）' },
     { name: '退市条件化+样本外', script: '_diag_delisting_conditional.py / _oos.py', q: '条件化能否翻正', verdict: '证伪', tone: 'muted' as Tone, detail: '+970bp 是假象；「保壳」死于 2020 退市新规' },
-    { name: '指数调样（真实名单）', script: '_diag_index_rebalance_real.py', q: '真实名单驱动', verdict: '证伪', tone: 'muted' as Tone, detail: '调出中位 −10.5bp、买调出/卖调入价差 −37bp' },
   ],
   delist: [
     { b: '深跌\n−100~−70%', rate: 82.1 },
@@ -275,7 +264,6 @@ export const forcedFlows = {
     { b: '−50~−30%', rate: 14.9 },
     { b: '浅跌\n−30~0%', rate: 6.2 },
   ],
-  rebalance: { pre_add: 196, pre_remove: -141, fwd_add: 196, fwd_remove_med: -10.5, spread: -37 },
   convergence:
     'A 股「被迫流反转」错位，要么被抢跑、要么被动量主导、要么被制度改革杀死。「做被迫方对手方」这个动作太便宜、太公开 —— 不是可持续优势。这是同一条规律的第五、六次印证（前有 T+2 残差作废、打板溢价 17 年无趋势）。',
   positive:
@@ -283,16 +271,14 @@ export const forcedFlows = {
   next: [
     '把「退市规则距离」接入决策主链路做买入阻断（风控排除层，可回测避雷）',
     '跑季末机构再平衡 —— 账本里唯一未验证、且理论上最可能满足「摩擦+制度不变」的一条',
-    '停掉「被迫流反转」整条线（5 次证伪已足够）',
+    '停掉「被迫流反转」整条线（3 次证伪已足够）',
   ],
   scripts: [
     { s: '_diag_moat_filter.py', o: 'moat 过滤器 + 判定' },
-    { s: '_diag_index_rebalance.py', o: 'naive 代理（证伪）' },
     { s: '_diag_delisting_forced_sell.py', o: '无条件退市买跌（证伪）' },
     { s: '_diag_delisting_conditional.py', o: '条件化（候选）' },
     { s: '_diag_delisting_oos.py', o: '样本外（证伪）' },
     { s: '_diag_delisting_completeness_findings.md', o: '名单完整性（通过）' },
-    { s: '_diag_index_rebalance_real.py', o: '真实名单（证伪）' },
   ],
 }
 
@@ -736,7 +722,6 @@ export const repro = {
     { f: 'forced-counterparty-ledger.md', o: '反证 A · 六类被迫流' },
     { f: '2026-duration-review.md', o: '反证 B · 久期九条判据' },
     { f: 'cost-vs-return.md', o: '反证 C · 成本账与二手信息' },
-    { f: 'narrative-exclusion.md', o: '反证 D · 七道闸门' },
     { f: 'account-runbook.md', o: '机会雷达（账户指令：每日三条）' },
     { f: 'verdict.md', o: '总则 · 任务定义与「凭什么是我」' },
   ],

@@ -27,7 +27,7 @@ from app.market_time import cn_today
 from app.services import entry_check
 from app.services import shareholder as shareholder_svc
 from app.services import stock_history_fill, stock_name_history, stock_reports
-from app.services.delisting_guard import build_market_countdown, build_risk_guard
+from app.services.delisting_guard import build_risk_guard
 from app.services.ndjson_heartbeat import with_heartbeat
 from app.services.stock_analyzer import analyze_stock_stream
 
@@ -278,47 +278,6 @@ def get_risk_guard(request: Request, symbol: str = Query(..., description="标�
         raise HTTPException(400, "symbol 不能为空")
     repo = request.app.state.repo
     return build_risk_guard(repo, symbol).to_dict()
-
-
-@router.get("/delisting-countdown")
-def get_delisting_countdown(request: Request):
-    """全市场退市「连续 20 日」倒计时 —— 只返回已进入倒数的票。
-
-    与 /market-snapshot 的横截面「今天破没破线」不同，这个端点回答的是
-    「连续破线几天了」：规则要的是连续 20 个交易日，不是「某天跌破」。
-    一只票破面值 1 天和 19 天，对散户是两种完全不同的危险等级，但横截面
-    快照里长得一模一样 —— 这就是市场常识页「退市生死全景」缺的那块确定性。
-
-    口径与单股 /risk-guard 完全一致（原始价 raw_close 判面值、市值按板块
-    阈值、连续 20 日），同一真相一个定义点。只含 par_streak>0 或
-    mcap_streak>0 的票，未破线的票不占 payload。
-    """
-    repo = request.app.state.repo
-    try:
-        from app.services.screener import ScreenerService
-
-        svc = ScreenerService(repo)
-        as_of = svc.latest_date()
-    except Exception:  # noqa: BLE001
-        as_of = None
-    if not as_of:
-        from app.market_time import cn_today
-
-        as_of = cn_today()
-    return build_market_countdown(repo, as_of)
-
-
-@router.get("/crowding-verdict")
-def get_crowding_verdict(request: Request):
-    """全市场换手率（拥挤度代理）→ 后续 20 日超额收益的判决。
-
-    市场常识页「踩踏链」那条常识，原本用硬编码 danger 值画「趋同→拥挤→踩踏」。
-    本端点用全市场日线算「高换手 vs 低换手」的后续超额，判决「拥挤到底危险不
-    危险」。结论：大盘股放量滞涨真危险（高换手跑输约 3%），小盘股高换手不危险。
-    """
-    from app.services.market_percentiles import build_crowding_verdict
-
-    return build_crowding_verdict(request.app.state.repo)
 
 
 @router.get("/history")

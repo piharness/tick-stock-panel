@@ -204,16 +204,6 @@ export const IconData = make(
   </>,
 )
 
-/** 博弈链路 — 两个环节 + 推进箭头 (按时间顺序走完流程) */
-export const IconFlow = make(
-  <>
-    <rect x="3" y="6" width="6" height="12" />
-    <rect x="15" y="6" width="6" height="12" />
-    <path d="M9.5 12H14.2" />
-    <path d="M12.6 10.4L14.4 12L12.6 13.6" />
-  </>,
-)
-
 /** 决策账本 — 封存的卡 + 右下角核对勾 (预登记 → 结算) */
 export const IconDecision = make(
   <>
@@ -221,29 +211,6 @@ export const IconDecision = make(
     <line x1="7" y1="7.5" x2="12.5" y2="7.5" strokeWidth="1.5" strokeOpacity="0.75" />
     <line x1="7" y1="11" x2="10.5" y2="11" strokeWidth="1.5" strokeOpacity="0.75" />
     <path d="M13.5 15.5L16 18L21 13" />
-  </>,
-)
-
-/** 操盘档案 — 卷宗 + 右侧时间轴刻度 (把一段介入摊成可核对的痕迹) */
-export const IconCaseLab = make(
-  <>
-    <path d="M3.5 5.5H9L11 8H20.5V20.5H3.5Z" />
-    <line x1="6.5" y1="11.5" x2="12.5" y2="11.5" strokeWidth="1.4" strokeOpacity="0.75" />
-    <line x1="15.5" y1="10" x2="15.5" y2="18" strokeWidth="1.4" strokeOpacity="0.6" />
-    <rect x="14.2" y="12" width="2.6" height="4" fill="currentColor" stroke="none" />
-    <line x1="6.5" y1="15" x2="11.5" y2="15" strokeWidth="1.4" strokeOpacity="0.75" />
-  </>,
-)
-
-/** 市场常识 — 打开的书本 + 中央竖线 (把「规则/潜规则」写成可读的确定性条目) */
-export const IconCommonSense = make(
-  <>
-    <path d="M12 6.5C10.4 5.3 8.2 4.8 5.5 4.8V17.2C8.2 17.2 10.4 17.7 12 18.9C13.6 17.7 15.8 17.2 18.5 17.2V4.8C15.8 4.8 13.6 5.3 12 6.5Z" />
-    <line x1="12" y1="6.5" x2="12" y2="18.9" strokeWidth="1.4" strokeOpacity="0.75" />
-    <line x1="8" y1="8" x2="10.6" y2="8" strokeWidth="1.3" strokeOpacity="0.6" />
-    <line x1="8" y1="10.5" x2="10.2" y2="10.5" strokeWidth="1.3" strokeOpacity="0.6" />
-    <line x1="13.4" y1="8" x2="16" y2="8" strokeWidth="1.3" strokeOpacity="0.6" />
-    <line x1="13.8" y1="10.5" x2="16" y2="10.5" strokeWidth="1.3" strokeOpacity="0.6" />
   </>,
 )
 

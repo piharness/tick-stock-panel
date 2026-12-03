@@ -19,7 +19,6 @@ from app.api import (
     alerts,
     analysis,
     backtest,
-    case_lab,
     config_backup,
     data,
     decision,
@@ -54,7 +53,6 @@ from app.api import (
     screener,
     sector_rotation,
     shortline_radar,
-    table_game,
     signals,
     stock_analysis,
     strategy,
@@ -102,26 +100,6 @@ if not getattr(sys, "frozen", False):
     attach_rotating_log("backend.log", max_mb=10, backup_count=3)
 
 
-def _start_table_game_warmup(data_dir) -> None:
-    """后台预热对手盘模型（博弈链路页）。
-
-    放在模块级而不是 lifespan 内: `_application_lifespan` 函数体后段有一个
-    局部 `import threading`, 那会让 `threading` 在整个函数里变成局部变量,
-    在它之前引用就会 UnboundLocalError（2026-11-13 实际踩到, 容器起不来）。
-    """
-    def _run() -> None:
-        try:
-            from app.services import table_game
-
-            table_game.warm(data_dir)
-        except Exception as exc:  # noqa: BLE001 — 预热失败不影响任何功能
-            logger.warning("table_game warmup failed: %s", exc)
-
-    import threading
-
-    threading.Thread(target=_run, name="table-game-warm", daemon=True).start()
-
-
 def _start_trading_days_warmup(data_dir) -> None:
     """后台预热交易日历（`kline_daily` 分区 → 日期集合）。
 
@@ -142,29 +120,6 @@ def _start_trading_days_warmup(data_dir) -> None:
     import threading
 
     threading.Thread(target=_run, name="trading-days-warm", daemon=True).start()
-
-
-def _start_crowding_warmup(repo) -> None:
-    """后台预热「拥挤度判决」—— 全史 5316 个 enriched 分区、1530 万行、实测 30.8s。
-
-    该结论本身是 stale-while-revalidate（数据写入时打脏标记、下一次读后台重算），
-    读路径永不阻塞。但**进程内还没有值**时第一个读会同步算一次，而那正好是
-    「重启后第一次打开市场常识页」。这里抢在那个请求之前把它算完。
-
-    daemon 线程，失败只记日志：预热不改变任何判定，只是把成本挪到没人等的时刻。
-    """
-    def _run() -> None:
-        try:
-            from app.services.market_percentiles import build_crowding_verdict
-
-            verdict = build_crowding_verdict(repo)
-            logger.info("crowding verdict warmup: n=%s", verdict.get("n"))
-        except Exception as exc:  # noqa: BLE001 — 预热失败不影响任何功能
-            logger.warning("crowding verdict warmup failed: %s", exc)
-
-    import threading
-
-    threading.Thread(target=_run, name="crowding-warm", daemon=True).start()
 
 
 def _start_provider_warmup() -> None:
@@ -327,19 +282,9 @@ async def _application_lifespan(app: FastAPI):
     # instruments/index/ETF 仍同步 (毫秒级)。应用立即 ready, 指标算完后自动替换。
     repo.refresh_cache(background=True)
 
-    # 对手盘模型预热 — 一次读 250 个日线分区 + 242 个龙虎榜 JSON, 9p 上实测 6.5s。
-    # 不预热的话「博弈链路」页首次打开要转 6 秒; 预热是 daemon 线程, 失败只记日志。
-    _start_table_game_warmup(repo.store.data_dir)
-
     # 交易日历预热 — kline_daily 的 246 个月分区逐个读 date 列要 19.5s,
-    # 冷启动后首次打开龙虎榜/博弈链路会卡在它上面。与上面两个预热互不阻塞。
+    # 冷启动后首次打开龙虎榜会卡在它上面。与上面两个预热互不阻塞。
     _start_trading_days_warmup(repo.store.data_dir)
-
-    # 拥挤度判决预热 — 全史 5316 个 enriched 分区、1530 万行、实测 30.8s。
-    # 它本身是 stale-while-revalidate(写入时打脏、下一读后台重算), 但**进程内
-    # 还没有值**时第一个读会同步算 —— 那正好是「重启后第一次打开常识页」。
-    # 放到后台线程里抢在这个请求之前算完, 失败只记日志。
-    _start_crowding_warmup(repo)
 
     # 视图按需挂载后的补充预热: 只有首屏真正用到的那几张 (kline_index_daily
     # 257 个分区 3.75s + 四张字典表各 0.01s) 值得抢在用户前面挂;
@@ -938,8 +883,6 @@ app.include_router(alerts.router)
 app.include_router(events.router)
 app.include_router(rps.router)
 app.include_router(sector_rotation.router)
-app.include_router(table_game.router)
-app.include_router(case_lab.router)
 app.include_router(shortline_radar.router)
 app.include_router(shortline_radar.legacy_router)
 
