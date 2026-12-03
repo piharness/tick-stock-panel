@@ -50,7 +50,7 @@ import polars as pl
 
 from app.decision import bars
 from app.parquet import scan_enriched_parquet
-from app.tickflow.partitions import iter_partition_dirs, parse_partition_range
+from app.tickflow.partitions import iter_partition_dirs, parse_partition_range, partition_index
 
 #: 策略身份。账本按这个 id 分组 p_win，不同口径的胜率不可混算。
 L1_STRATEGY_ID = "l1_gap_reversal"
@@ -99,7 +99,7 @@ class _Mats:
 # ---------------------------------------------------------------------------
 
 _CACHE_LOCK = threading.Lock()
-_CACHE: dict[tuple[str, float], tuple[pl.DataFrame, _Mats]] = {}
+_CACHE: dict[tuple[str, float, str | None], tuple[pl.DataFrame, _Mats]] = {}
 
 
 def _window(data_dir: Path, as_of: str, days: int) -> tuple[str, list[Path]]:
@@ -144,14 +144,15 @@ def _next_session(data_dir: Path, as_of: str) -> str | None:
 
 
 def _panel(data_dir: Path, *, files: list[Path] | None = None) -> tuple[pl.DataFrame, _Mats]:
-    """读 enriched 日线并网格化。全量按 (目录, mtime) 缓存一次。
+    """读 enriched 日线并网格化。全量按 (目录, 父目录 mtime, 最新分区日) 缓存一次。
 
     `files` 非空时只读这些分区，**不进缓存**：它便宜（45 天约 1% 的行），
     而 `_CACHE.clear()` 只留一份 —— 与全量共用会互相踢掉，让「先看板再回测」
     变成两次 29s。
 
-    缓存键用目录 mtime 而不是日期列表：新增一个 `date=` 子目录会更新父目录
-    mtime，而列出 370 个子目录在 9p 挂载上要 stat 370 次（实测秒级）。
+    最新分区日取自 `partition_index`：它已按父目录签名缓存，命中后还会补探
+    次日/再次日/当前日。只看父目录 mtime 会漏掉「同一时间粒度内新建的日分区」，
+    而那正是 L1 网格少一天、且所有检查都绿的情形。
     """
     base = Path(data_dir) / bars.STOCK_ENRICHED
     if not base.is_dir():
@@ -161,8 +162,11 @@ def _panel(data_dir: Path, *, files: list[Path] | None = None) -> tuple[pl.DataF
         stamp = base.stat().st_mtime
     except OSError:
         stamp = 0.0
-    key = (resolved, stamp)
+    key: tuple[str, float, str | None] | None = None
     if files is None:
+        entries = partition_index(base)
+        latest = entries[-1][0].isoformat() if entries and entries[-1][0] is not None else None
+        key = (resolved, stamp, latest)
         with _CACHE_LOCK:
             hit = _CACHE.get(key)
         if hit is not None:
@@ -184,7 +188,7 @@ def _panel(data_dir: Path, *, files: list[Path] | None = None) -> tuple[pl.DataF
     df = df.sort(["symbol", "date"])
 
     mats = _to_mats(df)
-    if files is None:
+    if files is None and key is not None:
         with _CACHE_LOCK:
             _CACHE.clear()  # 只留最新一份：日线每天变，旧网格没有复用价值
             _CACHE[key] = (df, mats)

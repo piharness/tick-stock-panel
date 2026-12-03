@@ -516,3 +516,27 @@ def test_stage_carries_lu_result_through_primary_early_returns(
     assert out["status"] == "no_strategy", out
     assert out["lu_rebound"]["status"] == "created", out
     assert "slate" in out and "settle" in out
+
+
+def test_sessions_sees_new_day_when_parent_mtime_frozen(tmp_path, monkeypatch):
+    """分区清单不能只靠父目录 mtime：同一时间粒度内新建的日期会一直看不见。
+
+    `sessions` 现在走 `partition_index` 的「次日」兜底，不能退回本地
+    (目录, mtime) 缓存。
+    """
+    base = tmp_path / "kline_daily_enriched"
+    (base / "date=2026-12-01").mkdir(parents=True)
+    assert lu_rebound.sessions(tmp_path) == ["2026-12-01"]
+
+    frozen = base.stat()
+    real_stat = Path.stat
+
+    def _frozen_stat(self, *args, **kwargs):
+        if self == base:
+            return frozen
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _frozen_stat)
+
+    (base / "date=2026-12-02").mkdir()
+    assert lu_rebound.sessions(tmp_path) == ["2026-12-01", "2026-12-02"]

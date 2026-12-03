@@ -61,7 +61,6 @@ import argparse
 import hashlib
 import json
 import sys
-import threading
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -71,7 +70,7 @@ import polars as pl
 
 from app.decision import bars
 from app.price_limits import polars_limit_price, polars_price_limit_pct
-from app.tickflow.partitions import iter_partition_dirs, locate_partition_dir, parse_partition_range
+from app.tickflow.partitions import locate_partition_dir, partition_index
 
 #: 策略身份。账本按它分组 p_win 与结算，不同口径的胜率不可混算。
 STRATEGY_ID = "lu_t1_crash_rebound"
@@ -112,39 +111,17 @@ class LuReboundError(ValueError):
 # 交易日与分区
 # ---------------------------------------------------------------------------
 
-_SESSION_LOCK = threading.Lock()
-_SESSION_CACHE: dict[tuple[str, int], list[str]] = {}
-
-
 def sessions(data_dir: Path) -> list[str]:
-    """enriched 已落盘的交易日（ISO，升序）。缓存键 = (目录, 父目录 mtime)。
+    """enriched 已落盘的交易日（ISO，升序）。
 
-    与 `slate._session_dates` 同策略：新增一个 `date=` 子目录会更新父目录
-    mtime，键变即失效，不靠手工 `clear()`——那种缓存迟早有一处忘了清，
-    而这里的失效由文件系统保证。
+    分区清单统一走 `partition_index`（含次日/再次日/当前日兜底），不再在这里
+    维护第二份 (目录, mtime) 缓存 —— 两套判据迟早会分叉。
     """
     base = Path(data_dir) / bars.STOCK_ENRICHED
-    if not base.is_dir():
+    entries = partition_index(base)
+    if not entries:
         return []
-    try:
-        stamp = base.stat().st_mtime_ns
-    except OSError:
-        stamp = 0
-    key = (str(base.resolve()), stamp)
-    with _SESSION_LOCK:
-        hit = _SESSION_CACHE.get(key)
-    if hit is not None:
-        return hit
-    out: list[str] = []
-    for part in iter_partition_dirs(base):
-        rng = parse_partition_range(part.name)
-        if rng is not None:
-            out.append(rng[0].isoformat())
-    out.sort()
-    with _SESSION_LOCK:
-        _SESSION_CACHE.clear()
-        _SESSION_CACHE[key] = out
-    return out
+    return sorted(first.isoformat() for first, _last, _path in entries if first is not None)
 
 
 def _partition_files(data_dir: Path, days: Iterable[str]) -> list[Path]:

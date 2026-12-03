@@ -60,13 +60,12 @@ import json
 import logging
 import os
 import sys
-import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.decision import bars, l1_cohort
-from app.tickflow.partitions import iter_partition_dirs, parse_partition_range
+from app.tickflow.partitions import partition_index
 
 logger = logging.getLogger(__name__)
 
@@ -112,42 +111,16 @@ def slate_path(data_dir: Path, as_of: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-#: 分区日期列表的进程内缓存。键 = (目录, 父目录 mtime)。
-#:
-#: 为什么需要：`iter_partition_dirs()` 必须**列完** 600 个目录（scandir 本身
-#: 在 D 盘实测 0.2s），不是「扫几个付几个」。而 `/api/decision/slate` 每次
-#: 请求都要判新鲜度，0.2s 相当于把 overview 刚优化掉的 0.45s 又还回去一半。
-#:
-#: 为什么能自失效：新增一个 `date=` 子目录会更新父目录 mtime，键变 ⇒ 重列。
-#: **不靠手工调用 clear()**——那种缓存迟早会有一处忘了清，而这里的失效
-#: 由文件系统保证。只留最新一份，与 `l1_cohort._CACHE` 同策略。
-_DIRS_LOCK = threading.Lock()
-_DIRS_CACHE: dict[tuple[str, int], list[str]] = {}
-
-
+#: 分区清单统一走 `partition_index`（父目录签名 + 次日/再次日/当前日兜底），
+#: 不在这里维护第二份 (目录, mtime) 缓存 —— 两套判据迟早会分叉。
 def _session_dates(data_dir: Path) -> list[str]:
-    """enriched 的全部交易日（升序）。缓存键带父目录 mtime。"""
+    """enriched 的全部交易日（升序）。"""
     base = Path(data_dir) / bars.STOCK_ENRICHED
-    if not base.is_dir():
+    entries = partition_index(base)
+    if not entries:
         return []
-    try:
-        stamp = base.stat().st_mtime_ns
-    except OSError:
-        stamp = 0.0
-    key = (str(base.resolve()), stamp)
-    with _DIRS_LOCK:
-        hit = _DIRS_CACHE.get(key)
-    if hit is not None:
-        return hit
-    dates: list[str] = []
-    for part in iter_partition_dirs(base):
-        rng = parse_partition_range(part.name)
-        if rng is not None:
-            dates.append(rng[0].isoformat())
+    dates = [first.isoformat() for first, _last, _path in entries if first is not None]
     dates.sort()
-    with _DIRS_LOCK:
-        _DIRS_CACHE.clear()
-        _DIRS_CACHE[key] = dates
     return dates
 
 

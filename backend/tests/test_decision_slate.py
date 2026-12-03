@@ -608,3 +608,27 @@ def test_real_data_has_no_hole_before_the_newest_session():
         f"这些交易日没有可执行名单：{holes}。"
         "补算：python -m app.decision.slate --backfill --lookback 20"
     )
+
+
+def test_session_dates_sees_new_day_when_parent_mtime_frozen(tmp_path, monkeypatch):
+    """分区清单不能只靠父目录 mtime：同一时间粒度内新建的日期会一直看不见。
+
+    `_session_dates` 现在走 `partition_index` 的「次日」兜底，不能退回本地
+    (目录, mtime) 缓存。
+    """
+    base = tmp_path / "kline_daily_enriched"
+    (base / "date=2026-12-01").mkdir(parents=True)
+    assert slate._session_dates(tmp_path) == ["2026-12-01"]
+
+    frozen = base.stat()
+    real_stat = Path.stat
+
+    def _frozen_stat(self, *args, **kwargs):
+        if self == base:
+            return frozen
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _frozen_stat)
+
+    (base / "date=2026-12-02").mkdir()
+    assert slate._session_dates(tmp_path) == ["2026-12-01", "2026-12-02"]
