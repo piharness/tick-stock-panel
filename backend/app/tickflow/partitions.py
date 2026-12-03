@@ -34,6 +34,13 @@ def month_label(day: date) -> str:
     return f"{day.year:04d}-{day.month:02d}"
 
 
+def _next_month_start(day: date) -> date:
+    """某月第一天 → 下月第一天（月分区兜底探测用）。"""
+    if day.month == 12:
+        return date(day.year + 1, 1, 1)
+    return date(day.year, day.month + 1, 1)
+
+
 def partition_dirname(table: str, day: date) -> str:
     """某表某个交易日所在的分区目录名。写侧与"定位某日分区"的读侧共用。"""
     if is_monthly_daily_table(table):
@@ -119,13 +126,14 @@ def iter_partition_dirs(base: Path) -> list[Path]:
     return out
 
 
-#: 表目录 → (目录签名, 有序分区清单, 最新的日分区日)。见 `partition_index`。
+#: 表目录 → (目录签名, 有序分区清单, 最新的日分区日, 最新的月分区月首日)。见 `partition_index`。
 _INDEX_LOCK = threading.Lock()
 _INDEX_CACHE: dict[
     str,
     tuple[
         tuple[int, int],
         tuple[tuple[date | None, date | None, Path], ...],
+        date | None,
         date | None,
     ],
 ] = {}
@@ -153,9 +161,10 @@ def partition_index(
     但那种变化不影响"有哪些分区"，本来就该命中。
 
     签名之外的兜底：文件时间戳有 10ms 级粒度（Windows 约 15ms），同一时刻批量
-    建目录时签名可能不变。日分区只会**接着最后一天往后长**，所以命中后再 stat
-    一次 `最新日 + 1 天`：存在就说明漏看了，就地重建。一次 stat 换掉"新分区
-    永远不可见"这类静默丢行。
+    建目录时签名可能不变。日分区只会**接着最后一天往后长**，命中后再 stat 一次
+    `最新日 + 1 天`；月分区（`kline_daily`）只会**接着最后一个月往后长**，命中后
+    stat 一次 `下一月`。两种布局各探一次（纯日/纯月布局仍只有一次 stat），存在
+    就说明漏看了，就地重建。换掉"新分区永远不可见"这类静默丢行。
 
     返回 `None` 表示目录读不到（表不存在/权限），调用方回退整表 glob；返回空元组
     表示目录可读但没有分区 —— 正确答案就是空，不要回退去全扫。
@@ -172,13 +181,18 @@ def partition_index(
     with _INDEX_LOCK:
         hit = _INDEX_CACHE.get(key)
     if hit is not None and hit[0] == signature:
-        entries, newest = hit[1], hit[2]
-        # 月分区没有"下一天"的概念，只在日分区上做这段探测。
-        if newest is None or not (base / f"date={(newest + timedelta(days=1)).isoformat()}").is_dir():
+        entries, newest_day, newest_month = hit[1], hit[2], hit[3]
+        grew = False
+        if newest_day is not None:
+            grew = (base / f"date={(newest_day + timedelta(days=1)).isoformat()}").is_dir()
+        if not grew and newest_month is not None:
+            grew = (base / f"date={month_label(_next_month_start(newest_month))}").is_dir()
+        if not grew:
             return entries
 
     entries: list[tuple[date | None, date | None, Path]] = []
-    newest: date | None = None
+    newest_day: date | None = None
+    newest_month: date | None = None
     try:
         with os.scandir(base) as scanned:
             for entry in scanned:
@@ -191,14 +205,17 @@ def partition_index(
                     entries.append((None, None, Path(entry.path)))
                     continue
                 entries.append((rng[0], rng[1], Path(entry.path)))
-                if rng[0] == rng[1] and (newest is None or rng[0] > newest):
-                    newest = rng[0]
+                if rng[0] == rng[1]:
+                    if newest_day is None or rng[0] > newest_day:
+                        newest_day = rng[0]
+                elif newest_month is None or rng[0] > newest_month:
+                    newest_month = rng[0]
     except OSError:
         return None
     entries.sort(key=lambda e: (e[0] or date.min, e[2].name))
     frozen = tuple(entries)
     with _INDEX_LOCK:
-        _INDEX_CACHE[key] = (signature, frozen, newest)
+        _INDEX_CACHE[key] = (signature, frozen, newest_day, newest_month)
     return frozen
 
 

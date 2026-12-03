@@ -20,6 +20,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from app.tickflow.partitions import partition_index
 from app.tickflow.repository import DataStore, KlineRepository
 
 TABLE = "kline_daily_enriched"
@@ -188,3 +189,35 @@ def test_partition_index_sees_new_day_even_when_dir_time_does_not_move(repo, tmp
     os.utime(base, ns=(before.st_atime_ns, before.st_mtime_ns))
 
     assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 4))) == 3
+
+
+def test_partition_index_sees_new_month_even_when_dir_time_does_not_move(tmp_path, monkeypatch):
+    """月分区的同日兜底: kline_daily 按月长, 新月份目录可能不推进父目录签名。
+
+    日分区探「最新日+1」; 月分区必须探「最新月的下一月」。少了这一手, 每月
+    第一个交易日新建的 date=YYYY-MM 会一直读不到, 而所有检查都是绿的。
+    """
+    base = tmp_path / "kline_daily"
+    for month in ("2026-10", "2026-11"):
+        (base / f"date={month}").mkdir(parents=True)
+
+    # 冻结签名: 之后新增月份目录也不让 (mtime_ns, size) 变化, 逼 partition_index
+    # 只能靠「下一月」探测发现新分区 (照现有日分区用例还原 mtime 的做法在
+    # 目录 size 可能变化时测不出这条路径)。
+    frozen = base.stat()
+    real_stat = Path.stat
+
+    def _frozen_stat(self, *args, **kwargs):
+        if self == base:
+            return frozen
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _frozen_stat)
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-10", "date=2026-11"]
+
+    (base / "date=2026-12").mkdir()
+
+    assert [e[2].name for e in partition_index(base)] == [
+        "date=2026-10", "date=2026-11", "date=2026-12",
+    ]
