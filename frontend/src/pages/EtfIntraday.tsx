@@ -20,6 +20,7 @@ import {
   type EtfIntradayMapRow,
   type EtfIntradayPayload,
   type EtfIntradayShapeCell,
+  type PaperOverview,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { Badge, Callout, PageFrame, Panel, StatStrip, Tabs } from '@/components/ui'
@@ -161,14 +162,21 @@ function Scatter({ rows }: { rows: EtfIntradayMapRow[] }) {
 }
 
 // ---------- 视图 1：今天 ----------
-function TodayView({ d, holdings, onPreview }: {
+function TodayView({ d, holdings, paper, onPreview }: {
   d: EtfIntradayPayload
   holdings: Record<string, { codes: string[]; names: string[] }> | undefined
+  paper: PaperOverview | undefined
   onPreview: (symbol: string, name?: string) => void
 }) {
   const t = d.today
   const [open, setOpen] = useState<string | null>(null)
   const actionable = t.rows.filter(r => r.verdict === '核心' || r.verdict === '卫星')
+  const held = useMemo(() => {
+    const m = new Map<string, { pnl_pct: number; qty: number; avg_cost: number }>()
+    for (const h of paper?.holdings ?? []) m.set(h.symbol, { pnl_pct: h.pnl_pct, qty: h.qty, avg_cost: h.avg_cost })
+    return m
+  }, [paper])
+  const nHeld = held.size
 
   return (
     <div className="space-y-4">
@@ -185,6 +193,10 @@ function TodayView({ d, holdings, onPreview }: {
         <b>今天（{t.asof ?? '--'}）有 {actionable.length} 个可下注。</b>
         位置门槛按象限分：核心仓 dd ≤ −30%、卫星仓 −50% &lt; dd ≤ −35%、观察仓 dd ≤ −45%。
         这不是原有的「一刀切 −35%~−50%」，而是按「跌的原因」定的——低波行业跌 35% 已经是冲击，高波行业跌 35% 只是周期中段。
+        <span className="block mt-1 text-muted">
+          执行状态读自模拟盘：当前 <b className="text-text">{nHeld}</b> 笔持仓
+          {nHeld === 0 && '——今天还没入场，下表全部是「未执行」'}。
+        </span>
       </Callout>
 
       <Panel title="可下注" hint="按档位 → 位置排序" flush>
@@ -197,14 +209,15 @@ function TodayView({ d, holdings, onPreview }: {
                 <Th>dd52</Th>
                 <Th>vol 分位</Th>
                 <Th>趋势 / 周期</Th>
-                <Th>持有</Th>
+                <Th>计划</Th>
                 <Th>仓位</Th>
+                <Th>状态</Th>
                 <Th align="left">载体</Th>
               </tr>
             </thead>
             <tbody>
               {actionable.length === 0 && (
-                <tr><td className="px-2 py-3 text-[12px] text-muted text-left" colSpan={8}>今天没有符合条件的行业——这是常态，不是异常。</td></tr>
+                <tr><td className="px-2 py-3 text-[12px] text-muted text-left" colSpan={9}>今天没有符合条件的行业——这是常态，不是异常。</td></tr>
               )}
               {actionable.map(r => {
                 const h = r.carrier ? holdings?.[r.carrier] : undefined
@@ -219,6 +232,18 @@ function TodayView({ d, holdings, onPreview }: {
                       <Td className="tabular-nums text-muted">{bp(r.trend)}% / {r.cyc.toFixed(0)}</Td>
                       <Td className="text-muted">{r.hold}</Td>
                       <Td className="tabular-nums">{(r.pos * 100).toFixed(0)}%</Td>
+                      <Td>
+                        {(() => {
+                          const h = r.carrier ? held.get(r.carrier) : undefined
+                          if (!h) return <span className="text-[11px] text-muted">未执行</span>
+                          const pctv = Math.abs(h.pnl_pct) < 1 ? h.pnl_pct * 100 : h.pnl_pct
+                          return (
+                            <span className={`text-[11px] tabular-nums ${pctv >= 0 ? 'text-bull' : 'text-bear'}`}>
+                              {pctv > 0 ? '+' : ''}{pctv.toFixed(1)}%
+                            </span>
+                          )
+                        })()}
+                      </Td>
                       <Td align="left">
                         {r.carrier ? (
                           <div className="flex items-center gap-2">
@@ -248,7 +273,7 @@ function TodayView({ d, holdings, onPreview }: {
                     </tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={8} className="px-2 py-2 bg-elevated/40 border-b border-border/60">
+                        <td colSpan={9} className="px-2 py-2 bg-elevated/40 border-b border-border/60">
                           {h && h.codes.length > 0 ? (
                             <div>
                               <div className="text-[10px] text-muted mb-1.5">
@@ -819,6 +844,12 @@ export function EtfIntraday() {
     staleTime: 30 * 60_000,
     retry: false,
   })
+  const { data: paper } = useQuery({
+    queryKey: QK.paperOverview('default'),
+    queryFn: () => api.paperOverview('default'),
+    staleTime: 60_000,
+    retry: false,
+  })
   const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
   const stale = !!data && data.lag_sessions > 0
   const today = useMemo(() => data?.today, [data])
@@ -860,7 +891,7 @@ export function EtfIntraday() {
       {data && !isLoading && (
         <>
           {tab === 'today' && (
-            <TodayView d={data} holdings={holdings?.items} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
+            <TodayView d={data} holdings={holdings?.items} paper={paper} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
           )}
           {tab === 'timing' && <TimingView d={data} />}
           {tab === 'shape' && <ShapeView d={data} />}
