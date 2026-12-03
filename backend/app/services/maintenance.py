@@ -203,7 +203,7 @@ def market_status(data_dir: Path) -> tuple[bool | None, str]:
     """行情域「还缺不缺」：True=落后, False=已齐, None=判不了(体检不可用)。
 
     返回 `(stale, detail)`。这是**唯一**的行情域判据，两个消费方共用:
-      - `daily_pipeline._pipeline_catchup_needed`（20:40 要不要补跑）；
+      - `daily_pipeline._market_data_reconciler_item`（行情管道自愈补跑的 verify）；
       - 盘后 lab 链的兜底触发（数据没齐就不该挖/不该复验，否则拿旧数据造证据）。
     两处对「今天齐没齐」必须同口径 —— 否则一个说「补」、另一个说「开工」。
     """

@@ -7610,7 +7610,7 @@ export interface PipelineJob {
   id: string
   /** 任务类别：历史列表与进度面板按它分流（清库不能挂在盘后同步上）。 */
   kind: JobKind
-  /** 触发来源：调度 job_id（如 decision_slate_finalize）、"manual"、reconciler item id。 */
+  /** 触发来源：调度 job_id（如 daily_pipeline）、"manual"、reconciler item id。 */
   source?: string | null
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   stage: string

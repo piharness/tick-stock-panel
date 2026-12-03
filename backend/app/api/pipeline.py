@@ -40,9 +40,9 @@ async def run_now(request: Request) -> dict:
 def get_schedule() -> dict:
     """今日自动化时刻表（纯读、无副作用）。
 
-    与 `/run` 的「执行」正交：这里只回答「今天有哪些自动任务、各在几点跑」，供前端
-    把「还没到点的任务」补进今日作战地图。时刻的权威来自 `LADDER_OFFSETS` + 管道
-    时刻偏好，由 `daily_pipeline.pipeline_schedule()` 与注册处共用同一份定义。
+    与 `/run` 的「执行」正交：这里只回答「今天有哪些绝对时刻自动任务、各在几点跑」，
+    供前端把「还没到点的任务」补进今日作战地图。盘后产出物由 reconciler 判据驱动，
+    没有固定时刻，由执行记录（source=item id）呈现。
     """
     return daily_pipeline.pipeline_schedule()
 
