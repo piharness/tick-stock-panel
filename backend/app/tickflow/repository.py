@@ -3285,9 +3285,13 @@ class KlineRepository:
         tmp = out.with_name(out.name + ".tmp")
         df.write_parquet(tmp)
         replace_with_retry(tmp, out)
+        from app import manifest
         from app.table_writer import record
 
         record(out, df)
+        # 自证证据：金级资产（kline_daily）随产物同提交点写 manifest。
+        # 缺 manifest = 缺产物（writer 在字节与 manifest 之间崩溃时按缺处理）。
+        manifest.record_manifest(out, df)
 
     def _write_daily_partition(self, df: pl.DataFrame, table: str) -> None:
         """按分区写入 parquet (kline_daily 按月、其余按日)，支持 merge-upsert。"""
