@@ -101,13 +101,18 @@ def audit_snapshot(*, ttl: float = _AUDIT_TTL_S) -> dict[str, Any] | None:
 
 
 def _day_partition_has_data(part_dir: Path) -> bool:
-    """日分区「这一天真的落了数据」：至少一个 parquet 能读出非空行。
+    """日分区「这一天真的落了数据」：优先 manifest（自证证据，O(1) stat），
+    无 manifest 的金级/历史分区回退读 parquet 一行。
 
-    只读一行、只读一个文件，不读整表 —— 这是「目录在 ≠ 数据在」的最便宜证据。
     读失败 / 空表 / 半写损坏一律 False：宁可判「落后」也不判「已齐」（fail-closed）。
     这正是 2026-12-03 假绿的根：`date=YYYY-MM-DD` 目录被建了出来但里面没有数据，
     旧的 `is_dir()` 却把它当成「已到当日」。
     """
+    from app import manifest
+
+    m = manifest.read_manifest(part_dir)
+    if m is not None:
+        return bool(m.get("rows"))
     try:
         import polars as pl
 
@@ -144,8 +149,30 @@ def _partition_table_asof(data_dir: Path, table: str) -> str | None:
     return _scan_latest_asof(base)
 
 
+def _month_partition_asof(part_dir: Path) -> str | None:
+    """月分区（kline_daily）的最新数据日：优先 manifest（自证，O(1)），历史分区回退读 date 列。
+
+    manifest 的 `date_max` 与落盘 frame 的 `date.max()` 同源（同一次写），所以等价；
+    没 manifest 的是本模块上线前落盘的历史分区，回退读 date 列（一次 O(n)，之后分区
+    被重写时自然补上 manifest）。
+    """
+    from app import manifest
+
+    m = manifest.read_manifest(part_dir)
+    if m is not None and m.get("date_max"):
+        return str(m["date_max"])[:10]
+    try:
+        import polars as pl
+
+        frame = pl.read_parquet(next(part_dir.glob("*.parquet")), columns=["date"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("maintenance: 读取 %s 最新分区失败：%s", part_dir, exc)
+        return None
+    return str(frame["date"].max())[:10] if frame.height else None
+
+
 def _scan_latest_asof(base: Path) -> str | None:
-    """兜底：扫全部日期目录取最新一个（日分区读名字，月分区读 date 列）。
+    """兜底：扫全部日期目录取最新一个（日分区读名字，月分区读 manifest/date 列）。
 
     日分区只认「真的落了数据」的目录 —— 空目录/半写目录跳过，取上一个有数据的，
     否则「最新目录空」会把 asof 顶到当天、判成假绿。
@@ -159,15 +186,9 @@ def _scan_latest_asof(base: Path) -> str | None:
             if _day_partition_has_data(newest):
                 return label
             continue
-        try:
-            import polars as pl
-
-            frame = pl.read_parquet(next(newest.glob("*.parquet")), columns=["date"])
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("maintenance: 读取 %s 最新分区失败：%s", base.name, exc)
-            continue
-        if frame.height:
-            return str(frame["date"].max())[:10]
+        asof = _month_partition_asof(newest)
+        if asof:
+            return asof
     return None
 
 

@@ -516,6 +516,47 @@ def test_scan_latest_asof_skips_empty_newest_day_partition(tmp_path):
     assert svc._scan_latest_asof(base) == "2026-12-02"
 
 
+def _kline_daily_df(symbol: str, day: str):
+    import datetime as _dt
+
+    import polars as pl
+
+    return pl.DataFrame({
+        "symbol": [symbol],
+        "date": [_dt.date.fromisoformat(day)],
+        "open": [10.0], "high": [11.0], "low": [9.0], "close": [10.5],
+        "volume": [1000.0], "amount": [10000.0],
+    })
+
+
+def test_scan_latest_asof_reads_manifest_not_parquet(tmp_path, monkeypatch):
+    """月分区有 manifest 时 asof 走 manifest，绝不读 parquet（读即触发炸弹）。"""
+    import polars as pl
+
+    from app.tickflow.repository import DataStore, KlineRepository
+
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_daily(_kline_daily_df("600519.SH", "2026-12-03"))
+
+    def _boom(*_a, **_k):
+        raise AssertionError("不应读 parquet，应读 manifest")
+
+    monkeypatch.setattr(pl, "read_parquet", _boom)
+
+    assert svc._scan_latest_asof(tmp_path / "kline_daily") == "2026-12-03"
+
+
+def test_scan_latest_asof_falls_back_without_manifest(tmp_path):
+    """历史月分区（无 manifest）仍回退读 date 列，不误判缺件。"""
+    import polars as pl
+
+    part = tmp_path / "kline_daily" / "date=2026-11"
+    part.mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-11-27"], "symbol": ["a"]}).write_parquet(part / "part.parquet")
+
+    assert svc._scan_latest_asof(tmp_path / "kline_daily") == "2026-11-27"
+
+
 def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
     """物化只有**一个**收口：run_all 外层包一层，任何正常返回都要走到。
 
