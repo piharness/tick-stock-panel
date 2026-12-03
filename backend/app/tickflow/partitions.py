@@ -47,6 +47,30 @@ def _month_start(day: date) -> date:
     return date(day.year, day.month, 1)
 
 
+def _day_growth_probe(base: Path, newest_day: date | None) -> bool:
+    """日分区是否长出了缓存没看见的新一天。
+
+    先探次日；缓存落后不止一天再探再次日；仍没有就按**当前自然日**兜底。
+    缓存已超过当前日（未来分区）时不探测。
+    """
+    today = cn_today()
+    if newest_day is None:
+        return (base / f"date={today.isoformat()}").is_dir()
+    if newest_day > today:
+        return False
+
+    probe = newest_day + timedelta(days=1)
+    if (base / f"date={probe.isoformat()}").is_dir():
+        return True
+    if today > probe:
+        probe += timedelta(days=1)
+        if (base / f"date={probe.isoformat()}").is_dir():
+            return True
+        if today > probe:
+            return (base / f"date={today.isoformat()}").is_dir()
+    return False
+
+
 def _month_growth_probe(base: Path, newest_month: date | None) -> bool:
     """月分区是否长出了缓存没看见的新月份。
 
@@ -189,12 +213,12 @@ def partition_index(
     但那种变化不影响"有哪些分区"，本来就该命中。
 
     签名之外的兜底：文件时间戳有 10ms 级粒度（Windows 约 15ms），同一时刻批量
-    建目录时签名可能不变。日分区只会**接着最后一天往后长**，命中后再 stat 一次
-    `最新日 + 1 天`；月分区（`kline_daily`）接着最后一个月往后长，命中后先探
-    `下一月`、再探 `下两月`（跨月补数可能跳月），仍没有就按**当前自然月**兜底
-    （跨多月补数）。下月存在时只有一次 stat；当前月落在前两次探测范围内时不重复
-    stat。当前自然月取北京时间 `cn_today()`，服务器时区不参与判定。存在就说明
-    漏看了，就地重建。换掉"新分区永远不可见"这类静默丢行。
+    建目录时签名可能不变。日分区（其余表）命中后先探 `最新日 + 1`，落后不止一天
+    再探 `+2`，仍没有就按**当前自然日**兜底；月分区（`kline_daily`）先探 `下一月`、
+    `下两月`，仍没有就按**当前自然月**兜底。按表名选布局（`kline_daily` 只走月
+    探测，其余只走日探测），正常连续增长通常只有一次 stat，跳日/跳月才多探。
+    当前自然日/月取北京时间 `cn_today()`，服务器时区不参与判定。存在就说明漏看
+    了，就地重建。换掉"新分区永远不可见"这类静默丢行。
 
     返回 `None` 表示目录读不到（表不存在/权限），调用方回退整表 glob；返回空元组
     表示目录可读但没有分区 —— 正确答案就是空，不要回退去全扫。
@@ -212,11 +236,10 @@ def partition_index(
         hit = _INDEX_CACHE.get(key)
     if hit is not None and hit[0] == signature:
         entries, newest_day, newest_month = hit[1], hit[2], hit[3]
-        grew = False
-        if newest_day is not None:
-            grew = (base / f"date={(newest_day + timedelta(days=1)).isoformat()}").is_dir()
-        if not grew:
+        if is_monthly_daily_table(base.name):
             grew = _month_growth_probe(base, newest_month)
+        else:
+            grew = _day_growth_probe(base, newest_day)
         if not grew:
             return entries
 

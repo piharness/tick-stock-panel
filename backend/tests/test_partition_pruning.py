@@ -192,6 +192,39 @@ def test_partition_index_sees_new_day_even_when_dir_time_does_not_move(repo, tmp
     assert len(repo._partition_files_in_range(TABLE, dt.date(2026, 11, 1), dt.date(2026, 11, 4))) == 3
 
 
+def test_partition_index_sees_skipped_day_even_when_dir_time_does_not_move(tmp_path, monkeypatch):
+    """日分区跳日: 只探「次日」会漏掉 11-05（02/03/04 全缺）。
+
+    与月分区同型：次日、再次日、当前自然日各探一次。
+    """
+    base = tmp_path / "kline_daily_enriched"
+    (base / "date=2026-11-01").mkdir(parents=True)
+    _freeze_signature(monkeypatch, base)
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-11-01"]
+
+    (base / "date=2026-11-05").mkdir()  # 跳过 11-02/03/04
+    monkeypatch.setattr(parts, "cn_today", lambda: dt.date(2026, 11, 5))
+
+    assert [e[2].name for e in partition_index(base)] == [
+        "date=2026-11-01", "date=2026-11-05",
+    ]
+
+
+def test_partition_index_sees_first_day_when_dir_time_does_not_move(tmp_path, monkeypatch):
+    """日表还没有任何分区时，第一天目录也不能靠签名发现。"""
+    base = tmp_path / "kline_daily_enriched"
+    base.mkdir()
+    _freeze_signature(monkeypatch, base)
+
+    assert partition_index(base) == ()
+
+    (base / "date=2026-11-05").mkdir()
+    monkeypatch.setattr(parts, "cn_today", lambda: dt.date(2026, 11, 5))
+
+    assert [e[2].name for e in partition_index(base)] == ["date=2026-11-05"]
+
+
 def _freeze_signature(monkeypatch, base: Path) -> None:
     """冻结 base 的 (mtime_ns, size)，逼 partition_index 只能靠「往后探」发现新分区。"""
     frozen = base.stat()
