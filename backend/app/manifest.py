@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -44,12 +44,15 @@ logger = logging.getLogger(__name__)
 #:     已在该处挂了 record_manifest；
 #:   - 分钟族（kline_minute/kline_5min）：走 `kline_sync._atomic_write_parquet`，
 #:     frame 无 `date` 列（canonical 用 `datetime`），由 record_manifest 的
-#:     datetime 分支推导覆盖日。
+#:     datetime 分支推导覆盖日；
+#:   - regime_history：单文件资产（无分区层），走 `regime_builder._write_regime_history`，
+#:     表名由 record_manifest 的单文件分支（`_resolve_asset`）推导。
 MANIFEST_ASSETS: frozenset[str] = frozenset(
     {
         "kline_daily", "kline_etf_daily", "kline_index_daily",
         "kline_daily_enriched", "kline_etf_enriched", "kline_index_enriched",
         "kline_minute", "kline_5min",
+        "regime_history",
     },
 )
 
@@ -126,19 +129,39 @@ def covers_day(payload: dict[str, Any], day: str) -> bool:
     return str(lo)[:10] <= day <= str(hi)[:10]
 
 
+def _resolve_asset(out: Path) -> tuple[str, Path] | None:
+    """(table, partition_dir) 推导：分区表 vs 单文件资产。
+
+    两种布局：
+    - 分区表：``<data>/<table>/<partition>/part.parquet`` → table = 分区目录的父目录名；
+    - 单文件资产（regime_history）：``<data>/<asset>/part.parquet`` → table = 目录名本身。
+
+    不靠目录名形态区分（月分区是 ``YYYY-MM``、日分区是 ``date=...``，形态不统一），
+    而靠「哪一层名在 MANIFEST_ASSETS 里」：先看父目录名（分区表），再看目录名本身
+    （单文件）。都命中不了 → None（清单外，no-op）。
+    """
+    parent = out.parent
+    if parent.parent.name in MANIFEST_ASSETS:
+        return parent.parent.name, parent
+    if parent.name in MANIFEST_ASSETS:
+        return parent.name, parent
+    return None
+
+
 def record_manifest(out: Path, frame: pl.DataFrame | None) -> None:
     """在 ``out``（part.parquet）旁写 manifest。只对金级资产、且 frame 非空生效。
 
     只失败不抛出：manifest 缺失只让读方降级为「未自证」，不该让一次数据写入失败。
     缺 manifest = 缺产物，这是 fail-closed 的安全方向。
 
-    覆盖日推导：日K族用 `date` 列；分钟族（kline_minute/kline_5min）frame 无 `date`
-    列（canonical 用 `datetime`），退 `datetime.dt.date()` 去重。
+    表名推导见 `_resolve_asset`（分区表 / 单文件资产）。覆盖日推导：日K族与 regime 用
+    `date` 列；分钟族（kline_minute/kline_5min）frame 无 `date` 列（canonical 用
+    `datetime`），退 `datetime.dt.date()` 去重。
     """
-    partition_dir = out.parent
-    table = partition_dir.parent.name
-    if table not in MANIFEST_ASSETS:
+    resolved = _resolve_asset(out)
+    if resolved is None:
         return
+    table, partition_dir = resolved
     if frame is None or frame.is_empty():
         return
     if "date" in frame.columns:

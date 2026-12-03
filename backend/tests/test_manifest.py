@@ -53,9 +53,12 @@ def test_append_daily_rewrites_manifest_on_append(tmp_path: Path):
 
 
 def test_non_gold_table_does_not_write_manifest(tmp_path: Path):
-    part_dir = tmp_path / "kline_etf_daily" / "date=2026-12"
+    """清单外的表即使 part.parquet 真实存在也不写 manifest（真 no-op，非 stat 失败）。"""
+    part_dir = tmp_path / "instrument" / "date=2026-12"
     part_dir.mkdir(parents=True)
-    manifest.record_manifest(part_dir / "part.parquet", _daily_df(["510300.SH"], "2026-12-03"))
+    df = _daily_df(["510300.SH"], "2026-12-03")
+    df.write_parquet(part_dir / "part.parquet")
+    manifest.record_manifest(part_dir / "part.parquet", df)
 
     assert manifest.read_manifest(part_dir) is None
 
@@ -191,3 +194,21 @@ def test_5min_atomic_write_writes_manifest(tmp_path: Path):
     assert m is not None
     assert m["asset"] == "kline_5min"
     assert m["days"] == ["2026-12-03"]
+
+
+def test_regime_single_file_writes_manifest(tmp_path: Path):
+    """单文件资产（regime_history）无分区层，manifest 落同目录、days 覆盖全历史。"""
+    from app.services import regime_builder
+
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [dt.date(2026, 1, 1), dt.date(2026, 1, 2)],
+        "state": ["strong", "range"],
+    }))
+
+    m = manifest.read_manifest(tmp_path / "regime_history")
+    assert m is not None
+    assert m["asset"] == "regime_history"
+    assert m["days"] == ["2026-01-01", "2026-01-02"]
+    assert m["date_min"] == "2026-01-01"
+    assert m["date_max"] == "2026-01-02"
+    assert m["rows"] == 2

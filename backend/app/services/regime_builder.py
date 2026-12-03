@@ -23,6 +23,7 @@ from pathlib import Path
 
 import polars as pl
 
+from app import manifest
 from app.market_time import cn_today
 from app.services.fs_utils import atomic_write_parquet, atomic_write_text
 
@@ -545,6 +546,18 @@ def regime_path(data_dir: Path) -> Path:
     return data_dir / REGIME_DIR / "part.parquet"
 
 
+def _write_regime_history(data_dir: Path, df: pl.DataFrame) -> None:
+    """原子写 regime_history 并落 manifest（单文件资产自证）。
+
+    regime 无分区层（``data/regime_history/part.parquet``），manifest 落同目录
+    ``manifest.json``，``days`` 覆盖全历史；与写是同一提交点，读方 O(1) 判覆盖。
+    """
+    p = regime_path(data_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_parquet(df, p)
+    manifest.record_manifest(p, df)
+
+
 # (path, mtime_ns, size) 签名缓存 — regime 三个端点每请求各读一次全量 parquet,
 # 重算/导入改变文件后 mtime 变化自动失效; Polars 帧由调用方只读 (操作均为函数式)
 _REGIME_HISTORY_CACHE: pl.DataFrame | None = None
@@ -591,7 +604,7 @@ def refresh_phase_labels(data_dir: Path, *, start: date | None = None) -> int:
         return 0
     if start is not None:
         labeled = pl.concat([df.filter(pl.col("date") < start), labeled.filter(pl.col("date") >= start)], how="diagonal_relaxed").sort("date")
-    atomic_write_parquet(labeled, regime_path(data_dir))
+    _write_regime_history(data_dir, labeled)
     return labeled.height
 
 
@@ -600,7 +613,7 @@ def replace_regime_range(data_dir: Path, start: date, end: date, new_rows: pl.Da
     old = load_regime_history(data_dir)
     kept = old.filter(~pl.col("date").is_between(start, end)) if not old.is_empty() else old
     combined = pl.concat([kept, new_rows], how="diagonal_relaxed").sort("date")
-    atomic_write_parquet(combined, regime_path(data_dir))
+    _write_regime_history(data_dir, combined)
 
 
 def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
@@ -612,8 +625,6 @@ def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
     """
     if new_rows.is_empty() or "date" not in new_rows.columns:
         return
-    p = regime_path(data_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
     new_dates = set(new_rows["date"].to_list())
     old = load_regime_history(data_dir)
     if old.is_empty():
@@ -635,7 +646,7 @@ def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
         combined = pl.concat([kept, new_rows], how="vertical_relaxed")
     combined = combined.sort("date").unique(subset=["date"], keep="last")
     # 原子写: 半截文件会让 load_regime_history 返回空表, 下一次 upsert 只写回本批新行
-    atomic_write_parquet(combined, p)
+    _write_regime_history(data_dir, combined)
 
 
 def get_regime_coverage(data_dir: Path) -> dict:

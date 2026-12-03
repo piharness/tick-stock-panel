@@ -82,3 +82,53 @@ def test_daily_holes_no_holes_returns_empty(tmp_path: Path):
     assert reconcile.daily_holes(
         tmp_path, "kline_daily", ["2026-12-01", "2026-12-02", "2026-12-03"],
     ) == []
+
+
+def _regime_df(days: list[str]) -> pl.DataFrame:
+    return pl.DataFrame({
+        "date": [dt.date.fromisoformat(d) for d in days],
+        "state": ["range"] * len(days),
+    })
+
+
+def test_single_file_holes_manifest_first_not_parquet(tmp_path: Path, monkeypatch):
+    """单文件资产有 manifest 时判洞读 days，不读 parquet（读即触发炸弹）。"""
+    from app.services import regime_builder
+
+    regime_builder.upsert_regime_history(
+        tmp_path, _regime_df(["2026-12-01", "2026-12-03"]),  # 中间缺 12-02
+    )
+
+    def _boom(*_a, **_k):
+        raise AssertionError("不应读 parquet，应读 manifest")
+
+    monkeypatch.setattr(pl, "read_parquet", _boom)
+
+    holes = reconcile.single_file_holes(
+        tmp_path, "regime_history", ["2026-12-01", "2026-12-02", "2026-12-03"],
+    )
+    assert holes == ["2026-12-02"]
+
+
+def test_single_file_holes_legacy_fallback_without_manifest(tmp_path: Path):
+    """无 manifest 的单文件资产回退读 part.parquet 的 date 列判洞。"""
+    asset_dir = tmp_path / "regime_history"
+    asset_dir.mkdir(parents=True)
+    _regime_df(["2026-12-01", "2026-12-03"]).write_parquet(asset_dir / "part.parquet")
+
+    holes = reconcile.single_file_holes(
+        tmp_path, "regime_history", ["2026-12-01", "2026-12-02", "2026-12-03"],
+    )
+    assert holes == ["2026-12-02"]
+
+
+def test_single_file_holes_no_holes_returns_empty(tmp_path: Path):
+    from app.services import regime_builder
+
+    regime_builder.upsert_regime_history(
+        tmp_path, _regime_df(["2026-12-01", "2026-12-02", "2026-12-03"]),
+    )
+
+    assert reconcile.single_file_holes(
+        tmp_path, "regime_history", ["2026-12-01", "2026-12-02", "2026-12-03"],
+    ) == []

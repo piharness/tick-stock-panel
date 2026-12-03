@@ -16,6 +16,8 @@ import logging
 from datetime import date
 from pathlib import Path
 
+import polars as pl
+
 from app import manifest
 from app.tickflow.partitions import locate_partition_dir, partition_dates_or_span
 
@@ -77,3 +79,33 @@ def market_daily_holes(data_dir: Path, expected_days: list[str]) -> dict[str, li
         if holes:
             out[table] = holes
     return out
+
+
+def single_file_holes(
+    data_dir: Path, asset: str, expected_days: list[str], *, parquet_name: str = "part.parquet",
+) -> list[str]:
+    """单文件金级资产（regime_history 等）的洞：应有交易日 − manifest 覆盖日。
+
+    单文件资产一份 manifest 覆盖全历史（无分区层），直接读 ``<asset>/manifest.json``
+    的 ``days``；无 manifest 的历史资产回退读 ``<asset>/<parquet_name>`` 的 date 列
+    （legacy，认账语义：历史永不判缺，只缺自证）。``parquet_name`` 留给 adj_factor
+    （``all.parquet``）这类单文件复用。
+    """
+    asset_dir = data_dir / asset
+    m = manifest.read_manifest(asset_dir)
+    if m is not None:
+        days = {str(d)[:10] for d in (m.get("days") or [])}
+    else:
+        days = _single_file_legacy_days(asset_dir, parquet_name)
+    return sorted(set(expected_days) - days)
+
+
+def _single_file_legacy_days(asset_dir: Path, parquet_name: str) -> set[str]:
+    """无 manifest 的单文件资产的真实覆盖日（读 parquet date 列）。"""
+    try:
+        df = pl.read_parquet(asset_dir / parquet_name)
+    except Exception:  # noqa: BLE001 — 读不出按无覆盖，data_integrity 兜底
+        return set()
+    if "date" not in df.columns:
+        return set()
+    return {str(d)[:10] for d in df["date"].drop_nulls().to_list()}
