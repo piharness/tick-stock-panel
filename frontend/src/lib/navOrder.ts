@@ -11,9 +11,9 @@
 export const CORE_NAV_PATHS = [
   '/', '/battle', '/watchlist', '/screener', '/factors', '/backtest',
   '/regime', '/indices', '/data', '/decisions', '/case-lab', '/common-sense',
-  '/handbook', '/library', '/chip', '/narrative',
-  // 2026-12-03 新增 /etf-intraday（行业 ETF 日内执行）：
-  // 与 /narrative 同为研究线收尾，但它服务「下单前 30 秒」，排在最后便于按动线追加。
+  '/chip', '/narrative',
+  // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
+  // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
   '/etf-intraday',
 ] as const
 
@@ -40,11 +40,9 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/decisions': '决策账本',
   '/case-lab': '操盘档案',
   '/common-sense': '市场常识',
-  '/handbook': '机会雷达',
-  '/library': '策略图书馆',
   '/chip': '筹码久期',
   '/narrative': '叙事账本',
-  '/etf-intraday': 'ETF 执行',
+  '/etf-intraday': 'ETF 决策台',
 }
 
 /**
@@ -76,17 +74,10 @@ export const DEFAULT_NAV_PATHS = [
   // 2026-11 新增 /common-sense（市场常识）排在末尾，与「操盘档案」相邻：
   // 它是「基本功」的一站，动线是 看盘 → 复盘 → 学习 → 常识沉淀。
   '/common-sense',
-  // 2026-11 新增 /structural-edge（结构优势）排在末尾：它是研究结论看板，
-  // 不是看盘入口，与「学习」动线收尾相邻。
-  // 2026-11-22 明确决策：/structural-edge 与 /position-art 合并为「投资手册」，
-  // 路径改为 /long-strategy，沿用前者在默认序里的位置（23）。旧路径只做路由重定向，
-  // 不再进默认序 —— 已保存过 nav_order 的用户，由 Layout 的「插回默认前驱之后」
-  // 逻辑把它放回 /common-sense 之后，与升级前一致。
-  '/handbook',
-  // 2026-11-24 明确决策：手册拆成两页 —— 理论沉淀（总则/证据/规则/反证/工具）是
-  // 「策略图书馆」，冻结低频，单独成页；每天找机会的动态部分是「机会雷达」(/handbook)。
-  // 图书馆排在其后：动线是 每天看机会 → 偶尔翻理论。
-  '/library',
+  // 2026-12-03 归档：/handbook（机会雷达）与 /library（策略图书馆）的核心功能
+  // 已并入 /etf-intraday（行业 ETF 决策台）——每日扫描 → 候选分层 → 执行时点 → 持有形状，
+  // 一条线在一个页面里走完。旧路径只做 router 重定向，不再占默认序；
+  // 组件代码保留在 pages/structural-edge/，不再维护也不再进导航。
   // 2026-11-26 明确决策：/chip（筹码久期）排在图书馆之后。
   // 它是独立研究线，不并进「事件低吸」图书馆；页面从「已关闭的裁决记录」
   // 升级为「理论稿（未验证）」，仍放在理论沉淀之后作为收尾。

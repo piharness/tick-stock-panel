@@ -57,8 +57,6 @@ import {
   IconData,
   IconDecision,
   IconCaseLab,
-  IconRadar,
-  IconLibrary,
   IconChip,
   IconNarrative,
   IconEtf,
@@ -112,9 +110,6 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/decisions': IconDecision,
   '/case-lab':  IconCaseLab,
   '/common-sense': IconCommonSense,
-  // 机会雷达（每日）与策略图书馆（理论沉淀）：手册 2026-11-24 拆成两页。
-  '/handbook': IconRadar,
-  '/library': IconLibrary,
   // 筹码久期：研究结论页，左侧筹码堆 + 右侧平仓线（贴线点）。
   '/chip': IconChip,
   // 叙事账本：日历（每日一篇留档），与筹码的「堆叠」区分开。

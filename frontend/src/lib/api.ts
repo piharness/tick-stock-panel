@@ -8336,6 +8336,127 @@ export interface EtfIntradayPoolRow {
   score: number
 }
 
+export interface EtfIntradayTodayRow {
+  industry: string
+  dd: number
+  vol_pct: number | null
+  amt_yi: number
+  carrier: string | null
+  carrier_name: string | null
+  trend: number
+  cyc: number
+  z: number
+  quad: string
+  bucket: string
+  hold: string
+  pos: number
+  verdict: string
+  reason: string
+  old_status: string | null
+}
+
+export interface EtfIntradayLayerRule {
+  quad: string
+  bucket: string
+  dd_lo: number | null
+  dd_hi: number | null
+  hold: string
+  pos: number
+  note: string
+}
+
+export interface EtfIntradayMapRow {
+  ind: string
+  trend_ann: number
+  cyc: number
+  z: number
+  quad: string
+  dd10: number
+  years: number
+}
+
+export interface EtfIntradayQuadrant {
+  quad: string
+  n_ind: number
+  win: number
+  med: number
+  f2_med: number | null
+  industries: string[]
+}
+
+export interface EtfIntradayToday {
+  asof: string | null
+  rows: EtfIntradayTodayRow[]
+  counts: Record<string, number>
+  rules: EtfIntradayLayerRule[]
+  quadrants: EtfIntradayQuadrant[]
+  map: EtfIntradayMapRow[]
+  note?: string
+}
+
+export interface EtfIntradayStat {
+  n?: number
+  mean_pct?: number
+  med_pct?: number
+  win?: number
+  p10?: number
+  p90?: number
+  mae_med?: number
+  mae_p10?: number
+  mdd_ratio?: number | null
+}
+
+export interface EtfIntradayRecoveryRow {
+  tag: string
+  n: number
+  fail_pct: number
+  r20_med: number
+  r200_med: number | null
+  r200_win: number | null
+  mae200_med: number | null
+  mae200_p10: number | null
+}
+
+export interface EtfIntradayIndD {
+  ind: string
+  n: number
+  rng: number
+  d_bp: number
+  d_win: number
+  best_n: number
+  best_bp: number | null
+  best_win: number | null
+}
+
+export interface EtfIntradayResearch {
+  recovery: {
+    source: string
+    all?: EtfIntradayRecoveryRow
+    by_depth?: EtfIntradayRecoveryRow[]
+    by_f2?: EtfIntradayRecoveryRow[]
+    tail?: {
+      n: number
+      daily_pct: Record<string, number>
+      share_lt_8: number
+      share_lt_9_5: number
+      share_gt_8: number
+      share_intra_lt_8: number
+      intraday_open_low: Record<string, number>
+    }
+    max_down_streak?: { med: number; p95: number; max: number; n: number }
+  } | null
+  halfgrid: {
+    source: string
+    meta?: { n: number; hold: number; grid: number; grid_hit: number; fly_pct: number }
+    A_full?: EtfIntradayStat
+    B_half_cash?: EtfIntradayStat
+    C_half_grid?: EtfIntradayStat
+    split_20日上涨?: { n: number; A_mean: number; C_mean: number; A_mae: number; C_mae: number }
+    split_20日下跌?: { n: number; A_mean: number; C_mean: number; A_mae: number; C_mae: number }
+  } | null
+  intraday_industry: { source: string; data: EtfIntradayIndD[] } | null
+}
+
 export interface EtfIntradayPayload {
   built_at: string
   /** 5min 面板覆盖到的最后一个交易日（形状/时点表的样本末日）。 */
@@ -8375,6 +8496,8 @@ export interface EtfIntradayPayload {
     paired: Record<string, { mean: number; lo: number; hi: number; p_le0: number; months: number; n: number }>
     month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
   } | null
+  today: EtfIntradayToday
+  research: EtfIntradayResearch
   etf_pool: EtfIntradayPoolRow[]
   liquidity_ladder: { bucket: string; n: number; d_mean: number; d_med: number; win: number }[]
   notes: Record<string, string>

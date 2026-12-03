@@ -24,9 +24,9 @@ import {
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
 //   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /common-sense 之后。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (拆出 /library、新增 /chip、/narrative、/etf-intraday 后共 28 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(28)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(28)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library，新增 /chip、/narrative、/etf-intraday 后共 26 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(26)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(26)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -40,19 +40,18 @@ describe('navOrder: 迁移前默认排序基准', () => {
     expect(DEFAULT_NAV_PATHS[20]).toBe('/decisions')
     expect(DEFAULT_NAV_PATHS[21]).toBe('/case-lab')
     expect(DEFAULT_NAV_PATHS[22]).toBe('/common-sense')
-    expect(DEFAULT_NAV_PATHS[23]).toBe('/handbook')
-    // 2026-11-24: 手册拆成两页，图书馆（理论沉淀）排在机会雷达之后。
-    expect(DEFAULT_NAV_PATHS[24]).toBe('/library')
-    // 2026-11-26: 筹码久期是独立研究线（理论稿），排在图书馆之后收尾。
-    expect(DEFAULT_NAV_PATHS[25]).toBe('/chip')
-    // 2026-11-28: 叙事账本与筹码同属研究线（负债端 → 收据），排在筹码之后。
-    expect(DEFAULT_NAV_PATHS[26]).toBe('/narrative')
+    // 2026-12-03: /handbook 与 /library 归档，/chip 前移两位。
+    expect(DEFAULT_NAV_PATHS[23]).toBe('/chip')
+    expect(DEFAULT_NAV_PATHS[24]).toBe('/narrative')
+    expect(DEFAULT_NAV_PATHS[25]).toBe('/etf-intraday')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {
     expect(defaultNavIndex('/structural-edge')).toBe(Number.POSITIVE_INFINITY)
     expect(defaultNavIndex('/position-art')).toBe(Number.POSITIVE_INFINITY)
     expect(defaultNavIndex('/long-strategy')).toBe(Number.POSITIVE_INFINITY)
+    expect(defaultNavIndex('/handbook')).toBe(Number.POSITIVE_INFINITY)
+    expect(defaultNavIndex('/library')).toBe(Number.POSITIVE_INFINITY)
   })
 
   it('未知道径返回 Infinity, 排在已知路径之后', () => {

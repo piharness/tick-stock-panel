@@ -197,6 +197,186 @@ def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
     return rows, ladder
 
 
+
+
+# ---------- 行业分层：趋势 × 周期 × 位置 ----------
+# 20 个行业的代表指数。手工指定「名称最纯 + 历史最长」，不用 classify 自动选
+# （自动选会把「能源金属」当有色、「深证科技」当计算机）。
+# 来源：data/instruments_index/instruments_index.parquet 的 name。
+REP_INDEX = {
+    "地产基建": ("000006.SH", "地产指数"), "有色": ("000819.SH", "有色金属"),
+    "煤炭钢铁": ("399990.SZ", "煤炭等权"), "银行": ("000134.SH", "上证银行"),
+    "券商": ("399975.SZ", "证券公司"), "医药": ("000808.SH", "医药生物"),
+    "电子": ("399811.SZ", "CSSW电子"), "计算机": ("399363.SZ", "国证计算机"),
+    "通信": ("399389.SZ", "国证通信"), "传媒": ("399810.SZ", "CSSW传媒"),
+    "军工": ("399368.SZ", "国证军工"), "电新": ("399417.SZ", "新能源车"),
+    "汽车": ("399432.SZ", "智能汽车"), "消费": ("000069.SH", "消费80"),
+    "农业": ("000949.SH", "中证农业"), "化工": ("000033.SH", "上证材料"),
+    "公用环保": ("000007.SH", "公用指数"), "交运": ("399353.SZ", "国证物流"),
+    "机械": ("000812.SH", "细分机械"), "石油": ("000908.SH", "300能源"),
+}
+
+# 位置门槛按象限分，不是全行业一条线。
+# dd_lo/dd_hi 用小数（-0.30 = 跌 30%）；None 表示该象限不做。
+LAYER_RULES = [
+    dict(quad="趋势↑·周期小", bucket="核心", dd_lo=-1.0, dd_hi=-0.30,
+         hold="200 日", pos=0.60,
+         note="低波行业的高波时刻：冲击会修复。F2 通过后 200 日中位 +6.7%"),
+    dict(quad="趋势↑·周期大", bucket="卫星", dd_lo=-0.50, dd_hi=-0.35,
+         hold="20 日", pos=0.30,
+         note="产业周期本身，不会在周期内修复。到期无条件走"),
+    dict(quad="趋势↓·周期小", bucket="观察", dd_lo=-1.0, dd_hi=-0.45,
+         hold="20 日", pos=0.10,
+         note="长期趋势为负，只在更深的位置做政策博弈"),
+    dict(quad="趋势↓·周期大", bucket="禁入", dd_lo=None, dd_hi=None,
+         hold="—", pos=0.0,
+         note="样本不足（仅医药 1 个），不构成规则"),
+]
+
+
+def _trend_cycle() -> dict[str, dict]:
+    """每个行业指数最近 10 年的对数趋势年化 + 围绕趋势的残差标准差。"""
+    d = (pl.read_parquet(DATA / "backfill_20261117" / "index_daily_full.parquet")
+         .filter(pl.col("close") > 0).sort(["symbol", "date"]))
+    have = set(d["symbol"].unique().to_list())
+    out = {}
+    for ind, (sym, name) in REP_INDEX.items():
+        if sym not in have:
+            continue
+        c = d.filter(pl.col("symbol") == sym)["close"].to_numpy()
+        if len(c) < 1500:
+            continue
+        win = min(len(c), 2520)
+        y = np.log(c[-win:])
+        x = np.arange(win)
+        b = np.polyfit(x, y, 1)[0]
+        resid = y - np.polyval(np.polyfit(x, y, 1), x)
+        out[ind] = dict(
+            symbol=sym, name=name, years=round(win / 252, 1),
+            trend_ann=round(float((np.exp(b * 252) - 1) * 100), 1),
+            cyc=round(float(resid.std() * 100), 1),
+            z=round(float(resid[-1] / resid.std()), 2) if resid.std() > 0 else 0.0,
+            dd10=round(float(c[-1] / c[-win:].max() - 1) * 100, 1),
+            quad=("趋势↑" if b > 0 else "趋势↓") + "·" + ("周期大" if resid.std() * 100 > 20 else "周期小"),
+        )
+    return out
+
+
+def _quadrant_stats(tc: dict[str, dict]) -> list[dict]:
+    """把行业级的恢复统计按「趋势 × 周期」四象限聚合。
+
+    数据源是 `_diag_industry_recovery_result.json`（20 个行业指数、1996-2026）：
+    每行是一个行业的「dd52 ≤ −35% 之后 200 日」统计。这里只做聚合，不重算。
+    """
+    p = Path(__file__).resolve().parent / "_diag_industry_recovery_result.json"
+    if not p.exists():
+        return []
+    inds = json.loads(p.read_text(encoding="utf-8")).get("industries", [])
+    groups: dict[str, list[dict]] = {}
+    for r in inds:
+        t = tc.get(r["industry"])
+        if t:
+            groups.setdefault(t["quad"], []).append(r)
+    out = []
+    for quad, rs in groups.items():
+        f2 = [r["f2_med"] for r in rs if r.get("f2_med") is not None]
+        out.append(dict(quad=quad, n_ind=len(rs),
+                        win=round(sum(r["win"] for r in rs) / len(rs), 1),
+                        med=round(float(np.median([r["med"] for r in rs])), 1),
+                        f2_med=round(float(np.median(f2)), 1) if f2 else None,
+                        industries=[r["industry"] for r in rs]))
+    order = {"趋势↑·周期小": 0, "趋势↑·周期大": 1, "趋势↓·周期小": 2, "趋势↓·周期大": 3}
+    return sorted(out, key=lambda x: order.get(x["quad"], 9))
+
+
+def industry_layer() -> dict:
+    """把 etf_watch 的当日扫描与行业趋势/周期叠起来，产出「今天」的候选清单。
+
+    位置/形态/容量来自 `data/etf_watch/latest.json`（上游唯一产地，不重算 dd 与 vol_pct）；
+    here 只加一层「象限 → 门槛」的判定。
+    """
+    watch_p = DATA / "etf_watch" / "latest.json"
+    tc = _trend_cycle()
+    if not watch_p.exists():
+        return dict(asof=None, rows=[], counts={}, rules=LAYER_RULES,
+                    note="etf_watch/latest.json 不存在，先跑 analysis/etf_watch.py")
+    w = json.loads(watch_p.read_text(encoding="utf-8"))
+    asof = w.get("meta", {}).get("asof")
+
+    rows = []
+    for x in w.get("industries", []):
+        ind = x["industry"]
+        t = tc.get(ind)
+        if not t:
+            continue
+        dd = float(x.get("dd") or 0)
+        vp = x.get("vol_pct")
+        amt = float(x.get("amt20") or 0)
+        rule = next((r for r in LAYER_RULES if r["quad"] == t["quad"]), LAYER_RULES[-1])
+
+        # 三个否决按顺序判：象限 → 位置 → 形态 → 容量
+        if rule["dd_lo"] is None:
+            verdict, reason = "禁入", "该象限不做"
+        elif not (rule["dd_lo"] < dd <= rule["dd_hi"]):
+            verdict = "位置不够"
+            reason = f'需 dd ≤ {rule["dd_hi"]*100:.0f}%，当前 {dd*100:.1f}%' if dd > rule["dd_hi"] else "跌过头"
+        elif vp is None or vp < 0.66:
+            verdict, reason = "形态不够", f'vol 分位 {(vp or 0)*100:.0f}% < 66%'
+        elif amt < 5e7:
+            verdict, reason = "容量不够", f'{amt/1e4:.0f} 万 < 5000 万'
+        else:
+            verdict, reason = rule["bucket"], rule["note"]
+
+        rows.append(dict(
+            industry=ind, dd=round(dd * 100, 1), vol_pct=None if vp is None else round(vp * 100, 0),
+            amt_yi=round(amt / 1e8, 2), carrier=x.get("best_symbol"), carrier_name=x.get("best_name"),
+            trend=t["trend_ann"], cyc=t["cyc"], z=t["z"], quad=t["quad"],
+            bucket=rule["bucket"], hold=rule["hold"], pos=rule["pos"],
+            verdict=verdict, reason=reason,
+            old_status=x.get("status"),
+        ))
+
+    order = {"核心": 0, "卫星": 1, "观察": 2, "位置不够": 3, "形态不够": 4,
+             "容量不够": 5, "禁入": 6}
+    rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["dd"]))
+    counts = {k: sum(1 for r in rows if r["verdict"] == k) for k in order}
+    return dict(asof=asof, rows=rows, counts=counts, rules=LAYER_RULES,
+                quadrants=_quadrant_stats(tc),
+                map=[dict(ind=k, **v) for k, v in sorted(tc.items(), key=lambda kv: -kv[1]["trend_ann"])])
+
+
+def research_snapshots() -> dict:
+    """读三份研究快照（恢复能力 / 半仓网格 / 日内 T 的行业差异）。
+
+    它们是 `_diag_*.py` 的产出，不是每日重算 —— payload 里带 `source` 与 `built_at`，
+    页面必须显示「研究快照」，否则读者会以为这些数每天都跟着行情更新。
+    """
+    out = {}
+    spec = {
+        "recovery": ("_diag_etf_recovery_result.json",
+                     ("meta", "all", "by_depth", "by_f2", "tail", "max_down_streak")),
+        "halfgrid": ("_diag_etf_halfgrid_result.json",
+                     ("meta", "A_full", "B_half_cash", "C_half_grid",
+                      "split_20日上涨", "split_20日下跌")),
+        "intraday_industry": ("_diag_intraday_industry_result.json", None),
+    }
+    for key, (fn, fields) in spec.items():
+        p = Path(__file__).resolve().parent / fn
+        if not p.exists():
+            out[key] = None
+            continue
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            out[key] = None
+            continue
+        if fields is None:
+            out[key] = dict(source=fn, data=d)
+        else:
+            out[key] = dict(source=fn, **{f: d.get(f) for f in fields if f in d})
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--print", action="store_true", help="打印摘要")
@@ -224,6 +404,9 @@ def main() -> None:
                   pl.col("volume") > 0, pl.col("close") > 0))
     print("[etf_intraday] shape table ...", flush=True)
     shape = shape_table(m5, 1.0)
+
+    print("[etf_intraday] industry layer ...", flush=True)
+    layer = industry_layer()
 
     print("[etf_intraday] etf pool ...", flush=True)
     pool, ladder = etf_pool(ind_map)
@@ -265,7 +448,9 @@ def main() -> None:
         f30_cond=analysis["f30_cond"],
         month_consistency=analysis["month_sign_consistency"],
         shape=shape,
+        today=layer,
         stock=stock,
+        research=research_snapshots(),
         etf_pool=pool,
         liquidity_ladder=ladder,
         notes=dict(

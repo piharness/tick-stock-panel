@@ -73,11 +73,9 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/decisions':      { kind: 'core', reason: '决策账本 — 制卡/结算/校准的权威记录' },
   '/case-lab':       { kind: 'core', reason: '操盘档案 — 判据库与案例库, 痕迹对账叙事' },
   '/common-sense':   { kind: 'core', reason: '市场常识 — 行业内规则/博弈/法规的确定性沉淀' },
-  '/handbook':       { kind: 'core', reason: '机会雷达 — 每日盘后：判定/指令/明细/账本/反例' },
-  '/library':        { kind: 'core', reason: '策略图书馆 — 理论沉淀：总则/证据/规则/反证/工具' },
   '/chip':           { kind: 'core', reason: '筹码久期 — 独立研究线的理论稿：期限结构/久期/七条未测预测' },
   '/narrative':      { kind: 'core', reason: '叙事账本 — 大盘叙事的收据簿：温度/主线/资金四路/词频，零个信号' },
-  '/etf-intraday':   { kind: 'core', reason: '行业 ETF 日内执行 — 时点/形状/池子三视图' },
+  '/etf-intraday':   { kind: 'core', reason: '行业 ETF 决策台 — 候选分层/执行时点/持有形状/行业地图' },
 }
 
 const ARCH_CLASS: Record<string, { kind: ArchKind; reason: string }> = {

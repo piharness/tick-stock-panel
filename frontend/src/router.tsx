@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { createBrowserRouter, Navigate, useLocation, useSearchParams } from 'react-router-dom'
+import { createBrowserRouter, Navigate, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { useSettings } from './lib/useSharedQueries'
 import { Logo } from './components/Logo'
@@ -28,9 +28,8 @@ const Regime = lazy(() => import('./pages/Regime').then(m => ({ default: m.Regim
 const Decision = lazy(() => import('./pages/Decision').then(m => ({ default: m.Decision })))
 const CaseLab = lazy(() => import('./pages/CaseLab').then(m => ({ default: m.CaseLab })))
 const CommonSense = lazy(() => import('./pages/CommonSense').then(m => ({ default: m.CommonSense })))
-// 手册两页：/handbook = 机会雷达（每天看），/library = 策略图书馆（低频查）。
-const DailyRadar = lazy(() => import('./pages/StructuralEdge').then(m => ({ default: m.Daily })))
-const StrategyLibrary = lazy(() => import('./pages/StructuralEdge').then(m => ({ default: m.Library })))
+// 2026-12-03 归档：/handbook 与 /library 并入 /etf-intraday，两个 lazy import 已移除。
+// 组件代码保留在 pages/structural-edge/，只是不再进路由与导航。
 // 筹码久期是独立研究线（理论稿，未验证），不并进「事件低吸」图书馆：两者的对象与读者都不同。
 const ChipTheory = lazy(() => import('./pages/chip/ChipTheory').then(m => ({ default: m.ChipTheory })))
 // 叙事账本是 /chip 的姊妹页：一个读负债端（质押贴线），一个读收据（叙事结算）。
@@ -58,8 +57,6 @@ const CORE_ROUTE_PATHS = new Set([
   '/decisions',
   '/case-lab',
   '/common-sense',
-  '/handbook',
-  '/library',
   '/chip',
   '/narrative',
   '/etf-intraday',
@@ -90,14 +87,10 @@ if (frontendExtensionErrors.length > 0) {
 // 没有 hash 时按来源给合理落点：仓位艺术 → 反例登记，其余 → 雷达（默认落点就是每天那页）。
 const DAILY_HASHES = new Set(['today', 'account', 'cash', 'scan', 'ledger', 'next', 'register'])
 function LegacyHandbookRedirect() {
-  const { pathname } = useLocation()
   const hash = window.location.hash
   const h = hash.replace(/^#/, '')
-  if (!h) {
-    const fallback = pathname.endsWith('/position-art') ? '#register' : ''
-    return <Navigate to={`/handbook${fallback}`} replace />
-  }
-  return <Navigate to={`${DAILY_HASHES.has(h) ? '/handbook' : '/library'}${hash}`} replace />
+  // 2026-12-03：/handbook 与 /library 已归档，全部旧锚点统一落到决策台。
+  return <Navigate to={`/etf-intraday${DAILY_HASHES.has(h) || !h ? '#today' : '#notes'}`} replace />
 }
 
 // 旧链接兼容: 挖掘已并入因子页 (/factors?tab=mining), 保留 run/candidate 等参数重定向
@@ -185,8 +178,9 @@ export const router = createBrowserRouter([
     { path: 'decisions', element: <Decision /> },
     { path: 'case-lab', element: <CaseLab /> },
     { path: 'common-sense', element: <CommonSense /> },
-    { path: 'handbook', element: <DailyRadar /> },
-    { path: 'library', element: <StrategyLibrary /> },
+    // 2026-12-03 归档：两页并入 /etf-intraday，旧链接重定向到对应锚点。
+    { path: 'handbook', element: <Navigate to="/etf-intraday#today" replace /> },
+    { path: 'library', element: <Navigate to="/etf-intraday#notes" replace /> },
     { path: 'chip', element: <ChipTheory /> },
     { path: 'narrative', element: <Narrative /> },
     { path: 'etf-intraday', element: <EtfIntraday /> },
