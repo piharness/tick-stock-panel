@@ -10,7 +10,7 @@
 
 `/api/sector-rotation` 是现场：冷算 1.3–1.7s，前端 30s 轮询而后端 TTL 也是 30s
 ⇒ 命中率结构性为 0；且没有单飞，6 个并发冷请求实测各自算一遍。
-`/api/position-art`（12–18s）、`/api/narrative/ledger`（10–13s）是同一类。
+`/api/position-art`（12–18s）是同一类。
 
 所以这里把「单飞 + 陈旧可用 + 后台刷新 + force 语义」抽成公共件：需要这套语义的
 读路径共用一份实现，**不要各自再写第二套单飞**（本仓 overview.py / data.py /

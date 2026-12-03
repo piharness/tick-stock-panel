@@ -74,7 +74,6 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/case-lab':       { kind: 'core', reason: '操盘档案 — 判据库与案例库, 痕迹对账叙事' },
   '/common-sense':   { kind: 'core', reason: '市场常识 — 行业内规则/博弈/法规的确定性沉淀' },
   '/chip':           { kind: 'core', reason: '筹码久期 — 独立研究线的理论稿：期限结构/久期/七条未测预测' },
-  '/narrative':      { kind: 'core', reason: '叙事账本 — 大盘叙事的收据簿：温度/主线/资金四路/词频，零个信号' },
   '/etf-intraday':   { kind: 'core', reason: '行业 ETF 决策台 — 候选分层/执行时点/持有形状/行业地图' },
 }
 

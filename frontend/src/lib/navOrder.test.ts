@@ -24,9 +24,9 @@ import {
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
 //   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /common-sense 之后。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library，新增 /chip、/narrative、/etf-intraday 后共 26 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(26)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(26)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library，新增 /chip、/etf-intraday 后共 25 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(25)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(25)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -40,10 +40,9 @@ describe('navOrder: 迁移前默认排序基准', () => {
     expect(DEFAULT_NAV_PATHS[20]).toBe('/decisions')
     expect(DEFAULT_NAV_PATHS[21]).toBe('/case-lab')
     expect(DEFAULT_NAV_PATHS[22]).toBe('/common-sense')
-    // 2026-12-03: /handbook 与 /library 归档，/chip 前移两位。
+    // 2026-12-03: /handbook 与 /library 归档，/chip 前移两位；同日删除 /narrative。
     expect(DEFAULT_NAV_PATHS[23]).toBe('/chip')
-    expect(DEFAULT_NAV_PATHS[24]).toBe('/narrative')
-    expect(DEFAULT_NAV_PATHS[25]).toBe('/etf-intraday')
+    expect(DEFAULT_NAV_PATHS[24]).toBe('/etf-intraday')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {

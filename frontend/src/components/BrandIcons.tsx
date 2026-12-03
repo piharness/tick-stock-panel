@@ -286,18 +286,6 @@ export const IconChip = make(
   </>,
 )
 
-/** 叙事账本 — 日历（每日一篇留档）+ 两行正文 */
-export const IconNarrative = make(
-  <>
-    <rect x="3.5" y="5.5" width="17" height="15" />
-    <path d="M3.5 9.5H20.5" />
-    <path d="M8 3.5V7.5" strokeWidth="1.9" />
-    <path d="M16 3.5V7.5" strokeWidth="1.9" />
-    <line x1="7" y1="13.2" x2="12" y2="13.2" strokeWidth="1.5" strokeOpacity="0.75" />
-    <line x1="7" y1="16.6" x2="15.5" y2="16.6" strokeWidth="1.5" strokeOpacity="0.75" />
-  </>,
-)
-
 /** 短线雷达 — 闪电（T+1 日内砸盘、T+2 开盘接，只有一次进出） */
 export const IconShortline = make(
   <path d="M13.6 2.5L5.5 13.4H10.6L9.4 21.5L18.5 10.6H13.4L13.6 2.5Z" />,

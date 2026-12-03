@@ -58,7 +58,6 @@ import {
   IconDecision,
   IconCaseLab,
   IconChip,
-  IconNarrative,
   IconEtf,
   IconAnalysis,
   IconCommonSense,
@@ -112,8 +111,6 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/common-sense': IconCommonSense,
   // 筹码久期：研究结论页，左侧筹码堆 + 右侧平仓线（贴线点）。
   '/chip': IconChip,
-  // 叙事账本：日历（每日一篇留档），与筹码的「堆叠」区分开。
-  '/narrative': IconNarrative,
   '/etf-intraday': IconEtf,
 }
 

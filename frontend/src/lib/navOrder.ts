@@ -11,7 +11,7 @@
 export const CORE_NAV_PATHS = [
   '/', '/battle', '/watchlist', '/screener', '/factors', '/backtest',
   '/regime', '/indices', '/data', '/decisions', '/case-lab', '/common-sense',
-  '/chip', '/narrative',
+  '/chip',
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
   '/etf-intraday',
@@ -41,7 +41,6 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/case-lab': '操盘档案',
   '/common-sense': '市场常识',
   '/chip': '筹码久期',
-  '/narrative': '叙事账本',
   '/etf-intraday': 'ETF 决策台',
 }
 
@@ -82,9 +81,6 @@ export const DEFAULT_NAV_PATHS = [
   // 它是独立研究线，不并进「事件低吸」图书馆；页面从「已关闭的裁决记录」
   // 升级为「理论稿（未验证）」，仍放在理论沉淀之后作为收尾。
   '/chip',
-  // 2026-11 新增 /narrative（叙事账本）：与 /chip 同为独立研究线（一个读负债端，一个读收据），
-  // 排在筹码之后收尾。它不是看盘入口，是「今天的热度该怎么读」的对照页。
-  '/narrative',
   '/etf-intraday',
 ] as const
 
