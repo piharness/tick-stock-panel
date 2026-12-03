@@ -1,0 +1,161 @@
+"""ETF 策略的预算与执行计划：把「候选」翻成「几格、挂什么价、买哪只」。
+
+这一层最容易悄悄坏掉的地方不是算错，而是**算出来装不下**：旧版给每个候选
+60% / 30%，6 个候选就是 240%，页面却照常显示。所以这里的测试盯的是不变量，
+不是数字好不好看：
+
+1. 计划占用的格位**永远不超过剩余格位**；
+2. 已持有的行业**永不出单**（不重配、不追加）；
+3. 每笔的限价 = 收盘 × 1.03，股数按整手向下取整，**金额不超过一格**；
+4. 没有权益时不编造订单（宁可跳过，不可超买）。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+ANALYSIS = REPO / "analysis"
+if str(ANALYSIS) not in sys.path:
+    sys.path.insert(0, str(ANALYSIS))
+
+import etf_strategy as S  # noqa: E402
+
+
+def cand(ind: str, dd: float, vp: float = 90.0, verdict: str = "卫星") -> dict:
+    return dict(industry=ind, dd=dd, vol_pct=vp, verdict=verdict, quad="趋势↑·周期小",
+                carrier=f"{ind}1", carrier_name=f"{ind}ETF")
+
+
+def carrier_row(ind: str, symbol: str, close: float, amt_yi: float) -> dict:
+    return dict(industry=ind, symbol=symbol, name=symbol, close=close, amt_yi=amt_yi)
+
+
+def account(equity: float, positions: list[dict] | None = None) -> dict:
+    return dict(asof="2026-12-03",
+                state=dict(equity=equity,
+                           leg1=dict(positions=positions or []),
+                           defensive=dict(value=0.0, weight=0.0)))
+
+
+# ---------- budget ----------
+
+def test_budget_six_slots():
+    b = S.budget(600_000, 2)
+    assert b["slot_amount"] == pytest.approx(100_000)
+    assert b["free_slots"] == 4
+    assert b["free_amount"] == pytest.approx(400_000)
+    # 剩余资金的目标是国债，不是空着（JB0 契约）
+    assert b["defensive_target"] == pytest.approx(400_000)
+
+
+def test_budget_clamps_used_slots():
+    """账户持有超过 6 格（历史遗留）时不返回负的剩余格。"""
+    b = S.budget(600_000, 9)
+    assert b["used_slots"] == S.SLOTS
+    assert b["free_slots"] == 0
+
+
+# ---------- 拆分 ----------
+
+def test_split_shares_rounds_down_to_lot():
+    lots = S._split_shares(100_000, [1.0, 1.0])
+    assert lots == [50_000, 50_000]
+    # 取整损失留在现金里：合计不超过一格
+    assert sum(l * 1.0 for l in lots) <= 100_000
+
+
+def test_split_shares_uneven_prices():
+    lots = S._split_shares(100_000, [1.0, 3.0])
+    assert all(l % 100 == 0 for l in lots)
+    assert lots[0] > lots[1]          # 便宜的买更多份
+    assert lots[0] * 1.0 + lots[1] * 3.0 <= 100_000
+
+
+def test_split_shares_zero_price_is_safe():
+    assert S._split_shares(100_000, [0.0]) == [0]
+
+
+# ---------- plan 的不变量 ----------
+
+def test_plan_never_exceeds_free_slots():
+    layer = dict(rows=[cand(f"行业{i}", -0.40 - i / 100) for i in range(6)])
+    pool = [carrier_row(f"行业{i}", f"51200{i}", 1.0 + i / 10, 5.0) for i in range(6)]
+    plan = S.plan(layer, pool, account(600_000, [dict(industry="老仓")] * 2))
+    assert plan["budget"]["free_slots"] == 4
+    assert len(plan["orders"]) == 4                     # 只剩 4 格
+    assert len(plan["skipped"]) == 2
+    assert all("格位已满" in s["why"] for s in plan["skipped"])
+
+
+def test_plan_skips_held_industry():
+    layer = dict(rows=[cand("军工", -0.42), cand("电子", -0.41)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("电子", "588170", 1.2, 8.0)]
+    held = [dict(industry="军工", symbol="512710", value=1.0, cost=1.0, held=3, remaining=17)]
+    plan = S.plan(layer, pool, account(600_000, held))
+    assert [o["industry"] for o in plan["orders"]] == ["电子"]
+    assert any("已持有" in s["why"] for s in plan["skipped"])
+
+
+def test_plan_limit_is_close_times_premium():
+    layer = dict(rows=[cand("军工", -0.42)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0)]
+    plan = S.plan(layer, pool, account(600_000))
+    legs = plan["orders"][0]["legs"]
+    assert len(legs) == 2                                # 载体拆 2 只
+    for leg in legs:
+        assert leg["limit"] == pytest.approx(round(leg["close"] * 1.03, 3), abs=1e-6)
+
+
+def test_plan_amount_within_one_slot():
+    layer = dict(rows=[cand("军工", -0.42)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0)]
+    plan = S.plan(layer, pool, account(600_000))
+    slot = plan["budget"]["slot_amount"]
+    assert sum(l["amount"] for l in plan["orders"][0]["legs"]) <= slot * 1.001
+
+
+def test_plan_zero_equity_produces_no_order():
+    """没有权益时不编造订单：一格不足一手就跳过。"""
+    layer = dict(rows=[cand("军工", -0.42)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0)]
+    plan = S.plan(layer, pool, account(0.0))
+    assert plan["orders"] == []
+    assert plan["skipped"]
+
+
+def test_carrier_below_f6_falls_back_to_single_leg():
+    """第二只没过 5,000 万就不拆腿：宁可集中，不引进装不下钱的载体。"""
+    layer = dict(rows=[cand("军工", -0.42)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 1.0, 0.3)]
+    plan = S.plan(layer, pool, account(600_000))
+    assert len(plan["orders"][0]["legs"]) == 1
+    assert plan["orders"][0]["legs"][0]["symbol"] == "512710"
+
+
+def test_plan_ignores_non_actionable_rows():
+    layer = dict(rows=[cand("传媒", -0.40, verdict="位置不够"), cand("军工", -0.42)])
+    pool = [carrier_row("传媒", "159869", 1.0, 9.0), carrier_row("军工", "512710", 1.0, 9.0)]
+    plan = S.plan(layer, pool, account(600_000))
+    assert [o["industry"] for o in plan["orders"]] == ["军工"]
+
+
+def test_plan_ranks_deeper_first():
+    """格位不够时先上位置更深的（唯一的单调关系），不是按传入顺序。"""
+    layer = dict(rows=[cand("浅", -0.36), cand("深", -0.49), cand("中", -0.42)])
+    pool = [carrier_row(i, f"{i}1", 1.0, 9.0) for i in ("浅", "深", "中")]
+    plan = S.plan(layer, pool, account(600_000, [dict(industry=f"占用{k}") for k in range(5)]))
+    assert plan["budget"]["free_slots"] == 1
+    assert [o["industry"] for o in plan["orders"]] == ["深"]
+
+
+def test_plan_positions_passthrough():
+    """页面用 positions 判断「已持有」，字段必须原样带出去。"""
+    held = [dict(industry="军工", symbol="512710", value=120_000.0, cost=100_000.0,
+                 entry="2026-11-23", held=7, remaining=13)]
+    plan = S.plan(dict(rows=[]), [], account(620_777.0, held))
+    assert plan["positions"][0]["industry"] == "军工"
+    assert plan["positions"][0]["held"] == 7
+    assert plan["budget"]["used_slots"] == 1

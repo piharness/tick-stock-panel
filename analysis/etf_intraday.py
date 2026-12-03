@@ -44,6 +44,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import etf_intents  # noqa: E402  （同目录模块，全样本无重依赖，顶层导入即可）
+import etf_strategy  # noqa: E402  预算/执行计划（唯一实现点，页面只读）
 
 DATA = ROOT / "data"
 OUT_DIR = DATA / "etf_intraday"
@@ -377,6 +378,9 @@ def research_snapshots() -> dict:
                      ("meta", "A_full", "B_half_cash", "C_half_grid",
                       "split_20日上涨", "split_20日下跌")),
         "intraday_industry": ("_diag_intraday_industry_result.json", None),
+        # 策略分层的证据：排序 IC / 载体离散 / 持有期与止损 / T 价差证伪 / 执行时点。
+        # 它是 `etf_strategy_research.py` 的产出，不随每日行情刷新。
+        "strategy": ("_diag_etf_strategy_result.json", None),
     }
     for key, (fn, fields) in spec.items():
         p = Path(__file__).resolve().parent / fn
@@ -520,6 +524,24 @@ def main() -> None:
     print("[etf_intraday] etf pool ...", flush=True)
     pool, ladder = etf_pool(ind_map)
 
+    # 预算与执行计划：把「候选 → 今天开几格、挂什么价、买哪只」翻成人能照着做的三行。
+    # 账户事实读 `data/etf_watch/account.json`（JB0 的唯一执行真相），
+    # 仓位不再由 LAYER_RULES 的 pos 决定 —— 那是研究分层的期望，不是预算。
+    print("[etf_intraday] strategy plan ...", flush=True)
+    account = {}
+    acc_p = DATA / "etf_watch" / "account.json"
+    if acc_p.exists():
+        try:
+            account = json.loads(acc_p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            account = {}
+    try:
+        plan = etf_strategy.plan(layer, pool, account)
+    except Exception as exc:  # 计划失败不能拖垮整份产出：页面会标「计划不可用」
+        print(f"  [warn] strategy plan failed: {exc}", flush=True)
+        plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})
+    print(f"  可开 {plan.get('budget', {}).get('free_slots')} 格 / 计划 {len(plan.get('orders', []))} 笔", flush=True)
+
     # 个股对照：27 个月的机制验证。页面上的「个股」数字必须来自这里，
     # 不能在 tsx 里硬编码 —— 否则页面与诊断脚本就有了两个真相。
     # 每日调度用 --reuse-stock：它是一份「研究快照」，不随行情每天变，
@@ -569,6 +591,7 @@ def main() -> None:
         month_consistency=analysis["month_sign_consistency"],
         shape=shape,
         today=layer,
+        strategy=plan,
         intents=intents,
         stock=stock,
         research=research_snapshots(),

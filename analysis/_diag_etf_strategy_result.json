@@ -1,0 +1,645 @@
+{
+ "built_at": "2026-12-04 00:05:31",
+ "source": "analysis/etf_strategy_research.py",
+ "status": "研究快照：不随每日行情刷新",
+ "sorter": {
+  "pool": {
+   "rule": "dd52 <= -20%",
+   "rows": 10472,
+   "days": 1693,
+   "months": 102
+  },
+  "rows": [
+   {
+    "score": "rel60",
+    "label": "60 日相对强弱",
+    "ic": 0.0652,
+    "lo": -0.021,
+    "hi": 0.1525,
+    "p_neg": 7.0,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.138,
+    "half_b": 0.0189,
+    "month_hit": 51.3
+   },
+   {
+    "score": "volpct",
+    "label": "自身波动分位（形态）",
+    "ic": 0.0602,
+    "lo": -0.0229,
+    "hi": 0.1423,
+    "p_neg": 7.6,
+    "months": 54,
+    "n_days": 883,
+    "half_a": 0.349,
+    "half_b": -0.0154,
+    "month_hit": 48.0
+   },
+   {
+    "score": "pos250",
+    "label": "250 日分位",
+    "ic": 0.0361,
+    "lo": -0.0653,
+    "hi": 0.1362,
+    "p_neg": 24.4,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.1547,
+    "half_b": -0.0013,
+    "month_hit": 49.7
+   },
+   {
+    "score": "dd52",
+    "label": "回撤深度（越深越优先）",
+    "ic": 0.0296,
+    "lo": -0.0527,
+    "hi": 0.1127,
+    "p_neg": 22.8,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.0909,
+    "half_b": 0.025,
+    "month_hit": 52.1
+   },
+   {
+    "score": "above_ma250",
+    "label": "行业内站上 250 日线的比例（宽度）",
+    "ic": 0.0284,
+    "lo": -0.0542,
+    "hi": 0.1122,
+    "p_neg": 25.8,
+    "months": 55,
+    "n_days": 670,
+    "half_a": 0.1799,
+    "half_b": 0.007,
+    "month_hit": 51.0
+   },
+   {
+    "score": "ma250_slope",
+    "label": "250 日线斜率（趋势）",
+    "ic": 0.0262,
+    "lo": -0.0776,
+    "hi": 0.1237,
+    "p_neg": 30.4,
+    "months": 64,
+    "n_days": 1005,
+    "half_a": 0.1032,
+    "half_b": 0.0398,
+    "month_hit": 53.9
+   },
+   {
+    "score": "dd_speed20",
+    "label": "20 日跌速",
+    "ic": 0.0219,
+    "lo": -0.0654,
+    "hi": 0.1096,
+    "p_neg": 29.4,
+    "months": 63,
+    "n_days": 992,
+    "half_a": -0.0279,
+    "half_b": -0.013,
+    "month_hit": 50.0
+   },
+   {
+    "score": "dd_speed5",
+    "label": "5 日跌速",
+    "ic": 0.0177,
+    "lo": -0.0392,
+    "hi": 0.0791,
+    "p_neg": 27.1,
+    "months": 64,
+    "n_days": 1007,
+    "half_a": -0.0227,
+    "half_b": -0.005,
+    "month_hit": 49.2
+   },
+   {
+    "score": "vol_xs",
+    "label": "同日横截面波动分位",
+    "ic": 0.003,
+    "lo": -0.0967,
+    "hi": 0.1101,
+    "p_neg": 47.8,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.104,
+    "half_b": -0.0272,
+    "month_hit": 47.8
+   },
+   {
+    "score": "amt",
+    "label": "行业成交额",
+    "ic": -0.0065,
+    "lo": -0.1017,
+    "hi": 0.0857,
+    "p_neg": 55.2,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.153,
+    "half_b": -0.0619,
+    "month_hit": 45.8
+   },
+   {
+    "score": "vr",
+    "label": "当日放量倍数",
+    "ic": -0.0262,
+    "lo": -0.0742,
+    "hi": 0.0207,
+    "p_neg": 86.0,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": -0.0565,
+    "half_b": -0.0242,
+    "month_hit": 46.5
+   },
+   {
+    "score": "rel20",
+    "label": "20 日相对强弱",
+    "ic": -0.0291,
+    "lo": -0.1152,
+    "hi": 0.0594,
+    "p_neg": 74.4,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": -0.0824,
+    "half_b": -0.0464,
+    "month_hit": 47.0
+   },
+   {
+    "score": "n_etf",
+    "label": "同行业 ETF 数量",
+    "ic": -0.0358,
+    "lo": -0.1314,
+    "hi": 0.0609,
+    "p_neg": 76.8,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": 0.1618,
+    "half_b": -0.1165,
+    "month_hit": 39.1
+   },
+   {
+    "score": "act",
+    "label": "关注度 amt20/amt250（反拥挤）",
+    "ic": -0.0749,
+    "lo": -0.142,
+    "hi": -0.0097,
+    "p_neg": 98.4,
+    "months": 64,
+    "n_days": 1012,
+    "half_a": -0.1393,
+    "half_b": -0.0722,
+    "month_hit": 39.2
+   }
+  ],
+  "negative_control": [
+   {
+    "score": "dd52",
+    "ic": -0.0198,
+    "lo": -0.0837,
+    "hi": 0.0427
+   },
+   {
+    "score": "volpct",
+    "ic": 0.0324,
+    "lo": -0.0306,
+    "hi": 0.0966
+   },
+   {
+    "score": "vol_xs",
+    "ic": 0.026,
+    "lo": -0.0441,
+    "hi": 0.0925
+   },
+   {
+    "score": "ma250_slope",
+    "ic": 0.005,
+    "lo": -0.0732,
+    "hi": 0.0826
+   },
+   {
+    "score": "above_ma250",
+    "ic": 0.0478,
+    "lo": -0.0209,
+    "hi": 0.1187
+   },
+   {
+    "score": "rel20",
+    "ic": 0.0139,
+    "lo": -0.0552,
+    "hi": 0.0765
+   }
+  ],
+  "top1": [
+   {
+    "score": "dd52",
+    "months": 46,
+    "n_days": 739,
+    "excess_bp": 27.0,
+    "lo_bp": -89.9,
+    "hi_bp": 173.9
+   },
+   {
+    "score": "volpct",
+    "months": 42,
+    "n_days": 699,
+    "excess_bp": -36.6,
+    "lo_bp": -129.6,
+    "hi_bp": 64.5
+   },
+   {
+    "score": "vol_xs",
+    "months": 46,
+    "n_days": 739,
+    "excess_bp": 4.4,
+    "lo_bp": -165.9,
+    "hi_bp": 182.6
+   },
+   {
+    "score": "ma250_slope",
+    "months": 45,
+    "n_days": 738,
+    "excess_bp": 16.1,
+    "lo_bp": -119.9,
+    "hi_bp": 150.7
+   },
+   {
+    "score": "above_ma250",
+    "months": 46,
+    "n_days": 739,
+    "excess_bp": -54.6,
+    "lo_bp": -147.1,
+    "hi_bp": 38.1
+   },
+   {
+    "score": "rel20",
+    "months": 46,
+    "n_days": 739,
+    "excess_bp": -44.8,
+    "lo_bp": -152.2,
+    "hi_bp": 56.9
+   }
+  ],
+  "sub35": {
+   "rule": "dd52 <= -35%",
+   "rows": 1392,
+   "months": 48,
+   "rows_ic": [
+    {
+     "score": "vr",
+     "label": "当日放量倍数",
+     "ic": 0.1971,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "dd52",
+     "label": "回撤深度（越深越优先）",
+     "ic": 0.1809,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "ma250_slope",
+     "label": "250 日线斜率（趋势）",
+     "ic": 0.1749,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "dd_speed5",
+     "label": "5 日跌速",
+     "ic": 0.1389,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "vol_xs",
+     "label": "同日横截面波动分位",
+     "ic": 0.0879,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "pos250",
+     "label": "250 日分位",
+     "ic": 0.0765,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "amt",
+     "label": "行业成交额",
+     "ic": 0.0062,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "n_etf",
+     "label": "同行业 ETF 数量",
+     "ic": -0.015,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "act",
+     "label": "关注度 amt20/amt250（反拥挤）",
+     "ic": -0.0222,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "dd_speed20",
+     "label": "20 日跌速",
+     "ic": -0.0732,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "rel20",
+     "label": "20 日相对强弱",
+     "ic": -0.0752,
+     "n_days": 67,
+     "months": 48
+    },
+    {
+     "score": "volpct",
+     "label": "自身波动分位（形态）",
+     "ic": -0.0771,
+     "n_days": 64,
+     "months": 48
+    },
+    {
+     "score": "rel60",
+     "label": "60 日相对强弱",
+     "ic": -0.1005,
+     "n_days": 67,
+     "months": 48
+    }
+   ]
+  }
+ },
+ "carrier": {
+  "n_pairs": 24778,
+  "sd_med_bp": 160.0,
+  "sd_p90_bp": 423.0,
+  "range_med_bp": 429.0,
+  "range_p90_bp": 1148.0,
+  "largest_vs_mean": {
+   "mean_bp": -7.1,
+   "med_bp": 0.0,
+   "win": 39.4,
+   "n": 34244
+  },
+  "carrier_ic": [
+   {
+    "score": "size_rank",
+    "label": "同行业成交额分位",
+    "ic": -0.0118,
+    "n_days": 1908
+   },
+   {
+    "score": "dd_dev",
+    "label": "自身回撤偏离行业",
+    "ic": 0.0375,
+    "n_days": 1894
+   },
+   {
+    "score": "vol20",
+    "label": "自身波动",
+    "ic": -0.0206,
+    "n_days": 1896
+   }
+  ],
+  "note": "同行业 20 日收益离散 > 单笔成本的 20 倍，但可观测变量无预测力（IC≈0）⇒ 载体是方差问题，不是 alpha 问题"
+ },
+ "exit": {
+  "events": 17,
+  "clusters": 10,
+  "window": [
+   "2018-10-18",
+   "2026-07-14"
+  ],
+  "holding": [
+   {
+    "days": 5,
+    "n": 17,
+    "ev_bp": 496.6,
+    "med_bp": 474.3,
+    "p10_bp": -146.1,
+    "win": 88.2,
+    "ev_over_p10": 3.4
+   },
+   {
+    "days": 10,
+    "n": 17,
+    "ev_bp": 716.2,
+    "med_bp": 705.6,
+    "p10_bp": -251.6,
+    "win": 70.6,
+    "ev_over_p10": 2.85
+   },
+   {
+    "days": 20,
+    "n": 17,
+    "ev_bp": 1095.2,
+    "med_bp": 941.2,
+    "p10_bp": -361.7,
+    "win": 82.4,
+    "ev_over_p10": 3.03
+   },
+   {
+    "days": 40,
+    "n": 17,
+    "ev_bp": 1394.9,
+    "med_bp": 1097.8,
+    "p10_bp": -395.9,
+    "win": 82.4,
+    "ev_over_p10": 3.52
+   },
+   {
+    "days": 60,
+    "n": 17,
+    "ev_bp": 1489.0,
+    "med_bp": 1726.6,
+    "p10_bp": -599.7,
+    "win": 70.6,
+    "ev_over_p10": 2.48
+   }
+  ],
+  "stops": [
+   {
+    "n": 17,
+    "ev_bp": 754.9,
+    "med_bp": 45.1,
+    "p10_bp": -419.1,
+    "win": 52.9,
+    "ev_over_p10": 1.8,
+    "stop_pct": -3.0,
+    "fired": 47.1
+   },
+   {
+    "n": 17,
+    "ev_bp": 687.4,
+    "med_bp": 319.2,
+    "p10_bp": -687.6,
+    "win": 58.8,
+    "ev_over_p10": 1.0,
+    "stop_pct": -5.0,
+    "fired": 41.2
+   },
+   {
+    "n": 17,
+    "ev_bp": 1014.8,
+    "med_bp": 941.2,
+    "p10_bp": -813.9,
+    "win": 82.4,
+    "ev_over_p10": 1.25,
+    "stop_pct": -8.0,
+    "fired": 17.6
+   }
+  ],
+  "mae60_med_pct": -2.2,
+  "note": "事件按「dd 首次进区间 + 波动分位>66%」计；t+1 收盘进场；成本 6bp/笔"
+ },
+ "t_spread": {
+  "days": 31,
+  "units": 13813,
+  "d_mean_bp": 8.4,
+  "d_med_bp": 18.1,
+  "d_win": 59.1,
+  "corr_day_ret": -0.75,
+  "up": {
+   "n": 6407,
+   "mean_bp": -74.2,
+   "win": 38.1
+  },
+  "down": {
+   "n": 7406,
+   "mean_bp": 79.9,
+   "win": 77.4
+  },
+  "daily_mean_bp": 15.7,
+  "daily_neg_days": 25.8,
+  "round_trip_cost_bp": 12.0,
+  "verdict": "毛 +8bp < 双边成本 12bp；且符号由当日方向决定（corr -0.75）⇒ 不是可执行的结构"
+ },
+ "execution": {
+  "days": 32,
+  "window": [
+   "2026-09-21",
+   "2026-11-20"
+  ],
+  "by_time": [
+   {
+    "hm": "09:35",
+    "dev_bp": -4.6,
+    "vshare": 6.33
+   },
+   {
+    "hm": "09:40",
+    "dev_bp": -4.1,
+    "vshare": 6.19
+   },
+   {
+    "hm": "09:50",
+    "dev_bp": -3.8,
+    "vshare": 4.57
+   },
+   {
+    "hm": "10:00",
+    "dev_bp": -5.8,
+    "vshare": 3.51
+   },
+   {
+    "hm": "10:30",
+    "dev_bp": -4.0,
+    "vshare": 2.39
+   },
+   {
+    "hm": "11:00",
+    "dev_bp": -10.2,
+    "vshare": 1.89
+   },
+   {
+    "hm": "11:30",
+    "dev_bp": 10.1,
+    "vshare": 2.0
+   },
+   {
+    "hm": "13:05",
+    "dev_bp": 5.1,
+    "vshare": 4.07
+   },
+   {
+    "hm": "14:00",
+    "dev_bp": 4.5,
+    "vshare": 2.23
+   },
+   {
+    "hm": "14:45",
+    "dev_bp": 1.5,
+    "vshare": 2.88
+   },
+   {
+    "hm": "14:55",
+    "dev_bp": -1.3,
+    "vshare": 3.35
+   },
+   {
+    "hm": "15:00",
+    "dev_bp": 0.0,
+    "vshare": 2.95
+   }
+  ],
+  "halves": [
+   {
+    "half": "前半",
+    "start": "2026-09-21",
+    "cut": "2026-10-30",
+    "cheapest": [
+     {
+      "hm": "10:30",
+      "dev_bp": -71.0
+     },
+     {
+      "hm": "10:50",
+      "dev_bp": -62.6
+     },
+     {
+      "hm": "10:20",
+      "dev_bp": -60.4
+     }
+    ]
+   },
+   {
+    "half": "后半",
+    "start": "2026-09-21",
+    "cut": "2026-10-30",
+    "cheapest": [
+     {
+      "hm": "09:35",
+      "dev_bp": -4.3
+     },
+     {
+      "hm": "14:40",
+      "dev_bp": -4.0
+     },
+     {
+      "hm": "10:55",
+      "dev_bp": -3.9
+     }
+    ]
+   }
+  ],
+  "note": "价格偏移在不同子样本间不稳定；稳定的只有成交额份额（早盘 30 分钟约 3 倍均匀）"
+ },
+ "conclusion": {
+  "sorter": "候选池内 14 个排序变量，1 个的月度 CI 排除 0（前后半段同号 1 个）：act。14 次检验下这不足以当信号 ⇒ 排序只用于「格位不够时分配」",
+  "carrier": "同行业 20 日收益 sd 中位 160bp、极差 429bp，远大于 6bp 成本；但载体 IC 全在 ±0.04 内 ⇒ 载体应分散，不是挑选",
+  "exit": "20 日 EV 1095.2bp / p10 -361.7bp / EV÷|p10| 3.03；-3% 止损触发 47.1%、EV 降到 754.9bp ⇒ 不设价格止损",
+  "t_spread": "毛 +8bp < 双边成本 12bp；且符号由当日方向决定（corr -0.75）⇒ 不是可执行的结构",
+  "execution": "时点价格优势不稳定（前后半段最优点不同），成交额份额稳定（早盘 3 倍）⇒ 早盘成交，不赌时点"
+ }
+}

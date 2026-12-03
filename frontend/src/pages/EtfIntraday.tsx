@@ -20,7 +20,6 @@ import {
   type EtfIntradayMapRow,
   type EtfIntradayPayload,
   type EtfIntradayShapeCell,
-  type PaperOverview,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { Badge, Callout, PageFrame, Panel, StatStrip, Tabs } from '@/components/ui'
@@ -28,7 +27,8 @@ import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { TimingDeviationChart } from '@/components/TimingDeviationChart'
 
 const TABS = [
-  { key: 'today', label: '今天', note: '有哪些候选' },
+  { key: 'today', label: '今天', note: '能开几格' },
+  { key: 'strategy', label: '策略', note: '规则与证据' },
   { key: 'timing', label: '怎么买', note: '时点与仓位' },
   { key: 'shape', label: '拿着', note: '做 T 的形状' },
   { key: 'map', label: '行业地图', note: '趋势 × 周期' },
@@ -205,40 +205,50 @@ function IntentPanel({ rows, orphans }: {
 }
 
 // ---------- 视图 1：今天 ----------
-function TodayView({ d, holdings, paper, onPreview }: {
+function TodayView({ d, holdings, onPreview }: {
   d: EtfIntradayPayload
   holdings: Record<string, { codes: string[]; names: string[] }> | undefined
-  paper: PaperOverview | undefined
   onPreview: (symbol: string, name?: string) => void
 }) {
   const t = d.today
+  const plan = d.strategy
   const [open, setOpen] = useState<string | null>(null)
   const actionable = t.rows.filter(r => r.verdict === '核心' || r.verdict === '卫星')
-  const held = useMemo(() => {
-    const m = new Map<string, { pnl_pct: number; qty: number; avg_cost: number }>()
-    for (const h of paper?.holdings ?? []) m.set(h.symbol, { pnl_pct: h.pnl_pct, qty: h.qty, avg_cost: h.avg_cost })
+  // 执行状态读**账户事实**（JB0 的 leg1 持仓），不是模拟盘：模拟盘默认账户是空的，
+  // 用它会让每一行都显示「未执行」，而账户其实早就买了。
+  const heldInd = useMemo(() => {
+    const m = new Map<string, { held: number | null; remaining: number | null; value: number; cost: number }>()
+    for (const p of plan?.positions ?? []) {
+      m.set(p.industry, { held: p.held, remaining: p.remaining, value: p.value, cost: p.cost })
+    }
     return m
-  }, [paper])
-  const nHeld = held.size
+  }, [plan])
+  const orderByInd = useMemo(() => new Map((plan?.orders ?? []).map(o => [o.industry, o])), [plan])
+  const bud = plan?.budget
 
   return (
     <div className="space-y-4">
       <StatStrip
         items={[
-          { label: '核心仓（200 日）', value: String(t.counts['核心'] ?? 0), tone: 'accent', sub: '低波行业的高波时刻' },
-          { label: '卫星仓（20 日）', value: String(t.counts['卫星'] ?? 0), sub: '产业周期，到期就走' },
-          { label: '观察（位置不够）', value: String(t.counts['位置不够'] ?? 0), tone: 'muted', sub: '差一点点，不动手' },
+          { label: '核心（期望 200 日）', value: String(t.counts['核心'] ?? 0), tone: 'accent', sub: '低波行业的高波时刻' },
+          { label: '卫星（20 日）', value: String(t.counts['卫星'] ?? 0), sub: '产业周期，到期就走' },
+          {
+            label: '今天能开',
+            value: bud ? `${plan?.counts?.planned ?? 0} / ${bud.free_slots} 格` : '--',
+            tone: 'accent',
+            sub: bud ? `一格 ${(bud.slot_amount / 1e4).toFixed(1)} 万 · 已用 ${bud.used_slots} 格` : '账户读数缺失',
+          },
           { label: '禁入 / 容量不够', value: `${t.counts['禁入'] ?? 0} / ${t.counts['容量不够'] ?? 0}`, tone: 'warn', sub: '趋势向下或装不下钱' },
         ]}
       />
 
       <Callout tone="accent" icon={Clock}>
-        <b>今天（{t.asof ?? '--'}）有 {actionable.length} 个可下注。</b>
-        位置门槛按象限分：核心仓 dd ≤ −30%、卫星仓 −50% &lt; dd ≤ −35%、观察仓 dd ≤ −45%。
-        这不是原有的「一刀切 −35%~−50%」，而是按「跌的原因」定的——低波行业跌 35% 已经是冲击，高波行业跌 35% 只是周期中段。
+        <b>今天（{t.asof ?? '--'}）有 {actionable.length} 个候选，账户还能开 {bud?.free_slots ?? '--'} 格。</b>
+        位置门槛按象限分：核心 dd ≤ −30%、卫星 −50% &lt; dd ≤ −35%、观察 dd ≤ −45%——按「跌的原因」定，
+        不是一刀切。但<b>档位只决定期望持有期，不决定仓位</b>：仓位由六格预算给，一格 = 权益 / 6。
         <span className="block mt-1 text-muted">
-          执行状态读自模拟盘：当前 <b className="text-text">{nHeld}</b> 笔持仓
-          {nHeld === 0 && '——今天还没入场，下表全部是「未执行」'}。
+          旧版给每个候选 60% / 30%：2 个核心 + 4 个卫星合计 240%，账户装不下。现在超出的候选进「跳过」，
+          原因写在「策略」页。
         </span>
       </Callout>
 
@@ -254,19 +264,22 @@ function TodayView({ d, holdings, paper, onPreview }: {
                 <Th>dd52</Th>
                 <Th>vol 分位</Th>
                 <Th>趋势 / 周期</Th>
-                <Th>计划</Th>
-                <Th>仓位</Th>
+                <Th>期望持有</Th>
+                <Th>格位</Th>
+                <Th align="left">下单</Th>
                 <Th>状态</Th>
                 <Th align="left">载体</Th>
               </tr>
             </thead>
             <tbody>
               {actionable.length === 0 && (
-                <tr><td className="px-2 py-3 text-[12px] text-muted text-left" colSpan={9}>今天没有符合条件的行业——这是常态，不是异常。</td></tr>
+                <tr><td className="px-2 py-3 text-[12px] text-muted text-left" colSpan={10}>今天没有符合条件的行业——这是常态，不是异常。</td></tr>
               )}
               {actionable.map(r => {
                 const h = r.carrier ? holdings?.[r.carrier] : undefined
                 const isOpen = open === r.carrier
+                const ord = orderByInd.get(r.industry)
+                const pos = heldInd.get(r.industry)
                 return (
                   <Fragment key={r.industry}>
                     <tr>
@@ -276,18 +289,34 @@ function TodayView({ d, holdings, paper, onPreview }: {
                       <Td className="tabular-nums">{r.vol_pct == null ? '--' : `${r.vol_pct}%`}</Td>
                       <Td className="tabular-nums text-muted">{bp(r.trend)}% / {r.cyc.toFixed(0)}</Td>
                       <Td className="text-muted">{r.hold}</Td>
-                      <Td className="tabular-nums">{(r.pos * 100).toFixed(0)}%</Td>
+                      <Td className="tabular-nums">{ord ? '1 / 6' : '—'}</Td>
+                      <Td align="left">
+                        {ord ? (
+                          <div className="text-[11px] leading-4">
+                            {ord.legs.map(l => (
+                              <div key={l.symbol} className="whitespace-nowrap">
+                                <span className="text-accent tabular-nums">限价 {l.limit.toFixed(3)}</span>
+                                <span className="mx-1 text-border">·</span>
+                                <span className="tabular-nums">{l.shares} 股</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted">
+                            {pos ? '已持有，不追加' : (plan?.skipped.find(s => s.industry === r.industry)?.why ?? '—')}
+                          </span>
+                        )}
+                      </Td>
                       <Td>
-                        {(() => {
-                          const h = r.carrier ? held.get(r.carrier) : undefined
-                          if (!h) return <span className="text-[11px] text-muted">未执行</span>
-                          const pctv = Math.abs(h.pnl_pct) < 1 ? h.pnl_pct * 100 : h.pnl_pct
-                          return (
-                            <span className={`text-[11px] tabular-nums ${pctv >= 0 ? 'text-bull' : 'text-bear'}`}>
-                              {pctv > 0 ? '+' : ''}{pctv.toFixed(1)}%
-                            </span>
-                          )
-                        })()}
+                        {pos ? (
+                          <span className="text-[11px] tabular-nums text-accent">
+                            {pos.held ?? '--'}/{plan?.rules?.hold_days ?? 20} 日
+                          </span>
+                        ) : ord ? (
+                          <span className="text-[11px] text-muted">待下单</span>
+                        ) : (
+                          <span className="text-[11px] text-muted">未执行</span>
+                        )}
                       </Td>
                       <Td align="left">
                         {r.carrier ? (
@@ -318,7 +347,7 @@ function TodayView({ d, holdings, paper, onPreview }: {
                     </tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={9} className="px-2 py-2 bg-elevated/40 border-b border-border/60">
+                        <td colSpan={10} className="px-2 py-2 bg-elevated/40 border-b border-border/60">
                           {h && h.codes.length > 0 ? (
                             <div>
                               <div className="text-[10px] text-muted mb-1.5">
@@ -360,8 +389,8 @@ function TodayView({ d, holdings, paper, onPreview }: {
               <Th align="left">象限</Th>
               <Th align="left">档</Th>
               <Th>位置门槛</Th>
-              <Th>持有</Th>
-              <Th>仓位</Th>
+              <Th>期望持有</Th>
+              <Th>名义仓位</Th>
               <Th align="left">依据</Th>
             </tr>
           </thead>
@@ -383,6 +412,11 @@ function TodayView({ d, holdings, paper, onPreview }: {
         <div className="px-3 py-2 text-[11px] text-warning border-t border-border">
           −30% 与 −45% 是从「F2 通过后 200 日中位」反推的<strong>临时阈值</strong>，不是独立样本验证出来的。
           核心仓的 +6.7% 是 6 个行业的中位数，不是每个都能到。等 2027 年有新的下跌周期再校准。
+        </div>
+        <div className="px-3 py-2 text-[11px] text-muted border-t border-border">
+          <b className="text-text">名义仓位不是下单仓位。</b>表里的 60% / 30% 是研究分层对「该拿多重」的表达；
+          真正下多少由六格预算决定（一格 = 权益 / 6），见「策略」页。账户只执行 20 日腿，
+          核心档的 200 日只是<span className="text-text">期望持有期</span>，目前没有账户在执行它。
         </div>
       </Panel>
 
@@ -478,18 +512,28 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
 
   return (
     <div className="space-y-4">
+      <Callout tone="warn" icon={AlertTriangle}>
+        <b>这一页的时点是「研究读数」，不是下单指令。</b>
+        日均曲线的最优点会随样本窗口漂移（前后半段最便宜的时刻不是同一个），
+        而「11:30 卖、14:45 买回」的价差与当日涨跌相关 −0.75 —— 已经证伪。
+        <span className="block mt-1 text-muted">
+          能照做的只有两件：<b className="text-text">开仓在早盘 30 分钟内</b>（成交额占全天约 30%，冲击最小）、
+          <b className="text-text">按限价阶梯挂单</b>（成交率与成交后表现见下表）。曲线用来看形状，不用来挑时点。
+        </span>
+      </Callout>
+
       <StatStrip
         items={[
           {
-            label: '最佳买点（整体）',
+            label: '日均最便宜时点',
             value: `${pooledBuy.hm}`,
             tone: 'accent',
-            sub: `相对收盘 ${bp(pooledBuy.bp)}bp · 全样本 48 时点最便宜`,
+            sub: `相对收盘 ${bp(pooledBuy.bp)}bp · 48 时点均值的最小值（样本内）`,
           },
           {
-            label: '最佳卖点（整体）',
+            label: '日均最贵时点',
             value: `${pooledSell.hm}`,
-            sub: `相对收盘 ${bp(pooledSell.bp)}bp · 全样本 48 时点最贵`,
+            sub: `相对收盘 ${bp(pooledSell.bp)}bp · 与最便宜只隔 35 分钟，说明是噪声`,
           },
           {
             label: '选中 ETF 振幅',
@@ -708,6 +752,10 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
       <Callout tone="accent" icon={Clock}>
         <b>T+1 决定了形状的定义。</b>当日买入不可当日卖出，日内 T 只能是「先卖旧仓 → 尾盘买回」。
         所以衡量的不是「低买高卖」，而是<b>「11:30 卖、14:45 买回」的价差</b>。
+        <span className="block mt-1 text-warning">
+          但这条已经在「策略」页被证伪：价差与当日涨跌的相关性是 −0.75，涨日 −74bp、跌日 +80bp，
+          毛 8bp 低于双边成本 12bp。<b>下面的表只作研究读留存，不是操作建议。</b>
+        </span>
       </Callout>
 
       <StatStrip
@@ -811,20 +859,18 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
         </div>
       </Panel>
 
-      <Panel title="操作卡" hint="只在卫星仓行业做，核心仓不做" flush>
+      <Panel title="执行卡" hint="开仓用早盘，不做日内 T" flush>
         <table className="w-full">
           <thead>
             <tr><Th align="left">时间</Th><Th align="left">动作</Th><Th align="left">判据</Th></tr>
           </thead>
           <tbody>
             {[
-              ['09:30–10:00', '不操作', '记录开盘缺口，不追'],
-              ['10:00', '算 f30 = 现价/开盘 − 1', '只记录，不下单'],
-              ['10:00–11:30', '观察是否续创新高', '10:01 后最高价 > 09:35–10:00 最高价'],
-              ['11:25–11:30', 'f30 > 0 且续创新高 → 限价卖 1/3（挂 +0.1%）', '两个条件缺一不做'],
-              ['14:40–14:50', '限价买回：卖出价 × 0.997 或 VWAP − 20bp', '先到先成交'],
-              ['14:55', '未成交 → 市价买回', '收盘集合竞价前必须回补'],
-              ['13:30 前涨破卖出价 +1%', '市价买回，认卖飞', '不加仓、不摊平'],
+              ['前一晚', '按「今天」页的下单行设条件单：限价 = 信号收盘 ×1.03', '未成交则第二天放弃，不追'],
+              ['09:30–10:00', '成交窗口（占全天成交约 30%）', '流动性 3 倍于均匀时段，冲击最小'],
+              ['10:00 之后', '不再限价追；若已错过，等下一次事件', '价格偏移的时点优势不稳定（策略页 E 组）'],
+              ['持有期内', '不操作：不补仓、不摊平、不设价格止损', '−8% 止损触发率 18%，EV 基本不变'],
+              ['第 20 个交易日', '收盘卖出（或按六格到期）', '到期无条件了结，不因候选失效提前'],
             ].map(([a, b, c]) => (
               <tr key={a}>
                 <Td align="left" className="tabular-nums whitespace-nowrap">{a}</Td>
@@ -834,6 +880,10 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
             ))}
           </tbody>
         </table>
+        <div className="px-3 py-2 text-[11px] text-muted border-t border-border">
+          原来的「11:30 限价卖 1/3 → 14:45 买回」已撤销：那套动作的收益全部来自「当天跌了」，
+          涨日要倒亏 74bp。见「策略」页 D 组。
+        </div>
       </Panel>
     </div>
   )
@@ -950,6 +1000,446 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
   )
 }
 
+// ---------- 视图：策略（规则与证据） ----------
+function money(v: number | null | undefined) {
+  if (v == null || Number.isNaN(v)) return '--'
+  return `${(v / 1e4).toFixed(1)} 万`
+}
+
+function StrategyView({ d }: { d: EtfIntradayPayload }) {
+  const plan = d.strategy
+  const res = d.research.strategy?.data
+  const bud = plan?.budget
+  const sorter = res?.sorter
+  const carrier = res?.carrier
+  const exit = res?.exit
+  const t = res?.t_spread
+  const exec = res?.execution
+
+  const RULES: { rule: string; now: string; why: string; level: '已采纳' | '已验证' | '待验证' | '已证伪' }[] = [
+    {
+      rule: '入场',
+      now: '候选段首日收盘确认 → 次日开盘挂限价 = 信号收盘 ×1.03，未成交则放弃',
+      why: '34 事件 / 14 月：开盘中位 +49bp，收盘 +1.5bp（t=2.47，in-sample）',
+      level: '已采纳',
+    },
+    {
+      rule: '仓位',
+      now: '权益 / 6 一格，最多 6 格，剩余买 511010 国债',
+      why: 'JB0 回放 年化 7.78% / MDD −7.72%（ratio 1.008，门槛 0.93）；旧「核心 60%+卫星 30%」在 6 个候选时合计 240%，装不下',
+      level: '已采纳',
+    },
+    {
+      rule: '载体',
+      now: '同行业拆 2 只等权（成交额最大的两只）',
+      why: `行业内 20 日收益 sd 中位 ${carrier?.sd_med_bp ?? '160'}bp、极差 ${carrier?.range_med_bp ?? '429'}bp；规模/振幅/偏离的载体 IC 都在 ±0.04 内 ⇒ 方差问题，不是 alpha 问题`,
+      level: '已验证',
+    },
+    {
+      rule: '出场',
+      now: '第 20 个交易日收盘卖出；不设价格止损',
+      why: exit
+        ? `20 日 EV ${exit.holding.find(h => h.days === 20)?.ev_bp ?? '--'}bp、p10 ${exit.holding.find(h => h.days === 20)?.p10_bp ?? '--'}bp；−3% 止损触发 47%，EV 砍到 +755bp 且 p10 更差（−419bp）；−8% 止损触发 18%、EV 不变`
+        : '价格止损在跳空面前无效；风险由 p10 定仓',
+      level: '已验证',
+    },
+    {
+      rule: '日内 T',
+      now: '不做（原「11:30 卖、14:45 买回」撤销）',
+      why: t
+        ? `d 与当日收益 corr ${t.corr_day_ret}；上涨日 ${t.up.mean_bp}bp / 下跌日 +${t.down.mean_bp}bp；毛 ${t.d_mean_bp}bp < 双边成本 ${t.round_trip_cost_bp}bp`
+        : '与当日方向强负相关，胜率是样本期方向的产物',
+      level: '已证伪',
+    },
+    {
+      rule: '格位分配',
+      now: '格位不够时：位置深的先上，同深度按波动分位',
+      why: '14 个排序变量里 13 个的月度 CI 含 0；唯一排除 0 的是「关注度 amt20/amt250」（IC −0.075），14 次检验下 Bonferroni 后不显著 ⇒ 只当分配规则，不当 alpha',
+      level: '待验证',
+    },
+  ]
+
+  const LEVEL_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
+    已采纳: 'accent', 已验证: undefined, 待验证: 'warn', 已证伪: 'danger',
+  }
+
+  if (!plan && !res) {
+    return (
+      <div className="py-12 text-center text-[12px] text-muted">
+        还没有策略读数：重跑 <code className="text-[11px]">analysis/etf_intraday.py</code> 生成预算块，
+        <code className="text-[11px] ml-1">analysis/etf_strategy_research.py</code> 生成证据快照。
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <Callout tone="accent" icon={Clock}>
+        <b>这一页只有一个策略：JB0。</b>六格等权、固定 20 个交易日、剩余资金买国债。
+        它和账户（<code className="text-[11px]">data/etf_watch/account.json</code>）跑的是同一套规则，
+        页面上的「档位」只表达期望持有期，<b>不再决定仓位</b>。
+        <span className="block mt-1 text-muted">
+          旧版给每个候选一个计划仓位（核心 60% / 卫星 30%）：同一天 2 个核心 + 4 个卫星 = 240%，
+          账户装不下，读者只能自己发现。现在仓位由「还剩几格」决定。
+        </span>
+      </Callout>
+
+      {plan?.error && (
+        <Callout tone="warn" icon={AlertTriangle}>
+          预算计划生成失败：{plan.error}。候选表仍然可读，但今天没有可执行的格位建议。
+        </Callout>
+      )}
+
+      {bud && (
+        <StatStrip
+          items={[
+            { label: '账户权益', value: money(bud.equity), sub: `账户读数 ${plan?.identity?.account_asof ?? '--'}` },
+            { label: '一格', value: money(bud.slot_amount), tone: 'accent', sub: `权益 / ${bud.slots}` },
+            {
+              label: '已用 / 剩余格',
+              value: `${bud.used_slots} / ${bud.free_slots}`,
+              sub: `腿 1 市值 ${money(bud.leg1_value)}`,
+            },
+            {
+              label: '国债（剩余资金）',
+              value: money(plan?.defensive?.value ?? 0),
+              sub: plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
+            },
+          ]}
+        />
+      )}
+
+      {plan && (
+        <Panel
+          title="今天怎么下"
+          hint={plan.counts ? `${plan.counts.actionable} 个候选 · 计划 ${plan.counts.planned} 笔 · 跳过 ${plan.counts.skipped}` : undefined}
+          flush
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <Th align="left">行业</Th>
+                  <Th align="left">档</Th>
+                  <Th>dd</Th>
+                  <Th>vol 分位</Th>
+                  <Th align="left">载体（拆 2 只）</Th>
+                  <Th>限价</Th>
+                  <Th>股数</Th>
+                  <Th>金额</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {plan.orders.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-2 py-3 text-left text-[12px] text-muted">
+                      今天没有可下的单 —— 要么没有候选，要么格位已满。这是常态，不是异常。
+                    </td>
+                  </tr>
+                )}
+                {plan.orders.map(o => (
+                  <Fragment key={o.industry}>
+                    {o.legs.map((l, i) => (
+                      <tr key={l.symbol}>
+                        {i === 0 && (
+                          <>
+                            <Td align="left" className="align-top">{o.industry}</Td>
+                            <Td align="left" className="align-top"><Badge tone={BUCKET_TONE[o.tier]}>{o.tier}</Badge></Td>
+                            <Td className="align-top tabular-nums">{pct(o.dd)}</Td>
+                            <Td className="align-top tabular-nums">{o.vol_pct == null ? '--' : `${o.vol_pct}%`}</Td>
+                          </>
+                        )}
+                        {i > 0 && <><Td align="left">{''}</Td><Td align="left">{''}</Td><Td>{''}</Td><Td>{''}</Td></>}
+                        <Td align="left" className="text-[11.5px]">
+                          <span className="text-text">{l.name}</span>
+                          <span className="ml-1 font-mono text-[10px] text-muted">{l.symbol}</span>
+                        </Td>
+                        <Td className="tabular-nums">{l.limit.toFixed(3)}</Td>
+                        <Td className="tabular-nums">{l.shares}</Td>
+                        <Td className="tabular-nums">{money(l.amount)}</Td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="space-y-1 border-t border-border px-3 py-2 text-[11px] text-muted">
+            <div>
+              进场：<b className="text-text">次日开盘挂限价</b>（= 信号收盘 ×1.03），未成交就放弃 —— 不追已经修复出区间的事件。
+              成交在<b className="text-text">早盘</b>：09:35 单根 5min 占全天成交 6.4%（均匀应为 2.1%）。
+            </div>
+            <div>
+              出场：进场后第 {plan.rules?.hold_days ?? 20} 个交易日收盘卖出。<b className="text-text">不设价格止损</b>、不摊平、不加杠杆。
+            </div>
+            {plan.skipped.length > 0 && (
+              <div className="pt-1">
+                <span className="text-text">跳过：</span>
+                {plan.skipped.map(s => `${s.industry}（${s.why}）`).join('；')}
+              </div>
+            )}
+          </div>
+        </Panel>
+      )}
+
+      <Panel title="六条规则，各自的证据等级" hint="已采纳 = 已在账户执行；已证伪 = 不要加回来" flush>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <Th align="left">规则</Th>
+                <Th align="left">现在的写法</Th>
+                <Th align="left">依据</Th>
+                <Th align="left">等级</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {RULES.map(r => (
+                <tr key={r.rule}>
+                  <Td align="left" className="whitespace-nowrap font-medium">{r.rule}</Td>
+                  <Td align="left" className="text-[11.5px]">{r.now}</Td>
+                  <Td align="left" className="max-w-[420px] text-[11px] text-muted">{r.why}</Td>
+                  <Td align="left"><Badge tone={LEVEL_TONE[r.level]}>{r.level}</Badge></Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      {sorter && (
+        <Panel
+          title="A · 候选池里能不能排序"
+          hint={`${sorter.pool.rule} · ${sorter.pool.months} 个自然月 · 因变量 = 相对全行业 20 日收益`}
+          flush
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <Th align="left">排序变量</Th>
+                  <Th>rank IC</Th>
+                  <Th>95% CI</Th>
+                  <Th>前半 / 后半</Th>
+                  <Th>月命中</Th>
+                  <Th>结论</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {sorter.rows.map(r => {
+                  const pass = r.lo > 0 || r.hi < 0
+                  const stable = r.half_a != null && r.half_b != null && Math.sign(r.half_a) === Math.sign(r.half_b)
+                  return (
+                    <tr key={r.score}>
+                      <Td align="left">
+                        <span className="font-mono text-[11px]">{r.score}</span>
+                        <span className="ml-1.5 text-[11px] text-muted">{r.label}</span>
+                      </Td>
+                      <Td className="tabular-nums">{bp(r.ic, 3)}</Td>
+                      <Td className="text-[11px] tabular-nums text-muted">{bp(r.lo, 3)} ~ {bp(r.hi, 3)}</Td>
+                      <Td className="text-[11px] tabular-nums text-muted">
+                        {r.half_a == null ? '--' : `${bp(r.half_a, 3)} / ${bp(r.half_b, 3)}`}
+                      </Td>
+                      <Td className="tabular-nums">{r.month_hit}%</Td>
+                      <Td>
+                        {pass ? (
+                          <Badge tone={stable ? 'accent' : 'warn'}>{stable ? '待验证' : '单次命中'}</Badge>
+                        ) : (
+                          <span className="text-[11px] text-muted">无</span>
+                        )}
+                      </Td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="space-y-1 border-t border-border px-3 py-2 text-[11px] text-muted">
+            <div>
+              <b className="text-text">14 个变量、每个都做一次 95% CI</b>，纯运气也有约 25% 概率至少一个「显著」。
+              所以单条命中的判据不是「CI 不含 0」，而是<b className="text-text">前后半段同号 + 逐月命中率</b>。
+            </div>
+            <div>
+              负控（同日内打乱分数）：
+              {sorter.negative_control.map(n => `${n.score} ${bp(n.ic, 3)}`).join('、')} —— 都应回到 0 附近。
+            </div>
+            <div>
+              结论：<b className="text-text">只有 act（关注度）前后半段同号，但它过不了多重检验</b>。
+              候选池内没有可用作 alpha 的横截面信号 —— 排序只用于「格位不够时谁先上」。
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      {carrier && (
+        <Panel title="B · 载体：离散很大，但挑不出来" hint={`${carrier.n_pairs} 个行业-日（同行业 ≥3 只）`} flush>
+          <div className="grid gap-x-6 gap-y-3 px-3 py-3 sm:grid-cols-3">
+            <div>
+              <div className="text-[10px] uppercase tracking-wide text-muted">行业内 20 日收益 sd</div>
+              <div className="font-mono text-[16px] tabular-nums text-text">
+                {carrier.sd_med_bp.toFixed(0)}bp
+                <span className="ml-1 text-[11px] text-muted">p90 {carrier.sd_p90_bp.toFixed(0)}bp</span>
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wide text-muted">行业内最大 − 最小</div>
+              <div className="font-mono text-[16px] tabular-nums text-text">
+                {carrier.range_med_bp.toFixed(0)}bp
+                <span className="ml-1 text-[11px] text-muted">p90 {carrier.range_p90_bp.toFixed(0)}bp</span>
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wide text-muted">买最大只 vs 行业均值</div>
+              <div className="font-mono text-[16px] tabular-nums text-text">
+                <Signed v={carrier.largest_vs_mean.mean_bp} />
+                <span className="ml-1 text-[11px] text-muted">胜率 {pct(carrier.largest_vs_mean.win)}</span>
+              </div>
+            </div>
+          </div>
+          <table className="w-full border-t border-border">
+            <thead>
+              <tr>
+                <Th align="left">可观测变量</Th>
+                <Th>载体 IC</Th>
+                <Th>样本日</Th>
+                <Th align="left">读法</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {carrier.carrier_ic.map(c => (
+                <tr key={c.score}>
+                  <Td align="left">{c.label} <span className="ml-1 font-mono text-[10px] text-muted">{c.score}</span></Td>
+                  <Td className="tabular-nums">{bp(c.ic, 3)}</Td>
+                  <Td className="tabular-nums text-muted">{c.n_days}</Td>
+                  <Td align="left" className="text-[11px] text-muted">
+                    {Math.abs(c.ic) < 0.05 ? '没有区分力' : '待验证'}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="border-t border-border px-3 py-2 text-[11px] text-muted">
+            选错载体的代价（sd 中位 {carrier.sd_med_bp.toFixed(0)}bp）远大于交易成本（6bp/边），
+            但没有任何可观测变量能预测哪只更好。所以规则是<b className="text-text">拆 2 只等权</b>：
+            把 160bp 的载体噪声降到约 113bp，代价是每笔多 1.5bp 佣金。
+          </div>
+        </Panel>
+      )}
+
+      {exit && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Panel title="C · 持有期" hint={`${exit.events} 个事件 / ${exit.clusters} 个自然月`} flush>
+            <table className="w-full">
+              <thead>
+                <tr><Th>持有</Th><Th>EV</Th><Th>p10</Th><Th>EV/|p10|</Th><Th>胜率</Th></tr>
+              </thead>
+              <tbody>
+                {exit.holding.map(h => (
+                  <tr key={h.days} className={h.days === 20 ? 'bg-accent/5' : undefined}>
+                    <Td className="tabular-nums">{h.days} 日</Td>
+                    <Td><Signed v={h.ev_bp} /></Td>
+                    <Td><Signed v={h.p10_bp} /></Td>
+                    <Td className="tabular-nums">{h.ev_over_p10 ?? '--'}</Td>
+                    <Td>{pct(h.win)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="border-t border-border px-3 py-2 text-[11px] text-muted">
+              风险调整口径（EV/|p10|）在 5–40 日之间是平的（2.9–3.5），没有明显拐点；60 日的 EV 更高，
+              但左尾从 −362bp 恶化到 −600bp —— 那是加杠杆，不是改善。
+              <b className="text-text">账户按 20 日（JB0 契约）</b>，研究上不支持为了多 300bp 把持有期拉到 60 日。
+            </div>
+          </Panel>
+
+          <Panel title="C · 价格止损值不值" hint="20 日兜底，先触发者算" flush>
+            <table className="w-full">
+              <thead>
+                <tr><Th>止损</Th><Th>触发率</Th><Th>EV</Th><Th>中位</Th><Th>胜率</Th></tr>
+              </thead>
+              <tbody>
+                {exit.stops.map(s => (
+                  <tr key={s.stop_pct}>
+                    <Td className="tabular-nums">{s.stop_pct.toFixed(0)}%</Td>
+                    <Td className="tabular-nums text-muted">{s.fired}%</Td>
+                    <Td><Signed v={s.ev_bp} /></Td>
+                    <Td><Signed v={s.med_bp} /></Td>
+                    <Td>{pct(s.win)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="border-t border-border px-3 py-2 text-[11px] text-muted">
+              −3% 触发 47%、把 EV 从 +1095bp 砍到 +755bp；−8% 触发 18%、EV 基本不变。
+              <b className="text-text">风险由 p10 定仓，不由止损定</b> —— 跳空面前止损无效。
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {t && (
+        <Panel title="D · 「11:30 卖、14:45 买回」被证伪" hint={`${t.units} 个 ETF×日 · ${t.days} 个交易日`} tone="warn" flush>
+          <div className="grid gap-x-6 gap-y-3 px-3 py-3 sm:grid-cols-4">
+            {[
+              { k: 'd 均值（毛）', v: `${bp(t.d_mean_bp)}bp`, sub: `中位 ${bp(t.d_med_bp)}bp` },
+              { k: '与当日收益相关', v: t.corr_day_ret.toFixed(2), sub: '越接近 −1 越是方向残影' },
+              { k: '上涨日', v: `${bp(t.up.mean_bp)}bp`, sub: `胜率 ${pct(t.up.win)}` },
+              { k: '下跌日', v: `${bp(t.down.mean_bp)}bp`, sub: `胜率 ${pct(t.down.win)}` },
+            ].map(x => (
+              <div key={x.k}>
+                <div className="text-[10px] uppercase tracking-wide text-muted">{x.k}</div>
+                <div className="font-mono text-[15px] tabular-nums text-text">{x.v}</div>
+                <div className="text-[10.5px] text-muted">{x.sub}</div>
+              </div>
+            ))}
+          </div>
+          <div className="border-t border-border px-3 py-2 text-[11px] leading-relaxed text-muted">
+            同样是「11:30 卖、14:45 买」，<b className="text-text">上涨日 −{Math.abs(t.up.mean_bp).toFixed(0)}bp、下跌日 +{t.down.mean_bp.toFixed(0)}bp</b>：
+            它赚的不是日内结构，是当天跌了。整体毛 {t.d_mean_bp}bp 低于双边成本 {t.round_trip_cost_bp}bp。
+            <b className="text-text">所以默认不做 T</b>；「哪些行业能做 T」那张表只作为研究读留存，不再是操作建议。
+          </div>
+        </Panel>
+      )}
+
+      {exec && (
+        <Panel title="E · 什么时候成交" hint="价格偏移不稳定，成交额份额稳定" flush>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr><Th align="left">时点</Th><Th>相对收盘</Th><Th>成交额份额</Th><Th align="left">读法</Th></tr>
+              </thead>
+              <tbody>
+                {exec.by_time.map(r => (
+                  <tr key={r.hm}>
+                    <Td align="left" className="tabular-nums">{r.hm}</Td>
+                    <Td><CostBp v={r.dev_bp} /></Td>
+                    <Td className="tabular-nums">{r.vshare.toFixed(1)}%</Td>
+                    <Td align="left" className="text-[11px] text-muted">
+                      {r.vshare >= 5 ? '流动性 3 倍于均匀，适合成交' : r.vshare <= 2.4 ? '流动性偏低' : ''}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="space-y-1 border-t border-border px-3 py-2 text-[11px] text-muted">
+            <div>
+              前半段最便宜的时点：
+              {exec.halves[0]?.cheapest.map(c => `${c.hm}（${bp(c.dev_bp)}bp）`).join('、')}；
+              后半段：
+              {exec.halves[1]?.cheapest.map(c => `${c.hm}（${bp(c.dev_bp)}bp）`).join('、')}。
+            </div>
+            <div>
+              两段的最优点不是一个地方 —— <b className="text-text">时点优势是样本噪声</b>；
+              唯一稳定的是早盘成交额份额（09:35 单根 6.4% vs 均匀 2.1%）。所以规则只写「早盘成交」，不写「几点几分」。
+            </div>
+          </div>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
 // ---------- 视图 5：口径 ----------
 function NotesView({ d }: { d: EtfIntradayPayload }) {
   return (
@@ -996,18 +1486,36 @@ function NotesView({ d }: { d: EtfIntradayPayload }) {
             <b className="text-text">「振幅大就能做 T」</b>：银行振幅 192bp、d = −20.8bp，日内单边；
             能做 T 的是高波成长与商品（电子 +51.9bp、通信 +41.3bp）。
           </li>
+          <li>
+            <b className="text-text">「11:30 卖、14:45 买回的日内 T 能赚钱」</b>：这个价差与当日涨跌的相关性
+            是 −0.75（涨日 −74bp、跌日 +80bp），整体毛 8.4bp 低于双边成本 12bp。
+            原来的高胜率是样本期偏跌的产物。已撤销这条操作建议。
+          </li>
+          <li>
+            <b className="text-text">「每个候选给它一个计划仓位」</b>：核心 60% + 卫星 30%，
+            6 个候选就是 240%，账户装不下。仓位不该由档位决定，应由「还剩几格」决定。
+          </li>
+          <li>
+            <b className="text-text">「日内时点能挑」</b>：把样本对半分，前半段最便宜是 10:30、
+            后半段是 09:35 —— 最优点不稳定。稳定的只有成交额份额（早盘 3 倍）。
+          </li>
         </ol>
       </Panel>
 
-      <Panel title="必须知道的三条局限">
+      <Panel title="必须知道的四条局限">
         <ol className="px-4 py-3 space-y-2 text-[12.5px] text-muted leading-relaxed list-decimal list-inside">
           <li>
-            <b className="text-text">样本期短。</b>ETF 5min 从 2026-10-22 起才全覆盖，形状表只有 {d.shape.months} 个自然月；
-            行业级事件只有 3–14 次/行业。很多时候只能说方向，不能说幅度。
+            <b className="text-text">样本期短，而且不是「往前拉就能变长」。</b>5min 数据 2026-08 之前是稀疏的
+            （每只每天只有 10–19 根 bar），真正有 48 根 bar 的交易日只有 <b className="text-text">32 个</b>
+            （2026-09-21 ~ 11-20），并且只覆盖一个市场状态。形状表 {d.shape.months} 个自然月，行业级事件 3–14 次/行业。
           </li>
           <li>
-            <b className="text-text">研究快照不是每日数据。</b>恢复统计、半仓网格、行业 d 值来自 <code>_diag_*.py</code>，
-            不随行情更新；页面标了「研究快照」。要更新得重跑对应脚本。
+            <b className="text-text">策略证据里的事件只有 17 个 / 10 个自然月</b>（跨 2018–2026）。
+            月度 bootstrap 只有 10 个簇 ⇒ 持有期与止损那两张表只能读方向，不能读显著性。
+          </li>
+          <li>
+            <b className="text-text">研究快照不是每日数据。</b>恢复统计、半仓网格、行业 d 值、策略五组检验
+            来自 <code>_diag_*.py</code>，不随行情更新；页面标了「研究快照」。要更新得重跑对应脚本。
           </li>
           <li>
             <b className="text-text">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例比统计更高。
@@ -1055,12 +1563,6 @@ export function EtfIntraday() {
     staleTime: 30 * 60_000,
     retry: false,
   })
-  const { data: paper } = useQuery({
-    queryKey: QK.paperOverview('default'),
-    queryFn: () => api.paperOverview('default'),
-    staleTime: 60_000,
-    retry: false,
-  })
   const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
   const today = useMemo(() => data?.today, [data])
 
@@ -1068,7 +1570,7 @@ export function EtfIntraday() {
     <PageFrame
       title="行业 ETF 决策台"
       eyebrow="EXECUTION · INTRADAY"
-      subtitle="今天买不买、怎么买、拿着怎么做 T —— 按「趋势 × 周期」分层，而不是按跌了多少。"
+      subtitle="今天能开几格、挂什么价、什么时候走 —— 规则是 JB0 六格，档位只表达期望持有期。"
       meta={
         data ? (
           <span className="flex items-center gap-2">
@@ -1105,9 +1607,10 @@ export function EtfIntraday() {
       {data && !isLoading && (
         <>
           {tab === 'today' && (
-            <TodayView d={data} holdings={holdings?.items} paper={paper} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
+            <TodayView d={data} holdings={holdings?.items} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
           )}
           {tab === 'timing' && <TimingView d={data} />}
+          {tab === 'strategy' && <StrategyView d={data} />}
           {tab === 'shape' && <ShapeView d={data} />}
           {tab === 'map' && <MapView d={data} />}
           {tab === 'notes' && <NotesView d={data} />}

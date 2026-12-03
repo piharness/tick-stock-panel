@@ -7489,8 +7489,7 @@ export interface EtfIndustryTiming {
 }
 
 export interface EtfIntradayResearch {
-  recovery: {
-    source: string
+  recovery: {    source: string
     all?: EtfIntradayRecoveryRow
     by_depth?: EtfIntradayRecoveryRow[]
     by_f2?: EtfIntradayRecoveryRow[]
@@ -7515,6 +7514,141 @@ export interface EtfIntradayResearch {
     split_20日下跌?: { n: number; A_mean: number; C_mean: number; A_mae: number; C_mae: number }
   } | null
   intraday_industry: { source: string; data: EtfIntradayIndD[] } | null
+  /** 策略分层的证据（analysis/etf_strategy_research.py 产出，固定快照）。 */
+  strategy?: { source: string; data: EtfStrategyResearch } | null
+}
+
+// ===== 策略预算与执行计划（analysis/etf_strategy.py 产出） =====
+/** 一笔单的一个载体腿：同行业拆 2 只，各半格。 */
+export interface EtfStrategyLeg {
+  symbol: string
+  name: string
+  close: number
+  /** 次日开盘限价 = 信号收盘 × 1.03。 */
+  limit: number
+  shares: number
+  amount: number
+  amt_yi: number
+}
+
+export interface EtfStrategyOrder {
+  industry: string
+  tier: string
+  quad: string
+  dd: number | null
+  vol_pct: number | null
+  held_days_expected: number
+  /** 占总权益的比例（一格 = 1/6 ≈ 16.7%）。 */
+  slot_pct: number
+  amount: number
+  legs: EtfStrategyLeg[]
+  entry: string
+  exit: string
+  why: string
+}
+
+export interface EtfStrategyBudget {
+  equity: number
+  slots: number
+  slot_amount: number
+  used_slots: number
+  free_slots: number
+  free_amount: number
+  leg1_value: number
+  defensive_target: number
+}
+
+export interface EtfStrategyPosition {
+  industry: string
+  symbol: string
+  value: number
+  cost: number
+  entry: string | null
+  held: number | null
+  remaining: number | null
+}
+
+export interface EtfStrategyPlan {
+  version: string
+  error?: string
+  identity?: { policy: string; contract: string; account_asof: string | null }
+  budget: EtfStrategyBudget
+  positions?: EtfStrategyPosition[]
+  defensive?: { value: number; weight: number | null }
+  orders: EtfStrategyOrder[]
+  skipped: { industry: string; why: string }[]
+  counts?: { actionable: number; planned: number; skipped: number; planned_pct: number }
+  rules?: { slots: number; hold_days: number; limit_premium: number; carriers: number; lot: number }
+  notes?: Record<string, string>
+}
+
+/** 排序力检验的一行：同日 rank IC + 月度 block bootstrap。 */
+export interface EtfStrategySorterRow {
+  score: string
+  label: string
+  ic: number
+  lo: number
+  hi: number
+  p_neg: number
+  months: number
+  n_days: number
+  half_a: number | null
+  half_b: number | null
+  month_hit: number
+}
+
+export interface EtfStrategyResearch {
+  built_at?: string
+  source?: string
+  status?: string
+  sorter?: {
+    pool: { rule: string; rows: number; days: number; months: number }
+    rows: EtfStrategySorterRow[]
+    negative_control: { score: string; ic: number; lo: number; hi: number }[]
+    top1: { score: string; months: number | null; n_days: number; excess_bp: number | null; lo_bp: number | null; hi_bp: number | null }[]
+    sub35?: { rule: string; rows: number; months: number; rows_ic: EtfStrategySorterRow[] }
+  }
+  carrier?: {
+    n_pairs: number
+    sd_med_bp: number
+    sd_p90_bp: number
+    range_med_bp: number
+    range_p90_bp: number
+    largest_vs_mean: { mean_bp: number; med_bp: number; win: number; n: number }
+    carrier_ic: { score: string; label: string; ic: number; n_days: number }[]
+    note: string
+  }
+  exit?: {
+    events: number
+    clusters: number
+    window: string[]
+    holding: { days: number; n: number; ev_bp: number; med_bp: number; p10_bp: number; win: number; ev_over_p10: number | null }[]
+    stops: { stop_pct: number; n: number; ev_bp: number; med_bp: number; p10_bp: number; win: number; fired: number }[]
+    mae60_med_pct: number
+    note: string
+  }
+  t_spread?: {
+    days: number
+    units: number
+    d_mean_bp: number
+    d_med_bp: number
+    d_win: number
+    corr_day_ret: number
+    up: { n: number; mean_bp: number; win: number }
+    down: { n: number; mean_bp: number; win: number }
+    daily_mean_bp: number
+    daily_neg_days: number
+    round_trip_cost_bp: number
+    verdict: string
+  }
+  execution?: {
+    days: number
+    window: string[]
+    by_time: { hm: string; dev_bp: number; vshare: number }[]
+    halves: { half: string; start: string; cut: string; cheapest: { hm: string; dev_bp: number }[] }[]
+    note: string
+  }
+  conclusion?: Record<string, string>
 }
 
 // ===== 意向表（analysis/etf_intents.py 产出，跨日累积） =====
@@ -7599,6 +7733,8 @@ export interface EtfIntradayPayload {
     month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
   } | null
   today: EtfIntradayToday
+  /** 预算与执行计划：仓位由「六格」决定，不再由 LAYER_RULES 的 pos 决定。 */
+  strategy?: EtfStrategyPlan | null
   /** 策略主张：跨日累积，与 today（当日快照）不是同一件事。 */
   intents: EtfIntentSummary
   research: EtfIntradayResearch
