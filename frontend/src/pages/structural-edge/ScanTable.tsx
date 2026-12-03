@@ -56,8 +56,11 @@ function Judge({ tone, title, children }: { tone: 'ok' | 'no' | 'block'; title: 
         role="img"
         aria-label={label}
         className={cn(
-          'h-[6px] w-[6px] shrink-0 rounded-full',
-          tone === 'ok' ? 'bg-accent' : tone === 'block' ? 'bg-danger' : 'bg-muted/40',
+          'h-[7px] w-[7px] shrink-0 rounded-full',
+          // 过 = 实心蓝，阻断 = 实心红，不过 = 空心环。
+          // 用「实心/空心」而不只用颜色深浅：浅色主题里 40% 的灰点几乎化进白底，
+          // 一列「不过」会整列消失；空心环在两种主题下都靠形状成立，也不依赖色觉。
+          tone === 'ok' ? 'bg-accent' : tone === 'block' ? 'bg-danger' : 'border border-muted/60',
         )}
       />
       {children != null && <span className="font-mono text-[11px] tabular-nums text-secondary">{children}</span>}
