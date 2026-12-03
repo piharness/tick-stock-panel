@@ -154,3 +154,59 @@ async def test_start_scheduler_registers_absolute_jobs_and_reconciler(monkeypatc
             assert gone not in {j.id for j in scheduler.get_jobs()}
     finally:
         scheduler.shutdown(wait=False)
+
+
+# ── 5. 分钟完整性 fail-closed（2026-12-03 假绿：整天分区不存在被判完整） ──
+
+
+def test_minute_completeness_verify_fails_closed_when_day_partition_absent(monkeypatch, tmp_path):
+    """预期交易日连分钟分区都没有 = 缺，不是完整。
+
+    旧实现 `not any(summary_by_date)`：scan 只遍历已有分区，整天分区缺失时返回空
+    summary，被误读成「完整」。
+    """
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-03", "postclose"))
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+    assert item.verify() is False
+
+
+def test_minute_completeness_verify_fails_closed_when_calendar_unknown(monkeypatch, tmp_path):
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: (None, "unknown"))
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+    assert item.verify() is False
+
+
+def test_minute_completeness_produce_fails_closed_without_daily_basis(monkeypatch, tmp_path):
+    """整天分区缺失、日线又无从核对 → 不能假装产出成功，退回退避等上游。"""
+    import app.services.minute_gaps as mg
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-03", "postclose"))
+    monkeypatch.setattr(mg, "daily_active_symbols", lambda _d, _s: None)
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+    assert item.produce() is False
+
+
+def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypatch, tmp_path):
+    """整天分区缺失时，用日线有成交集当补拉清单（self-heal，不留 60s 空转）。"""
+    import app.services.kline_sync as ks
+    import app.services.minute_gaps as mg
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-03", "postclose"))
+    monkeypatch.setattr(mg, "daily_active_symbols", lambda _d, _s: {"600519.SH", "000001.SZ"})
+
+    captured: dict = {}
+
+    def _fake_sync(symbols, _repo, _capset, **kw):
+        captured["symbols"] = list(symbols)
+        return len(symbols)
+
+    monkeypatch.setattr(ks, "sync_and_persist_minute", _fake_sync)
+    monkeypatch.setattr(dp, "_run_tracked", lambda job, *a, **k: job())
+
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+    assert item.produce(), "产出应成功"
+    assert set(captured["symbols"]) == {"600519.SH", "000001.SZ"}

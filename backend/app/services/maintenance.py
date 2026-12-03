@@ -100,11 +100,31 @@ def audit_snapshot(*, ttl: float = _AUDIT_TTL_S) -> dict[str, Any] | None:
     )
 
 
+def _day_partition_has_data(part_dir: Path) -> bool:
+    """日分区「这一天真的落了数据」：至少一个 parquet 能读出非空行。
+
+    只读一行、只读一个文件，不读整表 —— 这是「目录在 ≠ 数据在」的最便宜证据。
+    读失败 / 空表 / 半写损坏一律 False：宁可判「落后」也不判「已齐」（fail-closed）。
+    这正是 2026-12-03 假绿的根：`date=YYYY-MM-DD` 目录被建了出来但里面没有数据，
+    旧的 `is_dir()` 却把它当成「已到当日」。
+    """
+    try:
+        import polars as pl
+
+        part = next(part_dir.glob("*.parquet"), None)
+        if part is None:
+            return False
+        return pl.scan_parquet(part).head(1).collect().height > 0
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("maintenance: 判断 %s 是否落数据失败：%s", part_dir, exc)
+        return False
+
+
 def _partition_table_asof(data_dir: Path, table: str) -> str | None:
     """分区表最近的数据日。
 
-    日分区目录名即日期，直接读名字；月分区（kline_daily 一类）只读最后一个分区
-    的 date 列 —— 目录名只到「月」，拿不到日。
+    日分区目录名即日期，但**只有真的落了数据才算**；月分区（kline_daily 一类）
+    读最后一个分区的 date 列 —— 目录名只到「月」，拿不到日。
 
     先用「今天往回探 14 天」代替遍历全部目录：enriched 有 5 千多个日分区，在
     9p 挂载上 glob 一次要 4.6s，而状态每 2s 被轮询一次。探不到（停更很久/换成
@@ -118,28 +138,37 @@ def _partition_table_asof(data_dir: Path, table: str) -> str | None:
     today = cn_today()
     for i in range(_ASOF_PROBE_DAYS):
         day = (today - timedelta(days=i)).isoformat()
-        if (base / f"date={day}").is_dir():
+        part_dir = base / f"date={day}"
+        if part_dir.is_dir() and _day_partition_has_data(part_dir):
             return day
     return _scan_latest_asof(base)
 
 
 def _scan_latest_asof(base: Path) -> str | None:
-    """兜底：扫全部日期目录取最新一个（日分区读名字，月分区读 date 列）。"""
-    parts = [p for p in base.glob("date=*") if p.is_dir()]
-    if not parts:
-        return None
-    newest = max(parts, key=lambda p: p.name)
-    label = newest.name.split("=", 1)[1]
-    if len(label) == 10:  # date=YYYY-MM-DD
-        return label
-    try:
-        import polars as pl
+    """兜底：扫全部日期目录取最新一个（日分区读名字，月分区读 date 列）。
 
-        frame = pl.read_parquet(next(newest.glob("*.parquet")), columns=["date"])
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("maintenance: 读取 %s 最新分区失败：%s", base.name, exc)
-        return None
-    return str(frame["date"].max())[:10] if frame.height else None
+    日分区只认「真的落了数据」的目录 —— 空目录/半写目录跳过，取上一个有数据的，
+    否则「最新目录空」会把 asof 顶到当天、判成假绿。
+    """
+    parts = sorted(
+        (p for p in base.glob("date=*") if p.is_dir()), key=lambda p: p.name, reverse=True,
+    )
+    for newest in parts:
+        label = newest.name.split("=", 1)[1]
+        if len(label) == 10:  # date=YYYY-MM-DD
+            if _day_partition_has_data(newest):
+                return label
+            continue
+        try:
+            import polars as pl
+
+            frame = pl.read_parquet(next(newest.glob("*.parquet")), columns=["date"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("maintenance: 读取 %s 最新分区失败：%s", base.name, exc)
+            continue
+        if frame.height:
+            return str(frame["date"].max())[:10]
+    return None
 
 
 _MARKET_PART_LABELS = {"daily": "日K", "enriched": "增强", "etf": "ETF", "index": "指数"}

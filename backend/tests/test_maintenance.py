@@ -459,6 +459,63 @@ def test_market_parts_never_scans_the_whole_calendar(tmp_path, monkeypatch):
     }
 
 
+# ─────────────────────── 分区 asof：目录在 ≠ 数据在 ───────────────────────
+# 2026-12-03 假绿：日分区目录建出来但里面没数据，旧的 is_dir() 判成「已到当日」。
+
+
+def test_partition_table_asof_ignores_empty_day_partition(tmp_path, monkeypatch):
+    import datetime as _dt
+
+    import polars as pl
+
+    import app.market_time as mt
+
+    base = tmp_path / "kline_daily_enriched"
+    empty = base / "date=2026-12-03"
+    empty.mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-12-03"], "symbol": ["a"]}).head(0).write_parquet(
+        empty / "part.parquet"
+    )
+    prev = base / "date=2026-12-02"
+    prev.mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-12-02"], "symbol": ["a"]}).write_parquet(prev / "part.parquet")
+    monkeypatch.setattr(mt, "cn_today", lambda: _dt.date(2026, 12, 3))
+
+    assert svc._partition_table_asof(tmp_path, "kline_daily_enriched") == "2026-12-02"
+
+
+def test_partition_table_asof_returns_day_that_has_data(tmp_path, monkeypatch):
+    import datetime as _dt
+
+    import polars as pl
+
+    import app.market_time as mt
+
+    base = tmp_path / "kline_daily_enriched"
+    d = base / "date=2026-12-03"
+    d.mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-12-03"], "symbol": ["a"]}).write_parquet(d / "part.parquet")
+    monkeypatch.setattr(mt, "cn_today", lambda: _dt.date(2026, 12, 3))
+
+    assert svc._partition_table_asof(tmp_path, "kline_daily_enriched") == "2026-12-03"
+
+
+def test_scan_latest_asof_skips_empty_newest_day_partition(tmp_path):
+    import polars as pl
+
+    base = tmp_path / "kline_daily_enriched"
+    (base / "date=2026-12-03").mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-12-03"], "symbol": ["a"]}).head(0).write_parquet(
+        base / "date=2026-12-03" / "part.parquet"
+    )
+    (base / "date=2026-12-02").mkdir(parents=True)
+    pl.DataFrame({"date": ["2026-12-02"], "symbol": ["a"]}).write_parquet(
+        base / "date=2026-12-02" / "part.parquet"
+    )
+
+    assert svc._scan_latest_asof(base) == "2026-12-02"
+
+
 def test_run_all_materializes_derived_conclusions(tmp_path, monkeypatch):
     """物化只有**一个**收口：run_all 外层包一层，任何正常返回都要走到。
 

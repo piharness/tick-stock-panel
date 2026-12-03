@@ -2731,11 +2731,15 @@ def _minute_completeness_reconciler_item(repo, capset):
     def _verify() -> bool:
         exp, _ = _expected_session_and_phase(data_dir)
         if exp is None:
-            return True
+            return False  # 判不了 → 不判完整（fail-closed，读者轴）
+        # 预期交易日连分钟分区都没有 = 缺，不是完整。scan 只遍历已有分区，
+        # 整天分区不存在时它会返回空 summary，被 `not any([])` 误读成「完整」。
+        if not (minute_dir / f"date={exp}").exists():
+            return False
         try:
             rep = _scan(exp)
-        except Exception:  # noqa: BLE001 — 扫不了按完整处理
-            return True
+        except Exception:  # noqa: BLE001 — 扫不了 → 不判完整
+            return False
         return not any(
             c.get("gap_symbols") or c.get("missing_whole_symbols")
             for c in rep.get("summary_by_date", [])
@@ -2755,7 +2759,15 @@ def _minute_completeness_reconciler_item(repo, capset):
         })
         symbols = [s for s in symbols if s]
         if not symbols:
-            return True  # 竞态：本轮已无缺口
+            if (minute_dir / f"date={exp}").exists():
+                return True  # 分区在但扫不出缺口 → 竞态，本轮已无缺口
+            # 整天分区缺失：scan 看不见，改用日线有成交集当补拉清单。
+            active = minute_gaps.daily_active_symbols(
+                Path(data_dir) / "kline_daily", exp,
+            )
+            if not active:
+                return False  # 日线无从核对 → 判不了补什么，退避等上游
+            symbols = sorted(active)
 
         def _job(on_progress=None):
             written = kline_sync.sync_and_persist_minute(

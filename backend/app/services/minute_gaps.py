@@ -139,6 +139,15 @@ def _daily_active_symbols(
     return set(frame["symbol"].to_list())
 
 
+def daily_active_symbols(daily_dir: Path, date_str: str) -> set[str] | None:
+    """日线里某交易日有成交的标的（「应有分钟数据」的基准）。
+
+    供整天分钟分区缺失时决定补哪些；None 表示无法核对（日线没这一天/读失败），
+    调用方据此判「不知道补什么」而非「没有缺口」。
+    """
+    return _daily_active_symbols(daily_dir, date_str)
+
+
 def scan_minute_gaps(
     minute_dir: Path,
     *,
