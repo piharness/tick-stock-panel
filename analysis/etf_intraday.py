@@ -381,6 +381,10 @@ def research_snapshots() -> dict:
         # 策略分层的证据：排序 IC / 载体离散 / 持有期与止损 / T 价差证伪 / 执行时点。
         # 它是 `etf_strategy_research.py` 的产出，不随每日行情刷新。
         "strategy": ("_diag_etf_strategy_result.json", None),
+        # 「T 形状四格」的机制交叉验证：把 ETF 3 个月样本里「上午续创新高 → 做 T 有利」
+        # 拿到个股 5min（27 个月）上复算，看它是不是短样本过拟合。
+        # `_diag_t_shape_stock.py` 的产出，不随每日行情刷新。
+        "t_shape_stock": ("_diag_t_shape_stock_result.json", None),
     }
     for key, (fn, fields) in spec.items():
         p = Path(__file__).resolve().parent / fn

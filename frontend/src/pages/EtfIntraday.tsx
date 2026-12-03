@@ -742,10 +742,10 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
 function ShapeView({ d }: { d: EtfIntradayPayload }) {
   const s = d.shape
   const best = s.cells.reduce((a: EtfIntradayShapeCell, b: EtfIntradayShapeCell) => (b.mean_bp > a.mean_bp ? b : a), s.cells[0])
-  const worst = s.cells.reduce((a: EtfIntradayShapeCell, b: EtfIntradayShapeCell) => (b.mean_bp < a.mean_bp ? b : a), s.cells[0])
   const indD: EtfIntradayIndD[] = d.research.intraday_industry?.data ?? []
   const good = [...indD].sort((a, b) => b.d_bp - a.d_bp).slice(0, 8)
   const bad = [...indD].sort((a, b) => a.d_bp - b.d_bp).slice(0, 5)
+  const tss = d.research.t_shape_stock?.data
 
   return (
     <div className="space-y-4">
@@ -761,18 +761,18 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
       <StatStrip
         items={[
           {
-            label: '最佳形状',
+            label: '四格读数',
+            value: '已证伪',
+            tone: 'warn',
+            size: 'sm' as const,
+            sub: '个股 27 个月复算：四格全正，筛选力消失',
+          },
+          {
+            label: '最高格',
             value: best.tag.replace(' · ', '·'),
             tone: 'accent',
             size: 'sm' as const,
-            sub: `${bp(best.mean_bp)}bp · 胜率 ${pct(best.win)} · ${best.pos_months}/${best.months} 月同号`,
-          },
-          {
-            label: '最差形状',
-            value: worst.tag.replace(' · ', '·'),
-            tone: 'warn',
-            size: 'sm' as const,
-            sub: `${bp(worst.mean_bp)}bp · 胜率 ${pct(worst.win)}`,
+            sub: `${bp(best.mean_bp)}bp · 胜率 ${pct(best.win)} · 短样本 ${best.months} 月`,
           },
           { label: '样本', value: String(s.n), sub: `${s.start} ~ ${s.end} · ${s.months} 个自然月` },
           { label: '早盘强弱分界', value: `${bp(s.q_bp[0], 0)} / ${bp(s.q_bp[1], 0)}`, sub: '20%/80% 分位，相对开盘' },
@@ -818,6 +818,50 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
           不要用全天最高点判定 —— 那是偷看下午。
         </div>
       </Panel>
+
+      {tss && (
+        <Panel title="机制验证：把「四格」拿到个股 27 个月复算" hint="analysis/_diag_t_shape_stock.py · 研究快照" tone="warn" flush>
+          <div className="px-3 py-2 text-[11px] text-warning border-b border-border">
+            上面四格里「上午续创新高 → 做 T 有利（+40~51bp）」是 3 个月短样本的分化。
+            换到个股 5min（{tss.full.months} 个月、{tss.full.n} 个 unit）复算同一四格，
+            <b>四个格子全部为正（+25~32bp），差异只剩 5~7bp，筛选力消失</b>——
+            ETF 那格「早盘涨·上午未创新高 −23bp」与个股同期 +52.8bp 方向相反。
+            结论：尾盘回落是市场共性，筛选条件是噪声；做 T 没有可用的筛选条件。
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <Th align="left">形状</Th>
+                  <Th>个股全样本</Th>
+                  <Th>个股 ETF 同期</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {tss.full.cells.map((c, i) => {
+                  const sub = tss.etf_period_sub.cells[i]
+                  return (
+                    <tr key={c.tag}>
+                      <Td align="left">{c.tag}</Td>
+                      <Td className="tabular-nums">
+                        <Signed v={c.mean_bp} /> <span className="text-muted text-[11px]">({pct(c.win)})</span>
+                      </Td>
+                      <Td className="tabular-nums">
+                        {sub ? <><Signed v={sub.mean_bp} /> <span className="text-muted text-[11px]">({pct(sub.win)})</span></> : '--'}
+                      </Td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="px-3 py-2 text-[11px] text-muted border-t border-border">
+            个股 d=11:30/14:45−1 的月均值在 {tss.full.by_month.length} 个月里于
+            {Math.min(...tss.full.by_month.map(m => m.d_bp)).toFixed(0)}bp ~ {Math.max(...tss.full.by_month.map(m => m.d_bp)).toFixed(0)}bp
+            间波动，强度随市场状态走，不是可交易的稳定结构。
+          </div>
+        </Panel>
+      )}
 
       <Panel title="哪些行业能做 T" hint="研究快照 · 全样本 d = 11:30/14:45 − 1" flush>
         <div className="overflow-x-auto">

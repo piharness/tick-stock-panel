@@ -7355,6 +7355,26 @@ export interface EtfIntradayShapeCell {
   pos_months: number
 }
 
+/** 「T 形状四格」的机制交叉验证：full=个股 27 个月全样本，etf_period_sub=与 ETF 样本同期（2026-09 后）。 */
+export interface EtfTShapeStock {
+  full: {
+    n: number
+    months: number
+    start: string
+    end: string
+    cells: EtfIntradayShapeCell[]
+    by_month: { mth: string; n: number; d_bp: number }[]
+  }
+  etf_period_sub: {
+    n: number
+    months: number
+    start: string
+    end: string
+    cells: EtfIntradayShapeCell[]
+  }
+  note: string
+}
+
 export interface EtfIntradayPoolRow {
   symbol: string
   name: string
@@ -7516,6 +7536,8 @@ export interface EtfIntradayResearch {
   intraday_industry: { source: string; data: EtfIntradayIndD[] } | null
   /** 策略分层的证据（analysis/etf_strategy_research.py 产出，固定快照）。 */
   strategy?: { source: string; data: EtfStrategyResearch } | null
+  /** 「T 形状四格」的个股 27 个月机制交叉验证（analysis/_diag_t_shape_stock.py 产出）。 */
+  t_shape_stock?: { source: string; data: EtfTShapeStock } | null
 }
 
 // ===== 策略预算与执行计划（analysis/etf_strategy.py 产出） =====
