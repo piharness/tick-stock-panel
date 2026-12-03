@@ -359,6 +359,7 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
     #   前端只读这五个字段，不得用 entry_px/value 反推「现价」——复权价不是行情价。
     open_pos = []
     last_s = sessions[-1]
+    last_i = len(sessions) - 1
     for k, p in pos.items():
         px = prices[p["sym"]]
         entry_t = sessions[p["entry_i"]]
@@ -378,6 +379,12 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
             "cost": round(float(p.get("cost", 0.0)), 2),
             "exit": str(sessions[p["exit_i"]].date()) if p["exit_i"] < len(sessions) else None,
             "value": round(float(p["value"]), 2),
+            # 持有期时钟：HOLD 只有 pf.HOLD 一个定义点，页面不自己数交易日。
+            #   held  = 已经持有的交易日数（入场当日 = 0）
+            #   remaining = 距到期还有几个交易日（0 = 今日收盘到期）
+            "hold": int(pf.HOLD),
+            "held": int(last_i - p["entry_i"]),
+            "remaining": int(p["exit_i"] - last_i),
         })
     return {"metrics": out, "trades": trades, "equity": eqs, "exposure": exs, "div_exposure": dxs,
             "cash": round(float(cash), 2), "defensive_value": round(float(div_v), 2),

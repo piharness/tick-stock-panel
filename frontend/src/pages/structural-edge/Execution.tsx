@@ -9,8 +9,9 @@
 import type { ReactNode } from 'react'
 import type { EtfWatchAccount, EtfWatchCashLeg, EtfWatchPayload, PositionArtPayload } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { StatStrip } from '@/components/ui'
 import { CrossLink } from './Shell'
-import { Note, DataTable, type Col, Empty, fmtBp, StatGrid, Tag, Tile } from './ui'
+import { Note, DataTable, type Col, Empty, Figure, fmtBp, StatGrid, Tag, Tile } from './ui'
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 
@@ -54,53 +55,57 @@ export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
   }
   const s = account.state
   const positions = s.leg1.positions
-  const stats = [
-    { k: '权益', v: fmtMoney(s.equity), d: `纸面 · 初始 ${fmtMoney(account.meta.init)}` },
-    { k: '策略 ETF', v: positions.length ? `${positions.length} 只` : '空仓', d: positions.length ? fmtMoney(s.leg1.value) : '等待下一个段首信号' },
-    { k: '债券 511010', v: fmtMoney(s.defensive.value), d: `占比 ${(s.defensive.weight * 100).toFixed(1)}%` },
-    { k: '现金', v: fmtMoney(s.cash), d: '货币基金口径计息' },
-  ]
   return (
     <div>
-      <StatGrid items={stats} />
+      <StatStrip
+        cols={4}
+        divider
+        items={[
+          { label: '权益', value: fmtMoney(s.equity), sub: `纸面 · 初始 ${fmtMoney(account.meta.init)}` },
+          {
+            label: '策略 ETF',
+            value: positions.length ? `${positions.length} 只` : '空仓',
+            sub: positions.length ? fmtMoney(s.leg1.value) : '等待下一个段首信号',
+            tone: positions.length ? 'accent' : 'neutral',
+          },
+          {
+            label: '债券 511010',
+            value: fmtMoney(s.defensive.value),
+            sub: `占权益 ${(s.defensive.weight * 100).toFixed(1)}%`,
+          },
+          {
+            label: '现金',
+            value: fmtMoney(s.cash),
+            sub: s.cash > 0 ? '货币基金口径计息' : '无闲置现金',
+            tone: s.cash > 0 ? 'neutral' : 'muted',
+          },
+        ]}
+      />
+
+      <CompositionBar
+        equity={s.equity}
+        leg1={s.leg1.value}
+        bond={s.defensive.value}
+        cash={s.cash}
+      />
 
       {positions.length > 0 && (
         <>
-          <div className="mt-7 border-t border-border pt-3 text-[11px] font-medium tracking-[0.1em] text-muted">
-            当前持仓 · {positions.length} 只
-            <span className="ml-3 font-normal tracking-normal text-muted/80">价格=市价（原始），浮盈按复权口径</span>
+          <div className="mt-7 border-t border-border pt-3">
+            <div className="text-[11px] font-medium tracking-[0.1em] text-muted">
+              当前持仓 · {positions.length} 只
+              <span className="ml-3 font-normal tracking-normal text-muted/80">价格=市价（原始），浮盈按复权口径</span>
+            </div>
           </div>
-          <ol className="border-b border-border/60">
-            {positions.map(p => {
-              const name = (p.symbol && symbolNames?.get(p.symbol)) || '行业 ETF'
-              const cost = p.cost != null && p.cost > 0 ? p.cost : null
-              const entryPrice = p.entry_price != null && p.entry_price > 0 ? p.entry_price : null
-              const lastPrice = p.last_price != null && p.last_price > 0 ? p.last_price : null
-              const pnl = cost != null ? p.value - cost : null
-              const pnlPct = cost != null ? pnl! / cost * 100 : null
-              return (
-                <li key={`${p.industry}-${p.symbol}`} className="border-b border-border/60 py-3">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]">
-                    <span className="font-medium text-foreground">{p.industry} · {name}</span>
-                    {p.symbol && (
-                      <SymbolButton symbol={p.symbol} name={name} onClick={onOpenSymbol ? () => onOpenSymbol(p.symbol, name) : undefined} />
-                    )}
-                    <span className="text-[12px] text-muted">{p.entry.slice(5)} 入场</span>
-                    <span className="ml-auto shrink-0 font-mono tabular-nums text-secondary">{fmtMoney(p.value)}</span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px] text-secondary">
-                    {entryPrice != null && <span>买入价 <span className="font-mono tabular-nums text-foreground">{entryPrice.toFixed(3)}</span></span>}
-                    {lastPrice != null && <span>现价 <span className="font-mono tabular-nums text-foreground">{lastPrice.toFixed(3)}</span></span>}
-                    {pnl != null && pnlPct != null && (
-                      <span className={cn('font-mono tabular-nums', pnl >= 0 ? 'text-bull' : 'text-bear')}>
-                        浮盈 {pnl >= 0 ? '+' : '−'}{fmtMoney(Math.abs(pnl))}（{pnl >= 0 ? '+' : '−'}{Math.abs(pnlPct).toFixed(2)}%）
-                      </span>
-                    )}
-                    {cost == null && <span className="text-muted">浮盈待账户脚本重跑后显示</span>}
-                  </div>
-                </li>
-              )
-            })}
+          <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {positions.map(p => (
+              <PositionCard
+                key={`${p.industry}-${p.symbol}`}
+                p={p}
+                name={(p.symbol && symbolNames?.get(p.symbol)) || '行业 ETF'}
+                onOpenSymbol={onOpenSymbol}
+              />
+            ))}
           </ol>
         </>
       )}
@@ -131,13 +136,166 @@ export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
         <div className="mt-7 border-t border-border">
           <TodoRow label="策略 ETF" action="继续持有" why={positions.length ? `${positions.length} 只 · 明日无卖出指令` : '空仓 · 无新信号'} />
           <TodoRow label="债券" action="不调整" why={`占比 ${(s.defensive.weight * 100).toFixed(1)}%，已对齐目标`} />
-          <TodoRow label="现金" action="不动" why="货币基金口径计息" />
+          <TodoRow label="现金" action="不动" why={s.cash > 0 ? '货币基金口径计息' : '无闲置现金'} />
         </div>
       )}
       <p className="mt-4 max-w-[46em] text-[12px] leading-[1.7] text-muted">
         {account.asof} 收盘 · 纸面账户 · 指令金额为估算，实际按成交时权益计算
       </p>
     </div>
+  )
+}
+
+/**
+ * 权益构成条：腿 1 / 债券 / 现金 各自吃掉权益的多少。
+ *
+ * 存在的理由：上面四个读数是绝对值，读者要自己加才知道「钱在哪」。而这条腿的
+ * 策略含义恰好是比例 —— 「只有三成在下注，其余parked 在债券」。一个 6px 的条
+ * 比四个数字更快说出这句话，且不需要任何新阈值（分母就是权益本身）。
+ *
+ * 段宽用金额占比直接画，不做四舍五入到整格：持仓涨跌会让「格」与金额脱钩，
+ * 画成等宽格等于编一个不存在的数。
+ */
+function CompositionBar({ equity, leg1, bond, cash }: {
+  equity: number
+  leg1: number
+  bond: number
+  cash: number
+}) {
+  if (!(equity > 0)) return null
+  // 分母是权益，不是「三腿之和」：两者应当相等，差额本身就是要看见的东西 ——
+  // 用三腿之和当分母会让条永远填满，把口径不一致悄悄抹平。
+  const parts = [
+    { key: '腿 1', v: leg1, cls: 'bg-accent' },
+    { key: '债券 511010', v: bond, cls: 'bg-foreground/25' },
+    { key: '现金', v: cash, cls: 'bg-foreground/10' },
+  ].map(x => ({ ...x, pct: x.v / equity }))
+
+  return (
+    <div className="mt-4 border-t border-border/60 pt-3">
+      <div
+        className="flex h-2 gap-px overflow-hidden rounded-full bg-elevated/60"
+        role="img"
+        aria-label={parts.map(x => `${x.key} ${(x.pct * 100).toFixed(1)}%`).join('，')}
+      >
+        {parts.filter(x => x.pct > 0).map(x => (
+          <span
+            key={x.key}
+            className={cn('h-full', x.cls)}
+            style={{ width: `${x.pct * 100}%` }}
+            title={`${x.key} ${fmtMoney(x.v)} · ${(x.pct * 100).toFixed(1)}%`}
+          />
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[10px] leading-4 text-muted">
+        {parts.map(x => (
+          <span key={x.key} className="inline-flex items-center gap-1.5">
+            <span aria-hidden className={cn('h-[5px] w-[5px] shrink-0 rounded-full', x.cls)} />
+            <span>{x.key}</span>
+            <span className="font-mono tabular-nums text-secondary">{(x.pct * 100).toFixed(1)}%</span>
+          </span>
+        ))}
+        <span className="text-muted/70">权益 = 腿 1 + 债券 + 现金</span>
+      </div>
+    </div>
+  )
+}
+
+type Position = EtfWatchAccount['state']['leg1']['positions'][number]
+
+/**
+ * 持仓卡：一张卡 = 一个还没走完 20 日持有期的仓。
+ *
+ * 上一版是两行文字（名称 + 买入价/现价/浮盈），问题不是不好看，是**答不出这一页最该回答的问题**：
+ * 这笔还有几天到期。整页的规则是「固定 20 日」，但到期日在快照里只有真到期后才有值，
+ * 于是持仓期在界面上完全不可见。持有期时钟（hold/held/remaining）由引擎给出 ——
+ * 前端不自己数交易日：交易日 ≠ 自然日，shift 数行不数天。
+ */
+function PositionCard({ p, name, onOpenSymbol }: {
+  p: Position
+  name: string
+  onOpenSymbol?: (symbol: string, name: string | null) => void
+}) {
+  const cost = p.cost != null && p.cost > 0 ? p.cost : null
+  const entryPrice = p.entry_price != null && p.entry_price > 0 ? p.entry_price : null
+  const lastPrice = p.last_price != null && p.last_price > 0 ? p.last_price : null
+  const pnl = cost != null ? p.value - cost : null
+  const pnlPct = cost != null && cost > 0 ? (pnl! / cost) * 100 : null
+  const clocked = p.hold != null && p.held != null && p.remaining != null && p.hold > 0
+
+  return (
+    <li className="rounded-card border border-border bg-surface p-3 transition-colors hover:border-foreground/15">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-semibold text-foreground" title={`${p.industry} · ${name}`}>
+            {p.industry} · {name}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {p.symbol && (
+              <SymbolButton
+                symbol={p.symbol}
+                name={name}
+                onClick={onOpenSymbol ? () => onOpenSymbol(p.symbol, name) : undefined}
+              />
+            )}
+            <span className="text-[11px] text-muted">{p.entry.slice(5)} 入场</span>
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="font-mono text-[13px] font-semibold tabular-nums text-foreground">{fmtMoney(p.value)}</div>
+          <div className="mt-0.5 text-[10px] leading-4 text-muted">市值</div>
+        </div>
+      </div>
+
+      {clocked && (
+        <div className="mt-3">
+          <div className="flex items-baseline justify-between gap-2 text-[10px] leading-4">
+            <span className="text-muted">
+              持有 <span className="font-mono tabular-nums text-secondary">{p.held}</span>
+              <span className="text-muted/70"> / {p.hold}</span> 个交易日
+            </span>
+            <span className={cn('font-mono tabular-nums', p.remaining! <= 3 ? 'text-accent' : 'text-muted')}>
+              {p.remaining! > 0 ? `剩 ${p.remaining} 日到期` : '今日收盘到期'}
+            </span>
+          </div>
+          <div
+            className="mt-1.5 flex gap-[2px]"
+            role="img"
+            aria-label={`持有进度：已持有 ${p.held} 个交易日，共 ${p.hold} 个，剩 ${p.remaining} 个到期`}
+          >
+            {Array.from({ length: p.hold! }, (_, i) => (
+              <span
+                key={i}
+                className={cn(
+                  'h-[5px] flex-1 rounded-[1px]',
+                  // 走完的格不是「成绩」，用中性墨色；只有临近到期（≤3 日）才交给 accent ——
+                  // 那时它才真的要求动作（按规则收盘卖出）。
+                  i < p.held!
+                    ? (p.remaining! <= 3 ? 'bg-accent' : 'bg-secondary/60')
+                    : 'bg-border',
+                )}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 grid grid-cols-3 gap-x-3">
+        <Figure k="买入价" v={entryPrice != null ? entryPrice.toFixed(3) : '—'} />
+        <Figure k="现价" v={lastPrice != null ? lastPrice.toFixed(3) : '—'} />
+        <Figure
+          k="浮盈"
+          v={pnl != null ? `${pnl >= 0 ? '+' : '−'}${fmtMoney(Math.abs(pnl))}` : '—'}
+          d={pnlPct != null
+            ? <span className="font-mono tabular-nums">{pnlPct >= 0 ? '+' : '−'}{Math.abs(pnlPct).toFixed(2)}%</span>
+            : undefined}
+          tone={pnl == null ? 'muted' : pnl >= 0 ? 'bull' : 'bear'}
+        />
+      </div>
+      {cost == null && (
+        <p className="mt-2 text-[10px] leading-4 text-muted">浮盈待账户脚本重跑后显示</p>
+      )}
+    </li>
   )
 }
 

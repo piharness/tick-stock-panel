@@ -8230,8 +8230,9 @@ export interface EtfWatchAccount {
     cash: number
     defensive: { value: number; weight: number }
     /** 两套口径（见 docs/structural-edge/account-runbook.md §0.2）：
-     *  entry_px/cost/value 复权价，只算收益；entry_price/last_price 原始市价，只做展示。 */
-    leg1: { value: number; positions: Array<{ industry: string; symbol: string; entry: string; exit: string | null; value: number; entry_px?: number; entry_price?: number | null; last_price?: number | null; cost?: number; fill?: string; exit_i?: number }> }
+     *  entry_px/cost/value 复权价，只算收益；entry_price/last_price 原始市价，只做展示。
+     *  hold/held/remaining 是持有期时钟（交易日数，来自引擎的 pf.HOLD），页面不自己数。 */
+    leg1: { value: number; positions: Array<{ industry: string; symbol: string; entry: string; exit: string | null; value: number; entry_px?: number; entry_price?: number | null; last_price?: number | null; cost?: number; fill?: string; exit_i?: number; hold?: number; held?: number; remaining?: number }> }
     trades_closed: number
   }
   instructions: EtfWatchAccountInstruction[]

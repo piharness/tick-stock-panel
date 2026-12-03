@@ -103,6 +103,34 @@ export function StatGrid({ items, cols = 4 }: { items: { k: string; v: string; d
 }
 
 /**
+ * 卡片内的小读数：短标签 + 等宽数字。
+ *
+ * 与 Stat 的分工：Stat 是「一排要横向比较的截面」（页头、账户四腿），Figure 是
+ * 「一张卡里的几项属性」（候选卡的波动分位、持仓卡的买入价/现价/浮盈）。
+ * 候选卡与持仓卡共用这一份 —— 两张卡并排时，数字必须是同一个字号，否则看起来像两套系统。
+ */
+export function Figure({ k, v, d, tone, hint, className }: {
+  k: string
+  v: ReactNode
+  d?: ReactNode
+  tone?: 'accent' | 'bull' | 'bear' | 'muted'
+  hint?: string
+  className?: string
+}) {
+  const color = tone === 'accent' ? 'text-accent'
+    : tone === 'bull' ? 'text-bull'
+      : tone === 'bear' ? 'text-bear'
+        : tone === 'muted' ? 'text-muted' : 'text-foreground'
+  return (
+    <div className={cn('min-w-0 border-t border-border/70 pt-2.5', className)}>
+      <div className="truncate text-[11px] text-muted" title={hint}>{k}</div>
+      <div className={cn('mt-1 font-mono text-[16px] font-semibold leading-none tabular-nums', color)}>{v}</div>
+      {d != null && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
+    </div>
+  )
+}
+
+/**
  * 分节容器。
  *
  * no 是「本视图内」的序号（01/02…），不承担跨视图引用职责 —— 跨视图引用请用

@@ -32,7 +32,7 @@ import { Badge, Callout, Panel, Stat, StatStrip } from '@/components/ui'
 import { AccountCard, CashLegCard, Ledger, NextSteps, RegisterCard, SymbolButton } from './Execution'
 import { ScanTable } from './ScanTable'
 import { coverageGap, lagSessions } from './live'
-import { Note, Empty, Fold } from './ui'
+import { Note, Empty, Fold, Figure } from './ui'
 import { PageFrame } from '@/components/ui'
 import { useWatchData } from './useWatch'
 
@@ -682,16 +682,6 @@ function CandidateCard({
           {c.reasons.join('；')}
         </p>
       )}
-    </div>
-  )
-}
-
-function Figure({ k, v, d, tone, hint }: { k: string; v: string; d?: ReactNode; tone?: 'accent'; hint?: string }) {
-  return (
-    <div className="border-t border-border/70 pt-2.5">
-      <div className="text-[11px] text-muted" title={hint}>{k}</div>
-      <div className={cn('mt-1 font-mono text-[16px] font-semibold leading-none tabular-nums', tone === 'accent' ? 'text-accent' : 'text-foreground')}>{v}</div>
-      {d != null && <div className="mt-1.5 text-[12px] leading-[1.6] text-muted">{d}</div>}
     </div>
   )
 }

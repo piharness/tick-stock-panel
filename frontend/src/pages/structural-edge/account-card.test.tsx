@@ -104,14 +104,86 @@ it('持仓直接列出行业、ETF名称代码、入场日和市值', async () =
   expect(text).toContain('机械 · 机器人ETF易方达')
   expect(text).toContain('159530.SZ')
   expect(text).toContain('11-23 入场')
-  expect(text).toContain('买入价 1.234')
-  expect(text).toContain('现价 1.294')
+  // 持仓卡改成「标签在上、数字在下」的两层读数（与候选卡同一个 Figure），
+  // 所以标签与数值是两个节点，textContent 里不再有空格。
+  expect(text).toContain('买入价')
+  expect(text).toContain('1.234')
+  expect(text).toContain('现价')
+  expect(text).toContain('1.294')
   expect(text).toContain('浮盈')
   expect(text).toContain('价格=市价（原始），浮盈按复权口径')
   expect(text).toContain('118,319')
   expect(text).toContain('有色 · 有色金属ETF南方')
   expect(text).toContain('512400.SH')
   expect(text).toContain('继续持有')
+})
+
+// 持仓期时钟：整页规则是「固定 20 日」，但快照里 exit 只有真到期后才有值 ——
+// 时钟必须由引擎的 hold/held/remaining 给出，页面不得自己用自然日数交易日。
+it('持仓卡显示 20 日持有期时钟与剩余天数', async () => {
+  const clocked: EtfWatchAccount = {
+    ...account,
+    instructions: [],
+    state: {
+      ...account.state,
+      leg1: {
+        value: 100_000,
+        positions: [{
+          industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null,
+          value: 100_000, entry_px: 1.0, entry_price: 1.0, last_price: 1.1, cost: 90_000,
+          hold: 20, held: 7, remaining: 13,
+        }],
+      },
+    },
+  }
+  const el = await render(<AccountCard account={clocked} err="" />)
+  const text = el.textContent!
+  expect(text).toContain('持有 7 / 20 个交易日')
+  expect(text).toContain('剩 13 日到期')
+  const clock = el.querySelector('[aria-label^="持有进度"]')
+  expect(clock).not.toBeNull()
+  expect(clock!.getAttribute('aria-label')).toContain('剩 13 个到期')
+})
+
+it('没有持有期字段时不出时钟，也不编一个 20', async () => {
+  const legacy: EtfWatchAccount = {
+    ...account,
+    instructions: [],
+    state: {
+      ...account.state,
+      leg1: {
+        value: 100_000,
+        positions: [{
+          industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null,
+          value: 100_000, entry_px: 1.0, entry_price: 1.0, last_price: 1.1, cost: 90_000,
+        }],
+      },
+    },
+  }
+  const el = await render(<AccountCard account={legacy} err="" />)
+  expect(el.textContent).not.toContain('个交易日')
+  expect(el.querySelector('[aria-label^="持有进度"]')).toBeNull()
+})
+
+// 权益构成条：四个读数是绝对值，比例只能靠这条条看出来。
+it('权益构成条按权益给三腿分段，并写明每腿占比', async () => {
+  const composed: EtfWatchAccount = {
+    ...account,
+    instructions: [],
+    state: {
+      equity: 600_000,
+      cash: 60_000,
+      defensive: { value: 360_000, weight: 0.6 },
+      leg1: { value: 180_000, positions: [] },
+      trades_closed: 0,
+    },
+  }
+  const el = await render(<AccountCard account={composed} err="" />)
+  const bar = el.querySelector('[role="img"][aria-label*="腿 1"]')
+  expect(bar).not.toBeNull()
+  expect(bar!.getAttribute('aria-label')).toContain('腿 1 30.0%')
+  expect(bar!.getAttribute('aria-label')).toContain('债券 511010 60.0%')
+  expect(bar!.getAttribute('aria-label')).toContain('现金 10.0%')
 })
 
 it('持仓代码可点击并回调 symbol/name', async () => {

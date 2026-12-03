@@ -106,6 +106,7 @@ v2 的目标不是"更好看"，而是让**换页不重新对焦**：同一套�
 | `Panel` | 一个可独立命名/操作的对象 | 只是分组（用 `SectionHeading`） |
 | `SectionHeading` | 文章的一节 | 卡片内部（用 `SubHeading`） |
 | `Stat` / `StatStrip` | 截面读数，横向可比 | 单个数字（直接写） |
+| `Figure`（`pages/structural-edge/ui.tsx`） | 卡片内的几项属性：候选卡的波动分位、持仓卡的买入价/现价/浮盈 | 一排要横向比较的截面（用 `Stat`） |
 | `Badge` / `CatBadge` | 状态/类别，去掉颜色会失去意义 | 纯装饰色块 |
 | `Callout` | 边界、口径、风险提示 | 普通段落 |
 | `Prose` | 长文正文（`tf-prose`） | 看板页 |
@@ -175,7 +176,10 @@ miter 转角 / 方括号与 K 线 DNA）。**不再从 lucide 引图标进侧栏
 - `/library`：左目录 176px + 正文 720px；节标题的 hairline 与正文同宽。
 - `/chip`：卷（下划线）+ 节（chip）两级导航；正文 980px；结论带用 `border-y`。
 - `/narrative`：单列 980px；归档折叠不占首屏。
-- `/handbook`：判定 hero 22px；候选卡 2/3/4 列自适应；参考区默认折叠。
+- `/handbook`：判定 hero 22px；候选卡 2/3/4 列自适应；参考区默认折叠。账户区（明日待办）
+  读数走 `StatStrip` 的 18px 刻度；持仓是一张卡一只（与候选卡同一份 `Figure`），卡上带
+  **20 日持有期时钟**（`hold/held/remaining` 由引擎给，页面不自己数交易日）；三腿比例用
+  一条构成条表达，金额仍由上面四个读数承担。
 - `/battle`：页内三块（扫描 / 判定 / 实例）用 `SectionHead`（标题+hairline+口径）。
 - `/common-sense`：今日事实用发丝线网格（9 格），不做九个小盒子。
 - `/decisions`：门禁横幅用 `Callout` 语义色；四张判据卡等宽。
