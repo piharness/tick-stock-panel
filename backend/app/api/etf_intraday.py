@@ -20,9 +20,11 @@ from app.config import settings
 
 router = APIRouter(prefix="/api/etf-intraday", tags=["etf-intraday"])
 
-# 进程内按 (路径, mtime) 缓存：文件没变就不重复解析 95KB JSON。
+# 进程内按 (路径, mtime, size) 缓存：文件没变就不重复解析 100KB+ JSON。
 # 不能用「首次读入后常驻」——盘后脚本会在进程存活期间覆盖文件。
-_cache: dict[str, object] = {}
+# 必须是 **按路径分开** 的字典：两个端点（latest / holdings）共用同一个槽位时，
+# 交替请求会每次都从对方那里把自己挤掉，缓存命中率恒为 0。
+_cache: dict[str, tuple[str, dict]] = {}
 
 
 def _root(request: Request) -> Path:
@@ -30,31 +32,33 @@ def _root(request: Request) -> Path:
     return Path(override) if override else Path(settings.data_dir)
 
 
-def _load(path: Path, cmd: str = "analysis/etf_intraday.py") -> dict:
+def _load(path: Path, label: str, cmd: str) -> dict:
     if not path.exists():
         raise HTTPException(
             status_code=404,
             detail=(
-                f"还没有 {path.name}：先跑 `backend/.venv/Scripts/python.exe {cmd}`"
+                f"还没有{label}（{path.name} 不存在）："
+                f"先跑 `backend/.venv/Scripts/python.exe {cmd}`"
             ),
         )
     st = path.stat()
-    key = f"{path}|{st.st_mtime_ns}|{st.st_size}"
-    if _cache.get("key") == key:
-        return _cache["data"]  # type: ignore[return-value]
+    stamp = f"{st.st_mtime_ns}|{st.st_size}"
+    hit = _cache.get(str(path))
+    if hit and hit[0] == stamp:
+        return hit[1]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=500, detail=f"读数不是合法 JSON：{exc}") from exc
-    _cache["key"] = key
-    _cache["data"] = data
+    _cache[str(path)] = (stamp, data)
     return data
 
 
 @router.get("")
 def get_etf_intraday(request: Request) -> dict:
     """最新读数。字段原样透传，不改写、不补齐 —— 页面要能看见「缺什么」。"""
-    return _load(_root(request) / "etf_intraday" / "latest.json")
+    return _load(_root(request) / "etf_intraday" / "latest.json",
+                 "行业 ETF 日内读数", "analysis/etf_intraday.py")
 
 
 @router.get("/holdings")
@@ -63,4 +67,5 @@ def get_holdings(request: Request) -> dict:
 
     单独一个端点、单独一个产出脚本：抓取要联网，不能让它拖垮盘后必跑的产出链。
     """
-    return _load(_root(request) / "etf_intraday" / "holdings.json", "analysis/etf_holdings.py")
+    return _load(_root(request) / "etf_intraday" / "holdings.json",
+                 "ETF 前十大重仓股", "analysis/etf_holdings.py")

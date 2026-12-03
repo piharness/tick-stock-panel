@@ -35,6 +35,11 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import etf_intents  # noqa: E402  （同目录模块，全样本无重依赖，顶层导入即可）
+
 DATA = ROOT / "data"
 OUT_DIR = DATA / "etf_intraday"
 OUT = OUT_DIR / "latest.json"
@@ -408,6 +413,13 @@ def main() -> None:
     print("[etf_intraday] industry layer ...", flush=True)
     layer = industry_layer()
 
+    # 意向表在主产出链里推进：它要「今天的 asof」才能建第一条意向，
+    # 而 asof 的产地就是 industry_layer()。单独跑 `analysis/etf_intents.py --sync`
+    # 等价（读的是本脚本刚写的 latest.json），只在补录 paper 成交时用。
+    print("[etf_intraday] intents ...", flush=True)
+    intents = etf_intents.summary(etf_intents.sync(layer))
+    print(f"  意向 {len(intents['rows'])} 条活跃  {intents['by_state']}", flush=True)
+
     print("[etf_intraday] etf pool ...", flush=True)
     pool, ladder = etf_pool(ind_map)
 
@@ -449,6 +461,7 @@ def main() -> None:
         month_consistency=analysis["month_sign_consistency"],
         shape=shape,
         today=layer,
+        intents=intents,
         stock=stock,
         research=research_snapshots(),
         etf_pool=pool,

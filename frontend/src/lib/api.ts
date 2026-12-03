@@ -8458,6 +8458,45 @@ export interface EtfIntradayResearch {
   intraday_industry: { source: string; data: EtfIntradayIndD[] } | null
 }
 
+// ===== 意向表（analysis/etf_intents.py 产出，跨日累积） =====
+/** 意向状态。「open」= 策略主张买入、账户未持有，这是「未入场」的唯一含义。 */
+export type EtfIntentState = 'open' | 'filled' | 'closed' | 'invalidated' | 'expired'
+
+export interface EtfIntentSnapshot {
+  dd: number | null
+  vol_pct: number | null
+  amt_yi: number | null
+  quad: string | null
+  trend: number | null
+  cyc: number | null
+  close: number | null
+}
+
+export interface EtfIntentRow {
+  id: string
+  industry: string
+  symbol: string | null
+  name: string | null
+  tier: string
+  state: EtfIntentState
+  hold_days: number | null
+  seen_days: number
+  first_seen: string
+  fill_date: string | null
+  /** 相对成交价的浮动收益（%），未成交时 null。 */
+  ret_pct: number | null
+  /** 决策侧已结案、但模拟盘仍有仓 —— 超期未平。 */
+  paper_still_held: boolean | null
+}
+
+export interface EtfIntentSummary {
+  asof: string | null
+  updated_at: string | null
+  by_state: Record<string, number>
+  rows: EtfIntentRow[]
+  orphans: { symbol: string; accounts: string[]; note: string }[]
+}
+
 export interface EtfIntradayPayload {
   built_at: string
   /** 5min 面板覆盖到的最后一个交易日（形状/时点表的样本末日）。 */
@@ -8498,6 +8537,8 @@ export interface EtfIntradayPayload {
     month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
   } | null
   today: EtfIntradayToday
+  /** 策略主张：跨日累积，与 today（当日快照）不是同一件事。 */
+  intents: EtfIntentSummary
   research: EtfIntradayResearch
   etf_pool: EtfIntradayPoolRow[]
   liquidity_ladder: { bucket: string; n: number; d_mean: number; d_med: number; win: number }[]
