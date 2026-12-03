@@ -186,7 +186,7 @@ export function ReplayPanel({ active }: { active: boolean }) {
               <Stat k="数据日" v={selected} d={offsetLabel(selected, sessions)} />
             </div>
             <div className="mt-3">
-              <ScanTable payload={snapshot} reasonHead="排除原因" swipeHint emptyText="该交易日没有行业进入扫描池。" />
+              <ScanTable payload={snapshot} swipeHint emptyText="该交易日没有行业进入扫描池。" />
             </div>
           </>
         )}

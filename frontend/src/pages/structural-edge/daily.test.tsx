@@ -179,11 +179,19 @@ it('接口未就绪时给命令与占位数字，不空白也不报错', async (
 
 // 这两条从 StructuralEdge.test.tsx 搬来（2026-11-27）：拆页后判定表与账本口径归雷达，
 // 那边只剩快照，断言跟着组件走，否则守的是一个已经不渲染这些东西的页面。
-it('判定表把被拦的理由原样带出，而不是只留一个状态标签', async () => {
+it('判定矩阵：四条判据各占一列，且被拦的理由没有被吞掉', async () => {
   const el = await render()
   const text = el.textContent ?? ''
-  expect(text).toContain('未到位置')
-  expect(text).toContain('理由')
+  // 四列判据（原版是数字列 + 一列散文，读者要自己把两处对上才知道被哪条挡住）
+  for (const h of ['位置 F1', '形态 F2', '市场 F3', '容量 F6']) expect(text).toContain(h)
+  // 汇总行回答「今天谁在挡人」
+  expect(text).toContain('条四条全过')
+  expect(text).toContain('按第一条不过的判据算')
+  // 点=判定的同时，原始理由仍原样带出（挂在 title 上），不是只剩一个状态 Tag
+  expect(el.querySelector('[title*="未到位置"]')).not.toBeNull()
+  // 颜色不是唯一载体：每个点都有自己的可读标签
+  expect(el.querySelectorAll('[role="img"][aria-label="过"]').length).toBeGreaterThan(0)
+  expect(el.querySelectorAll('[role="img"][aria-label="不过"]').length).toBeGreaterThan(0)
 })
 
 it('账本写清触发日、当时ETF与真实持有进度，不再泛称待到期', async () => {
