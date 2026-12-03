@@ -10,7 +10,7 @@
  *   2) T+1：日内 T 只能是「先卖旧仓 → 尾盘买回」；
  *   3) 「研究快照」不是每日数据：恢复统计与半仓网格来自 _diag_*.py，不随行情更新。
  */
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Clock, Loader2 } from 'lucide-react'
 import {
@@ -23,6 +23,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { Badge, Callout, PageFrame, Panel, StatStrip, Tabs } from '@/components/ui'
+import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 
 const TABS = [
   { key: 'today', label: '今天', note: '有哪些候选' },
@@ -160,8 +161,13 @@ function Scatter({ rows }: { rows: EtfIntradayMapRow[] }) {
 }
 
 // ---------- 视图 1：今天 ----------
-function TodayView({ d }: { d: EtfIntradayPayload }) {
+function TodayView({ d, holdings, onPreview }: {
+  d: EtfIntradayPayload
+  holdings: Record<string, { codes: string[]; names: string[] }> | undefined
+  onPreview: (symbol: string, name?: string) => void
+}) {
   const t = d.today
+  const [open, setOpen] = useState<string | null>(null)
   const actionable = t.rows.filter(r => r.verdict === '核心' || r.verdict === '卫星')
 
   return (
@@ -200,25 +206,78 @@ function TodayView({ d }: { d: EtfIntradayPayload }) {
               {actionable.length === 0 && (
                 <tr><td className="px-2 py-3 text-[12px] text-muted text-left" colSpan={8}>今天没有符合条件的行业——这是常态，不是异常。</td></tr>
               )}
-              {actionable.map(r => (
-                <tr key={r.industry}>
-                  <Td align="left"><Badge tone={BUCKET_TONE[r.verdict]}>{r.verdict}</Badge></Td>
-                  <Td align="left">{r.industry}</Td>
-                  <Td className="tabular-nums">{pct(r.dd)}</Td>
-                  <Td className="tabular-nums">{r.vol_pct == null ? '--' : `${r.vol_pct}%`}</Td>
-                  <Td className="tabular-nums text-muted">{bp(r.trend)}% / {r.cyc.toFixed(0)}</Td>
-                  <Td className="text-muted">{r.hold}</Td>
-                  <Td className="tabular-nums">{(r.pos * 100).toFixed(0)}%</Td>
-                  <Td align="left">
-                    {r.carrier ? (
-                      <span>
-                        <span className="text-[12px]">{r.carrier_name}</span>
-                        <span className="text-[10px] text-muted ml-1 tabular-nums">{r.carrier}</span>
-                      </span>
-                    ) : <span className="text-muted">--</span>}
-                  </Td>
-                </tr>
-              ))}
+              {actionable.map(r => {
+                const h = r.carrier ? holdings?.[r.carrier] : undefined
+                const isOpen = open === r.carrier
+                return (
+                  <Fragment key={r.industry}>
+                    <tr>
+                      <Td align="left"><Badge tone={BUCKET_TONE[r.verdict]}>{r.verdict}</Badge></Td>
+                      <Td align="left">{r.industry}</Td>
+                      <Td className="tabular-nums">{pct(r.dd)}</Td>
+                      <Td className="tabular-nums">{r.vol_pct == null ? '--' : `${r.vol_pct}%`}</Td>
+                      <Td className="tabular-nums text-muted">{bp(r.trend)}% / {r.cyc.toFixed(0)}</Td>
+                      <Td className="text-muted">{r.hold}</Td>
+                      <Td className="tabular-nums">{(r.pos * 100).toFixed(0)}%</Td>
+                      <Td align="left">
+                        {r.carrier ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => onPreview(r.carrier!, r.carrier_name ?? undefined)}
+                              className="text-[12px] text-accent hover:underline text-left"
+                              title="打开详情"
+                            >
+                              {r.carrier_name}
+                            </button>
+                            <button
+                              onClick={() => onPreview(r.carrier!, r.carrier_name ?? undefined)}
+                              className="text-[10px] text-muted tabular-nums hover:text-accent"
+                            >
+                              {r.carrier}
+                            </button>
+                            <button
+                              onClick={() => setOpen(isOpen ? null : r.carrier!)}
+                              className={`text-[10px] px-1 py-[1px] rounded border border-border ${isOpen ? 'text-accent border-accent/40' : 'text-muted hover:text-text'}`}
+                              title="前十大重仓股"
+                            >
+                              持仓 {isOpen ? '▴' : '▾'}
+                            </button>
+                          </div>
+                        ) : <span className="text-muted">--</span>}
+                      </Td>
+                    </tr>
+                    {isOpen && (
+                      <tr>
+                        <td colSpan={8} className="px-2 py-2 bg-elevated/40 border-b border-border/60">
+                          {h && h.codes.length > 0 ? (
+                            <div>
+                              <div className="text-[10px] text-muted mb-1.5">
+                                前十大重仓（按占比降序 · 天天基金 · 无权重数值，点击代码打开详情）
+                              </div>
+                              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                                {h.codes.map((c, i) => (
+                                  <button
+                                    key={c}
+                                    onClick={() => onPreview(c, h.names[i])}
+                                    className="text-[11.5px] hover:text-accent text-left"
+                                  >
+                                    {h.names[i]}
+                                    <span className="text-[10px] text-muted ml-1 tabular-nums">{c}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-muted">
+                              没有持仓数据（新基金建仓期，或 holdings 未抓）。跑 `analysis/etf_holdings.py` 可补。
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -754,6 +813,13 @@ export function EtfIntraday() {
     queryFn: api.etfIntraday,
     staleTime: 5 * 60_000,
   })
+  const { data: holdings } = useQuery({
+    queryKey: QK.etfIntradayHoldings,
+    queryFn: api.etfIntradayHoldings,
+    staleTime: 30 * 60_000,
+    retry: false,
+  })
+  const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
   const stale = !!data && data.lag_sessions > 0
   const today = useMemo(() => data?.today, [data])
 
@@ -793,13 +859,21 @@ export function EtfIntraday() {
       )}
       {data && !isLoading && (
         <>
-          {tab === 'today' && <TodayView d={data} />}
+          {tab === 'today' && (
+            <TodayView d={data} holdings={holdings?.items} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
+          )}
           {tab === 'timing' && <TimingView d={data} />}
           {tab === 'shape' && <ShapeView d={data} />}
           {tab === 'map' && <MapView d={data} />}
           {tab === 'notes' && <NotesView d={data} />}
         </>
       )}
+
+      <StockPreviewDialog
+        symbol={preview?.symbol ?? null}
+        name={preview?.name}
+        onClose={() => setPreview(null)}
+      />
     </PageFrame>
   )
 }

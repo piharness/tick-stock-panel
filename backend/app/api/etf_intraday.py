@@ -30,13 +30,12 @@ def _root(request: Request) -> Path:
     return Path(override) if override else Path(settings.data_dir)
 
 
-def _load(path: Path) -> dict:
+def _load(path: Path, cmd: str = "analysis/etf_intraday.py") -> dict:
     if not path.exists():
         raise HTTPException(
             status_code=404,
             detail=(
-                "还没有行业 ETF 日内读数（etf_intraday/latest.json 不存在）："
-                "先跑 `backend/.venv/Scripts/python.exe analysis/etf_intraday.py`"
+                f"还没有 {path.name}：先跑 `backend/.venv/Scripts/python.exe {cmd}`"
             ),
         )
     st = path.stat()
@@ -56,3 +55,12 @@ def _load(path: Path) -> dict:
 def get_etf_intraday(request: Request) -> dict:
     """最新读数。字段原样透传，不改写、不补齐 —— 页面要能看见「缺什么」。"""
     return _load(_root(request) / "etf_intraday" / "latest.json")
+
+
+@router.get("/holdings")
+def get_holdings(request: Request) -> dict:
+    """ETF 前十大重仓股（天天基金，按占比降序、无权重数值）。
+
+    单独一个端点、单独一个产出脚本：抓取要联网，不能让它拖垮盘后必跑的产出链。
+    """
+    return _load(_root(request) / "etf_intraday" / "holdings.json", "analysis/etf_holdings.py")

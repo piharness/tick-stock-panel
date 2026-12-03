@@ -5001,6 +5001,7 @@ export const api = {
    *  否则「跌破 35%」就会有两个答案。 */
   etfWatch: () => request<EtfWatchPayload>('/api/etf-watch', { quiet: true }),
   etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
+  etfIntradayHoldings: () => request<EtfHoldingsPayload>('/api/etf-intraday/holdings', { quiet: true }),
   etfWatchReplay: () => request<EtfWatchReplay>('/api/etf-watch/replay', { quiet: true }),
   /** 已冻结快照的日期列表（时间选择器的选项来源）。 */
   etfWatchDays: () => request<{ days: string[] }>('/api/etf-watch/days', { quiet: true }),
@@ -8501,4 +8502,17 @@ export interface EtfIntradayPayload {
   etf_pool: EtfIntradayPoolRow[]
   liquidity_ladder: { bucket: string; n: number; d_mean: number; d_med: number; win: number }[]
   notes: Record<string, string>
+}
+
+// ===== ETF 前十大重仓股（analysis/etf_holdings.py 产出） =====
+export interface EtfHoldingItem {
+  codes: string[]
+  names: string[]
+  fund: string | null
+}
+
+export interface EtfHoldingsPayload {
+  built_at: string
+  source: string
+  items: Record<string, EtfHoldingItem>
 }

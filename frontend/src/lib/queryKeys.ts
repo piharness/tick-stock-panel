@@ -35,6 +35,7 @@ export const QK = {
   quoteStatus:    ['quote-status'] as const,
   quoteInterval:  ['quote-interval'] as const,
   etfIntraday:   ['etf-intraday'] as const,
+  etfIntradayHoldings: ['etf-intraday-holdings'] as const,
   overviewMarket: (asOf?: string) => ['overview-market', asOf ?? 'latest'] as const,
   indexQuotes:    ['index-quotes'] as const,
 
