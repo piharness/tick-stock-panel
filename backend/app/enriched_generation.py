@@ -631,6 +631,10 @@ class EnrichedPublication:
             from app.table_writer import record
 
             record(out, df)
+            # 自证证据：金级资产（个股/ETF enriched）随产物同提交点写 manifest。
+            from app import manifest
+
+            manifest.record_manifest(out, df)
             _fsync_directory(out.parent)
 
         try:

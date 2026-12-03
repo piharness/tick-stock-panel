@@ -38,10 +38,15 @@ from app.services.fs_utils import atomic_write_text
 logger = logging.getLogger(__name__)
 
 #: 金级资产清单（写 manifest 的表）。这是「错了会算错一笔交易」的唯一定义点。
-#: 日K 三族（个股/ETF/指数）都走 repository 的唯一落盘出口 `_atomic_write_parquet`，
-#: 加进清单即自动写 manifest；enriched 走 `publication.write_parquet`，铺开时另挂。
+#: 写出口两处，加进清单即自动写 manifest：
+#:   - 日K 三族 + 指数 enriched：走 repository 唯一落盘出口 `_atomic_write_parquet`；
+#:   - 个股/ETF enriched：走 `EnrichedPublication.write_parquet`（发布通道），
+#:     已在该处挂了 record_manifest。
 MANIFEST_ASSETS: frozenset[str] = frozenset(
-    {"kline_daily", "kline_etf_daily", "kline_index_daily"},
+    {
+        "kline_daily", "kline_etf_daily", "kline_index_daily",
+        "kline_daily_enriched", "kline_etf_enriched", "kline_index_enriched",
+    },
 )
 
 #: manifest 格式版本。只增不改（新增字段不 bump；语义变化才 bump）。

@@ -104,3 +104,44 @@ def test_manifest_days_field_is_exact_not_range(tmp_path: Path):
     assert manifest.covers_day(m, "2026-12-01") is True
     assert manifest.covers_day(m, "2026-12-03") is True
     assert manifest.covers_day(m, "2026-12-02") is False
+
+
+def _enriched_df(symbol: str, day: str) -> pl.DataFrame:
+    return pl.DataFrame({
+        "symbol": [symbol],
+        "date": [dt.date.fromisoformat(day)],
+        "open": [10.0], "high": [11.0], "low": [9.0], "close": [10.5],
+    })
+
+
+def test_append_enriched_writes_manifest(tmp_path: Path):
+    """个股 enriched 走发布通道，也要写 manifest（在 EnrichedPublication 挂了钩子）。"""
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_enriched(_enriched_df("600519.SH", "2026-12-03"))
+
+    part_dir = tmp_path / "kline_daily_enriched" / "date=2026-12-03"
+    m = manifest.read_manifest(part_dir)
+    assert m is not None
+    assert m["asset"] == "kline_daily_enriched"
+    assert m["days"] == ["2026-12-03"]
+
+
+def test_append_etf_enriched_writes_manifest(tmp_path: Path):
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_etf_enriched(_enriched_df("510300.SH", "2026-12-03"))
+
+    part_dir = tmp_path / "kline_etf_enriched" / "date=2026-12-03"
+    m = manifest.read_manifest(part_dir)
+    assert m is not None
+    assert m["asset"] == "kline_etf_enriched"
+
+
+def test_append_index_enriched_writes_manifest(tmp_path: Path):
+    """指数 enriched 无发布通道，走 _atomic_write_parquet，同样写 manifest。"""
+    repo = KlineRepository(DataStore(tmp_path))
+    repo.append_index_enriched(_enriched_df("000001.SH", "2026-12-03"))
+
+    part_dir = tmp_path / "kline_index_enriched" / "date=2026-12-03"
+    m = manifest.read_manifest(part_dir)
+    assert m is not None
+    assert m["asset"] == "kline_index_enriched"
