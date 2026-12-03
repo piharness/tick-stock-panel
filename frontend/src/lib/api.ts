@@ -1177,9 +1177,6 @@ export interface AuctionBenchmarkPayload {
   items?: AuctionBenchmarkItem[]
 }
 
-/** 规则四态：triggered=条件成立 | clear=不成立 | derived=算术推算 | no_data=本地无此表 */
-export type RuleState = 'triggered' | 'clear' | 'derived' | 'no_data'
-
 // ===== 短线雷达（博弈角色主场分类 + 资金位次标签） =====
 
 /** 资金位次 —— 已降级为标签：回答「当日成交额/换手分位排第几」，不是页面主轴 */
