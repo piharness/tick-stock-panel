@@ -135,7 +135,7 @@ def shape_table(m: pl.DataFrame, vol_mult: float) -> dict:
 def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """行业 ETF 的流动性 / 振幅 / 历史 T 价差。"""
     daily = pl.read_parquet(DATA / "kline_etf_daily" / "*" / "*.parquet",
-                            columns=["symbol", "date", "high", "low", "close", "amount"])
+                            columns=["symbol", "date", "open", "high", "low", "close", "amount"])
     daily = daily.filter(pl.col("symbol").is_in(list(ind_map)))
     last = daily["date"].max()
     win = daily.filter(pl.col("date") > last - dt.timedelta(days=45))
@@ -143,7 +143,11 @@ def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
         pl.len().alias("nd"),
         pl.col("amount").median().alias("amt"),
         ((pl.col("high") - pl.col("low")) / pl.col("close") * 1e4).median().alias("rng_bp"),
+        ((pl.col("high") - pl.col("open")) / pl.col("close") * 1e4).median().alias("up_bp"),
+        ((pl.col("open") - pl.col("low")) / pl.col("close") * 1e4).median().alias("down_bp"),
         (pl.col("close").last() / pl.col("close").first() - 1).alias("ret_45d"),
+        pl.col("close").last().alias("close"),
+        pl.col("date").last().alias("last_date"),
     ]).filter(pl.col("nd") >= 10, pl.col("amt") >= MIN_AMT_DAILY))
 
     # 历史 T 价差：5min 覆盖期内，11:30→14:45 的均值
@@ -186,7 +190,11 @@ def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
                          industry=r["industry"],
                          amt_yi=round(float(r["amt"] or 0) / 1e8, 2),
                          rng_bp=round(rng, 0),
+                         up_bp=round(float(r["up_bp"] or 0), 0),
+                         down_bp=round(float(r["down_bp"] or 0), 0),
                          ret_45d_bp=round(float(r["ret_45d"] or 0) * 1e4, 0),
+                         close=round(float(r["close"]), 3) if r["close"] else None,
+                         last_date=str(r["last_date"]) if r["last_date"] else None,
                          t_days=int(r["t_days"] or 0), d_mean_bp=d_mean,
                          d_win=None if r["d_win"] is None else round(float(r["d_win"]) * 100, 1),
                          score=score))
@@ -387,6 +395,81 @@ def research_snapshots() -> dict:
     return out
 
 
+# ---------- 行业级买/卖点 + 显著性 ----------
+def _bootstrap_edge(d_a: np.ndarray, d_b: np.ndarray, dates: np.ndarray,
+                    n_boot: int = 400) -> tuple[float, tuple[float, float]]:
+    """edge = mean(d_a) − mean(d_b)，按交易日 block bootstrap 出 95% CI。
+
+    同日多标的强相关（日内 U 形是市场共性），重采样单位必须是「交易日」而不是
+    单个 (symbol,date) 单元（母题 #7 配对对照：同日同池）。
+    """
+    d_a = np.asarray(d_a, float)
+    d_b = np.asarray(d_b, float)
+    uniq = np.unique(dates)
+    idx = {u: np.where(dates == u)[0] for u in uniq}
+    edges = np.empty(n_boot)
+    for k in range(n_boot):
+        pick = RNG.choice(uniq, size=len(uniq), replace=True)
+        m = np.concatenate([idx[u] for u in pick])
+        edges[k] = d_a[m].mean() - d_b[m].mean()
+    return (round(float(d_a.mean() - d_b.mean()), 1),
+            (round(float(np.percentile(edges, 2.5)), 1),
+             round(float(np.percentile(edges, 97.5)), 1)))
+
+
+def industry_timing(diag, bars_ind: pl.DataFrame, by_time: list[dict]) -> dict:
+    """各行业「买点/卖点」推荐 + 显著性。
+
+    口径与 by_time_vs_close 同源（dev = close/当日收盘 − 1）。整体买/卖点是 48
+    时点的 argmin/argmax；每个行业报自己的 argmin/argmax，并检验「行业自己的
+    时点相对整体最佳时点是否显著更好」——不显著（CI 含 0 或幅度 < 3bp）就应
+    回落整体参考点。bars_ind 需含 symbol/date/hm/close/c/industry。
+    """
+    hm_order = [p["hm"] for p in by_time]
+    pmean = {p["hm"]: p["mean"] for p in by_time}
+    t_buy = min(hm_order, key=lambda h: pmean[h])
+    t_sell = max(hm_order, key=lambda h: pmean[h])
+
+    d = bars_ind.with_columns(((pl.col("close") / pl.col("c") - 1) * 1e4).alias("d"))
+    curves = diag.industry_by_time_close(bars_ind)
+
+    out = []
+    for ind, curve in sorted(curves.items()):
+        cmean = {p["hm"]: p["mean"] for p in curve}
+        tb_i = min(hm_order, key=lambda h: cmean[h])   # 行业最佳买点
+        ts_i = max(hm_order, key=lambda h: cmean[h])   # 行业最佳卖点
+        need = sorted({t_buy, t_sell, tb_i, ts_i})
+        sub = d.filter(pl.col("industry") == ind).filter(pl.col("hm").is_in(need))
+        piv = (sub.group_by(["symbol", "date"])
+               .agg([pl.col("d").filter(pl.col("hm") == h).first().alias(h) for h in need])
+               .drop_nulls(subset=need))
+        if piv.height < 10:
+            continue
+        dates = piv["date"].to_numpy()
+        arr = {h: piv[h].to_numpy().astype(float) for h in need}
+        n_unit = int(piv.height)
+
+        buy_edge, buy_ci = _bootstrap_edge(arr[tb_i], arr[t_buy], dates)
+        sell_edge, sell_ci = _bootstrap_edge(arr[ts_i], arr[t_sell], dates)
+        # 行业曲线只留 hm+mean（页面只画均线；分位带用整体 by_time 的 p10/p90，
+        # 行业样本小、分位噪声大，不落盘省一半体积）。
+        curve_trim = [dict(hm=p["hm"], mean=p["mean"]) for p in curve]
+        out.append(dict(
+            industry=ind, n_unit=n_unit, curve=curve_trim,
+            buy=dict(hm=tb_i, bp=round(cmean[tb_i], 1),
+                     edge_bp=buy_edge, ci_lo=buy_ci[0], ci_hi=buy_ci[1],
+                     significant=bool(buy_ci[1] < 0 and buy_edge <= -3.0)),
+            sell=dict(hm=ts_i, bp=round(cmean[ts_i], 1),
+                      edge_bp=sell_edge, ci_lo=sell_ci[0], ci_hi=sell_ci[1],
+                      significant=bool(sell_ci[0] > 0 and sell_edge >= 3.0)),
+        ))
+    return dict(
+        pooled_buy=dict(hm=t_buy, bp=round(pmean[t_buy], 1)),
+        pooled_sell=dict(hm=t_sell, bp=round(pmean[t_sell], 1)),
+        industries=out,
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--print", action="store_true", help="打印摘要")
@@ -400,6 +483,13 @@ def main() -> None:
     unit, bars, meta = diag.load_etf()
     print(f"  unit={meta['n_unit']} bars={meta['n_bars']} days={meta['n_days']}", flush=True)
     analysis = diag.analyse(unit, bars)
+
+    # 行业级买/卖点 + 显著性：复用已加载的 5min，不另读盘。
+    # bars 无 industry，这里补一列后交给 industry_timing（同一 by_time_close 口径）。
+    print("[etf_intraday] industry timing ...", flush=True)
+    bars_ind = bars.join(unit.select(["symbol", "date", "industry"]), on=["symbol", "date"])
+    by_industry = industry_timing(diag, bars_ind, analysis["by_time_vs_close"])
+    print(f"  行业 {len(by_industry['industries'])} 个，整体买 {by_industry['pooled_buy']} 卖 {by_industry['pooled_sell']}", flush=True)
 
     inst = pl.read_parquet(DATA / "instruments_etf" / "instruments_etf.parquet")
     inst = inst.with_columns(
@@ -466,6 +556,7 @@ def main() -> None:
         lag_sessions=lag,
         meta=meta,
         by_time=analysis["by_time_vs_close"],
+        by_industry=by_industry,
         by_time_up=analysis.get("by_time_up", []),
         by_time_down=analysis.get("by_time_down", []),
         segments=analysis["dist_seg"],

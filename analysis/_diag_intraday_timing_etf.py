@@ -234,6 +234,36 @@ def boot_mean(vals: np.ndarray, months: np.ndarray, n_boot: int = 2000) -> dict:
                 p_le0=round(float(np.mean(means <= 0)), 3), months=int(len(uniq)), n=int(vals.size))
 
 
+def _agg_by_time_close(d: pl.DataFrame) -> list[dict]:
+    """把「已带 d 列」的 bar 聚合为 48 时点均值/中位/分位。"""
+    a = (d.group_by("hm").agg([
+        pl.col("d").mean().alias("m"), pl.col("d").median().alias("med"),
+        pl.col("d").quantile(0.1).alias("p10"),
+        pl.col("d").quantile(0.9).alias("p90")]).sort("hm"))
+    return [dict(hm=r["hm"], mean=round(r["m"], 1), med=round(r["med"], 1),
+                 p10=round(r["p10"], 1), p90=round(r["p90"], 1))
+            for r in a.iter_rows(named=True)]
+
+
+def by_time_close(df: pl.DataFrame) -> list[dict]:
+    """各时点相对「当日收盘价」：早买比收盘买便宜多少（卖出口径取负）。
+
+    df 需含 close / c（当日收盘）/ hm。唯一实现：industry_by_time_close 也走这里。
+    """
+    d = df.with_columns(((pl.col("close") / pl.col("c") - 1) * 1e4).alias("d"))
+    return _agg_by_time_close(d)
+
+
+def industry_by_time_close(bars: pl.DataFrame) -> dict[str, list[dict]]:
+    """各行业 48 时点相对当日收盘的偏离（复用 by_time_close 口径，同一公式）。
+
+    bars 需含 industry / close / c / hm。
+    """
+    d = bars.with_columns(((pl.col("close") / pl.col("c") - 1) * 1e4).alias("d"))
+    return {ind: _agg_by_time_close(d.filter(pl.col("industry") == ind))
+            for ind in sorted(d["industry"].drop_nulls().unique().to_list())}
+
+
 def analyse(unit: pl.DataFrame, bars: pl.DataFrame) -> dict:
     res: dict = {}
     unit = unit.with_columns([(pl.col("c") >= pl.col("o")).alias("up"),
@@ -287,15 +317,6 @@ def analyse(unit: pl.DataFrame, bars: pl.DataFrame) -> dict:
     res["by_time_down"] = by_time(bars.filter(~pl.col("up")))
 
     # 相对「当日收盘价」：早买比收盘买便宜多少（卖出口径取负）
-    def by_time_close(df: pl.DataFrame) -> list[dict]:
-        d = df.with_columns(((pl.col("close") / pl.col("c") - 1) * 1e4).alias("d"))
-        a = (d.group_by("hm").agg([
-            pl.col("d").mean().alias("m"), pl.col("d").median().alias("med"),
-            pl.col("d").quantile(0.1).alias("p10"),
-            pl.col("d").quantile(0.9).alias("p90")]).sort("hm"))
-        return [dict(hm=r["hm"], mean=round(r["m"], 1), med=round(r["med"], 1),
-                     p10=round(r["p10"], 1), p90=round(r["p90"], 1))
-                for r in a.iter_rows(named=True)]
     res["by_time_vs_close"] = by_time_close(bars)
     res["open_close_bp"] = round(float((((unit["c"] / unit["o"]) - 1) * 1e4).mean()), 1)
     res["open_close_med_bp"] = round(float((((unit["c"] / unit["o"]) - 1) * 1e4).median()), 1)

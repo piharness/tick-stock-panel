@@ -8330,7 +8330,11 @@ export interface EtfIntradayPoolRow {
   industry: string | null
   amt_yi: number
   rng_bp: number
+  up_bp: number
+  down_bp: number
   ret_45d_bp: number
+  close: number | null
+  last_date: string | null
   t_days: number
   d_mean_bp: number | null
   d_win: number | null
@@ -8429,6 +8433,30 @@ export interface EtfIntradayIndD {
   best_win: number | null
 }
 
+/** 行业级买/卖点：hm=时点，bp=该时点相对收盘的偏离，edge=相对整体最佳时点的改善，CI 为 date-block bootstrap 95% 区间。 */
+export interface EtfIndustryTimingPoint {
+  hm: string
+  bp: number
+  edge_bp: number
+  ci_lo: number
+  ci_hi: number
+  significant: boolean
+}
+
+export interface EtfIndustryTimingRow {
+  industry: string
+  n_unit: number
+  curve: { hm: string; mean: number }[]
+  buy: EtfIndustryTimingPoint
+  sell: EtfIndustryTimingPoint
+}
+
+export interface EtfIndustryTiming {
+  pooled_buy: { hm: string; bp: number }
+  pooled_sell: { hm: string; bp: number }
+  industries: EtfIndustryTimingRow[]
+}
+
 export interface EtfIntradayResearch {
   recovery: {
     source: string
@@ -8512,6 +8540,7 @@ export interface EtfIntradayPayload {
     start: string; end: string; min_amt: number; per_day: number
   }
   by_time: EtfIntradayByTime[]
+  by_industry: EtfIndustryTiming
   by_time_up: EtfIntradayByTime[]
   by_time_down: EtfIntradayByTime[]
   segments: EtfIntradaySeg[]
