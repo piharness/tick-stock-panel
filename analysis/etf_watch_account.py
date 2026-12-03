@@ -198,6 +198,9 @@ def main() -> None:
             "policy": "JB0：腿 1 六格（固定 20 日、6bp/边、t+1 开盘限价 +3% 封顶；回测按收盘保守口径）+ 债券 B&H 吃剩余现金",
             "engine": "etf_watch_leg2_rule.replay_joint（与回测同一引擎，allow_open=True，entry_mode=open_limit）",
             "adoption": str(adoption.date()), "init": args.init,
+            # 六格是策略常量（pf.SLOTS），页面不该自己写死 6 —— 改格数就是改执行规则，
+            # 那种改动必须同时改这里和 SizingCalc，所以只留一个来源。
+            "slots": int(pf.SLOTS),
             "defensive": {"symbol": "511010.SH", "name": DEF_NAME, **bond_meta},
             "rules": {
                 "entry": "腿 1 信号段首日收盘已知 → 下一交易日开盘挂限价 = 信号收盘×1.03，按当时权益/6 进场；未成交则放弃",

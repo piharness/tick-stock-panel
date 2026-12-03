@@ -1,0 +1,142 @@
+{
+  "meta": {
+    "n": 12868,
+    "months": 3,
+    "start": "2026-09-30",
+    "end": "2026-11-20"
+  },
+  "f30_q_bp": [
+    -88.4,
+    -29.3,
+    13.6,
+    77.1
+  ],
+  "by_f30": [
+    {
+      "tag": "Q1 最弱",
+      "f30_bp": -169.6,
+      "n": 2574,
+      "mean_bp": 36.6,
+      "med_bp": 51.0,
+      "win": 71.2,
+      "lo": -41.4,
+      "hi": 87.0,
+      "months": 2,
+      "pos_months": 1,
+      "hi_first": 72.5
+    },
+    {
+      "tag": "Q2",
+      "f30_bp": -56.1,
+      "n": 2574,
+      "mean_bp": 0.7,
+      "med_bp": 16.3,
+      "win": 55.5,
+      "lo": -31.5,
+      "hi": 14.9,
+      "months": 2,
+      "pos_months": 1,
+      "hi_first": 55.0
+    },
+    {
+      "tag": "Q3",
+      "f30_bp": -8.3,
+      "n": 2573,
+      "mean_bp": 1.0,
+      "med_bp": 10.3,
+      "win": 54.2,
+      "lo": -10.5,
+      "hi": 5.5,
+      "months": 2,
+      "pos_months": 1,
+      "hi_first": 50.7
+    },
+    {
+      "tag": "Q4",
+      "f30_bp": 41.3,
+      "n": 2575,
+      "mean_bp": 5.0,
+      "med_bp": 12.5,
+      "win": 56.0,
+      "lo": 2.7,
+      "hi": 5.8,
+      "months": 2,
+      "pos_months": 2,
+      "hi_first": 37.2
+    },
+    {
+      "tag": "Q5 最强",
+      "f30_bp": 187.4,
+      "n": 2572,
+      "mean_bp": 28.4,
+      "med_bp": 35.3,
+      "win": 64.5,
+      "lo": 23.2,
+      "hi": 49.9,
+      "months": 2,
+      "pos_months": 2,
+      "hi_first": 21.0
+    }
+  ],
+  "by_shape": [
+    {
+      "tag": "早盘跌 · 高点在前",
+      "n": 5443,
+      "mean_bp": 6.1,
+      "med_bp": 19.6,
+      "win": 58.2,
+      "lo": -41.9,
+      "hi": 31.9,
+      "months": 2,
+      "pos_months": 1,
+      "hi_first": 73.3
+    },
+    {
+      "tag": "早盘跌 · 10点后续创新高",
+      "n": 1775,
+      "mean_bp": 36.6,
+      "med_bp": 38.9,
+      "win": 69.1,
+      "lo": -10.0,
+      "hi": 46.1,
+      "months": 2,
+      "pos_months": 2,
+      "hi_first": 21.4
+    },
+    {
+      "tag": "早盘涨 · 高点在前",
+      "n": 2243,
+      "mean_bp": -28.5,
+      "med_bp": 0.0,
+      "win": 49.7,
+      "lo": -29.9,
+      "hi": -23.7,
+      "months": 2,
+      "pos_months": 0,
+      "hi_first": 44.9
+    },
+    {
+      "tag": "早盘涨 · 10点后续创新高",
+      "n": 3407,
+      "mean_bp": 44.2,
+      "med_bp": 35.4,
+      "win": 66.0,
+      "lo": 42.9,
+      "hi": 48.3,
+      "months": 2,
+      "pos_months": 2,
+      "hi_first": 20.8
+    }
+  ],
+  "hi_first_only": {
+    "n": 6084,
+    "mean_bp": 89.3,
+    "med_bp": 60.7,
+    "win": 77.5,
+    "lo": 88.3,
+    "hi": 92.0,
+    "months": 2,
+    "pos_months": 2,
+    "hi_first": 100.0
+  }
+}

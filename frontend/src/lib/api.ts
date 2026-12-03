@@ -5000,6 +5000,7 @@ export const api = {
    *  analysis/etf_watch.py 盘后写入 data/etf_watch/latest.json），后端不复算，
    *  否则「跌破 35%」就会有两个答案。 */
   etfWatch: () => request<EtfWatchPayload>('/api/etf-watch', { quiet: true }),
+  etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
   etfWatchReplay: () => request<EtfWatchReplay>('/api/etf-watch/replay', { quiet: true }),
   /** 已冻结快照的日期列表（时间选择器的选项来源）。 */
   etfWatchDays: () => request<{ days: string[] }>('/api/etf-watch/days', { quiet: true }),
@@ -8212,6 +8213,8 @@ export interface EtfWatchAccount {
     engine: string
     adoption: string
     init: number
+    /** 腿 1 的格数（引擎 `etf_watch_portfolio.SLOTS` 的产物）。页面不写死 6；缺该字段 = 老快照，不画容量。 */
+    slots?: number
     defensive: { symbol: string; name: string; window?: string[]; method?: string; n_div?: number | null }
     rules: Record<string, string>
     /** 执行叠加（2026-11-23）：次日开盘限价，页面不重复定义。 */
@@ -8289,4 +8292,90 @@ export interface EtfWatchReplay {
   snapshots: Record<string, EtfWatchReplaySnapshot>
   tracks: EtfWatchTrack[]
   outcomes: EtfWatchOutcome[]
+}
+
+// ===== 行业 ETF 日内执行（analysis/etf_intraday.py 产出，API 只读） =====
+export interface EtfIntradayByTime {
+  hm: string
+  mean: number
+  med: number
+  p10: number
+  p90: number
+}
+
+export interface EtfIntradaySeg {
+  seg: string
+  hi: number
+  lo: number
+  bars?: number
+  share?: number
+}
+
+export interface EtfIntradayShapeCell {
+  tag: string
+  n: number
+  mean_bp: number
+  med_bp: number
+  win: number
+  lo_bp: number
+  hi_bp: number
+  months: number
+  pos_months: number
+}
+
+export interface EtfIntradayPoolRow {
+  symbol: string
+  name: string
+  industry: string | null
+  amt_yi: number
+  rng_bp: number
+  ret_45d_bp: number
+  t_days: number
+  d_mean_bp: number | null
+  d_win: number | null
+  score: number
+}
+
+export interface EtfIntradayPayload {
+  built_at: string
+  /** 5min 面板覆盖到的最后一个交易日（形状/时点表的样本末日）。 */
+  data_date: string
+  /** 本地 ETF 日线覆盖到的最后一个交易日（池子的报价日）。 */
+  daily_last: string
+  /** data_date 之后还有几个交易日（日线已到、5min 未覆盖）。 */
+  lag_sessions: number
+  meta: {
+    n_sym: number; n_days: number; n_unit: number; n_bars: number
+    start: string; end: string; min_amt: number; per_day: number
+  }
+  by_time: EtfIntradayByTime[]
+  by_time_up: EtfIntradayByTime[]
+  by_time_down: EtfIntradayByTime[]
+  segments: EtfIntradaySeg[]
+  dist_up: EtfIntradaySeg[]
+  dist_down: EtfIntradaySeg[]
+  windows: Record<string, { mean: number; lo: number; hi: number; p_le0: number; months: number; n: number }>
+  range: { rng_bp: number; close_off_low_bp: number; open_off_low_bp: number; close_pos: number; up_share: number }
+  limit_buy: { x: number; hit: number; imp_filled: number | null; post_med_bp: number | null; net_bp: number | null }[]
+  f30_cond: {
+    tag: string; n: number; f30_bp: number; dev10_bp: number
+    rest_mean_bp: number; rest_med_bp: number; rest_win: number; rest_p10: number; rest_p90: number
+  }[]
+  month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
+  shape: {
+    n: number; months: number; start: string; end: string; q_bp: number[]
+    cells: EtfIntradayShapeCell[]
+    extremes: EtfIntradayShapeCell[]
+  }
+  stock: {
+    meta: Record<string, unknown>
+    by_time: EtfIntradayByTime[]
+    segments: EtfIntradaySeg[]
+    range: Record<string, number>
+    paired: Record<string, { mean: number; lo: number; hi: number; p_le0: number; months: number; n: number }>
+    month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
+  } | null
+  etf_pool: EtfIntradayPoolRow[]
+  liquidity_ladder: { bucket: string; n: number; d_mean: number; d_med: number; win: number }[]
+  notes: Record<string, string>
 }

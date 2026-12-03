@@ -81,11 +81,10 @@ export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
         ]}
       />
 
-      <CompositionBar
+      <SlotsRow
         equity={s.equity}
-        leg1={s.leg1.value}
-        bond={s.defensive.value}
-        cash={s.cash}
+        slots={account.meta.slots}
+        positions={positions}
       />
 
       {positions.length > 0 && (
@@ -146,56 +145,93 @@ export function AccountCard({ account, err, symbolNames, onOpenSymbol }: {
 }
 
 /**
- * 权益构成条：腿 1 / 债券 / 现金 各自吃掉权益的多少。
+ * 六格容量：腿 1 的仓位上限是 `meta.slots` 个「格」，每格 = 当时权益 ÷ 格数。
  *
- * 存在的理由：上面四个读数是绝对值，读者要自己加才知道「钱在哪」。而这条腿的
- * 策略含义恰好是比例 —— 「只有三成在下注，其余parked 在债券」。一个 6px 的条
- * 比四个数字更快说出这句话，且不需要任何新阈值（分母就是权益本身）。
+ * 为什么「2 只」不够：「我还剩多少钱、还能开几枪」这两问，只数都答不出来。这条腿
+ * 本来就是金额制 —— 引擎进场时每笔取 `min(格, 现金)`（缺钱先卖债券，不足半格就放弃），
+ * 所以一个仓可能只占 0.6 格，也可能因为浮盈涨到 1.16 格。按只数画六格会把这些全抹平，
+ * 画出来是「买了几个」，不是「用掉多少钱」。
  *
- * 段宽用金额占比直接画，不做四舍五入到整格：持仓涨跌会让「格」与金额脱钩，
- * 画成等宽格等于编一个不存在的数。
+ * 四条规矩：
+ *   1. 格数只认快照的 `meta.slots`（源头 `etf_watch_portfolio.SLOTS`）；缺字段就不画，
+ *      不拿 6 兜底 —— 老快照缺它只说明「不知道」，编一个数会把容量说错。
+ *   2. 每格填充按 `min(1, 市值 ÷ 每格)` 截顶；超过 1 格的百分比用 bull 标出来。
+ *      这里红不是「危险」，是字面意思：进场时 `want ≤ 格`，所以比例 > 1 只能来自浮盈，
+ *      红 = A 股的涨，语义正好对上（没涨的仓位永远不会红）。
+ *   3. 「已用」按截顶后的和算（两格满就是 2），不按金额和 —— 后者把浮盈当成新仓位，
+ *      会与格子的画法对不上（2 个仓、2.17 格的差额正是浮盈，不该悄悄加进容量）。
+ *   4. 格子的顺序是进场顺序（快照里 positions 的顺序），不排序：排序会让同一格
+ *      在两天之间换名字，看的人会以为换了仓。
  */
-function CompositionBar({ equity, leg1, bond, cash }: {
+function SlotsRow({ equity, slots, positions }: {
   equity: number
-  leg1: number
-  bond: number
-  cash: number
+  slots?: number
+  positions: EtfWatchAccount['state']['leg1']['positions']
 }) {
-  if (!(equity > 0)) return null
-  // 分母是权益，不是「三腿之和」：两者应当相等，差额本身就是要看见的东西 ——
-  // 用三腿之和当分母会让条永远填满，把口径不一致悄悄抹平。
-  const parts = [
-    { key: '腿 1', v: leg1, cls: 'bg-accent' },
-    { key: '债券 511010', v: bond, cls: 'bg-foreground/25' },
-    { key: '现金', v: cash, cls: 'bg-foreground/10' },
-  ].map(x => ({ ...x, pct: x.v / equity }))
+  if (!slots || slots <= 0 || !(equity > 0)) return null
+  const per = equity / slots
+  const cells = [
+    ...positions.map(p => ({
+      key: `${p.industry}-${p.symbol}`,
+      label: p.industry,
+      ratio: p.value / per,
+    })),
+    // 只数理论上不会超过格数，但状态是快照给的：多出来的照画，不裁。
+    ...Array.from({ length: Math.max(0, slots - positions.length) }, (_, i) => ({
+      key: `empty-${i}`,
+      label: '空',
+      ratio: null,
+    })),
+  ]
+  const used = positions.reduce((a, p) => a + Math.min(1, p.value / per), 0)
+  const trim = (n: number) => String(Math.round(n * 100) / 100)
 
   return (
-    <div className="mt-4 border-t border-border/60 pt-3">
-      <div
-        className="flex h-2 gap-px overflow-hidden rounded-full bg-elevated/60"
-        role="img"
-        aria-label={parts.map(x => `${x.key} ${(x.pct * 100).toFixed(1)}%`).join('，')}
-      >
-        {parts.filter(x => x.pct > 0).map(x => (
-          <span
-            key={x.key}
-            className={cn('h-full', x.cls)}
-            style={{ width: `${x.pct * 100}%` }}
-            title={`${x.key} ${fmtMoney(x.v)} · ${(x.pct * 100).toFixed(1)}%`}
-          />
-        ))}
+    <div className="mt-4 flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-border/60 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[10px] leading-4 text-muted">
+        <span>
+          六格 · 每格 <span className="font-mono tabular-nums text-secondary">{fmtMoney(per)}</span>
+          <span className="ml-1">= 权益 ÷ {slots}</span>
+        </span>
+        <span>
+          已用 <span className="font-mono tabular-nums text-secondary">{trim(used)}</span>
+          <span className="text-muted/70"> / {slots}</span> 格
+        </span>
+        <span>
+          剩 <span className="font-mono tabular-nums text-secondary">{trim(slots - used)}</span> 格
+        </span>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[10px] leading-4 text-muted">
-        {parts.map(x => (
-          <span key={x.key} className="inline-flex items-center gap-1.5">
-            <span aria-hidden className={cn('h-[5px] w-[5px] shrink-0 rounded-full', x.cls)} />
-            <span>{x.key}</span>
-            <span className="font-mono tabular-nums text-secondary">{(x.pct * 100).toFixed(1)}%</span>
-          </span>
+      {/* 每格定宽而不是均分整行：6 格摊到 1600px 时，格名与百分比会隔 200px，
+          读起来像 6 列细表而不是 6 个槽位。 */}
+      <ol aria-label="六格容量" className="flex flex-wrap gap-x-2.5 gap-y-2">
+        {cells.map(c => (
+          <li key={c.key} className="w-[104px]">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={cn('truncate text-[11px]', c.ratio == null ? 'text-muted' : 'text-foreground')}>
+                {c.label}
+              </span>
+              {c.ratio != null && (
+                <span className={cn(
+                  'shrink-0 font-mono text-[11px] tabular-nums',
+                  c.ratio > 1 ? 'text-bull' : 'text-muted',
+                )}>
+                  {Math.round(c.ratio * 100)}%
+                </span>
+              )}
+            </div>
+            {/* 底槽用 muted/30 而不是 elevated：浅色下 elevated 与白底几乎同亮度，
+                「6 个格子」的框会整体消失，只剩两根蓝条 —— 而框才是这条要说的「6」。 */}
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-[1px] bg-muted/30">
+              {c.ratio != null && (
+                <span
+                  className="block h-full rounded-[1px] bg-accent"
+                  style={{ width: `${Math.min(1, c.ratio) * 100}%` }}
+                />
+              )}
+            </div>
+          </li>
         ))}
-        <span className="text-muted">权益 = 腿 1 + 债券 + 现金</span>
-      </div>
+      </ol>
     </div>
   )
 }

@@ -310,3 +310,12 @@ export const IconAnalysis = make(
     <path d="M6 16L9.6 11.2L12.8 13.6L17.8 7.4" strokeWidth="1.75" />
   </>,
 )
+
+/** 行业 ETF 日内执行 — 方框内的分时曲线 + 一条基准线（VWAP / 收盘） */
+export const IconEtf = make(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="15" />
+    <path d="M3.5 13.5H20.5" strokeWidth="1.5" strokeOpacity="0.55" />
+    <path d="M6 15.5L9.5 11L12.5 13L15 8.5L18.5 10.5" strokeWidth="1.9" />
+  </>,
+)

@@ -1,0 +1,299 @@
+"""行业 ETF 日内执行 —— 页面数据产出（唯一产地）。
+
+## 为什么要有这个脚本
+
+页面（/etf-intraday）只读 `data/etf_intraday/latest.json`，**不在 API 里重算**：
+同一个「尾盘便宜 8bp」如果在后端再算一遍，就有了两个答案（本仓母题 #1）。
+判定口径的产地只有这里，前端只负责排版。
+
+## 三类产出
+
+1. **时点表**：48 个 5min 时点相对当日收盘 / 当日 VWAP 的偏离，分涨跌日。
+   复用 `_diag_intraday_timing_etf.py` 的 load/analyse —— 不另写一份分箱逻辑。
+2. **T 的形状**：早盘涨跌 × 上午是否续创新高 的四格，报均值/中位/胜率/月份一致性。
+   「上午是否续创新高」只用 10:01–11:30 的 bar 对 09:35–10:00 比 —— 用全天 argmax
+   判定等于偷看下午（母题：决议当日=偷看未来，踩过一次，见 _diag_shape_t.py 注释）。
+3. **ETF 池**：行业 ETF 的流动性 / 振幅 / 历史 T 价差，给「这只值不值得择时」。
+
+## 用法
+
+    backend/.venv/Scripts/python.exe analysis/etf_intraday.py            # 产出 JSON
+    backend/.venv/Scripts/python.exe analysis/etf_intraday.py --print    # 顺带打印摘要
+
+数据日期取自 `etf_5min_sina` 的最大日期，与 `kline_etf_daily` 的最大日期分开报：
+5min 是爬取累积的（2026-10-22 起才 1600 只全覆盖），日线才是每日更新的那条腿。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data"
+OUT_DIR = DATA / "etf_intraday"
+OUT = OUT_DIR / "latest.json"
+
+MIN_AMT_5M = 2.0e7          # 5min 面板的当日成交额门槛
+MIN_AMT_DAILY = 2.0e7       # ETF 池的 20 日均成交额门槛
+MIN_BARS = 46
+RNG = np.random.default_rng(20261203)
+
+
+# ---------- 复用诊断脚本的口径（唯一实现） ----------
+def _load_diag():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _diag_intraday_timing_etf as d  # noqa: PLC0415
+    return d
+
+
+# ---------- T 的形状 ----------
+def shape_table(m: pl.DataFrame, vol_mult: float) -> dict:
+    """m: 已过滤的 5min bar（symbol/date/datetime/OHLCV/amount）。
+
+    四格 = 早盘涨跌（10:00 可判）× 上午是否续创新高（11:30 可判）。
+    目标 d = 11:30 收盘 / 14:45 收盘 − 1：先卖旧仓、尾盘买回的价差。
+    """
+    m = (m.sort(["symbol", "date", "datetime"])
+         .with_columns([pl.int_range(pl.len()).over(["symbol", "date"]).alias("i"),
+                        pl.col("datetime").dt.strftime("%H:%M").alias("hm")]))
+    unit = (m.group_by(["symbol", "date"]).agg([
+        pl.len().alias("nbar"),
+        pl.col("amount").sum().alias("amt"),
+        pl.col("volume").sum().alias("vol"),
+        pl.col("open").sort_by("i").first().alias("o"),
+        pl.col("close").sort_by("i").last().alias("c"),
+        pl.col("high").max().alias("h"),
+        pl.col("low").min().alias("l"),
+        pl.col("high").filter(pl.col("i") <= 5).max().alias("h_first6"),
+        pl.col("high").filter((pl.col("i") >= 7) & (pl.col("i") <= 23)).max().alias("h_am_rest"),
+    ]).filter(pl.col("nbar") >= MIN_BARS, pl.col("amt") >= MIN_AMT_5M)
+        .with_columns((pl.col("amt") / (pl.col("vol") * vol_mult)).alias("vwap")))
+    unit = unit.filter(((pl.col("h") - pl.col("l")) / pl.col("o") >= 0.003),
+                       ((pl.col("c") / pl.col("o") - 1).abs() < 0.095))
+
+    px = (m.filter(pl.col("hm").is_in(["10:00", "11:30", "14:45"]))
+          .group_by(["symbol", "date"])
+          .agg([pl.col("close").filter(pl.col("hm") == "10:00").first().alias("c1000"),
+                pl.col("close").filter(pl.col("hm") == "11:30").first().alias("c1130"),
+                pl.col("close").filter(pl.col("hm") == "14:45").first().alias("c1445")]))
+    x = (unit.join(px, on=["symbol", "date"], how="inner").drop_nulls()
+         .with_columns([
+             (pl.col("c1000") / pl.col("o") - 1).alias("f30"),
+             (pl.col("c1130") / pl.col("c1445") - 1).alias("d"),
+             (pl.col("h_am_rest") > pl.col("h_first6")).alias("hi_am_late"),
+             pl.col("date").cast(pl.String).str.slice(0, 7).alias("mth"),
+         ]))
+
+    def stat(df: pl.DataFrame) -> dict:
+        d = df["d"].to_numpy()
+        mth = df["mth"].to_numpy()
+        uniq = np.unique(mth)
+        idx = {u: np.where(mth == u)[0] for u in uniq}
+        boot = np.empty(800)
+        for k in range(800):
+            pick = RNG.choice(uniq, size=len(uniq), replace=True)
+            boot[k] = np.concatenate([d[idx[u]] for u in pick]).mean()
+        pos = sum(1 for u in uniq if len(idx[u]) >= 30 and d[idx[u]].mean() > 0)
+        return dict(n=int(d.size),
+                    mean_bp=round(float(d.mean()) * 1e4, 1),
+                    med_bp=round(float(np.median(d)) * 1e4, 1),
+                    win=round(float((d > 0).mean()) * 100, 1),
+                    lo_bp=round(float(np.percentile(boot, 2.5)) * 1e4, 1),
+                    hi_bp=round(float(np.percentile(boot, 97.5)) * 1e4, 1),
+                    months=int(len(uniq)), pos_months=int(pos))
+
+    cells = []
+    for fz, fc in [("早盘跌", pl.col("f30") <= 0), ("早盘涨", pl.col("f30") > 0)]:
+        for hz, hc in [("上午未创新高", ~pl.col("hi_am_late")), ("上午续创新高", pl.col("hi_am_late"))]:
+            cells.append(dict(tag=f"{fz} · {hz}", **stat(x.filter(fc & hc))))
+    q20, q80 = x["f30"].quantile(0.2), x["f30"].quantile(0.8)
+    return dict(n=int(x.height), months=int(x["mth"].n_unique()),
+                start=str(x["date"].min()), end=str(x["date"].max()),
+                q_bp=[round(float(q20) * 1e4, 1), round(float(q80) * 1e4, 1)],
+                cells=cells,
+                extremes=[dict(tag="早盘最弱 20%", **stat(x.filter(pl.col("f30") <= q20))),
+                          dict(tag="早盘最强 20%", **stat(x.filter(pl.col("f30") >= q80)))])
+
+
+# ---------- ETF 池 ----------
+def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """行业 ETF 的流动性 / 振幅 / 历史 T 价差。"""
+    daily = pl.read_parquet(DATA / "kline_etf_daily" / "*" / "*.parquet",
+                            columns=["symbol", "date", "high", "low", "close", "amount"])
+    daily = daily.filter(pl.col("symbol").is_in(list(ind_map)))
+    last = daily["date"].max()
+    win = daily.filter(pl.col("date") > last - dt.timedelta(days=45))
+    agg = (win.group_by("symbol").agg([
+        pl.len().alias("nd"),
+        pl.col("amount").median().alias("amt"),
+        ((pl.col("high") - pl.col("low")) / pl.col("close") * 1e4).median().alias("rng_bp"),
+        (pl.col("close").last() / pl.col("close").first() - 1).alias("ret_45d"),
+    ]).filter(pl.col("nd") >= 10, pl.col("amt") >= MIN_AMT_DAILY))
+
+    # 历史 T 价差：5min 覆盖期内，11:30→14:45 的均值
+    m = (pl.read_parquet(DATA / "etf_5min_sina" / "etf_5min.parquet",
+                         columns=["symbol", "datetime", "close", "volume"])
+         .filter(pl.col("volume") > 0)
+         .with_columns([pl.col("datetime").dt.date().alias("date"),
+                        pl.col("datetime").dt.strftime("%H:%M").alias("hm")]))
+    px = (m.filter(pl.col("hm").is_in(["11:30", "14:45"]))
+          .group_by(["symbol", "date"])
+          .agg([pl.col("close").filter(pl.col("hm") == "11:30").first().alias("a"),
+                pl.col("close").filter(pl.col("hm") == "14:45").first().alias("b")])
+          .drop_nulls())
+    tstat = (px.with_columns(((pl.col("a") / pl.col("b") - 1) * 1e4).alias("d"))
+             .group_by("symbol")
+             .agg([pl.len().alias("t_days"), pl.col("d").mean().alias("d_mean"),
+                   (pl.col("d") > 0).mean().alias("d_win")])
+             .filter(pl.col("t_days") >= 10))
+
+    inst = pl.read_parquet(DATA / "instruments_etf" / "instruments_etf.parquet")
+    out = (agg.join(tstat, on="symbol", how="left")
+           .join(inst.select(["symbol", "name"]), on="symbol", how="left")
+           .with_columns(pl.col("symbol").replace_strict(ind_map, return_dtype=pl.String)
+                         .alias("industry")))
+    rows = []
+    for r in out.sort("amt", descending=True).iter_rows(named=True):
+        rng = float(r["rng_bp"] or 0)
+        d_mean = None if r["d_mean"] is None else round(float(r["d_mean"]), 1)
+        # 可择时性：振幅要盖得住双边成本（按 6bp 估），且 T 价差方向为正
+        score = 0
+        if rng >= 120:
+            score += 1
+        if rng >= 200:
+            score += 1
+        if d_mean is not None and d_mean > 10:
+            score += 1
+        if (r["amt"] or 0) >= 1e8:
+            score += 1
+        rows.append(dict(symbol=r["symbol"], name=r["name"] or r["symbol"],
+                         industry=r["industry"],
+                         amt_yi=round(float(r["amt"] or 0) / 1e8, 2),
+                         rng_bp=round(rng, 0),
+                         ret_45d_bp=round(float(r["ret_45d"] or 0) * 1e4, 0),
+                         t_days=int(r["t_days"] or 0), d_mean_bp=d_mean,
+                         d_win=None if r["d_win"] is None else round(float(r["d_win"]) * 100, 1),
+                         score=score))
+
+    # 流动性阶梯：把「每只 ETF 的历史 d 均值」再按成交额分档取等权均值。
+    # 注意这是「ETF 等权」，不是「unit 加权」——单位不同，不能与 shape 表的 n 混读。
+    sc = pl.DataFrame(rows)
+    ladder = []
+    for lo, hi, label in [(0, 1, "<1 亿"), (1, 5, "1–5 亿"), (5, 20, "5–20 亿"), (20, 1e9, ">20 亿")]:
+        sub = sc.filter((pl.col("amt_yi") >= lo) & (pl.col("amt_yi") < hi),
+                        pl.col("d_mean_bp").is_not_null())
+        if sub.height == 0:
+            continue
+        ladder.append(dict(bucket=label, n=int(sub.height),
+                           d_mean=round(float(sub["d_mean_bp"].mean()), 1),
+                           d_med=round(float(sub["d_mean_bp"].median()), 1),
+                           win=round(float((sub["d_mean_bp"] > 0).mean()) * 100, 1)))
+    return rows, ladder
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--print", action="store_true", help="打印摘要")
+    ap.add_argument("--no-stock", action="store_true", help="跳过个股对照（省 60-90s）")
+    args = ap.parse_args()
+
+    diag = _load_diag()
+    print("[etf_intraday] loading 5min ...", flush=True)
+    unit, bars, meta = diag.load_etf()
+    print(f"  unit={meta['n_unit']} bars={meta['n_bars']} days={meta['n_days']}", flush=True)
+    analysis = diag.analyse(unit, bars)
+
+    inst = pl.read_parquet(DATA / "instruments_etf" / "instruments_etf.parquet")
+    inst = inst.with_columns(
+        pl.struct(["name", "symbol"]).map_elements(
+            lambda s: diag.classify(s["name"], s["symbol"]), return_dtype=pl.String
+        ).alias("industry")).filter(pl.col("industry").is_not_null())
+    ind_map = dict(zip(inst["symbol"].to_list(), inst["industry"].to_list()))
+
+    # 形状：直接用已加载的 5min（重建带 i/hm 的窄表，避免重复读盘）
+    m5 = (pl.read_parquet(DATA / "etf_5min_sina" / "etf_5min.parquet")
+          .filter(pl.col("symbol").is_in(list(ind_map)),
+                  pl.col("date") >= pl.lit(diag.ETF_START).str.to_date(),
+                  pl.col("date") <= pl.lit(diag.ETF_END).str.to_date(),
+                  pl.col("volume") > 0, pl.col("close") > 0))
+    print("[etf_intraday] shape table ...", flush=True)
+    shape = shape_table(m5, 1.0)
+
+    print("[etf_intraday] etf pool ...", flush=True)
+    pool, ladder = etf_pool(ind_map)
+
+    # 个股对照：27 个月的机制验证。页面上的「个股」数字必须来自这里，
+    # 不能在 tsx 里硬编码 —— 否则页面与诊断脚本就有了两个真相。
+    stock = None
+    if not args.no_stock:
+        print("[etf_intraday] stock cross-check ...", flush=True)
+        us, bs, ms = diag.load_stock()
+        sa = diag.analyse(us, bs)
+        stock = dict(meta=ms,
+                     by_time=sa["by_time_vs_close"],
+                     segments=sa["dist_seg"],
+                     range=sa["range"],
+                     paired=sa.get("paired", {}),
+                     month_consistency=sa["month_sign_consistency"])
+
+    daily_days = sorted(p.name.split("=", 1)[1] for p in (DATA / "kline_etf_daily").iterdir()
+                        if p.name.startswith("date="))
+    daily_last = daily_days[-1]
+    data_date = str(unit["date"].max())
+    lag = len([d for d in daily_days if d > data_date])
+    payload = dict(
+        built_at=dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        data_date=data_date,
+        daily_last=daily_last,
+        lag_sessions=lag,
+        meta=meta,
+        by_time=analysis["by_time_vs_close"],
+        by_time_up=analysis.get("by_time_up", []),
+        by_time_down=analysis.get("by_time_down", []),
+        segments=analysis["dist_seg"],
+        dist_up=analysis["dist_up"]["seg"],
+        dist_down=analysis["dist_down"]["seg"],
+        windows=analysis.get("paired", {}),
+        range=analysis["range"],
+        limit_buy=analysis["limit_buy_vs_open"],
+        f30_cond=analysis["f30_cond"],
+        month_consistency=analysis["month_sign_consistency"],
+        shape=shape,
+        stock=stock,
+        etf_pool=pool,
+        liquidity_ladder=ladder,
+        notes=dict(
+            sample="行业 ETF 5min（新浪），2026-09-01 起；个股 5min 2024-10 起做机制验证",
+            t_rule="T+1：当日买入不可当日卖出，日内 T 只能是「先卖旧仓→尾盘买回」",
+            shape_rule="「上午是否续创新高」只用 10:01–11:30 的 bar，不含下午",
+        ),
+    )
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+    print(f"[etf_intraday] wrote {OUT}  {OUT.stat().st_size/1024:.0f} KB", flush=True)
+    print(f"  data_date={data_date} daily_last={daily_last} pool={len(pool)}", flush=True)
+
+    if args.print:
+        print("\n== 形状四格 ==")
+        for c in shape["cells"]:
+            print(f'  {c["tag"]:<22} n={c["n"]:>5} mean={c["mean_bp"]:>7.1f} '
+                  f'win={c["win"]:>5.1f}% [{c["lo_bp"]:>7.1f},{c["hi_bp"]:>7.1f}] '
+                  f'{c["pos_months"]}/{c["months"]}月')
+        print("\n== 极值 ==")
+        for c in shape["extremes"]:
+            print(f'  {c["tag"]:<14} mean={c["mean_bp"]:>7.1f} win={c["win"]:>5.1f}% '
+                  f'{c["pos_months"]}/{c["months"]}月')
+        print("\n== ETF 池 top10 ==")
+        for r in pool[:10]:
+            print(f'  {r["symbol"]} {r["name"][:14]:<16} amt={r["amt_yi"]:>6.2f}亿 '
+                  f'rng={r["rng_bp"]:>4.0f}bp d={r["d_mean_bp"]} score={r["score"]}')
+
+
+if __name__ == "__main__":
+    main()

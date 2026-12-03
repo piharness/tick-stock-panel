@@ -24,9 +24,9 @@ import {
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
 //   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /common-sense 之后。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (拆出 /library、新增 /chip、/narrative 后共 27 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(27)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(27)
+  it('覆盖迁移前全部内置路径 (拆出 /library、新增 /chip、/narrative、/etf-intraday 后共 28 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(28)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(28)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {

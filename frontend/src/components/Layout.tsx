@@ -61,6 +61,7 @@ import {
   IconLibrary,
   IconChip,
   IconNarrative,
+  IconEtf,
   IconAnalysis,
   IconCommonSense,
   type BrandIconProps,
@@ -118,6 +119,7 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/chip': IconChip,
   // 叙事账本：日历（每日一篇留档），与筹码的「堆叠」区分开。
   '/narrative': IconNarrative,
+  '/etf-intraday': IconEtf,
 }
 
 // 博弈链路紧跟看板：它是"今天该看什么"的入口，先有流程再有页面。

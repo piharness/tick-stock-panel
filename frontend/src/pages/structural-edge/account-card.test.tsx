@@ -165,25 +165,65 @@ it('没有持有期字段时不出时钟，也不编一个 20', async () => {
   expect(el.querySelector('[aria-label^="持有进度"]')).toBeNull()
 })
 
-// 权益构成条：四个读数是绝对值，比例只能靠这条条看出来。
-it('权益构成条按权益给三腿分段，并写明每腿占比', async () => {
-  const composed: EtfWatchAccount = {
+// 六格容量：格数只认快照的 meta.slots（源头 etf_watch_portfolio.SLOTS）。
+// 按金额画而不是按只数：引擎进场取 min(格, 现金)，一个仓可能只占 0.6 格，
+// 也可能因浮盈涨到 1.16 格 —— 只数画不出来这两件事。
+it('六格按金额画：每格 = 权益 ÷ 格数，超一格的百分比标 bull', async () => {
+  const slotted: EtfWatchAccount = {
+    ...account,
+    meta: { ...account.meta, slots: 6 },
+    instructions: [],
+    state: {
+      equity: 600_000,          // 每格 100,000
+      cash: 0,
+      defensive: { value: 200_000, weight: 0.333 },
+      trades_closed: 0,
+      leg1: {
+        value: 400_000,
+        positions: [
+          { industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 116_000, cost: 100_000 },
+          { industry: '有色', symbol: '512400.SH', entry: '2026-11-30', exit: null, value: 60_000, cost: 60_000 },
+          { industry: '电子', symbol: '515260.SH', entry: '2026-12-01', exit: null, value: 100_000, cost: 100_000 },
+          { industry: '军工', symbol: '512710.SH', entry: '2026-12-01', exit: null, value: 100_000, cost: 100_000 },
+        ],
+      },
+    },
+  }
+  const el = await render(<AccountCard account={slotted} err="" />)
+  const text = el.textContent!
+
+  expect(text).toContain('每格')
+  expect(text).toContain('100,000')
+  expect(text).toContain('= 权益 ÷ 6')
+  // 截顶后：1.00 + 0.60 + 1.00 + 1.00 = 3.6，剩 2.4
+  expect(text).toContain('已用 3.6 / 6 格')
+  expect(text).toContain('剩 2.4 格')
+  // 4 个仓 + 2 个空位 = 6 格
+  const cells = [...el.querySelectorAll('[aria-label="六格容量"] li')]
+  expect(cells.length).toBe(6)
+  expect(cells.filter(li => li.textContent === '空').length).toBe(2)
+
+  const overflow = cells.map(li => li.querySelector('span.font-mono')).find(s => s?.textContent === '116%')
+  expect(overflow).toBeTruthy()
+  expect(overflow!.className).toContain('text-bull')
+})
+
+// 老快照没有 slots：不画容量，也不拿 6 兜底 —— 编一个数会把「还能开几枪」说错。
+it('快照缺 meta.slots 时不画六格', async () => {
+  const legacy: EtfWatchAccount = {
     ...account,
     instructions: [],
     state: {
-      equity: 600_000,
-      cash: 60_000,
-      defensive: { value: 360_000, weight: 0.6 },
-      leg1: { value: 180_000, positions: [] },
-      trades_closed: 0,
+      ...account.state,
+      leg1: {
+        value: 100_000,
+        positions: [{ industry: '机械', symbol: '159530.SZ', entry: '2026-11-23', exit: null, value: 100_000, cost: 90_000 }],
+      },
     },
   }
-  const el = await render(<AccountCard account={composed} err="" />)
-  const bar = el.querySelector('[role="img"][aria-label*="腿 1"]')
-  expect(bar).not.toBeNull()
-  expect(bar!.getAttribute('aria-label')).toContain('腿 1 30.0%')
-  expect(bar!.getAttribute('aria-label')).toContain('债券 511010 60.0%')
-  expect(bar!.getAttribute('aria-label')).toContain('现金 10.0%')
+  const el = await render(<AccountCard account={legacy} err="" />)
+  expect(el.textContent).not.toContain('每格')
+  expect(el.textContent).not.toContain('已用')
 })
 
 it('持仓代码可点击并回调 symbol/name', async () => {

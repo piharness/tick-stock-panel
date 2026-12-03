@@ -77,6 +77,7 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/library':        { kind: 'core', reason: '策略图书馆 — 理论沉淀：总则/证据/规则/反证/工具' },
   '/chip':           { kind: 'core', reason: '筹码久期 — 独立研究线的理论稿：期限结构/久期/七条未测预测' },
   '/narrative':      { kind: 'core', reason: '叙事账本 — 大盘叙事的收据簿：温度/主线/资金四路/词频，零个信号' },
+  '/etf-intraday':   { kind: 'core', reason: '行业 ETF 日内执行 — 时点/形状/池子三视图' },
 }
 
 const ARCH_CLASS: Record<string, { kind: ArchKind; reason: string }> = {

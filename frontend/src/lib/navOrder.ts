@@ -12,6 +12,9 @@ export const CORE_NAV_PATHS = [
   '/', '/battle', '/watchlist', '/screener', '/factors', '/backtest',
   '/regime', '/indices', '/data', '/decisions', '/case-lab', '/common-sense',
   '/handbook', '/library', '/chip', '/narrative',
+  // 2026-12-03 新增 /etf-intraday（行业 ETF 日内执行）：
+  // 与 /narrative 同为研究线收尾，但它服务「下单前 30 秒」，排在最后便于按动线追加。
+  '/etf-intraday',
 ] as const
 
 export type CoreNavPath = (typeof CORE_NAV_PATHS)[number]
@@ -41,6 +44,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/library': '策略图书馆',
   '/chip': '筹码久期',
   '/narrative': '叙事账本',
+  '/etf-intraday': 'ETF 执行',
 }
 
 /**
@@ -90,6 +94,7 @@ export const DEFAULT_NAV_PATHS = [
   // 2026-11 新增 /narrative（叙事账本）：与 /chip 同为独立研究线（一个读负债端，一个读收据），
   // 排在筹码之后收尾。它不是看盘入口，是「今天的热度该怎么读」的对照页。
   '/narrative',
+  '/etf-intraday',
 ] as const
 
 const INDEX = new Map<string, number>(DEFAULT_NAV_PATHS.map((p, i) => [p, i]))

@@ -300,7 +300,7 @@ export function Daily() {
       </DailySection>
 
       {/* ------------------------------------------------ 06 仓位计算器 */}
-      <SizingCalc />
+      <SizingCalc slots={account?.meta.slots} />
 
       {/* ------------------------------------------------ 07 参考区（默认收起） */}
       <div className="mt-9 border-t border-border pt-1">
@@ -580,13 +580,16 @@ function EquitySpark({ points }: { points: Array<[string, number]> }) {
   )
 }
 
-/** 仓位计算器：权益 ÷ 6 的下单金额，交互式。 */
-function SizingCalc() {
+/** 仓位计算器：权益 ÷ 格数的下单金额，交互式。 */
+function SizingCalc({ slots }: { slots?: number }) {
   const [equity, setEquity] = useState(600000)
-  const per = Math.round(equity / 6)
+  // 格数只认账户快照的 meta.slots（源头 etf_watch_portfolio.SLOTS）；快照还没到才回落到 6，
+  // 否则「容量」与「每笔金额」会各说各话。
+  const n = slots && slots > 0 ? slots : 6
+  const per = Math.round(equity / n)
   return (
     <section id="sizing" className="mt-9 scroll-mt-24">
-      <Panel icon={Scale} title="仓位计算器" hint="六格 · 每笔 = 当时权益 ÷ 6">
+      <Panel icon={Scale} title="仓位计算器" hint={`${n} 格 · 每笔 = 当时权益 ÷ ${n}`}>
         <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
           <label className="block min-w-0">
             <span className="text-[10px] font-medium leading-4 tracking-[0.08em] text-muted">当时权益（元）</span>
