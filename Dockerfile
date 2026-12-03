@@ -2,9 +2,9 @@
 # 可选:构建网络无法直连官方源时,传入 --build-arg USE_CN_MIRROR=1 启用国内镜像
 ARG USE_CN_MIRROR=1
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-ARG PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG PYPI_INDEX=https://mirrors.aliyun.com/pypi/simple
 # 备用 PyPI 源:主源同步延迟/故障时自动兜底(阿里云与清华互为补充)
-ARG PYPI_FALLBACK=https://mirrors.aliyun.com/pypi/simple
+ARG PYPI_FALLBACK=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG BACKEND_EXTRAS=
 ARG CODEX_CLI_VERSION=0.144.3
 
