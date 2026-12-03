@@ -200,30 +200,31 @@ export function ScanTable({
   ]
 
   return (
-    // 限宽：矩阵每格只有「点 + 一个数」，摊到 1600px 时一行要横穿 1.5 米才读完，
-    // 而扫列（这张表真正被这样用）并不需要那么宽。上界与卡片网格同量级。
-    <div className="max-w-[900px]">
-      <DataTable
-        cols={cols}
-        rows={rows}
-        rowKey={x => x.industry}
-        swipeHint={swipeHint}
-        reason={
-        <>
-          <div>
-            <b className="text-secondary">F1</b> 位置（{thPct(th.deep)}% &lt; 回撤 ≤ {thPct(th.low)}%；
-            跌破 {thPct(th.deep)}% 直接阻断）· <b className="text-secondary">F2</b> 形态（{payload.meta.vol_convention} &gt;{' '}
-            {Math.round(th.vol_hi * 100)}%）· <b className="text-secondary">F3</b> 市场（≠ 上行·低波）·{' '}
-            <b className="text-secondary">F6</b> 容量（同行业最大一只 20 日均额 ≥ {fmtAmt(th.min_amt20)}）。
-          </div>
-          <div className="mt-1">
-            <span className="font-mono tabular-nums text-secondary">{rows.length}</span> 个行业 ·{' '}
-            <span className="font-mono tabular-nums text-secondary">{passed}</span> 条四条全过
-            {blocked > 0 && <> · 其余 {blocked} 条按第一条不过的判据算：{failText}</>}
-          </div>
-        </>
-        }
-      />
+    <div>
+      {/* 口径与汇总不跟着表格限宽：它们是句子，一行写完最好；表格限宽是为了少横穿。 */}
+      <div className="text-[11px] leading-[1.7] text-muted">
+        <div>
+          <b className="text-secondary">F1</b> 位置（{thPct(th.deep)}% &lt; 回撤 ≤ {thPct(th.low)}%；
+          跌破 {thPct(th.deep)}% 直接阻断）· <b className="text-secondary">F2</b> 形态（{payload.meta.vol_convention} &gt;{' '}
+          {Math.round(th.vol_hi * 100)}%）· <b className="text-secondary">F3</b> 市场（≠ 上行·低波）·{' '}
+          <b className="text-secondary">F6</b> 容量（同行业最大一只 20 日均额 ≥ {fmtAmt(th.min_amt20)}）。
+        </div>
+        <div className="mt-1">
+          <span className="font-mono tabular-nums text-secondary">{rows.length}</span> 个行业 ·{' '}
+          <span className="font-mono tabular-nums text-secondary">{passed}</span> 条四条全过
+          {blocked > 0 && <> · 其余 {blocked} 条按第一条不过的判据算：{failText}</>}
+        </div>
+      </div>
+      {/* 限宽：矩阵每格只有「点 + 一个数」，摊到 1600px 时一行要横穿 1.5 米才读完，
+          而扫列（这张表真正被这样用）并不需要那么宽。上界与卡片网格同量级。 */}
+      <div className="max-w-[900px]">
+        <DataTable
+          cols={cols}
+          rows={rows}
+          rowKey={x => x.industry}
+          swipeHint={swipeHint}
+        />
+      </div>
     </div>
   )
 }

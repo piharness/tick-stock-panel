@@ -304,7 +304,7 @@ export function Daily() {
 
       {/* ------------------------------------------------ 07 参考区（默认收起） */}
       <div className="mt-9 border-t border-border pt-1">
-        <Fold id="scan" title="判定明细：四条判据 × 行业" hint="蓝点=过 · 灰点=不过 · 红点=深跌阻断">
+        <Fold id="scan" title="判定明细：四条判据 × 行业" hint="实心=过 · 空心=不过 · 红=深跌阻断">
           {effective
             ? <ScanTable payload={effective} swipeHint />
             : <Empty text="扫描结果未就绪，判定表暂不可用。先看上方命令。" />}
