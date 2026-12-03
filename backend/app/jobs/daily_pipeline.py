@@ -2262,9 +2262,11 @@ def _etf_watch_reconciler_item(repo):
     from app.services import maintenance
 
     data_dir = repo.store.data_dir
-    exp, _phase = _expected_session_and_phase(data_dir)
 
     def _verify() -> bool:
+        # 每轮重算：容器跨 15:10 运行时 expected_session 会从上一交易日前进到今天，
+        # 构造时闭包住会让收盘后一直拿昨天的快照判「已产出」。
+        exp, _phase = _expected_session_and_phase(data_dir)
         if exp is None:
             return False
         latest = _etf_watch_latest(data_dir)
@@ -2289,6 +2291,8 @@ def _etf_watch_reconciler_item(repo):
         return _run_tracked(_job, "etf_watch", kind="etf_watch", source="etf_watch")
 
     def _inputs() -> dict:
+        # 与 verify 同源：指纹也必须指向「当前应覆盖的交易日」的上游分区。
+        exp, _phase = _expected_session_and_phase(data_dir)
         base = Path(data_dir)
         return {
             "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),

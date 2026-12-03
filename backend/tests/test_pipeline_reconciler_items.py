@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -53,6 +54,34 @@ def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
     rec = dp._register_reconciler(_sched(), repo, capset=None)
 
     assert rec.state_path == tmp_path / "user_data" / "reconciler_state.json"
+
+
+def test_etf_watch_verify_recomputes_expected_session_after_close(monkeypatch, tmp_path):
+    """容器跨 15:10 运行时，expected_session 会从上一交易日前进到今天。
+
+    item 在调度器启动时构造。若 verify 把构造时的 exp 闭包住，收盘后仍拿昨天
+    快照判「已产出」，今天永远不会再扫 —— 页面静默停在昨天。
+    """
+    watch = tmp_path / "etf_watch"
+    (watch / "daily").mkdir(parents=True)
+    (watch / "latest.json").write_text(
+        json.dumps({"meta": {"asof": "2026-12-02"}}), encoding="utf-8",
+    )
+    (watch / "daily" / "2026-12-02.json").write_text("{}", encoding="utf-8")
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(
+        dp, "_expected_session_and_phase",
+        lambda _data_dir: ("2026-12-02", "intraday"),
+    )
+    item = dp._etf_watch_reconciler_item(repo)
+    assert item.verify() is True
+
+    monkeypatch.setattr(
+        dp, "_expected_session_and_phase",
+        lambda _data_dir: ("2026-12-03", "postclose"),
+    )
+    assert item.verify() is False, "收盘后应要求今天的快照，不能拿昨天的 asof 判成品"
 
 
 # ── 2. 绝对时刻任务不受阶梯删除影响 ─────────────────────────────────
