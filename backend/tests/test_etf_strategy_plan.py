@@ -186,8 +186,10 @@ def _layer(asof: str, inds: list[str]) -> dict:
     return dict(asof=asof, rows=[cand(i, -0.42) for i in inds])
 
 
-def _intent(ind: str, first_seen: str, state: str = "open") -> dict:
-    return dict(industry=ind, symbol=f"{ind}1", state=state, first_seen=first_seen)
+def _intent(ind: str, first_seen: str, state: str = "open",
+            ordered_date: str | None = None) -> dict:
+    return dict(industry=ind, symbol=f"{ind}1", state=state, first_seen=first_seen,
+                ordered_date=ordered_date)
 
 
 def _pool(inds: list[str]) -> list[dict]:
@@ -198,7 +200,8 @@ def test_plan_does_not_reemit_old_open_intent():
     """昨天挂过、未成交：今天不再重出（未成交即放弃）。"""
     layer = _layer("2026-12-04", ["军工", "电子"])
     intents = dict(asof="2026-12-04",
-                   rows=[_intent("军工", "2026-12-02"), _intent("电子", "2026-12-02")])
+                   rows=[_intent("军工", "2026-12-02", ordered_date="2026-12-03"),
+                         _intent("电子", "2026-12-02", ordered_date="2026-12-03")])
     plan = S.plan(layer, _pool(["军工", "电子"]), account(620_777.0), intents=intents)
     assert plan["orders"] == []
     assert all("已挂单未成交" in s["why"] for s in plan["skipped"])
@@ -212,10 +215,28 @@ def test_plan_emits_for_intent_created_today():
     assert [o["industry"] for o in plan["orders"]] == ["军工"]
 
 
+def test_never_ordered_intent_can_enter_after_slot_frees():
+    """格位满时建的意向没下过单：腾格后要能进场，不能被「已挂单」误挡。"""
+    layer = _layer("2026-12-04", ["军工"])
+    intents = dict(asof="2026-12-04", rows=[_intent("军工", "2026-12-02")])
+    plan = S.plan(layer, _pool(["军工"]), account(620_777.0), intents=intents)
+    assert [o["industry"] for o in plan["orders"]] == ["军工"]
+
+
+def test_ordered_today_blocks_same_day_rerun():
+    """同一天重跑是幂等的：已经出过单的行业不再出第二遍。"""
+    layer = _layer("2026-12-04", ["军工"])
+    intents = dict(asof="2026-12-04",
+                   rows=[_intent("军工", "2026-12-04", ordered_date="2026-12-04")])
+    plan = S.plan(layer, _pool(["军工"]), account(620_777.0), intents=intents)
+    assert plan["orders"] == []
+
+
 def test_unfilled_intent_does_not_consume_slot():
     """未成交不占格位：没成交就没占用资金，新信号仍可用这一格。"""
     layer = _layer("2026-12-04", ["军工", "电子"])
-    intents = dict(asof="2026-12-04", rows=[_intent("军工", "2026-12-02")])
+    intents = dict(asof="2026-12-04",
+                   rows=[_intent("军工", "2026-12-02", ordered_date="2026-12-03")])
     plan = S.plan(layer, _pool(["军工", "电子"]), account(620_777.0), intents=intents)
     assert [o["industry"] for o in plan["orders"]] == ["电子"]
     assert plan["budget"]["used_slots"] == 0

@@ -276,6 +276,51 @@ def test_orphan_position_reported(tmp_path):
     assert d["orphans"][0]["accounts"] == ["default"]
 
 
+# ---------- 出单回写：主张 ≠ 下过单 ----------
+
+def test_mark_ordered_records_date_and_event(tmp_path):
+    make_data(tmp_path, {"2026-12-02": {"512710.SH": 0.569}})
+    EI.sync(layer("2026-12-02", [row()]))
+
+    d = EI.mark_ordered(["军工"], "2026-12-02")
+    it = d["intents"][0]
+    assert it["ordered_date"] == "2026-12-02"
+    assert any(e["by"] == "order" for e in it["events"])
+
+    on_disk = json.loads((tmp_path / "data" / "etf_intraday" / "intents.json")
+                         .read_text(encoding="utf-8"))
+    assert on_disk["intents"][0]["ordered_date"] == "2026-12-02"
+
+
+def test_mark_ordered_is_idempotent(tmp_path):
+    """同一天重复回写：不重复记事件。"""
+    make_data(tmp_path, {"2026-12-02": {"512710.SH": 0.569}})
+    EI.sync(layer("2026-12-02", [row()]))
+    EI.mark_ordered(["军工"], "2026-12-02")
+    d = EI.mark_ordered(["军工"], "2026-12-02")
+
+    it = d["intents"][0]
+    assert len([e for e in it["events"] if e["by"] == "order"]) == 1
+
+
+def test_summary_exposes_ordered_date(tmp_path):
+    """plan 读的是 summary，不是原始表；字段必须透出。"""
+    make_data(tmp_path, {"2026-12-02": {"512710.SH": 0.569}})
+    EI.sync(layer("2026-12-02", [row()]))
+    EI.mark_ordered(["军工"], "2026-12-02")
+    s = EI.summary(EI._read())
+    assert s["rows"][0]["ordered_date"] == "2026-12-02"
+
+
+def test_mark_ordered_dry_run_writes_nothing(tmp_path):
+    make_data(tmp_path, {"2026-12-02": {"512710.SH": 0.569}})
+    EI.sync(layer("2026-12-02", [row()]))
+    EI.mark_ordered(["军工"], "2026-12-02", dry_run=True)
+    d = json.loads((tmp_path / "data" / "etf_intraday" / "intents.json")
+                   .read_text(encoding="utf-8"))
+    assert d["intents"][0]["ordered_date"] is None
+
+
 # ---------- 负控 ----------
 
 def test_production_table_untouched(tmp_path):

@@ -31,6 +31,7 @@ schema（version 1）
       "last_seen": "2026-12-03",         # 最近一次仍在候选
       "seen_days": 2,                    # 已挂交易日数 = 日历跨度，不由「跑了几次」决定
       "scan_count": 2,                   # 实际被扫描确认的次数（漏跑时 < seen_days）
+      "ordered_date": "2026-12-03",      # 最后一次真正出单的交易日；None = 只主张未下单
       "state": "open",
       "first_snapshot": {...},           # 建意向当天的读数，不可变
       "latest_snapshot": {...},          # 最新读数，用于看条件在改善还是恶化
@@ -258,6 +259,9 @@ def _new_intent(row: dict, asof: str) -> dict:
         seen_days=1,
         scan_count=1,
         state="open",
+        # 最后一次真正出单的交易日（由 etf_strategy.plan 的调用方回写）。
+        # None = 只有主张、没下过单：格位满时会有这种意向，腾格后应当能正常进场。
+        ordered_date=None,
         first_snapshot=_snapshot(row),
         latest_snapshot=_snapshot(row),
         carrier_history=[],
@@ -462,6 +466,31 @@ def sync(layer: dict, *, dry_run: bool = False) -> dict:
     return prev
 
 
+def mark_ordered(industries: list[str], asof: str, *, dry_run: bool = False) -> dict:
+    """计划出单后回写 `ordered_date` —— 「主张」与「下过单」是两个状态。
+
+    意向表在 `sync()` 时给**所有**核心/卫星行业建意向，但格位满时 `plan()` 不会
+    全部下单。没有这个字段，第二天就分不清两种 open：
+      - 下过单、未成交 → 按预注册「未成交即放弃」不再重出；
+      - 从未下单（格位满）→ 腾格后应当正常进场。
+    只用 `first_seen` 判断会把后者永久挡掉（直到 60 日过期），是静默的。
+    """
+    want = {str(x) for x in industries if x}
+    d = _read()
+    hit = 0
+    for it in d.get("intents", []):
+        if it.get("industry") in want and it.get("state") in ("open", "filled"):
+            if it.get("ordered_date") != asof:
+                it["ordered_date"] = asof
+                _event(it, it["state"], "order", f"计划出单 {asof}", asof)
+                hit += 1
+    if hit:
+        d["updated_at"] = __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if hit and not dry_run:
+        _write(d)
+    return d
+
+
 def summary(d: dict) -> dict:
     """给页面/CLI 用的聚合。"""
     its = d.get("intents", [])
@@ -482,6 +511,7 @@ def summary(d: dict) -> dict:
             tier=i["tier"], state=i["state"], hold_days=i.get("hold_days"),
             seen_days=i.get("seen_days"), scan_count=i.get("scan_count", 1),
             first_seen=i["first_seen"],
+            ordered_date=i.get("ordered_date"),
             fill_date=(i.get("fill") or {}).get("date"), ret_pct=ret,
             paper_still_held=i.get("paper_still_held"),
         ))

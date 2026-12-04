@@ -109,15 +109,19 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     positions = ((state.get("leg1") or {}).get("positions") or [])
     held = {str(p.get("industry")) for p in positions if p.get("industry")}
 
-    # 已下单未成交：意向 first_seen 早于今天 ⇒ 这笔主张已经有过一个执行日，
+    # 已下单未成交：`ordered_date` 已回写且不晚于今天 ⇒ 这笔主张已经有过一个执行日，
     # 按预注册「未成交则放弃，不追已修复出区间的事件」不再重出。
-    # 今天新建的意向（first_seen == asof）照常出单，否则会把新信号也挡掉。
+    # `ordered_date is None` 的 open 意向是「格位满、从未下单」，腾格后仍应能进场——
+    # 用 first_seen 代替会把它们静默挡到 60 日过期。
     asof = str(layer.get("asof") or "")
     ordered: dict[str, str] = {}
     for row in (intents or {}).get("rows") or []:
-        seen = str(row.get("first_seen") or "")
-        if row.get("state") in ("open", "filled") and seen and asof and seen < asof:
-            ordered[str(row.get("industry"))] = str(row.get("state"))
+        st = str(row.get("state") or "")
+        if st not in ("open", "filled"):
+            continue
+        od = str(row.get("ordered_date") or "")
+        if st == "filled" or (od and asof and od <= asof):
+            ordered[str(row.get("industry"))] = st
     # 格位按**行业**数，不按持仓笔数：一个格子可能拆成 2 只载体（2026-12-04 的 12 条腿），
     # 按笔数会把 6 格算成 12 格已用，后续计划永久 0 格。
     # 已成交但事实账还没回写的意向也占格：钱已经花出去了，不能当自由格再分配。
