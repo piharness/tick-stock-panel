@@ -82,7 +82,8 @@ function LegacyHandbookRedirect() {
   const hash = window.location.hash
   const h = hash.replace(/^#/, '')
   // 2026-12-03：/handbook 与 /library 已归档，全部旧锚点统一落到决策台。
-  return <Navigate to={`/etf-intraday${DAILY_HASHES.has(h) || !h ? '#today' : '#notes'}`} replace />
+  // 2026-12-04：口径页改名「数据」，理论类锚点落 #data。
+  return <Navigate to={`/etf-intraday${DAILY_HASHES.has(h) || !h ? '#today' : '#data'}`} replace />
 }
 
 // 旧链接兼容: 挖掘已并入因子页 (/factors?tab=mining), 保留 run/candidate 等参数重定向
@@ -169,7 +170,7 @@ export const router = createBrowserRouter([
     { path: 'decisions', element: <Decision /> },
     // 2026-12-03 归档：两页并入 /etf-intraday，旧链接重定向到对应锚点。
     { path: 'handbook', element: <Navigate to="/etf-intraday#today" replace /> },
-    { path: 'library', element: <Navigate to="/etf-intraday#notes" replace /> },
+    { path: 'library', element: <Navigate to="/etf-intraday#data" replace /> },
     { path: 'chip', element: <ChipTheory /> },
     { path: 'etf-intraday', element: <EtfIntraday /> },
     { path: 'long-strategy', element: <LegacyHandbookRedirect /> },
