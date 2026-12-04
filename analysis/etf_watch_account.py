@@ -229,6 +229,10 @@ def main() -> None:
               f"{float(st.get('cash') or 0):,.0f} + 债券 "
               f"{float((st.get('defensive') or {}).get('value') or 0):,.0f} + 腿1 "
               f"{float((st.get('leg1') or {}).get('value') or 0):,.0f}")
+        pf = (prev.get("meta") or {}).get("pending_fills")
+        if pf:
+            print(f"[warn] 事实账待回写（{pf.get('legs', '?')} 条腿）：plan 冻结新开格。"
+                  f"{pf.get('note') or ''}")
         return
     blocked = replay_guard(prev, args.force_replay)
     if blocked:
