@@ -618,16 +618,6 @@ def main() -> None:
         plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})
     print(f"  可开 {plan.get('budget', {}).get('free_slots')} 格 / 计划 {len(plan.get('orders', []))} 笔", flush=True)
 
-    # 出单回写：意向表只在 sync 时建「主张」，不知道 plan 有没有真的下单。
-    # 不记这一笔，下一次就分不清「挂过未成交」与「格位满、从未下单」。
-    _asof = str(layer.get("asof") or "")
-    if plan.get("orders") and _asof:
-        try:
-            intents = etf_intents.summary(
-                etf_intents.mark_ordered([o["industry"] for o in plan["orders"]], _asof))
-        except Exception as exc:  # noqa: BLE001 —— 回写失败不能拖垮决策台产出
-            print(f"  [warn] 意向表出单回写失败：{exc}", flush=True)
-
     # 载体统一：以**实际下单的第一腿**为准，回填到「今天」页的候选行。
     # 否则「今天」显示 best_symbol（etf_watch 扫描口径）、「策略」按成交额前 2 下单，
     # 同一行业在两页是两个代码（2026-12-04 电新：今天 515790、下单 159387+159755）。
@@ -719,6 +709,15 @@ def main() -> None:
     os.replace(tmp, OUT)
     print(f"[etf_intraday] wrote {OUT}  {OUT.stat().st_size/1024:.0f} KB", flush=True)
     print(f"  data_date={data_date} daily_last={daily_last} pool={len(pool)}", flush=True)
+
+    # 出单回写放在产物落盘之后：先保证指令可见，再记「已下单」。
+    # 反过来会在写盘失败时留下 ordered_date 但没有任何指令 —— 下一次直接 0 单，静默丢单。
+    _asof = str(layer.get("asof") or "")
+    if plan.get("orders") and _asof:
+        try:
+            etf_intents.mark_ordered([o["industry"] for o in plan["orders"]], _asof)
+        except Exception as exc:  # noqa: BLE001 —— 回写失败只会导致下次重出，不吞掉已落的产物
+            print(f"  [warn] 意向表出单回写失败（下次可能重出）：{exc}", flush=True)
 
     if args.print:
         print("\n== 形状四格 ==")
