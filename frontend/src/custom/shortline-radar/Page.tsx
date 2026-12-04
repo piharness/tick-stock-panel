@@ -14,15 +14,6 @@
  *      比一句话更容易核对。
  *   4. 口径折进 <details>：参考材料不占首屏，但仍留在 DOM 里可搜。
  *
- * 第十八版（2026-12-05）补全「封板强度」叙事，不新增字段：
- *
- *   1. 首封中位加「早盘强封 / 尾盘偷袭」判读。板高（连板数）与板型（一字/T字/换手）
- *      早已按风险着色，唯独首封时间是中性时间轴 —— 补上方向后，「封板强度三要素」
- *      （连板 / 板型 / 首封时间）在语义上完整。判读来自全样本次日开盘溢价：
- *      早封 ≤10:00 +2.14%、尾盘 ≥14:00 +0.24%（胜率不足 50%）。是描述，不是买点。
- *   2. 口径「它不回答什么」点破「只做地图」是刻意的：买点公开即被反身性侵蚀，
- *      描述「谁在打」是侵蚀最慢的东西。
- *
  * 视觉只表达已有字段，不新造指标：板高来自 members[].boards，首封来自
  * members[].first_seal（缺失就不画点），闭口三个数来自 summary。
  *
@@ -50,6 +41,7 @@ import { DateInput } from '@/components/DateInput'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { SHORTLINE_RADAR_PAGE_SUBTITLE, SHORTLINE_RADAR_PAGE_TITLE } from './meta'
 import { LU_STUDY } from './luBuyPoint'
+import { SEAL_TIMING } from './sealTiming'
 
 // ===== 排序键：四个都必须是卡里能看见的值 =====
 type SortKey = 'n' | 'boards' | 'amount' | 'hm'
@@ -150,28 +142,12 @@ function sealRatio(t: string | null | undefined): number | null {
   return Math.min(1, Math.max(0, ratio))
 }
 
-/**
- * 首封中位的强度判读：早盘封 = 竞价/早盘抢筹（强），尾盘封 = 偷袭（弱）。
- * 全样本次日开盘溢价：早封 ≤10:00 +2.14%、尾盘 ≥14:00 +0.24%（胜率不足 50%）。
- * 与「角色是描述不是预测」同一克制：判读是描述，不是买点。
- */
-function sealStrength(t: string | null | undefined): { label: string; cls: string } | null {
-  if (!t) return null
-  const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim())
-  if (!m) return null
-  const mins = Number(m[1]) * 60 + Number(m[2])
-  if (mins <= 10 * 60) return { label: '早盘强封', cls: 'text-secondary' }
-  if (mins >= 14 * 60) return { label: '尾盘偷袭', cls: 'text-warning' }
-  return null
-}
-
 function SealBand({ bf }: { bf: FieldBattlefield }) {
   const pts = bf.members
     .map(m => ({ m, r: sealRatio(m.first_seal) }))
     .filter((p): p is { m: FieldStock; r: number } => p.r != null)
     .sort((a, b) => a.r - b.r)
   const medianX = sealRatio(bf.first_seal_median)
-  const strength = sealStrength(bf.first_seal_median)
   const first = pts[0]?.m.first_seal ?? null
   const last = pts[pts.length - 1]?.m.first_seal ?? null
 
@@ -185,20 +161,25 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
         <span className="text-[10px] tracking-[0.08em] text-muted">首封中位</span>
         <span className="truncate font-mono text-[10px] tabular-nums text-secondary">
           {bf.first_seal_median ?? '—'}
-          {strength && <span className={cn('ml-1.5 font-sans', strength.cls)}>{strength.label}</span>}
           <span className="ml-1.5 text-muted">范围 {first === last ? first : `${first}–${last}`}</span>
         </span>
       </div>
       <div className="relative mt-1 h-[22px] rounded-[2px] bg-elevated/40">
         <span className="absolute inset-x-0 bottom-0 h-px bg-border" />
-        {[sealRatio('10:30'), sealRatio('11:30'), sealRatio('14:00')].map((r, i) => (
+        {/* 早封 / 尾盘是次日溢价的断点，用全高分界线；午休仍是短刻度 */}
+        {[sealRatio('10:00'), sealRatio('14:00')].map((r, i) => (
           <span
             key={i}
             aria-hidden
-            className="absolute bottom-0 h-[3px] w-px bg-border"
+            className="absolute bottom-0 top-0 w-px bg-border"
             style={{ left: `${(r ?? 0) * 100}%` }}
           />
         ))}
+        <span
+          aria-hidden
+          className="absolute bottom-0 h-[3px] w-px bg-border"
+          style={{ left: `${(sealRatio('11:30') ?? 0) * 100}%` }}
+        />
         {medianX != null && (
           <span
             aria-hidden
@@ -220,9 +201,16 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
           />
         ))}
       </div>
-      <div className="mt-0.5 flex justify-between font-mono text-[10px] tabular-nums text-muted">
+      {/* 三段次日溢价：首封是唯一带溢价梯度的结构量（毛读数，含容量锁见口径） */}
+      <div className="mt-0.5 flex justify-between font-mono text-[10px] tabular-nums">
+        <span className="text-secondary">早封 {SEAL_TIMING.early.ret}</span>
+        <span className="text-secondary">午盘 {SEAL_TIMING.midday.ret}</span>
+        <span className="text-muted">尾盘 {SEAL_TIMING.late.ret}</span>
+      </div>
+      <div className="mt-0 flex justify-between font-mono text-[10px] tabular-nums text-muted">
         <span>09:25</span>
-        <span>11:30</span>
+        <span>10:00</span>
+        <span>14:00</span>
         <span>15:00</span>
       </div>
       <span className="sr-only">
@@ -974,10 +962,16 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
             两者都只是已有字段的另一种读法，不参与任何筛选或排序。
           </p>
           <p className="mt-1 text-[10px] leading-[1.6] text-muted">
-            首封中位的「早盘强封 / 尾盘偷袭」判读来自全样本次日开盘溢价（
-            <span className="font-mono tabular-nums">早封 ≤10:00 +2.14%</span>、
-            <span className="font-mono tabular-nums text-warning">尾盘 ≥14:00 +0.24%（胜率不足 50%）</span>
-            ）。它与「角色」一样是当日盘口的描述，不回答「明天买哪只」。
+            但两个形状的信息量不同：首封时间是全样本里唯一带次日溢价梯度的结构量——
+            早封（≤10:00）<span className="font-mono tabular-nums text-secondary">{SEAL_TIMING.early.ret}</span>、
+            午盘 <span className="font-mono tabular-nums text-secondary">{SEAL_TIMING.midday.ret}</span>、
+            尾盘（≥14:00）<span className="font-mono tabular-nums text-muted">{SEAL_TIMING.late.ret}</span>
+            （毛，封住票剔一字、T+1 开盘卖）；板高则几乎无区分度（1 板 +1.58% ~ 4 板+ +1.62%）。
+          </p>
+          <p className="mt-1 text-[10px] leading-[1.6] text-warning">
+            即便首封带是「最值得看」的那个形状，它仍是地图不是买点：早封里最好的一档是秒板
+            （{SEAL_TIMING.capacity.sealedOneShot.ret}，opens=0）——散户买不进；买得进的早封板只剩{' '}
+            {SEAL_TIMING.capacity.earlyFillable.ret}。这正是容量锁，不是公式能绕过的。
           </p>
         </div>
         <div>
@@ -997,11 +991,6 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
             全样本「首板后开盘买入」20 日超额 −1.85%（t −15.94），见顶确认时买入 −26.9%；
             龙虎榜上榜后 20 日 −400~−500bp。这一页只回答「今天谁在打、打到第几回合」，
             不回答「明天买哪只」。
-          </p>
-          <p className="mt-1">
-            「只做地图」是刻意的，不是退而求其次：任何买点一旦公开、被模仿，就进入反身性自我毁灭——
-            历史上跌停板四代套路（徐翔 / 温州帮 / 佛山帮 / 牛散撬板）皆死于监管与接盘侠消失，而非被市场算透。
-            描述「谁在打」是侵蚀最慢的东西；唯一幸存的买点（LU-3）单独隔离在首屏右侧。
           </p>
         </div>
       </div>
