@@ -106,6 +106,8 @@
 1. `etf_watch_account.py` 默认写 `jb0_replay.json`，不写 `account.json`；
    `--check` 只校验事实账的恒等式与腿 1 汇总。
 2. 事实账的成交回写仍是手工：`positions / cash / defensive` 三处同改，跑 `--check`。
+   每日收盘后还要 mark 最新收盘并推进 `hold / held / remaining` —— 事实账不是 write-once，
+   否则页面上的「剩 N 日到期」不会走，20 日到期也不会提醒。
 3. 事实账待回写时写 `meta.pending_fills`，`plan()` 冻结新开格（`free_slots=0`），
    但不动到期卖出与已有持仓。回写完成后删除该字段。
 4. `plan()` 的「已动作」判据 = `positions`（已持有）∪ `intents.ordered_date`（已下单）。
