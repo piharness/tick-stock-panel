@@ -698,7 +698,7 @@ class JobStore:
             self._write_file(j)
         _record_day_snapshot(j, self._store_dir.parent)
 
-    def record_skipped(self, kind: str, reason: str) -> str:
+    def record_skipped(self, kind: str, reason: str, *, source: str | None = None) -> str:
         """为「被单飞挡下的调度触发」落一条终态记录, 不进 `_active_jobs`。
 
         为什么要记录而不是只写日志: 阶梯是否真的存在, 只有在任务列表里看得见才
@@ -713,6 +713,9 @@ class JobStore:
         job = {
             "id": uuid.uuid4().hex[:10],
             "kind": kind,
+            # 来源必须写：读模型靠 source 把「跳过」叠回时刻表的那一行；
+            # 缺了它，被挡下的调度任务会被显示成「无记录」。
+            "source": source,
             "domain": domain_of_kind(kind),
             "status": "failed",
             "stage": "skipped",

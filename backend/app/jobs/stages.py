@@ -59,6 +59,8 @@ STAGES: dict[str, StageSpec] = {
     "extend_minute": StageSpec("扩展分钟K历史", "minute"),
     "rebuild_enriched": StageSpec("全量计算", "enriched"),
     "clear": StageSpec("清除数据"),
+    # record_skipped 落的第三态：不是失败，是「被单飞挡下、后续时点接手」
+    "skipped": StageSpec("跳过"),
     "limit_up_pool": StageSpec("涨停池"),
     # 这三个是「整件事只有一个阶段」的产出物（analysis 脚本 / 5min 补尾），
     # 阶段名就是任务名。

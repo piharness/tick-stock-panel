@@ -207,8 +207,10 @@ class Reconciler:
             if not backoff_ok and inputs is None and not valid_produced_at:
                 logger.warning("reconciler: %s 的退避状态无效，已忽略", item_id)
                 continue
-            if not backoff_ok:
-                logger.warning("reconciler: %s 的退避状态无效，只保留产出时刻/输入指纹", item_id)
+            # attempts=0 / last_attempt=0 是成功后的正常清零，不是「无效状态」——
+            # 每次启动给每条产出物刷一句 WARNING，真出问题时反而没人看。
+            if not backoff_ok and (attempts or last_attempt_at):
+                logger.warning("reconciler: %s 的退避状态不完整，只保留产出时刻/输入指纹", item_id)
             states[item_id] = _State(
                 attempts=attempts if backoff_ok else 0,
                 last_attempt_at=float(last_attempt_at) if backoff_ok else 0.0,

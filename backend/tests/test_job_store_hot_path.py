@@ -138,14 +138,16 @@ def test_run_tracked_leaves_a_record_when_single_flight_blocks(tmp_path, monkeyp
     calls: list[dict] = []
     real = store.record_skipped
 
-    def _spy(kind, reason):
-        calls.append({"kind": kind, "reason": reason})
-        return real(kind=kind, reason=reason)
+    def _spy(kind, reason, **kw):
+        calls.append({"kind": kind, "reason": reason, **kw})
+        return real(kind=kind, reason=reason, **kw)
 
     monkeypatch.setattr(store, "record_skipped", _spy)
     assert dp._run_tracked(lambda on_progress=None: None, "minute_sync",
                            kind="minute") is False
     assert calls and calls[0]["kind"] == "minute"
+    # 来源必须落到跳过记录上：读模型靠它把「跳过」叠回时刻表那一行
+    assert calls[0]["source"] == "minute_sync"
     kinds = {j["kind"] for j in store.list_recent(20)}
     assert "minute" in kinds, "被跳过的那一级在任务列表里必须看得见"
 
@@ -203,3 +205,16 @@ def test_trim_counter_is_calibrated_by_directory_scan(tmp_path):
     assert store._file_count == 0, "构造时目录还是空的"
     store.list_recent(20)
     assert store._file_count == 3, "列表扫描必须把外部写入的文件算进计数"
+
+
+def test_record_skipped_carries_source_and_stage_label(tmp_path):
+    """跳过记录必须带 source：读模型靠它把状态叠回时刻表的那一行。"""
+    from app.services.pipeline_jobs import _summary
+
+    store = _store(tmp_path, max_jobs=10)
+    jid = store.record_skipped(kind="pipeline", reason="本写域已有任务在运行",
+                               source="daily_pipeline")
+    out = _summary(store.get(jid))
+    assert out["source"] == "daily_pipeline"
+    assert out["stage_label"] == "跳过"
+    assert out["status"] == "failed"

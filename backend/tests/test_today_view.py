@@ -402,3 +402,24 @@ def test_criterion_time_prefers_successful_job_finish():
              "produced_at": 1796373900.0}]
     row = _by_id(_view(jobs=jobs, reconciler_rows=rows))["limit_up_pool"]
     assert row["produced_at"] == "2026-12-04T07:51:00Z"
+
+
+def test_skipped_job_is_attributed_to_the_clock_task():
+    """被单飞挡下的调度触发必须叠回时刻表那一行，而不是变成「无记录」。"""
+    job = _job(status="failed", stage="skipped", error="scheduled daily_pipeline 跳过: 本写域已有任务在运行")
+    row = _by_id(_view(jobs=[job]))["daily_pipeline"]
+    assert row["state"] == "skipped"
+    assert row["job_id"] == job["id"]
+    assert "跳过" in row["error"]
+
+
+def test_snapshot_day_follows_started_at_not_finished_at(tmp_path):
+    """跨零点的任务属于「开始那天」——否则第二天的同一时刻表行会被洗成 done。"""
+    from app.jobs import day_snapshot
+
+    # UTC 15:50 = 北京 23:50；UTC 16:10 = 北京次日 00:10
+    job = _job(started_at="2026-12-03T15:50:00Z", finished_at="2026-12-03T16:10:00Z",
+               source="daily_pipeline")
+    day_snapshot.record_terminal(job, tmp_path)
+    assert day_snapshot.load(tmp_path, "2026-12-03")
+    assert not day_snapshot.load(tmp_path, "2026-12-04")

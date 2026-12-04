@@ -309,48 +309,54 @@ function midAsStock(mid: NonNullable<FieldBattlefield['mid']>): FieldStock {
 // ======================================================================
 function MemberRow({ m, onOpen }: { m: FieldStock; onOpen: (s: string) => void }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 border-b border-border/40 py-[3px] last:border-b-0">
-      <span className="w-7 shrink-0 text-[10px] text-muted">{ROLE_LABEL[m.role]}</span>
-      <button
-        type="button"
-        onClick={() => onOpen(m.symbol)}
-        className="w-24 shrink-0 truncate text-left text-[11px] text-foreground hover:text-accent"
-        title={m.reason ?? undefined}
-      >
-        {m.name ?? m.symbol}
-      </button>
-      <span className={cn('w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] tabular-nums', boardChip(m.boards))}>
-        {m.boards}板
-      </span>
-      {/* 板型常驻 sm+：条件渲染会让后面的列左右错位 */}
-      <span
-        className={cn(
-          'hidden w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] sm:block',
-          m.limit_type === '一字板'
-            ? 'border-danger/35 bg-danger/10 text-danger'
-            : m.limit_type === 'T字板'
-              ? 'border-warning/35 bg-warning/10 text-warning'
-              : 'border-border/60 bg-elevated/40 text-muted',
-        )}
-        title={m.limit_type ?? '板型未知'}
-      >
-        {m.limit_type ? LIMIT_TYPE[m.limit_type] ?? m.limit_type : '—'}
-      </span>
-      <span className="w-10 shrink-0 font-mono text-[10px] tabular-nums text-muted">
-        {m.first_seal ?? '—'}
-      </span>
-      <span className={cn('w-14 shrink-0 text-right font-mono text-[10px] tabular-nums', toneOf(m.change_pct))}>
-        {fmtPct(m.change_pct)}
-      </span>
-      <span className="hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums text-secondary sm:block">
-        {fmtAbs(m.amount)}
-      </span>
-      <span className={cn('hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums sm:block', toneOf(m.hm_net))}>
-        {m.hm_net == null ? '—' : fmtYi(m.hm_net, 2)}
-      </span>
-      <span className="min-w-[7rem] flex-1 truncate text-[10px] text-muted" title={m.reason ?? undefined}>
-        {m.reason ?? ''}
-      </span>
+    <div className="border-b border-border/40 py-1 last:border-b-0">
+      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+        <span className="w-7 shrink-0 text-[10px] text-muted">{ROLE_LABEL[m.role]}</span>
+        <button
+          type="button"
+          onClick={() => onOpen(m.symbol)}
+          className="w-20 shrink-0 truncate text-left text-[11px] text-foreground hover:text-accent"
+          title={m.reason ?? undefined}
+        >
+          {m.name ?? m.symbol}
+        </button>
+        <span className={cn('w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] tabular-nums', boardChip(m.boards))}>
+          {m.boards}板
+        </span>
+        {/* 板型常驻 sm+：条件渲染会让后面的列左右错位 */}
+        <span
+          className={cn(
+            'hidden w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] sm:block',
+            m.limit_type === '一字板'
+              ? 'border-danger/35 bg-danger/10 text-danger'
+              : m.limit_type === 'T字板'
+                ? 'border-warning/35 bg-warning/10 text-warning'
+                : 'border-border/60 bg-elevated/40 text-muted',
+          )}
+          title={m.limit_type ?? '板型未知'}
+        >
+          {m.limit_type ? LIMIT_TYPE[m.limit_type] ?? m.limit_type : '—'}
+        </span>
+        <span className="w-14 shrink-0 font-mono text-[10px] tabular-nums text-muted">
+          {m.first_seal ? `${m.first_seal} 封` : '—'}
+        </span>
+        <span className={cn('w-14 shrink-0 text-right font-mono text-[10px] tabular-nums', toneOf(m.change_pct))}>
+          {fmtPct(m.change_pct)}
+        </span>
+        <span className="hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums text-secondary sm:block">
+          {fmtAbs(m.amount)}
+        </span>
+        <span className={cn('hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums sm:block', toneOf(m.hm_net))}>
+          {m.hm_net == null ? '—' : fmtYi(m.hm_net, 2)}
+        </span>
+      </div>
+      {/* 原因单独占一行：挤在列里只能显示 3 个字，等于没写 */}
+      {m.reason && (
+        <div className="mt-0.5 truncate pl-7 text-[10px] leading-[1.5] text-muted" title={m.reason}>
+          <span className="mr-1 text-muted/60">原因</span>
+          {m.reason}
+        </div>
+      )}
     </div>
   )
 }
@@ -522,14 +528,13 @@ function BattlefieldCard({
             {/* 列宽与 MemberRow 共用同一组 w-*，否则表头会飘到右边 */}
             <div className="mt-1 hidden items-baseline gap-x-1.5 border-b border-border/50 pb-0.5 text-[10px] text-muted sm:flex">
               <span className="w-7 shrink-0">角色</span>
-              <span className="w-24 shrink-0">名称</span>
+              <span className="w-20 shrink-0">名称</span>
               <span className="w-9 shrink-0 text-center">板</span>
               <span className="w-9 shrink-0">板型</span>
-              <span className="w-10 shrink-0">首封</span>
+              <span className="w-14 shrink-0">首封</span>
               <span className="w-14 shrink-0 text-right">涨跌</span>
               <span className="w-16 shrink-0 text-right">成交</span>
               <span className="w-16 shrink-0 text-right">游资净买</span>
-              <span className="min-w-[7rem] flex-1">涨停原因</span>
             </div>
             <div className="mt-0.5">
               {bf.members.map(m => <MemberRow key={m.symbol} m={m} onOpen={onOpenStock} />)}

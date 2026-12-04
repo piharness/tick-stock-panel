@@ -1344,6 +1344,7 @@ def _run_decision_stage_in_domain(repo, today) -> dict:
         logger.info("pipeline decision stage 跳过: 决策域已有任务在跑 (job_id=%s)", job_id)
         job_store.record_skipped(
             kind="slate",
+            source="pipeline_decision_stage",
             reason=f"管道内决策阶段跳过: 决策域已有任务在运行 (job_id={job_id})",
         )
         return {"status": "skipped_busy", "busy_job": job_id}
@@ -1419,6 +1420,7 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline", source: str | No
         # 与「没到点」事后无法区分, 阶梯失效只能靠人 grep 日志才发现。
         job_store.record_skipped(
             kind=kind,
+            source=source if source is not None else job_label,
             reason=f"scheduled {job_label} 跳过: 本写域已有任务在运行 (job_id={job_id})",
         )
         return False

@@ -31,12 +31,14 @@ export function PageHeader({ title, subtitle, titleExtra, right, eyebrow, meta, 
   return (
     <header
       className={cn(
-        'flex items-start justify-between gap-4 border-b border-border pb-2 pt-2.5',
-        inset === 'md' ? 'px-5' : 'px-4',
+        'flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5 border-b border-border pb-2 pt-2.5',
+        // 移动端左上角有一枚 fixed 菜单按钮（Layout: left-3 top-3 p-2），页头必须让开它；
+        // ≥768px 时该按钮移到左缘中部，不再压住标题。
+        inset === 'md' ? 'px-5' : 'pl-12 pr-4 md:px-4',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-col justify-center gap-0.5">
+      <div className="flex min-w-[15rem] flex-1 flex-col justify-center gap-0.5">
         {eyebrow && (
           <div className="flex items-center gap-1.5 text-[10px] font-medium leading-4 tracking-[0.12em] text-muted">
             {eyebrow}

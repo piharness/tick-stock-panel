@@ -87,7 +87,9 @@ def record_terminal(job: Mapping[str, Any], data_dir: Path) -> None:
     source = job.get("source")
     if not source:
         return
-    day = cn_date(job.get("finished_at")) or cn_date(job.get("started_at")) or cn_date(
+    # 与读模型 `_job_time` 同序：started_at 优先。跨零点的任务属于「开始那天」，
+    # 用 finished_at 会把它记到第二天，第二天的同一时刻表行就会被这份快照洗成 done。
+    day = cn_date(job.get("started_at")) or cn_date(job.get("finished_at")) or cn_date(
         datetime.now(CN_TZ).isoformat()
     )
     if not day:
