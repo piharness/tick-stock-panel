@@ -607,11 +607,13 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
           <div className="text-[10px] tracking-[0.08em] text-muted">题材怎么定</div>
           <ol className="mt-1 list-decimal space-y-1 pl-4">
             <li>
-              取每只涨停股的**涨停原因**（龙虎榜原文，如 `华为昇腾+算力+词元工厂`），
-              按「主因+次因」取第一个非噪声词；噪声词（财报/回购/增持/定增/国资…）共 {c.stop_token_count} 个。
+              取每只涨停股的<strong className="font-medium text-foreground">涨停原因</strong>（龙虎榜原文，如
+              <span className="font-mono"> 华为昇腾+算力+词元工厂</span>），按「主因+次因」取第一个非噪声词；
+              噪声词（财报/回购/增持/定增/国资…）共 {c.stop_token_count} 个。
             </li>
             <li>
-              同族归并：词里包含的**最长伞形词根**（{c.theme_roots.slice(0, 8).join('、')}…）
+              同族归并：词里包含的<strong className="font-medium text-foreground">最长伞形词根</strong>
+              （{c.theme_roots.slice(0, 8).join('、')}…）
               决定家族；等价说法（{Object.keys(c.synonyms).slice(0, 4).join('、')}…）走同义词表。
             </li>
             <li>
@@ -619,7 +621,7 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
               就把 A、B 并成一个题材，名字取首词成员最多的那个。
             </li>
             <li>
-              一个题材至少 {c.min_theme_members} 只有原因才算战场。Σ 战场 + 孤证 + 无原因 = 可炒涨停，
+              一个题材至少 {c.min_theme_members} 只有原因才算战场。Σ 战场 + 孤证 + 未归因 = 可炒涨停，
               页面上三个数可以互相核对。
             </li>
           </ol>
@@ -639,7 +641,7 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
           <ul className="mt-1 space-y-1">
             <li><span className="text-foreground">龙头</span>：{c.role_rules.leader}</li>
             <li><span className="text-foreground">先锋</span>：{c.role_rules.vanguard}（首封时间来自 1 分钟数据）</li>
-            <li><span className="text-foreground">中军</span>：{c.role_rules.mid}；必须与成员同属一个一级行业（过半成员同行业时才给）</li>
+            <li><span className="text-foreground">中军</span>：{c.role_rules.mid}</li>
             <li><span className="text-foreground">后排</span>：{c.role_rules.rear}</li>
           </ul>
         </div>
