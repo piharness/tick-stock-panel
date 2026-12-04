@@ -27,7 +27,8 @@ function stock(p: Partial<FieldStock> & Pick<FieldStock, 'symbol' | 'name' | 'ro
   return {
     boards: 1, change_pct: 0.1, amount: 5e8, turnover_rate: 8, mcap: 6e9,
     first_seal: '09:31', opens: 0, first_lu_date: '2026-12-03',
-    hm_net: null, hm_buy: null, hm_seats: [], reason: null, token: null,
+    hm_net: null, hm_buy: null, hm_seats: [], reason: null, limit_type: null,
+    seal_amount: null, token: null,
     ...p,
   }
 }

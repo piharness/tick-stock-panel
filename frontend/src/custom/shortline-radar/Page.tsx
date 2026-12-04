@@ -167,9 +167,12 @@ function Verdict({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: strin
 
       <p className="mt-1 text-[10px] leading-[1.6] text-muted">
         可炒涨停 {s.eligible} 只里，<span className="font-mono tabular-nums text-secondary">{s.reason_stocks}</span> 只有涨停原因（{coverage}%），
-        其中 {s.theme_stocks} 只归入 {s.battlefields} 个题材、{s.singleton_stocks} 只是孤证；
-        另外 <span className="font-mono tabular-nums text-secondary">{s.unlabeled}</span> 只没有原因。
-        <span className="text-warning"> 没有原因就不归属 —— 不猜。</span>
+        其中 {s.theme_stocks} 只归入 {s.battlefields} 个题材、{s.singleton_stocks} 只是孤证
+        {s.unlabeled > 0 ? (
+          <>；另外 <span className="font-mono tabular-nums text-secondary">{s.unlabeled}</span> 只没有原因。<span className="text-warning"> 没有原因就不归属 —— 不猜。</span></>
+        ) : (
+          <>；没有原因的一只也没有。</>
+        )}
       </p>
 
       <StatStrip
@@ -255,6 +258,9 @@ function RoleCell({
               </span>
             )}
             <span className="font-mono tabular-nums">成交 {fmtAbs(stock.amount)}</span>
+            {stock.seal_amount ? (
+              <span className="font-mono tabular-nums">封单 {fmtAbs(stock.seal_amount)}</span>
+            ) : null}
             {stock.hm_net != null && (
               <span className={cn('font-mono tabular-nums', toneOf(stock.hm_net))}>
                 游资 {fmtYi(stock.hm_net, 2)}
@@ -275,7 +281,8 @@ function midAsStock(mid: NonNullable<FieldBattlefield['mid']>): FieldStock {
     symbol: mid.symbol, name: mid.name, boards: mid.boards,
     change_pct: mid.change_pct, amount: mid.amount, turnover_rate: null,
     mcap: mid.mcap, first_seal: null, opens: 0, first_lu_date: null,
-    hm_net: null, hm_buy: null, hm_seats: [], reason: null, token: null, role: 'rear',
+    hm_net: null, hm_buy: null, hm_seats: [], reason: null, limit_type: null,
+    seal_amount: null, token: null, role: 'rear',
   }
 }
 
@@ -296,6 +303,20 @@ function MemberRow({ m, onOpen }: { m: FieldStock; onOpen: (s: string) => void }
       </button>
       <span className={cn('w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] tabular-nums', boardChip(m.boards))}>
         {m.boards}板
+      </span>
+      {/* 板型列常驻（换手板显示「换手」）——条件渲染会让后面的列左右错位 */}
+      <span
+        className={cn(
+          'w-8 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px]',
+          m.limit_type === '一字板'
+            ? 'border-danger/35 bg-danger/10 text-danger'
+            : m.limit_type === 'T字板'
+              ? 'border-warning/35 bg-warning/10 text-warning'
+              : 'border-border/60 bg-elevated/40 text-muted',
+        )}
+        title={m.limit_type ?? '板型未知'}
+      >
+        {m.limit_type === '一字板' ? '一字' : m.limit_type === 'T字板' ? 'T字' : m.limit_type ? '换手' : '—'}
       </span>
       <span className="w-11 shrink-0 font-mono text-[10px] tabular-nums text-muted">
         {m.first_seal ?? '—'}
@@ -413,6 +434,7 @@ function BattlefieldRow({
               <span className="w-8 shrink-0">角色</span>
               <span className="w-24 shrink-0">名称</span>
               <span className="w-9 shrink-0 text-center">板</span>
+              <span className="w-8 shrink-0">板型</span>
               <span className="w-11 shrink-0">首封</span>
               <span className="w-14 shrink-0 text-right">涨跌</span>
               <span className="hidden w-16 shrink-0 text-right sm:block">成交</span>
@@ -454,9 +476,11 @@ function BattlefieldRow({
 // 未归队：孤证 + 无原因
 // ======================================================================
 function Unassigned({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: string) => void }) {
-  const [tab, setTab] = useState<'none' | 'single'>('none')
+  // 默认落在有内容的那一单：涨停池覆盖全天时「未归因」是 0，默认停在空列表很怪
+  const [picked, setPicked] = useState<'none' | 'single' | null>(null)
   const none = data.unlabeled
   const single = data.singletons
+  const tab = picked ?? (none.length > 0 ? 'none' : 'single')
   const list = tab === 'none' ? none : single
 
   return (
@@ -472,7 +496,7 @@ function Unassigned({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: st
               { key: 'single', label: '孤证', count: single.length },
             ]}
             value={tab}
-            onChange={k => setTab(k as 'none' | 'single')}
+            onChange={k => setPicked(k as 'none' | 'single')}
           />
         )}
       />
@@ -607,7 +631,7 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
           <div className="text-[10px] tracking-[0.08em] text-muted">题材怎么定</div>
           <ol className="mt-1 list-decimal space-y-1 pl-4">
             <li>
-              取每只涨停股的<strong className="font-medium text-foreground">涨停原因</strong>（龙虎榜原文，如
+              取每只涨停股的<strong className="font-medium text-foreground">涨停原因</strong>（同花顺涨停池，缺的用龙虎榜兜底；如
               <span className="font-mono"> 华为昇腾+算力+词元工厂</span>），按「主因+次因」取第一个非噪声词；
               噪声词（财报/回购/增持/定增/国资…）共 {c.stop_token_count} 个。
             </li>
@@ -649,8 +673,8 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
           <div className="text-[10px] tracking-[0.08em] text-muted">数据边界</div>
           <ul className="mt-1 space-y-1">
             <li>连板数由近 {c.window_days} 个交易日重算，不读日分区里的存储列（当日快照路径会丢前一日状态）。</li>
-            <li>原因语料取近 {c.reason_corpus_days} 个交易日的龙虎榜缓存；家族词典每天重算，不做跨日持久化。</li>
-            <li>龙虎榜盘后披露、只覆盖部分涨停：12-03 可炒 87 只，有原因 {data.summary.reason_stocks} 只。</li>
+            <li>原因语料取近 {c.reason_corpus_days} 个交易日的涨停池 + 龙虎榜缓存；家族词典每天重算，不做跨日持久化。</li>
+            <li>涨停池与龙虎榜都只保留近一年，窗口外永久不可补 —— 每天必须落盘。今天可炒 {data.summary.eligible} 只，有原因 {data.summary.reason_stocks} 只。</li>
             <li>概念只用于「同花顺概念」别名、中军候选与「疑似扩散」提示，不参与战场计数。</li>
             <li>「游资买入」是毛买：只加正的席位净额。净买会被买卖对冲，0 不代表没人买。</li>
           </ul>

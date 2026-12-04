@@ -43,6 +43,9 @@ from pathlib import Path
 
 import polars as pl
 
+from app.services import limit_up_pool
+from app.services import reason_themes as rt
+
 logger = logging.getLogger(__name__)
 
 #: 载荷形状/口径变化时 +1：旧磁盘缓存自动失效。
@@ -68,8 +71,9 @@ BROAD_CONCEPTS: frozenset[str] = frozenset({
 #: 一个题材至少要有几只「有涨停原因」的票才算战场。1 只是孤证，不是战场。
 MIN_THEME_MEMBERS = 2
 
-#: 建家族词典的语料窗口（交易日）。要覆盖「一年只出现几次」的题材词。
-REASON_CORPUS_DAYS = 120
+#: 建家族词典的语料窗口（交易日）。涨停池与龙虎榜都只保留近一年，
+#: 取 400 即「全部可得历史」；再大没有数据，再小会丢掉一年只出现几次的题材词。
+REASON_CORPUS_DAYS = 400
 
 #: 中军的最小成交额：低于这个数的大市值票只是「挂着」，不是战场容量。
 MID_MIN_AMOUNT = 3e7
@@ -418,13 +422,13 @@ def _empty(as_of: date_cls | None = None, reason: str = "no_data") -> dict:
 
 def caliber() -> dict:
     """口径常量与**否证记录**集中出口：前端渲染图例，不再抄第二份数字。"""
-    from app.services import reason_themes as rt
-
     return {
         "window_days": WINDOW_DAYS,
         "reason_corpus_days": REASON_CORPUS_DAYS,
         "min_theme_members": MIN_THEME_MEMBERS,
         "mid_min_amount": MID_MIN_AMOUNT,
+        "reason_primary": "同花顺涨停池（全量涨停，含首封/开板/板型/封单）",
+        "reason_fallback": "龙虎榜 limit_reason（仅上榜股）",
         "concept_min_members": CONCEPT_MIN_MEMBERS,
         "concept_max_members": CONCEPT_MAX_MEMBERS,
         "theme_roots": sorted(rt.THEME_ROOTS),
@@ -467,30 +471,55 @@ def _fmt_median_seal(values: list[str]) -> str | None:
 # ======================================================================
 # 原因语料（家族词典的唯一输入）
 # ======================================================================
-_CORPUS_CACHE: tuple[str, int, object] | None = None
+_CORPUS_CACHE: tuple[int, int, object] | None = None
 _CORPUS_LOCK = threading.Lock()
+
+
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
 
 
 def reason_corpus(data_dir: Path) -> Counter[str]:
     """近 REASON_CORPUS_DAYS 个交易日的涨停原因词频（任意位置）。
 
-    读的是本地龙虎榜缓存（页面路径不许现拉 provider：单次 4.7s）。
-    目录 mtime 变了（新增一天）才重读；120 个 JSON 约 300ms，进程内缓存 30 分钟。
-    """
-    from app.services import reason_themes as rt
+    优先读**同花顺涨停池**（全量涨停、约 90 行/日），涨停池缺的日期回落到
+    龙虎榜 JSON（只覆盖上榜股）。两者都只保留近一年，所以这份语料天然是
+    「可得历史」的上界。
 
-    base = Path(data_dir) / "dragon_tiger"
-    try:
-        stamp = base.stat().st_mtime_ns
-    except OSError:
-        return Counter()
+    缓存按两个目录的 mtime 失效：新增一天涨停池或龙虎榜才重读。
+    """
+    base = Path(data_dir)
+    pool_dir = base / "limit_up_pool"
+    lhb_dir = base / "dragon_tiger"
+    stamps = (_mtime_ns(pool_dir), _mtime_ns(lhb_dir))
     global _CORPUS_CACHE
     with _CORPUS_LOCK:
-        if _CORPUS_CACHE and _CORPUS_CACHE[0] == str(base) and _CORPUS_CACHE[1] == stamp:
+        if _CORPUS_CACHE and _CORPUS_CACHE[0] == stamps[0] and _CORPUS_CACHE[1] == stamps[1]:
             return _CORPUS_CACHE[2]  # type: ignore[return-value]
-        files = sorted(base.glob("date=*.json"))[-REASON_CORPUS_DAYS:]
+
         counts: Counter[str] = Counter()
+        covered: set[date_cls] = set()
+        for day in limit_up_pool.days_available(base)[-REASON_CORPUS_DAYS:]:
+            try:
+                df = pl.read_parquet(limit_up_pool.day_path(base, day), columns=["reason"])
+            except Exception:  # noqa: BLE001
+                continue
+            for reason in df["reason"].to_list():
+                for token in rt.parse_reason(reason):
+                    counts[rt.normalize_token(token)] += 1
+            covered.add(day)
+
+        files = sorted(lhb_dir.glob("date=*.json"))[-REASON_CORPUS_DAYS:] if lhb_dir.is_dir() else []
         for path in files:
+            try:
+                day = date_cls.fromisoformat(path.stem[5:])
+            except ValueError:
+                continue
+            if day in covered:
+                continue
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -498,8 +527,22 @@ def reason_corpus(data_dir: Path) -> Counter[str]:
             for item in (payload.get("all") or {}).get("stock_items") or []:
                 for token in rt.parse_reason(item.get("limit_reason")):
                     counts[rt.normalize_token(token)] += 1
-        _CORPUS_CACHE = (str(base), stamp, counts)
+
+        _CORPUS_CACHE = (stamps[0], stamps[1], counts)
         return counts
+
+
+def merge_reason_sources(
+    lhb_reasons: dict[str, str], pool: dict[str, dict],
+) -> dict[str, str]:
+    """原因优先级：涨停池（全量）> 龙虎榜（仅上榜股）。
+
+    两者都是「A+B+C」的人话，格式一致；差别只在覆盖面。涨停池当天缺失时
+    整份回落到龙虎榜 —— 页面显示的是「有原因/无原因」，不是「哪个源」。
+    """
+    out: dict[str, str] = dict(lhb_reasons)
+    out.update({sym: row["reason"] for sym, row in pool.items() if row.get("reason")})
+    return out
 
 
 def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
@@ -508,8 +551,6 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
     题材只由**个股自己的涨停原因**定义：没有原因 = 没有题材。概念仅用于两件事：
     战场别名（读者对照同花顺）与「疑似扩散」提示（不计入任何计数）。
     """
-    from app.services import reason_themes as rt
-
     data_dir = Path(data_dir)
     days = _enriched_days(data_dir)
     latest = _resolve(days, as_of)
@@ -563,6 +604,8 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         )
 
     lhb = load_lhb(data_dir, latest)
+    pool = limit_up_pool.load_day(data_dir, latest)
+    reasons = merge_reason_sources(lhb["reasons"], pool)
     seat_rows: list[dict] = []
     for sym, rows in lhb["seats"].items():
         for r in rows:
@@ -579,7 +622,7 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
     families = rt.build_family_map(reason_corpus(data_dir))
     lu_syms = lu["symbol"].to_list()
     day_reasons = {
-        s: rt.parse_reason(lhb["reasons"].get(s)) for s in lu_syms if lhb["reasons"].get(s)
+        s: rt.parse_reason(reasons.get(s)) for s in lu_syms if reasons.get(s)
     }
     family_counts, _first_tokens = rt.theme_counts(day_reasons, families)
     seeds = {f for f, n in family_counts.items() if n >= MIN_THEME_MEMBERS}
@@ -614,7 +657,7 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
                 "change_pct": _r(row.get("change_pct"), 4),
                 "amount": _r(row.get("amount"), 0),
                 "token": token,
-                "reason": lhb["reasons"].get(sym),
+                "reason": reasons.get(sym),
             })
             continue
         theme_members.setdefault(theme, []).append(sym)
@@ -667,6 +710,7 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         members: list[dict] = []
         for sym in member_syms:
             row = lu_map[sym]
+            info = pool.get(sym) or {}
             tokens = day_reasons.get(sym, [])
             fam, token = rt.pick_theme(tokens, family_counts, families)
             members.append({
@@ -677,14 +721,18 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
                 "amount": _r(row.get("amount"), 0),
                 "turnover_rate": _r(row.get("turnover_rate"), 2),
                 "mcap": _r(row.get("mcap"), 0),
-                "first_seal": row.get("first_seal"),
-                "opens": int(row.get("opens") or 0),
+                # 首封/开板优先用涨停池：它从集合竞价算起，比 1 分钟重算更准
+                # （12-03 常山北明：池 09:25 / 开 1 次，1min 09:34 / 0 次）。
+                "first_seal": info.get("first_seal") or row.get("first_seal"),
+                "opens": int(info["opens"]) if info.get("opens") is not None else int(row.get("opens") or 0),
                 "first_lu_date": row["first_lu_date"].isoformat() if row.get("first_lu_date") else None,
                 "hm_net": _r(row.get("hm_net"), 0),
                 "hm_buy": _r(row.get("hm_buy"), 0),
                 "hm_seats": row.get("hm_seats") or [],
+                "limit_type": info.get("limit_type"),
+                "seal_amount": _r(info.get("seal_amount"), 0),
                 "token": token,
-                "reason": lhb["reasons"].get(sym),
+                "reason": reasons.get(sym),
             })
         members.sort(key=lambda m: (-m["boards"], -(m["amount"] or 0)))
         leader, vanguard, rear = assign_roles(members)
@@ -795,7 +843,7 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
             "change_pct": _r(lu_map[sym].get("change_pct"), 4),
             "amount": _r(lu_map[sym].get("amount"), 0),
             "concepts": sorted(stock_concepts.get(sym, ()))[:5],
-            "reason": lhb["reasons"].get(sym),
+            "reason": reasons.get(sym),
         }
         for sym in unlabeled_syms
     ]
@@ -835,9 +883,9 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         "seal_rate": round(lu_total / (lu_total + broken) * 100, 1) if (lu_total + broken) else None,
         "max_boards": max(boards_col) if boards_col else 0,
         "ge2": sum(1 for b in boards_col if b >= 2),
-        "first_seal_median": _fmt_median_seal(
-            [lu_map[s].get("first_seal") for s in lu_syms]
-        ),
+        "first_seal_median": _fmt_median_seal([
+            (pool.get(s) or {}).get("first_seal") or lu_map[s].get("first_seal") for s in lu_syms
+        ]),
         "hm_net": _r(sum(r["net"] for r in seat_rows), 0) if seat_rows else 0.0,
         "hm_buy": _r(sum(r["net"] for r in seat_rows if r["net"] > 0), 0) if seat_rows else 0.0,
         "hm_stocks": len(lhb["seats"]),

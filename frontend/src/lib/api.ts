@@ -1530,6 +1530,10 @@ export interface FieldStock {
   hm_buy: number | null
   hm_seats: string[]
   reason: string | null
+  /** 板型：一字板 / T字板 / 换手板（涨停池字段；缺数据为 null） */
+  limit_type: string | null
+  /** 封单额（元；涨停池字段） */
+  seal_amount: number | null
   /** 该股原因里命中的题材词（原话） */
   token: string | null
   /** 题材内角色：龙头 / 先锋 / 后排 */

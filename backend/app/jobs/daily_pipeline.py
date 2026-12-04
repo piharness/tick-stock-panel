@@ -1971,6 +1971,58 @@ def _register_dragon_tiger_jobs(scheduler, repo) -> None:
         )
 
 
+# ================================================================
+# 盘后涨停池增量 (data/limit_up_pool/date=*.parquet)
+# ================================================================
+
+LIMIT_UP_POOL_JOB_ID = "limit_up_pool_daily"
+LIMIT_UP_POOL_RETRY_JOB_ID = "limit_up_pool_daily_retry"
+# 收盘后即发布; 15:15 主跑, 18:20 幂等补一次（覆盖披露延迟/网络失败）
+LIMIT_UP_POOL_SLOTS = ((LIMIT_UP_POOL_JOB_ID, 15, 15), (LIMIT_UP_POOL_RETRY_JOB_ID, 18, 20))
+
+
+def _run_limit_up_pool_pull(repo) -> None:
+    """把当日同花顺涨停池落进本地缓存（全量涨停原因 + 首封/开板/板型/封单）。
+
+    为什么单独排 job：接口只保留近一年，漏掉的一天过了窗口就永久缺失。
+    失败不阻断主流程：页面会回落到龙虎榜原因（覆盖率降到 ~38%，但不会空白）。
+    """
+    try:
+        from app.market_time import cn_today
+        from app.services import limit_up_pool as svc
+
+        data_dir = repo.store.data_dir
+        today = cn_today()
+        if svc.has_day(data_dir, today):
+            logger.info("limit_up_pool %s 已在缓存, 跳过", today)
+            return
+        if _is_trading_day() is False:
+            logger.info("limit_up_pool %s 休市, 跳过", today)
+            return
+        rows = svc.fetch_day(today)
+        if not rows:
+            logger.warning("limit_up_pool %s 拉取为空（休市或接口延迟）", today)
+            return
+        svc.write_day(data_dir, today, rows)
+        reasons = sum(1 for r in rows if r.get("reason"))
+        logger.info("limit_up_pool %s 入库: %s 只 / %s 有原因", today, len(rows), reasons)
+    except Exception:  # 定时任务异常不得影响调度器主循环
+        logger.exception("limit_up_pool scheduled pull 异常")
+
+
+def _register_limit_up_pool_jobs(scheduler, repo) -> None:
+    for job_id, hour, minute in LIMIT_UP_POOL_SLOTS:
+        scheduler.add_job(
+            lambda: _run_limit_up_pool_pull(repo),
+            trigger=CronTrigger(day_of_week="mon-fri",
+                                hour=hour, minute=minute,
+                                timezone="Asia/Shanghai"),
+            id=job_id,
+            misfire_grace_time=3600,
+            replace_existing=True,
+        )
+
+
 def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
     """注册/更新定时复盘 job(工作日 mon-fri, Asia/Shanghai)。
 
@@ -3006,6 +3058,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # **不随管道时刻移动**: 榜单由上游在 18:00 之后披露，与管道跑在几点无关；
     # 一年回溯窗口使漏采不可逆，所以它有自己的两个绝对时点。
     _register_dragon_tiger_jobs(scheduler, repo)
+    _register_limit_up_pool_jobs(scheduler, repo)
 
     # 盘后产出物收敛循环：名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 /
     # 雷达体检 / Lab / 行情管道（自愈补跑）各是一件判据驱动的产出物，每 60s 巡检。
