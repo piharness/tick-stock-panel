@@ -57,3 +57,33 @@ def test_404_when_artifact_missing(tmp_path: Path):
     r = _client(tmp_path).get("/api/shortline-radar/sort-audit")
     assert r.status_code == 404
     assert "rebuild" in r.json()["detail"]
+
+
+def test_battlefield_degrades_on_empty_dir(tmp_path: Path):
+    """没有行情时返回可渲染的空载荷，而不是 500 —— 页面要能显示「暂无数据」。"""
+    r = _client(tmp_path).get("/api/shortline-radar/battlefield")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"] == "no_kline"
+    assert body["battlefields"] == []
+    assert body["caliber"]["min_limit_up"] >= 2
+
+
+def test_battlefield_etag_roundtrip(tmp_path: Path, monkeypatch):
+    """同一份字节必须给出同一个 ETag，第二次带 If-None-Match 回来是 304。"""
+    import gzip
+
+    from app.services import shortline_field
+
+    payload = b'{"as_of":"2026-12-03","battlefields":[]}'
+    monkeypatch.setattr(
+        shortline_field, "get_field_serialized",
+        lambda data_dir, as_of=None: (payload, gzip.compress(payload)),
+    )
+    c = _client(tmp_path)
+    first = c.get("/api/shortline-radar/battlefield")
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+    second = c.get("/api/shortline-radar/battlefield", headers={"If-None-Match": etag})
+    assert second.status_code == 304
+    assert second.content == b""

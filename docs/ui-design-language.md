@@ -184,4 +184,5 @@ miter 转角 / 方括号与 K 线 DNA）。**不再从 lucide 引图标进侧栏
 - `/battle`：页内三块（扫描 / 判定 / 实例）用 `SectionHead`（标题+hairline+口径）。
 - `/decisions`：门禁横幅用 `Callout` 语义色；四张判据卡等宽。
 - `/case-lab`：回看窗口用 `Segmented`；表格首列粘左。
-- `/shortline-radar`：主场用 `cat1–4`，不用 violet/cyan/orange 原生色。
+- `/shortline-radar`：战场是**有序榜单**，不是互斥类别 —— 排名用序号，不用 `cat*` 上色；
+  只有涨跌/净买走 `bull`/`bear`，连板高度用 `warning`/`danger` 表示风险递增。

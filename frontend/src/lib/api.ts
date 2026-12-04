@@ -1507,6 +1507,109 @@ export interface ShortlineRadarData {
   disclaimer: string
 }
 
+// ===== 短线雷达 · 题材战场 =====
+// 与后端 app/services/shortline_field.py 的 payload 一一对应。
+// 「角色」是当日盘口的描述，不是预测：全样本首板后买入 20 日超额 −1.85%（t −15.94）。
+export interface FieldStock {
+  symbol: string
+  name: string | null
+  boards: number
+  change_pct: number | null
+  amount: number | null
+  turnover_rate: number | null
+  mcap: number | null
+  /** 首次封板时刻 "HH:MM"；分钟分区缺失时为 null */
+  first_seal: string | null
+  /** 当日开板次数 */
+  opens: number
+  first_lu_date: string | null
+  /** 龙虎榜游资净买（元）；该股不在游资榜上时为 null（≠ 0） */
+  hm_net: number | null
+  /** 毛买（只加正的席位净额）：回答「游资投了多少」，净额回答「净流入/流出」 */
+  hm_buy: number | null
+  hm_seats: string[]
+  reason: string | null
+}
+
+export interface FieldMid {
+  symbol: string
+  name: string | null
+  mcap: number | null
+  amount: number | null
+  change_pct: number | null
+  is_leader: boolean
+  boards: number
+}
+
+export interface FieldBattlefield {
+  key: string
+  name: string
+  /** 该战场的涨停票（互斥；Σ + 未归属 = 可炒涨停） */
+  symbols: string[]
+  n_limit_up: number
+  /** 本次新增覆盖：贪心切分里这条题材真正贡献的票数 */
+  n_fresh: number
+  /** 概念成分股数（不是涨停数） */
+  n_concept: number
+  max_boards: number
+  ge2: number
+  amount: number
+  first_seal_median: string | null
+  /** 题材年龄：窗口内最早首板日到 as_of 的交易日数（"打到第几回合"） */
+  theme_age: number | null
+  /** 首板日被窗口截断（真实年龄 ≥ window_days） */
+  age_capped: boolean
+  hm_net: number | null
+  /** 毛买：只加正的席位净额。净额回答「净流入/流出」，毛买回答「游资投了多少」 */
+  hm_buy: number | null
+  hm_stocks: number
+  hm_seats: string[]
+  reasons: string[]
+  aliases: { name: string; overlap: number }[]
+  leader: FieldStock | null
+  vanguard: FieldStock | null
+  mid: FieldMid | null
+  rear: FieldStock[]
+  rear_more: number
+}
+
+export interface ShortlineFieldData {
+  as_of: string | null
+  prev_as_of: string | null
+  state: 'ok' | 'no_kline' | 'no_data'
+  summary: {
+    limit_up: number
+    /** 可炒涨停：剔除 ST 与北交所后的池子（战场只在这个池子里切） */
+    eligible: number
+    broken: number
+    seal_rate: number | null
+    max_boards: number
+    ge2: number
+    battlefields: number
+    assigned: number
+    unassigned: number
+    first_seal_median: string | null
+    hm_net: number
+    hm_stocks: number
+    hm_seats: number
+  }
+  battlefields: FieldBattlefield[]
+  unassigned: { symbol: string; name: string | null; boards: number; change_pct: number | null; amount: number | null }[]
+  seats: { name: string; net: number; n: number; rows: { symbol: string; name: string | null; net: number }[] }[]
+  lhb: { trade_date: string | null; reason_stocks: number; hot_money_stocks: number }
+  caliber: {
+    window_days: number
+    concept_min_members: number
+    concept_max_members: number
+    min_limit_up: number
+    top_battlefields: number
+    mid_min_amount: number
+    max_rear: number
+    role_rules: Record<'leader' | 'vanguard' | 'mid' | 'rear', string>
+    broad_concepts: string[]
+  }
+}
+
 // ===== Strategy Engine =====
 /** 参数级联显隐条件 (UI 元数据, 后端原样透传)。三种形态可递归组合:
  *  { param, in } — values[param] ∈ in;  { all: [...] } — 全部成立;  { any: [...] } — 任一成立 */
@@ -5979,9 +6082,13 @@ export const api = {
       `/api/market-recap/auction-benchmark${date ? `?date=${encodeURIComponent(date)}` : ''}`,
     ),
 
-  // 短线雷达：全市场博弈角色主场分类 + 资金位次标签
+  // 短线雷达：全市场博弈角色主场分类 + 资金位次标签（旧口径，研究脚本与历史书签仍在用）
   shortlineRadar: (asOf?: string) =>
     request<ShortlineRadarData>(`/api/shortline-radar${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
+
+  // 短线雷达：当日题材战场 + 战场内角色 + 游资席位（页面唯一数据源）
+  shortlineField: (asOf?: string) =>
+    request<ShortlineFieldData>(`/api/shortline-radar/battlefield${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
 
   reviewReportSave: (r: {
     as_of: string; focus?: string; content: string

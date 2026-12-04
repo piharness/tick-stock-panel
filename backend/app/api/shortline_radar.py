@@ -19,7 +19,7 @@ from datetime import date as date_cls
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.api.kline import _client_accepts_gzip
-from app.services import citizenship, shortline_audit
+from app.services import citizenship, shortline_audit, shortline_field
 
 router = APIRouter(prefix="/api/shortline-radar", tags=["shortline-radar"])
 legacy_router = APIRouter(prefix="/api/citizenship", include_in_schema=False)
@@ -47,14 +47,20 @@ def _radar_response(request: Request, as_of: str | None) -> Response:
     这里只做「选哪一份字节」。
 
     不返回 dict 让 FastAPI 再序列化一遍：那会把刚省掉的 84ms 又付回去。
-
-    ETag/304：这份载荷一个交易日内不变，页面刷新没有理由重传 1MB。ETag 直接
-    取压缩字节的摘要 —— 内容变则标签变，不需要另建版本号。`max-age=60` 让同一
-    分钟内的重复打开连 revalidate 都省掉；过期后浏览器带 If-None-Match 回来，
-    命中就是 304（0 字节）。
     """
     target = _parse_date(as_of)
     raw, packed = citizenship.get_citizenship_serialized(_data_dir(request), target)
+    return _serialized_response(request, raw, packed)
+
+
+def _serialized_response(request: Request, raw: bytes, packed: bytes) -> Response:
+    """字节缓存 → ETag/304 或 gzip 直出。两份载荷（全市场/战场）共用这一条出口。
+
+    ETag/304：这份载荷一个交易日内不变，页面刷新没有理由重传。ETag 直接取压缩
+    字节的摘要 —— 内容变则标签变，不需要另建版本号。`max-age=60` 让同一分钟内
+    的重复打开连 revalidate 都省掉；过期后浏览器带 If-None-Match 回来，
+    命中就是 304（0 字节）。
+    """
     etag = '"' + hashlib.blake2b(packed, digest_size=12).hexdigest() + '"'
     cache_headers = {
         "ETag": etag,
@@ -91,6 +97,22 @@ def get_shortline_radar(
     as_of: str | None = Query(default=None, description="交易日（YYYY-MM-DD），默认取最新"),
 ):
     return _radar_response(request, as_of)
+
+
+@router.get("/battlefield")
+def get_battlefield(
+    request: Request,
+    as_of: str | None = Query(default=None, description="交易日（YYYY-MM-DD），默认取最新"),
+):
+    """当日「题材战场」视图 —— 页面 `/shortline-radar` 的唯一数据源。
+
+    与 `/api/shortline-radar`（全市场属性标签）是**两套口径**：那份回答「每只票是
+    什么」，这份回答「钱在哪条题材里打」。页面只读这一份，旧路径留给研究脚本与
+    历史书签。
+    """
+    target = _parse_date(as_of)
+    raw, packed = shortline_field.get_field_serialized(_data_dir(request), target)
+    return _serialized_response(request, raw, packed)
 
 
 @router.get("/levels")
