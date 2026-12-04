@@ -26,6 +26,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
 from app.indicators.pipeline import filter_halt_days, run_pipeline
+from app.jobs.stages import skipped_cards
 from app.market_time import cn_now, cn_today
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
@@ -1089,6 +1090,8 @@ def run_now(
         "integrity_repair_from": repair_start.isoformat() if repair_start else None,
         "integrity_issues": len(integrity_issues),
         "skipped_stages": skipped,
+        # 卡片标记由后端算: 前端不再维护「阶段 → 卡片」的第二份映射
+        "skipped_cards": skipped_cards(skipped),
         "stage_errors": stage_errors,
     }
 
@@ -1182,6 +1185,7 @@ def run_adj_factor_sync(
             "adj_written": 0,
             "enriched_days": 0,
             "skipped_stages": ["sync_adj"],
+            "skipped_cards": skipped_cards(["sync_adj"]),
             "reason": "无可用除权因子数据源",
         }
 
@@ -1242,6 +1246,7 @@ def run_adj_factor_sync(
         "adj_factor_symbols": len(affected),
         "enriched_days": written_enriched,
         "skipped_stages": [],
+        "skipped_cards": [],
     }
 
 
@@ -2016,11 +2021,15 @@ PIPELINE_JOB_ID = "daily_pipeline"
 
 
 def pipeline_schedule() -> dict:
-    """今日自动化时刻表（**纯读**，无副作用）—— `/api/pipeline/schedule` 的数据源。
+    """今日自动化时刻表（**纯读**）—— `/api/pipeline/schedule` 与今日读模型的数据源。
+
+    `trading_day` 会走交易日探针（内部有 30–60 分钟缓存）；它决定「已过点但无记录」
+    是「该跑没跑」还是「休市」，不能让每个消费方各自再探一次、各自判错。
 
     只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿 / 龙虎榜）。盘后产出物
     （涨停池 / 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab）
-    已迁到 reconciler 判据驱动，没有固定时刻，由执行记录（source=item id）呈现。
+    已迁到 reconciler 判据驱动，没有固定时刻 —— 它们由 `app/jobs/today_view.py`
+    合成进「今日」读模型，不在这张表里。
     """
     sched = _prefs.get_pipeline_schedule()
     inst = _prefs.get_instruments_schedule()
@@ -2052,6 +2061,9 @@ def pipeline_schedule() -> dict:
     return {
         "today": cn_today().isoformat(),
         "pipeline_at": _fmt(sched["hour"], sched["minute"]),
+        # 交易日决定「已过点但没有记录」是「该跑没跑」还是「休市」—— 时刻表自己
+        # 判不了，交给日读模型时也不该再猜一次。None = 日历不可用（按交易日处理）。
+        "trading_day": _is_trading_day(),
         "tasks": tasks,
         "dropped": [],
     }
@@ -2914,6 +2926,11 @@ def _register_reconciler(scheduler, repo, capset=None):
         coalesce=True,
         replace_existing=True,
     )
+    # 数据页的「今日自动化」直接读它的最近一轮结论：判据驱动的产出物可能没有任务
+    # 记录（雷达体检 / Lab），页面无法从 job 列表反推，只能问它自己。
+    app_state = _get_app_state()
+    if app_state is not None:
+        app_state.reconciler = reconciler
     logger.info("reconciler scheduled: 每 %ds 巡检 %s",
                 TICK_SECONDS, ", ".join(item.label for item in reconciler.items))
     return reconciler

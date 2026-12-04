@@ -5528,8 +5528,10 @@ export const api = {
     request<{ active_id: string | null; active_kind: JobKind | null; jobs: PipelineJobSummary[] }>(
       `/api/pipeline/jobs?limit=${limit}`,
     ),
-  /** 今日自动化时刻表（纯读）：前端据此把「还没到点」的任务补进今日作战地图。 */
+  /** 今日自动化时刻表（纯读）：只回答「各在几点」，不参与状态合成。 */
   pipelineSchedule: () => request<PipelineSchedule>('/api/pipeline/schedule'),
+  /** 今日自动化读模型：时刻表 + 判据驱动产出物 + 任务记录，后端已合成。 */
+  pipelineToday: () => request<TodayView>('/api/pipeline/today'),
 
   /** 数据维护：行情 + 投资手册两条链的合并状态与单飞更新。 */
   maintenance: () => request<MaintenanceStatus>('/api/maintenance'),
@@ -6750,6 +6752,10 @@ export interface MaintenanceJob {
   id: string
   status: 'pending' | 'running'
   stage: string
+  /** 阶段展示三件套：后端阶段词汇表（app/jobs/stages.py）给，页面不查表。 */
+  stage_key?: string
+  stage_label?: string
+  stage_card?: string | null
   progress: number
   message: string
   started_at: string | null
@@ -6783,10 +6789,51 @@ export interface ScheduleTask {
   tracked?: boolean
 }
 
+/**
+ * GET /api/pipeline/today —— 今日自动化的读模型。
+ *
+ * 页面只渲染 rows，不再拿「时刻表 + 任务列表」在浏览器里 join：判据驱动的产出物
+ * 可能没有任务记录，join 不出来。
+ */
+export type TodayRowState =
+  | 'done' | 'running' | 'waiting' | 'retrying'
+  | 'failed' | 'skipped' | 'missing' | 'unrecorded' | 'closed'
+
+export interface TodayRow {
+  id: string
+  label: string
+  origin: 'clock' | 'criterion' | 'manual'
+  /** 绝对时刻任务的时间 "HH:MM"；判据驱动/手动为空。 */
+  at?: string | null
+  state: TodayRowState
+  /** waiting/retrying 的原因（「今日 enriched 未落盘」这类），页面直接显示。 */
+  reason?: string | null
+  job_id?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  duration_s?: number | null
+  summary?: string | null
+  error?: string | null
+  produced_at?: string | null
+  retry_in_s?: number | null
+}
+
+export interface TodayView {
+  day: string
+  /** null = 交易日历不可用（按交易日处理）。 */
+  trading_day: boolean | null
+  pipeline_at: string
+  generated_at: string
+  reconciler_tick_at?: string | null
+  rows: TodayRow[]
+}
+
 /** GET /api/pipeline/schedule —— 今日自动化时刻表（纯读）。 */
 export interface PipelineSchedule {
   today: string
   pipeline_at: string
+  /** 交易日；null = 日历不可用（按交易日处理）。 */
+  trading_day?: boolean | null
   tasks: ScheduleTask[]
   /** 跨日未注册的阶梯任务 job_id（管道时刻太晚时）。 */
   dropped: string[]
@@ -6805,9 +6852,14 @@ export interface PipelineJob {
   source?: string | null
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   stage: string
+  /** 阶段展示三件套：由后端 app/jobs/stages.py 在写入时定死，前端不再维护映射表。 */
+  stage_key?: string
+  stage_label?: string
+  /** 该阶段归属的数据卡片 id（数据画像高亮用）；null = 不归属任何卡。 */
+  stage_card?: string | null
   progress: number          // 0-100 整体进度
   stage_pct: number         // 0-100 当前阶段内进度
-  log: { ts: string; stage: string; msg: string }[]
+  log: { ts: string; stage: string; /** 阶段中文名（旧记录缺省，回退 stage） */ label?: string; msg: string }[]
   started_at: string | null
   finished_at: string | null
   duration_s: number | null
@@ -6827,6 +6879,8 @@ export interface PipelineJob {
     index_daily_rows?: number
     minute_rows?: number
     skipped_stages?: string[]
+    /** skipped_stages 对应的数据卡片 id，后端按同一份阶段词汇表算出。 */
+    skipped_cards?: string[]
   } | null
   error: string | null
 }

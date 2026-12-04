@@ -1,31 +1,31 @@
 // @vitest-environment jsdom
-// 今日自动化作战地图：状态色与「跳过」第三态的核心正确性。
-// 关键回归点：record_skipped 落的是 status=failed + stage=skipped，它必须被识别为
-// 「跳过」（琥珀），而不是「失败」（红）——否则「名单被 16:40 挡下、18:10 接手」
-// 这类预期行为会被误报成故障，用户会为一个不存在的问题去干预。
+// 今日自动化总览：只渲染后端读模型（/api/pipeline/today）的行。
+//
+// 这组测试守的是「页面不再自己推断」：状态、原因、可点击性全部来自 row 字段。
+// 以前页面拿时刻表 + 任务记录 join，判据驱动的产出物被整段吞掉、任务记录一超限
+// 已成功的管道就显示「待运行」——那些都不该再回到组件里。
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TodayOpsTimeline } from './TodayOpsTimeline'
-import type { PipelineJobSummary, ScheduleTask } from '@/lib/api'
+import type { TodayRow } from '@/lib/api'
 
-// 用今天的时间戳，保证 isToday 判定为「今日」。
-const now = new Date()
-const todayIso = now.toISOString()
-
-function job(partial: Partial<PipelineJobSummary>): PipelineJobSummary {
+function row(partial: Partial<TodayRow>): TodayRow {
   return {
-    id: 'id-' + Math.random().toString(16).slice(2, 8),
-    kind: 'pipeline',
-    status: 'succeeded',
-    stage: 'done',
-    progress: 100,
-    stage_pct: 100,
-    started_at: todayIso,
-    finished_at: todayIso,
-    duration_s: 12,
-    result: null,
+    id: 'row-' + Math.random().toString(16).slice(2, 8),
+    label: '盘后管道',
+    origin: 'clock',
+    at: '15:35',
+    state: 'done',
+    reason: null,
+    job_id: 'job-1',
+    started_at: '2026-12-04T07:35:00Z',
+    finished_at: '2026-12-04T08:09:00Z',
+    duration_s: 2040,
+    summary: '日K 1 日 · 指标 16493 行',
     error: null,
+    produced_at: null,
+    retry_in_s: null,
     ...partial,
   }
 }
@@ -45,133 +45,118 @@ afterEach(async () => {
   host.remove()
 })
 
-async function render(jobs: PipelineJobSummary[], schedule?: ScheduleTask[]) {
+async function render(rows: TodayRow[], tickAt: string | null = '2026-12-04T08:50:00Z') {
   await act(async () => {
-    root.render(<TodayOpsTimeline jobs={jobs} schedule={schedule} onSelect={() => {}} />)
+    root.render(<TodayOpsTimeline rows={rows} tickAt={tickAt} onSelect={() => {}} />)
   })
   return host.textContent ?? ''
 }
 
-it('全部成功 → hero「今日已就绪」，成功项不标红', async () => {
-  const text = await render([job({}), job({ kind: 'slate' })])
+it('全部完成 → hero「今日已就绪」，成功项不标红', async () => {
+  const text = await render([
+    row({}),
+    row({ id: 'slate', label: '每日名单', origin: 'criterion', at: null, summary: null }),
+  ])
   expect(text).toContain('今日已就绪')
   expect(text).toContain('盘后管道')
-  expect(text).toContain('名单定稿')
-  // 成功态不得出现「失败」红色结论
-  expect(text).not.toContain('失败')
+  expect(text).toContain('每日名单')
   expect(host.querySelector('.text-danger')).toBeNull()
 })
 
-it('failed + stage=skipped → 识别为「跳过」而非「失败」', async () => {
+it('失败行 → hero 报「N 项失败」并标红', async () => {
   const text = await render([
-    job({ kind: 'slate', status: 'failed', stage: 'skipped', error: '决策域已有任务在运行' }),
-  ])
-  expect(text).toContain('部分任务被跳过')
-  expect(text).toContain('跳过')
-  // 跳过不标红（这是关键断言：跳过不是故障）
-  expect(host.querySelector('.text-danger')).toBeNull()
-  expect(host.querySelector('.text-warning')).not.toBeNull()
-})
-
-it('有真失败 → hero 报「N 项失败」并标红', async () => {
-  const text = await render([
-    job({ kind: 'pipeline', status: 'failed', stage: 'sync_daily', error: '上游超时' }),
+    row({ id: 'm', label: '分钟数据完整性', origin: 'criterion', at: null, state: 'failed', error: '上游超时' }),
   ])
   expect(text).toContain('1 项失败')
+  expect(text).toContain('上游超时')
   expect(host.querySelector('.text-danger')).not.toBeNull()
 })
 
-it('今日无记录 → hero「今日暂无自动任务」', async () => {
-  // 用昨天的时间戳，落到「更早的记录」，今日列表为空
-  const yesterday = new Date(now.getTime() - 86400_000).toISOString()
-  const text = await render([job({ started_at: yesterday })])
-  expect(text).toContain('今日暂无自动任务')
-  expect(text).toContain('更早的记录')
-})
-
-it('schedule 提供时，未跑的任务显示「待运行」，已跑的任务按 source 精确叠加状态色', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
-    { job_id: 'decision_slate_finalize', label: '名单定稿', kind: 'slate', at: '16:40' },
-    { job_id: 'handbook_refresh', label: '投资手册', kind: 'handbook', at: '16:20' },
-  ]
-  // 只有 daily_pipeline 有对应执行记录（source 精确匹配），其余两个待运行
-  const text = await render(
-    [job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' })],
-    schedule,
-  )
-  // schedule 主轴：三个任务都出现
-  expect(text).toContain('盘后管道')
-  expect(text).toContain('名单定稿')
-  expect(text).toContain('投资手册')
-  // pipeline 已跑成功，不显示「待运行」；slate/handbook 未跑 → 待运行
-  expect(text).toContain('待运行')
-  expect(text).toContain('成功')
-  // 未跑的任务不含 job 记录，不应有「失败」结论
+it('退避中 → 显示原因与「N 分钟后重试」，不误报成失败', async () => {
+  const text = await render([
+    row({ id: 'l', label: '涨停池', origin: 'criterion', at: null, state: 'retrying',
+      reason: '质量未达标', retry_in_s: 300 }),
+  ])
+  expect(text).toContain('退避重试')
+  expect(text).toContain('质量未达标')
+  expect(text).toContain('5 分钟后重试')
   expect(host.querySelector('.text-danger')).toBeNull()
 })
 
-it('source 区分同 kind 的不同调度任务（主跑 vs 补跑）', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
-    { job_id: 'daily_pipeline_catchup', label: '管道补跑', kind: 'pipeline', at: '20:40' },
-  ]
-  // 主跑成功、补跑失败 —— 两者同 kind 但 source 不同，必须分别匹配
+it('交易日已过点却没有记录 → 「无记录」，不是「待运行」', async () => {
   const text = await render([
-    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
-    job({ kind: 'pipeline', status: 'failed', stage: 'sync_daily', error: '超时', source: 'daily_pipeline_catchup' }),
-  ], schedule)
-  expect(text).toContain('盘后管道')
-  expect(text).toContain('管道补跑')
-  expect(text).toContain('成功')
-  expect(text).toContain('失败')
+    row({ id: 'depth_finalize', label: '盘口定稿', at: '15:02', state: 'missing',
+      reason: '已过点，无执行记录', job_id: null }),
+  ])
+  expect(text).toContain('无记录')
+  expect(text).not.toContain('待运行')
 })
 
-it('同一 source 重跑：叠加的是最新一条，不是最早那条', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
-  ]
-  // 先失败、后成功 —— 升序遍历若保留首条，会把已恢复的任务一直标成失败
-  const earlier = new Date(now.getTime() - 60_000).toISOString()
+it('不写记录的任务 → 「不记录」，并说明原因', async () => {
   const text = await render([
-    job({ kind: 'pipeline', status: 'failed', stage: 'sync_daily', error: '上游超时', source: 'daily_pipeline', started_at: earlier }),
-    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
-  ], schedule)
-  expect(text).toContain('成功')
-  expect(text).not.toContain('失败')
-})
-
-it('时刻表之外的判据驱动记录必须显示（名单 / 5min / ETF 等没有固定时刻）', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
-  ]
-  const text = await render([
-    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
-    job({ kind: 'five_min', status: 'succeeded', source: 'five_min_fill', started_at: todayIso }),
-    job({ kind: 'slate', status: 'succeeded', source: 'daily_slate', started_at: todayIso }),
-  ], schedule)
-  expect(text).toContain('其他任务')
-  expect(text).toContain('5min 补尾')
-  expect(text).toContain('名单定稿')
-})
-
-it('判据驱动任务的重复记录按来源合并（决策卡一次落 5 条，不能变成 5 行）', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
-  ]
-  const text = await render([
-    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
-    ...Array.from({ length: 5 }, () => job({ kind: 'slate', status: 'succeeded', source: 'pipeline_decision_stage' })),
-  ], schedule)
-  expect(text.match(/决策卡生成/g)?.length).toBe(1)
-})
-
-it('不写执行记录的任务显示「不记录」，不伪装成「待运行」', async () => {
-  const schedule: ScheduleTask[] = [
-    { job_id: 'depth_finalize', label: '盘口定稿', kind: 'depth_finalize', at: '15:02', tracked: false },
-    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35', tracked: true },
-  ]
-  const text = await render([], schedule)
+    row({ id: 'dragon', label: '龙虎榜', at: '19:10', state: 'unrecorded',
+      reason: '该任务不写执行记录', job_id: null }),
+  ])
   expect(text).toContain('不记录')
-  expect(text).toContain('待运行')
+  expect(text).toContain('该任务不写执行记录')
+})
+
+it('休市 → hero「今日休市」', async () => {
+  const text = await render([
+    row({ id: 'p', state: 'closed', reason: '休市', job_id: null }),
+  ])
+  expect(text).toContain('今日休市')
+})
+
+it('三组（定时 / 判据驱动 / 手动）各自成段，并给出巡检时刻', async () => {
+  const text = await render([
+    row({}),
+    row({ id: 'slate', label: '每日名单', origin: 'criterion', at: null, summary: null }),
+    row({ id: 'manual-1', label: '盘后管道', origin: 'manual', at: null }),
+  ])
+  expect(text).toContain('判据驱动')
+  expect(text).toContain('手动与其他')
+  expect(text).toContain('巡检于')
+})
+
+it('只有带 job_id 的行可点，点击回传任务 id', async () => {
+  const onSelect = vi.fn()
+  await act(async () => {
+    root.render(
+      <TodayOpsTimeline
+        rows={[
+          row({ id: 'a', job_id: 'job-9' }),
+          row({ id: 'b', label: '盘口定稿', job_id: null, state: 'missing' }),
+        ]}
+        onSelect={onSelect}
+      />,
+    )
+  })
+  const buttons = [...host.querySelectorAll('button')]
+  expect(buttons).toHaveLength(1)
+  await act(async () => buttons[0].click())
+  expect(onSelect).toHaveBeenCalledWith('job-9')
+})
+
+it('今日无记录 → 空态提示', async () => {
+  const text = await render([])
+  expect(text).toContain('今日暂无自动化任务记录')
+})
+
+it('只有跳过 → hero「部分任务被跳过」，不标红', async () => {
+  const text = await render([
+    row({ id: 's', label: '每日名单', origin: 'criterion', at: null, state: 'skipped',
+      error: '决策域已有任务在运行' }),
+  ])
+  expect(text).toContain('部分任务被跳过')
+  expect(host.querySelector('.text-danger')).toBeNull()
+})
+
+it('只有等待 → hero 说明「等待上游就绪」，而不是「暂无任务」', async () => {
+  const text = await render([
+    row({ id: 'w', label: '每日名单', origin: 'criterion', at: null, state: 'waiting',
+      reason: '今日 enriched 未落盘' }),
+  ])
+  expect(text).toContain('等待上游就绪')
+  expect(text).toContain('今日 enriched 未落盘')
 })

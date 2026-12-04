@@ -47,6 +47,31 @@ def get_schedule() -> dict:
     return daily_pipeline.pipeline_schedule()
 
 
+@router.get("/today")
+def get_today(request: Request) -> dict:
+    """今日自动化读模型 —— 时刻表 + 判据驱动产出物 + 任务记录，后端合成一张清单。
+
+    页面此前拿 `/schedule` 和 `/jobs` 在浏览器里 join：判据驱动的产出物没有固定时刻，
+    被时刻表整段吞掉；任务记录一超限，已成功的管道就被显示成「待运行」。问题应该由
+    知道答案的一方回答 —— 这个端点就是那一层，页面只渲染 rows。
+    """
+    from app.jobs.today_view import build_today_view
+    from app.market_time import cn_now
+
+    rec = getattr(request.app.state, "reconciler", None)
+    return build_today_view(
+        schedule=daily_pipeline.pipeline_schedule(),
+        # 注册表定「今天该有哪几件产出物」，最近一轮巡检定「各自到哪一步」
+        criterion_items=[
+            {"id": item.id, "label": item.label} for item in getattr(rec, "items", ())
+        ],
+        reconciler_rows=getattr(rec, "last_rows", ()) or (),
+        reconciler_tick_at=getattr(rec, "last_tick_at", 0.0) or None,
+        jobs=job_store.list_recent(limit=50),
+        now=cn_now(),
+    )
+
+
 async def trigger_pipeline_job(repo, capset, quote_service=None) -> dict:
     """触发盘后管道后台任务(HTTP 端点与 AI 助手共用同一条触发路径)。
 

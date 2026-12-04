@@ -33,6 +33,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+from app.jobs.stages import stage_key, stage_spec
+
 logger = logging.getLogger(__name__)
 
 JobStatus = Literal["pending", "running", "succeeded", "failed"]
@@ -613,6 +615,11 @@ class JobStore:
                 "domain": domain,
                 "status": "pending",
                 "stage": "init",
+                # 展示语义与阶段同源（app/jobs/stages.py）：旧记录缺这三个字段时，
+                # _summary 会按 stage 现算，不要求回填历史文件。
+                "stage_key": "init",
+                "stage_label": stage_spec("init").label,
+                "stage_card": stage_spec("init").card,
                 "progress": 0,
                 "stage_pct": 0,
                 "log": [],
@@ -739,6 +746,12 @@ class JobStore:
                 return
             previous_stage = j["stage"]
             j["stage"] = stage
+            # 展示语义在写入时定死：前端不再维护「阶段 → 中文名 / 归属卡片」的第二份表，
+            # 也就不会出现 `pipeline:sync_index` 这种内部标识直接上屏。
+            spec = stage_spec(stage)
+            j["stage_key"] = stage_key(stage)
+            j["stage_label"] = spec.label
+            j["stage_card"] = spec.card
             j["progress"] = max(0, min(100, int(pct)))
             j["last_progress_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
             if stage_pct is not None:
@@ -748,6 +761,9 @@ class JobStore:
             entry = {
                 "ts": datetime.utcnow().isoformat(timespec="seconds") + "Z",
                 "stage": stage,
+                # 日志行也带展示名：否则前端要为每一行再查一次表，旧表一漏就露出
+                # `pipeline:sync_index`。旧记录没有这个键，前端回退到 stage。
+                "label": spec.label,
                 "msg": msg,
             }
             if skip_log:
@@ -1015,6 +1031,7 @@ class JobStore:
 
 
 def _summary(j: dict[str, Any]) -> dict[str, Any]:
+    spec = stage_spec(j["stage"])
     return {
         "id": j["id"],
         # 旧记录没有 kind: 一律按 pipeline 读, 不能让历史面板把清库当成盘后同步
@@ -1022,6 +1039,10 @@ def _summary(j: dict[str, Any]) -> dict[str, Any]:
         "source": j.get("source"),
         "status": j["status"],
         "stage": j["stage"],
+        # 阶段展示三件套: 新记录写入时已定死; 旧记录按 stage 现算(前缀也能正确归一)。
+        "stage_key": j.get("stage_key") or stage_key(j["stage"]),
+        "stage_label": j.get("stage_label") or spec.label,
+        "stage_card": j["stage_card"] if "stage_card" in j else spec.card,
         "progress": j["progress"],
         "stage_pct": j.get("stage_pct", 0),
         "started_at": j["started_at"],

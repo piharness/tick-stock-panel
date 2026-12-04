@@ -1,0 +1,291 @@
+"""「今天自动化跑到哪了」的读模型。
+
+## 为什么要有这一层
+
+数据页此前是拿三份原始数据在浏览器里**拼**答案：
+
+- `/api/pipeline/schedule` 的绝对时刻任务（5 条）；
+- `/api/pipeline/jobs` 的最近任务（还被 `limit=15` 截断，正常一天有 ~40 条）；
+- reconciler 的产出状态（页面根本读不到）。
+
+拼的过程里必然丢东西：判据驱动的产出物（名单 / 5min / 分钟完整性 / ETF / 涨停池 /
+雷达体检 / Lab）没有固定时刻，被时刻表整段吞掉；任务记录一超限，已成功的管道就被
+显示成「待运行」；盘口定稿 / 龙虎榜从不写任务记录，于是永远「待运行」。
+
+修法不是在前端加分支，而是**把问题交给知道答案的一方**：这个模块在后端把三份真相
+合成一张「今天该有什么、现在到哪一步」的清单，页面只渲染。判据驱动的行直接来自
+reconciler 最近一轮的结论（`verify` / `due` 的返回值），因此能回答「为什么还没名单」
+（等 enriched），而不是笼统的「待运行」。
+
+## 状态词汇
+
+done        已产出（有产物，或有成功的执行记录）
+running     正在执行（任务 running/pending，或 reconciler 报 busy）
+waiting     还没到条件（reason 说明在等什么）
+retrying    失败后退避中（retry_in_s 说明多久后重试）
+failed      失败（error 给原因）
+skipped     被单飞挡下，后续时点会接手
+missing     交易日、已过点、但没有执行记录（该跑没跑）
+unrecorded  这类任务不写执行记录（盘口定稿 / 龙虎榜），不是「没跑」
+closed      休市
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable, Mapping, Sequence
+
+CN_TZ = timezone(timedelta(hours=8))
+
+#: 判据驱动产出物的 id → 任务记录里的 source（只有行情自愈这一项不同名）。
+_CRITERION_JOB_SOURCE = {"market_data": "reconciler_market"}
+
+#: 任务类别 → 中文名。只服务「手动/其他」这一组；时刻表与判据行的名字来自各自的
+#: 定义点（schedule / Item.label），不在这里重复。
+#: 少数任务记录的 source 比 kind 更精确（决策阶段是管道内部的子步骤，
+#: 叫「名单定稿」会和真正的名单产出物撞名）。
+SOURCE_LABEL = {
+    "pipeline_decision_stage": "决策卡生成",
+}
+
+KIND_LABEL = {
+    "pipeline": "盘后管道",
+    "adj_factor": "除权因子",
+    "instruments": "个股维表",
+    "minute": "分钟 K",
+    "five_min": "5min 补尾",
+    "limit_up_pool": "涨停池",
+    "slate": "名单定稿",
+    "rebuild": "Enriched 重算",
+    "repair": "数据修补",
+    "integrity": "数据自检",
+    "extend": "历史扩展",
+    "etf_watch": "ETF 扫描",
+    "etf_intraday": "ETF 决策台",
+    "clear": "清库",
+}
+
+
+def _cn_dt(iso: str | None) -> datetime | None:
+    if not iso:
+        return None
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(CN_TZ)
+    except ValueError:
+        return None
+
+
+def _job_time(job: Mapping[str, Any]) -> datetime | None:
+    """任务的「所属时刻」：pending 没有 started_at，用最后心跳兜底。"""
+    return _cn_dt(job.get("started_at")) or _cn_dt(job.get("finished_at")) \
+        or _cn_dt(job.get("last_progress_at"))
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat(timespec="seconds") if dt else None
+
+
+def _job_state(job: Mapping[str, Any]) -> str:
+    if job.get("status") == "failed" and job.get("stage") == "skipped":
+        return "skipped"
+    return {
+        "succeeded": "done",
+        "running": "running",
+        "pending": "running",
+        "failed": "failed",
+    }.get(str(job.get("status")), "waiting")
+
+
+def _summary(result: Any) -> str | None:
+    """任务结果 → 一句话读数。字段口径来自管道 result，前端不再各写一份。"""
+    if not isinstance(result, dict):
+        return None
+    parts: list[str] = []
+    if result.get("daily_days") is not None:
+        parts.append(f"日K {result['daily_days']} 日")
+    if result.get("adj_factor_symbols") is not None and result.get("daily_days") is None:
+        parts.append(f"除权因子 {result['adj_factor_symbols']} 只")
+    if result.get("enriched_days") is not None:
+        parts.append(f"指标 {result['enriched_days']} 行")
+    if result.get("minute_rows") is not None:
+        parts.append(f"分钟K {result['minute_rows']} 行")
+    return " · ".join(parts) or None
+
+
+def _row_from_job(
+    *, row_id: str, label: str, origin: str, job: Mapping[str, Any], at: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": row_id,
+        "label": label,
+        "origin": origin,
+        "at": at,
+        "state": _job_state(job),
+        "reason": None,
+        "job_id": job.get("id"),
+        "started_at": job.get("started_at"),
+        "finished_at": job.get("finished_at"),
+        "duration_s": job.get("duration_s"),
+        "summary": _summary(job.get("result")),
+        "error": job.get("error") if _job_state(job) in ("failed", "skipped") else None,
+        "produced_at": None,
+        "retry_in_s": None,
+    }
+
+
+def build_today_view(
+    *,
+    schedule: Mapping[str, Any],
+    reconciler_rows: Sequence[Mapping[str, Any]],
+    reconciler_tick_at: float | None,
+    jobs: Iterable[Mapping[str, Any]],
+    now: datetime,
+    criterion_items: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """合成今日清单。纯函数：不读盘、不看时钟（`now` 由调用方给），便于钉住测试。"""
+    now = now.astimezone(CN_TZ)
+    day = now.date()
+    now_hm = now.strftime("%H:%M")
+    trading_day = schedule.get("trading_day")
+
+    job_list = list(jobs)
+    # list_recent 按 started_at 倒序，但 pending 任务没有 started_at，会被排到最后。
+    # 因此不能「第一次见到就定」：活跃任务必须压过更早的终态记录，否则排队中的任务
+    # 会被上一轮的成功状态盖住（维护卡的 _active_job 踩过同一个坑）。
+    latest_by_source: dict[str, Mapping[str, Any]] = {}
+    active_status = ("pending", "running")
+    for job in job_list:
+        source = job.get("source")
+        if not source:
+            continue
+        cur = latest_by_source.get(source)
+        if cur is None:
+            latest_by_source[source] = job
+        elif job.get("status") in active_status and cur.get("status") not in active_status:
+            latest_by_source[source] = job
+
+    def job_today(job: Mapping[str, Any]) -> bool:
+        t = _job_time(job)
+        return bool(t and t.date() == day)
+
+    rows: list[dict[str, Any]] = []
+    clock_sources: set[str] = set()
+
+    # ── 1. 绝对时刻任务（盘前维表 / 盘口定稿 / 盘后管道 / 龙虎榜）
+    for task in schedule.get("tasks", []):
+        job_id = task["job_id"]
+        clock_sources.add(job_id)
+        job = latest_by_source.get(job_id)
+        if job and job_today(job):
+            rows.append(_row_from_job(
+                row_id=job_id, label=task["label"], origin="clock", job=job, at=task["at"],
+            ))
+            continue
+        row = {
+            "id": job_id, "label": task["label"], "origin": "clock", "at": task["at"],
+            "state": "waiting", "reason": None, "job_id": None,
+            "started_at": None, "finished_at": None, "duration_s": None,
+            "summary": None, "error": None, "produced_at": None, "retry_in_s": None,
+        }
+        if trading_day is False:
+            row["state"] = "closed"
+            row["reason"] = "休市"
+        elif task.get("tracked") is False:
+            row["state"] = "unrecorded"
+            row["reason"] = "该任务不写执行记录"
+        elif task["at"] <= now_hm:
+            row["state"] = "missing"
+            row["reason"] = "已过点，无执行记录"
+        rows.append(row)
+
+    # ── 2. 判据驱动产出物（注册表定行，reconciler 最近一轮的结论定状态）
+    #
+    # 行的清单来自注册表而不是巡检结果：进程刚起来、首轮还没跑时，注册表已经知道
+    # 「今天应该有哪 9 件产出物」，页面不该把它们错归到「手动与其他」里。
+    verdict_by_id = {str(r.get("id") or ""): r for r in reconciler_rows}
+    spine = list(criterion_items) or [
+        {"id": r.get("id"), "label": r.get("label")} for r in reconciler_rows
+    ]
+    criterion_sources: set[str] = set()
+    for it in spine:
+        item_id = str(it.get("id") or "")
+        item = verdict_by_id.get(item_id, {})
+        source = _CRITERION_JOB_SOURCE.get(item_id, item_id)
+        criterion_sources.add(source)
+        action = item.get("action")
+        state, reason, error = "waiting", item.get("reason"), None
+        if action in ("ready", "produced"):
+            state = "done"
+        elif action == "busy":
+            state, reason = "running", "正在执行"
+        elif action == "backoff":
+            state = "retrying"
+            reason = item.get("last_error") or "上次尝试失败"
+            error = item.get("last_error")
+        elif action == "failed":
+            state, error = "failed", item.get("error") or item.get("last_error")
+            reason = error
+        elif action == "due_error":
+            state, error = "failed", item.get("reason")
+            reason = item.get("reason")
+        elif action == "stale":
+            state = "waiting"
+            reason = item.get("reason") or "产物已过期，等待重算"
+        elif action is None:
+            state = "waiting"
+            reason = "等待首轮巡检"
+        job = latest_by_source.get(source)
+        if job is not None and not job_today(job):
+            job = None
+        # 退避状态里没有原因（进程被杀时来不及写）就借最近一次失败任务的原因：
+        # 「服务重启，任务中断」比「上次尝试失败」更能回答「为什么还没好」。
+        if state in ("retrying", "failed") and not error and job and job.get("status") == "failed":
+            error = job.get("error")
+            reason = error or reason
+        produced = item.get("produced_at")
+        rows.append({
+            "id": item_id,
+            "label": it.get("label") or item.get("label") or item_id,
+            "origin": "criterion",
+            "at": None,
+            "state": state,
+            "reason": reason,
+            "job_id": job.get("id") if job else None,
+            "started_at": job.get("started_at") if job else None,
+            "finished_at": job.get("finished_at") if job else None,
+            "duration_s": job.get("duration_s") if job else None,
+            "summary": _summary(job.get("result")) if job else None,
+            "error": error,
+            "produced_at": _iso(datetime.fromtimestamp(produced, CN_TZ)) if produced else None,
+            "retry_in_s": item.get("retry_in_s"),
+        })
+
+    # ── 3. 手动 / 其他（没被上面两组覆盖的任务记录，一次一条）
+    seen: set[str] = set()
+    for job in job_list:
+        source = job.get("source")
+        if job.get("kind") == "clear" or not job_today(job):
+            continue
+        if source and (source in clock_sources or source in criterion_sources):
+            continue
+        key = f"i:{job.get('id')}" if source in (None, "manual") else f"s:{source}"
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(_row_from_job(
+            row_id=str(job.get("id")),
+            label=(SOURCE_LABEL.get(str(source)) if source else None)
+                  or KIND_LABEL.get(str(job.get("kind")), str(job.get("kind"))),
+            origin="manual",
+            job=job,
+        ))
+
+    return {
+        "day": day.isoformat(),
+        "trading_day": trading_day,
+        "pipeline_at": schedule.get("pipeline_at"),
+        "generated_at": _iso(now),
+        "reconciler_tick_at": (
+            _iso(datetime.fromtimestamp(reconciler_tick_at, CN_TZ)) if reconciler_tick_at else None
+        ),
+        "rows": rows,
+    }

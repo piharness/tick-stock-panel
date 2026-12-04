@@ -5,36 +5,6 @@ import { formatDuration, formatLogTime } from '@/lib/format'
 import { Pill } from './StatCard'
 import type { PipelineJob } from '@/lib/api'
 
-export const STAGE_LABELS: Record<string, string> = {
-  init: '初始化',
-  maintenance: '数据维护',
-  integrity_check: '日K数据自检',
-  resolve_universe: '解析标的池',
-  sync_instruments: '同步个股维表',
-  sync_daily: '同步日 K',
-  sync_adj: '同步除权因子',
-  compute_enriched: '计算技术指标',
-  sync_minute: '同步分钟 K',
-  minute_audit: '验收分钟 K',
-  extend_history: '扩展日K历史',
-  extend_minute: '扩展分钟K历史',
-  rebuild_enriched: '全量计算',
-  compute_regime: '计算市场环境',
-  compute_mainline: '主线归因',
-  paper_settle: '纸面账户结算',
-  decision_ledger: '决策账本',
-  refresh_views: '刷新视图',
-  done: '完成',
-}
-
-/**
- * 阶段名归一：维护链会把管道阶段写成 `pipeline:<stage>`（见 maintenance.run_all 的
- * pipe_progress），直接查表会 miss —— 页面上就会露出 `pipeline:sync_index` 这种
- * 内部标识，卡片的「当前阶段」高亮也永远不会亮。
- */
-export const stageKey = (stage: string): string =>
-  stage.startsWith('pipeline:') ? stage.slice('pipeline:'.length) : stage
-
 function LogViewer({ log }: { log: PipelineJob['log'] }) {
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -64,7 +34,7 @@ function LogViewer({ log }: { log: PipelineJob['log'] }) {
       {displayLog.map((line, i) => (
         <div key={`${line.ts}-${i}`} className="flex gap-2 text-secondary">
           <span className="text-muted shrink-0">{formatLogTime(line.ts)}</span>
-          <span className="text-accent/70 shrink-0">[{STAGE_LABELS[stageKey(line.stage)] ?? line.stage}]</span>
+          <span className="text-accent/70 shrink-0">[{line.label ?? line.stage}]</span>
           <span>{line.msg}</span>
         </div>
       ))}
@@ -83,7 +53,8 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
   const meta = statusMap[job.status]
   const Icon = meta.icon
   const isDone = job.status === 'succeeded' || job.status === 'failed'
-  const stageLabel = isDone ? meta.label : (STAGE_LABELS[stageKey(job.stage)] ?? job.stage)
+  // 展示名由后端写记录时定死（app/jobs/stages.py），前端不查表、不猜前缀
+  const stageLabel = isDone ? meta.label : (job.stage_label ?? job.stage)
   // 停滞提示: 百分比 + 一句「等待其他计算任务完成…」分不清「在跑」和「卡死」。
   // 超过 2 分钟没有心跳才提示（分钟级同步本来就可能长时间停在 88%）;
   // 阈值取任务自己的 timeout_s, 分钟K 这类长任务的 30 分钟不会被误报成 20 分钟。

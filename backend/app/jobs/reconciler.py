@@ -112,6 +112,8 @@ class _State:
     inputs: dict[str, Any] | None = None
     #: 产出成功的时刻（墙钟）。只做诊断与后续 verify 分层用，不参与判定。
     produced_at: float = 0.0
+    #: 最近一次失败的原因。只用于展示「为什么还没产出」；成功后清空。
+    last_error: str = ""
 
     @property
     def next_attempt_at(self) -> float:
@@ -138,6 +140,11 @@ class Reconciler:
     items: Sequence[Item]
     clock: Callable[[], float] = time.time
     state_path: Path | str | None = None
+    #: 最近一轮巡检的结论快照（含 label / produced_at / attempts）。
+    #: 数据页的「今日自动化」直接读它，而不是自己拿任务记录去猜 —— 判据驱动的产出物
+    #: 本来就可能没有任务记录（雷达体检 / Lab），猜不出来。
+    last_rows: tuple[dict[str, Any], ...] = ()
+    last_tick_at: float = 0.0
     _states: dict[str, _State] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -207,6 +214,7 @@ class Reconciler:
                 last_attempt_at=float(last_attempt_at) if backoff_ok else 0.0,
                 inputs=inputs,
                 produced_at=float(produced_at) if valid_produced_at else 0.0,
+                last_error=str(raw.get("last_error") or "")[:500],
             )
         return states
 
@@ -226,6 +234,8 @@ class Reconciler:
             if state.inputs is not None:
                 entry["inputs"] = state.inputs
                 entry["produced_at"] = state.produced_at
+            if state.last_error:
+                entry["last_error"] = state.last_error
             items[item_id] = entry
         payload = {"version": 1, "items": items}
         try:
@@ -243,6 +253,7 @@ class Reconciler:
         """只清退避，不动输入指纹 —— 指纹是「这份产物依据什么」的凭据，不是失败历史。"""
         state.attempts = 0
         state.last_attempt_at = 0.0
+        state.last_error = ""
 
     def _state(self, item_id: str) -> _State:
         return self._states.setdefault(item_id, _State())
@@ -313,8 +324,20 @@ class Reconciler:
           - 只有「缺 + 到点 + 没人做」才动手。
         """
         out: list[dict] = []
+        rows: list[dict] = []
         for item in self.items:
-            out.append(self._tick_one(item))
+            row = self._tick_one(item)
+            out.append(row)
+            state = self._state(item.id)
+            rows.append({
+                **row,
+                "label": item.label,
+                "attempts": state.attempts,
+                "produced_at": state.produced_at or None,
+                "last_error": state.last_error or None,
+            })
+        self.last_rows = tuple(rows)
+        self.last_tick_at = self.clock()
         return out
 
     def _tick_one(self, item: Item) -> dict:
@@ -385,6 +408,7 @@ class Reconciler:
 
     def _after_failure(self, item: Item, state: _State, error: object) -> dict:
         step = BACKOFF_STEPS_S[min(state.attempts, len(BACKOFF_STEPS_S)) - 1]
+        state.last_error = str(error)[:500]
         # 正常失败时把起点刷新到完成时刻，长任务不会在做完时把等待窗口耗尽。
         state.last_attempt_at = self.clock()
         self._save_states()

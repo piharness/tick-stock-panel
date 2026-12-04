@@ -12,7 +12,6 @@ import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import type { NavItem } from '@/lib/listNav'
 import { SettingsModal } from '@/components/data/SettingsModal'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
-import { STAGE_LABELS } from '@/components/data/ActiveJobCard'
 import { scoreColor, quoteAge } from '@/components/dashboard/shared'
 import { DashboardGrid } from '@/components/dashboard/DashboardGrid'
 import { AddWidgetPanel } from '@/components/dashboard/AddWidgetPanel'
@@ -228,7 +227,7 @@ export function Dashboard() {
           isFetching={isFetching}
           isStarting={startFetch.isPending}
           fetchFailed={fetchFailed}
-          stage={fetchStatus.data?.stage}
+          stageLabel={fetchStatus.data?.stage_label}
           fetchPct={fetchStatus.data?.progress}
           onStart={() => startFetch.mutate()}
           isTickflowProvider={isTickflowProvider}
@@ -360,19 +359,20 @@ export function Dashboard() {
 
 // ===== 无数据常驻引导卡片: 一键触发盘后管道获取行情数据(无 Key 也可) =====
 function FetchDataCard({
-  isFetching, isStarting, fetchFailed, stage, fetchPct, onStart,
+  isFetching, isStarting, fetchFailed, stageLabel, fetchPct, onStart,
   isTickflowProvider, providerLabel,
 }: {
   isFetching: boolean
   isStarting: boolean
   fetchFailed: boolean
-  stage?: string
+  /** 阶段中文名由后端给（app/jobs/stages.py），页面不再维护映射表。 */
+  stageLabel?: string
   fetchPct?: number
   onStart: () => void
   isTickflowProvider: boolean
   providerLabel: string
 }) {
-  const stageText = stage ? (STAGE_LABELS[stage] ?? stage) : '正在同步行情数据…'
+  const stageText = stageLabel ?? '正在同步行情数据…'
   return (
     <div className="mb-3 rounded-card border border-border bg-surface/85 p-3.5">
       <div className="flex items-start gap-3">

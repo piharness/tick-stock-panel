@@ -41,7 +41,7 @@ import { findDataSource } from '@/lib/dataSources'
 
 // 拆分出的子组件
 import { StatCard, type FieldTab, type CapLimitValue } from '@/components/data/StatCard'
-import { ActiveJobCard, stageKey } from '@/components/data/ActiveJobCard'
+import { ActiveJobCard } from '@/components/data/ActiveJobCard'
 import { SectionTitle } from '@/components/data/SectionTitle'
 import { TodayOpsTimeline } from '@/components/data/TodayOpsTimeline'
 import { SettingsModal } from '@/components/data/SettingsModal'
@@ -91,13 +91,20 @@ export function Data() {
     refetchInterval: activeJobId ? false : 30_000,
   })
 
+  // 只用来发现「有没有活跃任务」并恢复进度横幅；今日清单是另一个读模型（见下）。
   const history = useQuery({
     queryKey: QK.pipelineJobs,
-    // 取满 job_store 的保留上限(50): 一个正常交易日就有 ~40 条记录(决策卡/名单/5min
-    // 各占一条)。原先 15 条会把上午的盘前维表、15:35 的管道挤出去 —— 时刻表匹配不到
-    // source, 于是已成功的任务被显示成「待运行」。
-    queryFn: () => api.pipelineJobs(50),
+    queryFn: () => api.pipelineJobs(15),
     refetchInterval: activeJobId ? false : 60_000,
+  })
+
+  // 今日自动化读模型：时刻表 + 判据驱动产出物 + 任务记录，后端已合成。
+  // 页面不再拿两份原始数据 join —— 判据驱动的产出物没有固定时刻，join 不出来。
+  const today = useQuery({
+    queryKey: QK.pipelineToday,
+    queryFn: api.pipelineToday,
+    // 有任务在跑 2s（进度/状态在变）；平时 30s（判据巡检本身就是 60s 一轮）
+    refetchInterval: activeJobId ? 2_000 : 30_000,
   })
 
   // 数据画像新鲜度：订阅 maintenance 的行情域 parts（轮询节奏由 MaintenanceCard 持有，
@@ -106,13 +113,6 @@ export function Data() {
     queryKey: QK.maintenance,
     queryFn: api.maintenance,
     staleTime: 3000,
-  })
-
-  // 今日自动化时刻表（纯读，一天不变）：把「还没到点」的任务补进作战地图。
-  const schedule = useQuery({
-    queryKey: QK.pipelineSchedule,
-    queryFn: api.pipelineSchedule,
-    staleTime: 300_000,
   })
 
   const job = useQuery({
@@ -190,8 +190,8 @@ export function Data() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK.preferences })
       qc.invalidateQueries({ queryKey: QK.dataStatus })
-      // 时刻表是「今天几点跑」的唯一渲染源, 改完时间不失效会让作战地图继续显示旧时刻
-      qc.invalidateQueries({ queryKey: QK.pipelineSchedule })
+      // 读模型里带时刻表, 改完时间要让它重算
+      qc.invalidateQueries({ queryKey: QK.pipelineToday })
       setShowScheduleEdit(false)
     },
   })
@@ -202,7 +202,7 @@ export function Data() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK.preferences })
       qc.invalidateQueries({ queryKey: QK.dataStatus })
-      qc.invalidateQueries({ queryKey: QK.pipelineSchedule })
+      qc.invalidateQueries({ queryKey: QK.pipelineToday })
       setShowInstScheduleEdit(false)
     },
   })
@@ -341,6 +341,8 @@ export function Data() {
     if (job.data && (job.data.status === 'succeeded' || job.data.status === 'failed')) {
       qc.invalidateQueries({ queryKey: QK.dataStatus })
       qc.invalidateQueries({ queryKey: QK.pipelineJobs })
+      // 今日清单里这一行的状态/读数随任务结束而变
+      qc.invalidateQueries({ queryKey: QK.pipelineToday })
       qc.invalidateQueries({ queryKey: QK.dataIntegrity })
       // 同步任务结束后 regime 覆盖范围可能变化, 一并刷新画像
       qc.invalidateQueries({ queryKey: QK.regimeCoverage })
@@ -383,7 +385,6 @@ export function Data() {
   // 否则定时任务跑到一半时，用户会以为自己刚才那一下还没生效。
   const runningIsAuto = isRunning && (job.data?.source ?? 'manual') !== 'manual'
   // 同步历史只展示数据同步类任务；清库是破坏性操作，有自己的弹窗与横幅
-  const historyJobs = (history.data?.jobs ?? []).filter(j => j.kind !== 'clear')
   const clearStageText = (stage?: string) =>
     stage?.startsWith('clear:') ? `清除 ${stage.slice('clear:'.length)}`
       : stage === 'clear' ? '清理缓存与视图' : '准备'
@@ -435,46 +436,30 @@ export function Data() {
     Math.max(30, Math.ceil((Date.now() - indexTargetDate.getTime()) / 86_400_000) + 1),
   )
 
-  const STAGE_CARD: Record<string, string> = {
-    sync_instruments: 'instruments',
-    sync_daily: 'daily',
-    extend_history: 'daily',
-    sync_adj: 'adj_factor',
-    compute_enriched: 'enriched',
-    rebuild_enriched: 'enriched',
-    sync_index: 'index_daily',
-    sync_minute: 'minute',
-    extend_minute: 'minute',
-    compute_regime: 'regime',
-    // regime 软失败时入 skipped_stages 的是 'regime'(非 stage 名), 也映射到该卡片
-    regime: 'regime',
-  }
-  const activeCard = isRunning && job.data ? STAGE_CARD[stageKey(job.data.stage)] ?? null : null
+  // 阶段 → 卡片 / 中文名由后端在写任务记录时定死（app/jobs/stages.py），
+  // 页面不再维护第二份映射表。
+  const activeCard = isRunning && job.data ? job.data.stage_card ?? null : null
 
-  const skippedCards = new Set(
-    (job.data?.result?.skipped_stages ?? [])
-      .map(s => STAGE_CARD[s])
-      .filter(Boolean) as string[]
-  )
+  const skippedCards = new Set(job.data?.result?.skipped_cards ?? [])
 
   const prevStageRef = useRef<string | null>(null)
+  const prevCardRef = useRef<string | null>(null)
   const [doneStages, setDoneStages] = useState<Set<string>>(new Set())
   useEffect(() => {
-    if (!job.data?.stage) return
-    const stage = stageKey(job.data.stage)
-    if (stage === prevStageRef.current) return
-    const prev = prevStageRef.current
-    if (prev && STAGE_CARD[prev]) {
-      setDoneStages((s) => new Set(s).add(STAGE_CARD[prev]))
-    }
-    prevStageRef.current = stage
+    const key = job.data?.stage_key
+    if (!key || key === prevStageRef.current) return
+    const prevCard = prevCardRef.current
+    if (prevCard) setDoneStages((s) => new Set(s).add(prevCard))
+    prevStageRef.current = key
+    prevCardRef.current = job.data?.stage_card ?? null
     qc.invalidateQueries({ queryKey: QK.dataStatus })
-  }, [job.data?.stage])
+  }, [job.data?.stage_key, job.data?.stage_card])
 
   useEffect(() => {
     if (!activeJobId) {
       setDoneStages(new Set())
       prevStageRef.current = null
+      prevCardRef.current = null
     }
   }, [activeJobId])
 
@@ -1061,7 +1046,7 @@ export function Data() {
         <div>
           <SectionTitle icon={Clock}>自动化执行</SectionTitle>
           <div className="mt-3">
-            {history.isLoading ? (
+            {today.isLoading ? (
               <div className="rounded-card border border-border px-5 py-6 space-y-3">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <div key={i} className="flex items-center justify-between">
@@ -1077,7 +1062,11 @@ export function Data() {
                 ))}
               </div>
             ) : (
-              <TodayOpsTimeline jobs={historyJobs} schedule={schedule.data?.tasks} onSelect={handleJobClick} />
+              <TodayOpsTimeline
+                rows={today.data?.rows ?? []}
+                tickAt={today.data?.reconciler_tick_at}
+                onSelect={handleJobClick}
+              />
             )}
           </div>
         </div>

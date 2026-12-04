@@ -139,7 +139,11 @@ def test_backoff_and_its_curve_survive_restarts(tmp_path):
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved == {
         "version": 1,
-        "items": {"thing": {"attempts": 1, "last_attempt_at": 1000.0}},
+        "items": {"thing": {
+            "attempts": 1, "last_attempt_at": 1000.0,
+            # 失败原因一起落盘：页面要回答「为什么还没产出」，重启后不能只剩「退避重试」
+            "last_error": "账本残缺",
+        }},
     }, "落盘的是墙钟时间戳；next_attempt_at 必须由退避曲线推导，不能另存一份"
 
     clock.advance(60)
@@ -894,3 +898,43 @@ def test_etf_intraday_produce_goes_through_run_tracked(fixed_today, tmp_path, mo
 
     assert item.produce() is True
     assert seen == {"label": "etf_intraday", "kind": "etf_intraday"}
+
+
+# ── 最近一轮结论快照（数据页的今日读模型直接读它） ─────────────────────
+
+def test_tick_snapshots_rows_with_label_and_failure_reason(tmp_path):
+    """读模型要能回答「这项现在什么状态、为什么还没产出」，快照必须带 label 与原因。"""
+    clock = _Clock()
+    ok_item, _ = _item(id="ok", label="已产出")
+    ok_item = Item(
+        id="ok", label="已产出", due=lambda: (True, ""),
+        verify=lambda: True, produce=lambda: True, busy=lambda: False,
+    )
+    bad_item, _ = _item(id="bad", label="会失败", produce=lambda: False)
+    rec = Reconciler([ok_item, bad_item], clock=clock, state_path=tmp_path / "s.json")
+
+    rec.tick()
+
+    rows = {r["id"]: r for r in rec.last_rows}
+    assert rows["ok"]["label"] == "已产出"
+    assert rows["ok"]["action"] == "ready"
+    assert rows["bad"]["action"] == "failed"
+    assert rows["bad"]["last_error"]
+    assert rec.last_tick_at == clock.now
+
+
+def test_failure_reason_survives_restart(tmp_path):
+    """退避状态跨重启读回时，失败原因不能丢 —— 否则页面只剩「退避重试」四个字。"""
+    path = tmp_path / "s.json"
+    clock = _Clock()
+    bad_item, _ = _item(id="bad", label="会失败", produce=lambda: False)
+    Reconciler([bad_item], clock=clock, state_path=path).tick()
+
+    reloaded = Reconciler([bad_item], clock=clock, state_path=path)
+    rows = {r["id"]: r for r in reloaded.last_rows}
+    # last_rows 是内存快照，重启后为空；原因通过 state 读回，下一轮 tick 才能带上。
+    assert rows == {}
+    state = reloaded._state("bad")
+    assert state.last_error
+    reloaded.tick()
+    assert {r["id"]: r for r in reloaded.last_rows}["bad"]["last_error"] == state.last_error
