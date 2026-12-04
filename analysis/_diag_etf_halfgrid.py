@@ -17,6 +17,7 @@ analysis/_diag_etf_halfgrid_result.json
 """
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -34,7 +35,15 @@ GRID = 0.05          # 补仓触发：较首买价再跌 5%
 
 
 def main() -> None:
-    d = (pl.read_parquet(DATA / "backfill_20261117" / "etf_daily_full.parquet")
+    ap = argparse.ArgumentParser(description="半仓+网格 vs 满仓：20 日持有交换比")
+    ap.add_argument("--data", default=str(DATA / "backfill_20261117" / "etf_daily_full.parquet"),
+                    help="ETF 日线全量快照路径")
+    ap.add_argument("--out", default=str(OUT), help="结果 JSON 输出路径")
+    ap.add_argument("--exclude-jumps", action="store_true",
+                    help="剔除历史上存在单日 >20%% 跳变（份额拆分/分红）的标的；"
+                         "此类标的的 dd52 是假的，会被误判为深度回撤买点")
+    args = ap.parse_args()
+    d = (pl.read_parquet(args.data)
          .filter(pl.col("close") > 0, pl.col("amount") > 0)
          .sort(["symbol", "date"]))
     d = d.with_columns([
@@ -45,6 +54,11 @@ def main() -> None:
         (pl.col("ret1").abs() <= 0.20).alias("clean"),
         (pl.col("close") / pl.col("close").rolling_max(252).over("symbol") - 1).alias("dd52"),
     )
+    if args.exclude_jumps:
+        # 份额拆分会让 close 单日腰斩，rolling_max 仍记着拆分前的高价，
+        # 于是 dd52 变成 −80% 的假深度回撤，被当成买点。整只剔除，不做日级修补。
+        jump = d.filter(pl.col("ret1").abs() > 0.20).select("symbol").unique()
+        d = d.join(jump, on="symbol", how="anti")
     eps = (d.filter(pl.col("dd52") <= DD_TRIGGER, pl.col("amt20") >= MIN_AMT20, pl.col("clean"))
            .with_columns(pl.col("dd52").shift(1).over("symbol").alias("prev_dd"))
            .filter(pl.col("prev_dd").is_null() | (pl.col("prev_dd") > DD_TRIGGER))
@@ -134,7 +148,7 @@ def main() -> None:
             C_mae=round(float(sub["maeC"].median()) * 100, 2),
         )
 
-    OUT.write_text(json.dumps(res, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
+    Path(args.out).write_text(json.dumps(res, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
 
