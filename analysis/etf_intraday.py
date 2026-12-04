@@ -51,7 +51,7 @@ OUT_DIR = DATA / "etf_intraday"
 OUT = OUT_DIR / "latest.json"
 
 MIN_AMT_5M = 2.0e7          # 5min 面板的当日成交额门槛
-MIN_AMT_DAILY = 2.0e7       # ETF 池的 20 日均成交额门槛
+MIN_AMT_DAILY = 2.0e7       # 载体门槛：近 45 自然日成交额**中位数** ≥2,000 万（≥10 个交易日）
 MIN_BARS = 46
 RNG = np.random.default_rng(20261203)
 

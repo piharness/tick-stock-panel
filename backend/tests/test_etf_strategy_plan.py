@@ -83,11 +83,26 @@ def test_split_shares_zero_price_is_safe():
 def test_plan_never_exceeds_free_slots():
     layer = dict(rows=[cand(f"行业{i}", -0.40 - i / 100) for i in range(6)])
     pool = [carrier_row(f"行业{i}", f"51200{i}", 1.0 + i / 10, 5.0) for i in range(6)]
-    plan = S.plan(layer, pool, account(600_000, [dict(industry="老仓")] * 2))
+    # 两个行业 = 两格；同一行业拆成多只载体仍只占一格（见下一条测试）
+    held = [dict(industry="老仓A"), dict(industry="老仓B")]
+    plan = S.plan(layer, pool, account(600_000, held))
     assert plan["budget"]["free_slots"] == 4
     assert len(plan["orders"]) == 4                     # 只剩 4 格
     assert len(plan["skipped"]) == 2
     assert all("格位已满" in s["why"] for s in plan["skipped"])
+
+
+def test_plan_counts_slots_by_industry_not_by_leg():
+    """一格拆 2 只载体（2026-12-04 的 12 条腿）：2 笔同行业只占 1 格。"""
+    layer = dict(rows=[cand("军工", -0.42), cand("电子", -0.41)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0),
+            carrier_row("电子", "588170", 1.2, 8.0)]
+    held = [dict(industry="军工", symbol="512710", value=1.0, cost=1.0, held=3, remaining=17),
+            dict(industry="军工", symbol="512660", value=1.0, cost=1.0, held=3, remaining=17)]
+    plan = S.plan(layer, pool, account(600_000, held))
+    assert plan["budget"]["used_slots"] == 1
+    assert plan["budget"]["free_slots"] == 5
+    assert [o["industry"] for o in plan["orders"]] == ["电子"]
 
 
 def test_plan_skips_held_industry():

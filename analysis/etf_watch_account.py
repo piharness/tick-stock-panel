@@ -43,6 +43,55 @@ DEF_NAME = "511010 国债ETF国泰"
 BOND_ALIGN_MIN = 3_000.0   # 债券对齐阈值：差额低于此不动（最低佣金 0.3 元在碎单上放大费率；纸面/实盘由此最多差 0.5% 权益）
 ENTRY_CAP = 1.03           # 次日开盘限价 = 信号收盘 ×1.03；改它 = 改执行规则，必须重开预注册
 ADOPTION = "2026-11-20"      # 启用日前最后一个收盘（账户以全现金存在于该日）
+EQ_TOL = 2.0                 # 恒等式容差：逐项四舍五入到元，最多差 1–2 元
+LEG1_TOL = 1.0               # 腿1 汇总 vs 持仓求和
+
+
+def state_errors(state: dict) -> list[str]:
+    """账户快照自检：恒等式 + 腿1 汇总与持仓明细一致。
+
+    2026-12-04 的「清空只做了一半」就是这两个字段分家：positions 空了、
+    leg1.value 还是 224,919。写入前不检，这种快照会一路喂给预算与现金腿。
+    """
+    st = state or {}
+    eq = float(st.get("equity") or 0.0)
+    cash = float(st.get("cash") or 0.0)
+    dv = float((st.get("defensive") or {}).get("value") or 0.0)
+    leg = st.get("leg1") or {}
+    lv = float(leg.get("value") or 0.0)
+    pos_sum = sum(float(p.get("value") or 0.0) for p in (leg.get("positions") or []))
+    errs: list[str] = []
+    if abs(eq - (cash + dv + lv)) > EQ_TOL:
+        errs.append(f"恒等式破了：权益 {eq:,.0f} ≠ 现金 {cash:,.0f} + 债券 {dv:,.0f} + 腿1 {lv:,.0f}"
+                    f"（差 {eq - (cash + dv + lv):+,.0f}）")
+    if abs(lv - pos_sum) > LEG1_TOL:
+        errs.append(f"腿1 汇总与持仓不一致：value {lv:,.0f} ≠ positions 求和 {pos_sum:,.0f}"
+                    f"（{len(leg.get('positions') or [])} 笔）")
+    return errs
+
+
+def replay_guard(prev: dict, force: bool) -> str | None:
+    """手工重置过的账户，禁止被一次重放静默覆盖。
+
+    重放从 ADOPTION 全量跑，不知道「事实账已被清空」；下一次运行会把重置前的
+    持仓原样带回来（实测 2026-12-04：2 笔 / 223,343 元），权益与现金腿一起被改。
+    """
+    if force:
+        return None
+    meta = (prev or {}).get("meta") or {}
+    at = meta.get("reset_at") or meta.get("cleared_at")
+    if not at:
+        return None
+    st = (prev or {}).get("state") or {}
+    leg = st.get("leg1") or {}
+    return (
+        f"account.json 带手工重置标记（{at}），拒绝全量重放：\n"
+        f"  当前快照 权益 {float(st.get('equity') or 0):,.0f} / 腿1 {float(leg.get('value') or 0):,.0f}"
+        f" / 持仓 {len(leg.get('positions') or [])} 笔\n"
+        "  重放会复活重置前持仓并覆盖手工账（2026-12-04 实测会带回 2 笔 / 223,343 元）。\n"
+        "  确认要丢弃手工账并重放：加 --force-replay；只想更新事实账：手工改 positions/cash/leg1 三处，"
+        "三者的恒等式由 state_errors 校验。"
+    )
 
 
 def load_world():
@@ -159,7 +208,19 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--init", type=float, default=600_000.0, help="初始资金（纸面账户，默认 60 万；改它等于改账户规模）")
     ap.add_argument("--adoption", type=str, default=ADOPTION)
+    ap.add_argument("--force-replay", action="store_true",
+                    help="丢弃手工重置标记，从启用日全量重放（会复活重置前持仓，确认后再用）")
     args = ap.parse_args()
+
+    prev: dict = {}
+    if OUT.exists():
+        try:
+            prev = json.loads(OUT.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prev = {}
+    blocked = replay_guard(prev, args.force_replay)
+    if blocked:
+        raise SystemExit(blocked)
 
     d, mats, sessions_all, ev, matrix_end = load_world()
     adoption = pd.Timestamp(args.adoption)
@@ -235,6 +296,9 @@ def main() -> None:
         "instructions": instructions,
         "equity_tail": [[str(t.date()), round(float(v), 0)] for t, v in r["equity"].tail(5).items()],
     }
+    errs = state_errors(out["state"])
+    if errs:
+        raise SystemExit("账户快照自检失败（不写盘）：\n  - " + "\n  - ".join(errs))
     OUT.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
     print(f"写入 {OUT.relative_to(ROOT)}  asof={out['asof']}")
     print(f"权益 {eq:,.0f} = 现金 {out['state']['cash']:,.0f} + 债券 {out['state']['defensive']['value']:,.0f}"

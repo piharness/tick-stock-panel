@@ -43,16 +43,38 @@ def fee(amount: float) -> float:
     return round(max(amount * FEE_RATE, FEE_MIN), 2)
 
 
+def _lot_count(target: float, price: float, avail: float) -> int:
+    """整手数：就近取整，但**绝不超出可用现金**。
+
+    bond_w<100% 时就近取整是对的（偏离由整手粒度解释）；
+    bond_w=100% 时就近会多买一手（620,777/141.618 → 43.8 手 → 44 手 = 623,119，
+    比权益还多），所以第二手只在装得下时才加。
+    """
+    if price <= 0:
+        return 0
+    raw = target / price / LOT
+    lots = max(int(raw), 0)
+    nxt = lots + 1
+    if (nxt * LOT * price <= avail + 1e-6
+            and abs(nxt * LOT * price - target) < abs(lots * LOT * price - target)):
+        lots = nxt
+    return lots
+
+
 def plan(equity: float, leg1: float, bond_w: float,
          p_bond: float, p_short: float) -> dict:
     """纯函数：给定权益、腿1、价格，算出两份订单。所有取整只在这里发生一次。"""
     avail = max(equity - leg1, 0.0)
     bond_target = equity * bond_w
-    lots = max(int(round(bond_target / p_bond / LOT)), 0) if p_bond > 0 else 0
-    shares_bond = lots * LOT
+    shares_bond = _lot_count(bond_target, p_bond, avail) * LOT
     amount_bond = shares_bond * p_bond
     left = avail - amount_bond
-    shares_short = max(int(left // p_short // LOT), 0) * LOT if p_short > 0 else 0
+    # bond_w=100% 时不留短融：整手装不下的余款只能留现金，
+    # 再买短融等于把「全债」偷偷改成「债+短融」。
+    if bond_w >= 1.0 - 1e-9:
+        shares_short = 0
+    else:
+        shares_short = max(int(left // p_short // LOT), 0) * LOT if p_short > 0 else 0
     amount_short = shares_short * p_short
     residual = left - amount_short
     deviation = amount_bond - bond_target
@@ -100,6 +122,19 @@ def read_account() -> dict:
     return {}
 
 
+def leg1_from_state(state: dict) -> float:
+    """腿1 市值只从**持仓明细**求和，不读汇总字段。
+
+    2026-12-04 清空只清了 positions、没清 leg1.value，汇总字段停在 224,919，
+    「可用」被算成 395,858（实际 620,777）。持仓是事实，汇总是展示值，
+    任何读侧都不许拿汇总值反推可用资金。
+    """
+    leg = (state or {}).get("leg1") or {}
+    if "positions" in leg:
+        return sum(float(p.get("value") or 0.0) for p in (leg.get("positions") or []))
+    return float(leg.get("value") or 0.0)  # 兼容没有 positions 的旧快照
+
+
 def build(equity: float | None = None, leg1: float | None = None,
           bond_w: float = BOND_W, prices: dict | None = None,
           asof: str | None = None, write: bool = True) -> dict:
@@ -108,7 +143,7 @@ def build(equity: float | None = None, leg1: float | None = None,
     if equity is None:
         equity = float(st.get("equity") or 0.0)
     if leg1 is None:
-        leg1 = float(st.get("leg1", {}).get("value") or 0.0)
+        leg1 = leg1_from_state(st)
     if equity <= 0:
         raise SystemExit("没有可用权益：先跑 analysis/etf_watch_account.py，或用 --equity 指定")
     src = {"asof": asof, "prices": prices}

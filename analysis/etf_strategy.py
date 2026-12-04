@@ -43,7 +43,7 @@ HOLD_DAYS = 20            # 固定持有
 LIMIT_PREMIUM = 0.03      # 次日开盘限价 = 信号收盘 × 1.03
 CARRIERS_PER_ORDER = 2    # 载体拆 2 只（方差，不是 alpha）
 LOT = 100                 # ETF 最小 100 份
-MIN_AMT_YI = 0.5          # F6：单只 ETF 20 日均成交额 5,000 万
+MIN_AMT_YI = 0.5          # F6：单只 ETF 近 45 自然日成交额中位数 ≥5,000 万（etf_pool 口径，非 20 日均值）
 
 
 def budget(equity: float, used_slots: int, *, slots: int = SLOTS) -> dict:
@@ -102,7 +102,9 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     equity = float(state.get("equity") or 0)
     positions = ((state.get("leg1") or {}).get("positions") or [])
     held = {str(p.get("industry")) for p in positions if p.get("industry")}
-    bud = budget(equity, len(positions), slots=slots)
+    # 格位按**行业**数，不按持仓笔数：一个格子可能拆成 2 只载体（2026-12-04 的 12 条腿），
+    # 按笔数会把 6 格算成 12 格已用，后续计划永久 0 格。
+    bud = budget(equity, len(held), slots=slots)
 
     cands = [r for r in (layer.get("rows") or [])
              if r.get("verdict") in ("核心", "卫星")]
