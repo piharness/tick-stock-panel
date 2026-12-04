@@ -1,6 +1,6 @@
 {
   "etf_meta": {
-    "n_sym": 715,
+    "n_sym": 716,
     "n_days": 29,
     "n_unit": 5700,
     "n_bars": 273358,
@@ -2091,6 +2091,71 @@
         "post_med_bp": 168.3,
         "post_win": 81.3,
         "net_bp": 307.4
+      }
+    ],
+    "limit_sell_vs_open": [
+      {
+        "x": 0,
+        "hit": 100.0,
+        "vs_close_med": 10.4,
+        "vs_close_mean": 0.4,
+        "win": 50.6
+      },
+      {
+        "x": 5,
+        "hit": 93.5,
+        "vs_close_med": 5.0,
+        "vs_close_mean": -12.1,
+        "win": 50.1
+      },
+      {
+        "x": 10,
+        "hit": 92.8,
+        "vs_close_med": 1.6,
+        "vs_close_mean": -8.7,
+        "win": 50.2
+      },
+      {
+        "x": 15,
+        "hit": 90.9,
+        "vs_close_med": 0.6,
+        "vs_close_mean": -9.4,
+        "win": 50.2
+      },
+      {
+        "x": 20,
+        "hit": 89.1,
+        "vs_close_med": 1.5,
+        "vs_close_mean": -8.5,
+        "win": 50.2
+      },
+      {
+        "x": 30,
+        "hit": 85.2,
+        "vs_close_med": 0.3,
+        "vs_close_mean": -8.1,
+        "win": 50.1
+      },
+      {
+        "x": 50,
+        "hit": 77.4,
+        "vs_close_med": 0.7,
+        "vs_close_mean": -10.7,
+        "win": 50.2
+      },
+      {
+        "x": 80,
+        "hit": 66.9,
+        "vs_close_med": 0.9,
+        "vs_close_mean": -12.4,
+        "win": 50.1
+      },
+      {
+        "x": 120,
+        "hit": 55.0,
+        "vs_close_med": -1.2,
+        "vs_close_mean": -13.8,
+        "win": 49.6
       }
     ],
     "limit_buy_vs_open": [
@@ -4460,6 +4525,71 @@
         "post_med_bp": 164.4,
         "post_win": 84.6,
         "net_bp": 349.0
+      }
+    ],
+    "limit_sell_vs_open": [
+      {
+        "x": 0,
+        "hit": 100.0,
+        "vs_close_med": -6.6,
+        "vs_close_mean": -5.4,
+        "win": 48.2
+      },
+      {
+        "x": 5,
+        "hit": 95.5,
+        "vs_close_med": -18.0,
+        "vs_close_mean": -16.6,
+        "win": 47.4
+      },
+      {
+        "x": 10,
+        "hit": 94.5,
+        "vs_close_med": -16.1,
+        "vs_close_mean": -14.6,
+        "win": 47.5
+      },
+      {
+        "x": 15,
+        "hit": 93.4,
+        "vs_close_med": -14.8,
+        "vs_close_mean": -13.1,
+        "win": 47.6
+      },
+      {
+        "x": 20,
+        "hit": 92.2,
+        "vs_close_med": -13.8,
+        "vs_close_mean": -11.7,
+        "win": 47.8
+      },
+      {
+        "x": 30,
+        "hit": 89.7,
+        "vs_close_med": -12.2,
+        "vs_close_mean": -9.4,
+        "win": 47.9
+      },
+      {
+        "x": 50,
+        "hit": 84.3,
+        "vs_close_med": -10.0,
+        "vs_close_mean": -6.1,
+        "win": 48.2
+      },
+      {
+        "x": 80,
+        "hit": 76.4,
+        "vs_close_med": -7.7,
+        "vs_close_mean": -2.8,
+        "win": 48.6
+      },
+      {
+        "x": 120,
+        "hit": 66.8,
+        "vs_close_med": -3.8,
+        "vs_close_mean": 1.8,
+        "win": 49.3
       }
     ],
     "limit_buy_vs_open": [

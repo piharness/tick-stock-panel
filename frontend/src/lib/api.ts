@@ -7808,6 +7808,7 @@ export interface EtfIntradayPayload {
   windows: Record<string, { mean: number; lo: number; hi: number; p_le0: number; months: number; n: number }>
   range: { rng_bp: number; close_off_low_bp: number; open_off_low_bp: number; close_pos: number; up_share: number }
   limit_buy: { x: number; hit: number; imp_filled: number | null; post_med_bp: number | null; net_bp: number | null }[]
+  limit_sell?: { x: number; hit: number; vs_close_med: number | null; vs_close_mean: number | null; win: number | null }[]
   f30_cond: {
     tag: string; n: number; f30_bp: number; dev10_bp: number
     rest_mean_bp: number; rest_med_bp: number; rest_win: number; rest_p10: number; rest_p90: number

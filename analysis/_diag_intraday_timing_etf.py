@@ -368,6 +368,27 @@ def analyse(unit: pl.DataFrame, bars: pl.DataFrame) -> dict:
                           net_bp=round(float((h["imp"] + h["post"]).mean()), 1) if h.height else None))
     res["limit_sell_vs_vwap"] = lim_s
 
+    # 以开盘价为锚的高抛——事前可知。上一条拿当日 VWAP 做锚，而 VWAP 收盘后才算得出，
+    # 挂单价等于偷看未来；且 imp（相对 VWAP）与 post（相对收盘）基准不同，相加口径不成立。
+    # 这里只报一个数：卖价相对收盘的偏离，即「高抛 vs 一直持有到收盘」。
+    lim_so = []
+    for x in [0, 5, 10, 15, 20, 30, 50, 80, 120]:
+        tgt = pl.col("o") * (1 + x / 1e4)
+        fill = pl.max_horizontal(tgt, pl.col("o"))
+        s = unit.select([
+            (pl.col("h") >= tgt).cast(pl.Float64).alias("hit"),
+            ((fill / pl.col("c") - 1) * 1e4).alias("vs_close"),
+        ]).drop_nulls()
+        h = s.filter(pl.col("hit") > 0)
+        lim_so.append(dict(
+            x=x,
+            hit=round(float(s["hit"].mean()) * 100, 1),
+            vs_close_med=round(float(h["vs_close"].median()), 1) if h.height else None,
+            vs_close_mean=round(float(h["vs_close"].mean()), 1) if h.height else None,
+            win=round(float((h["vs_close"] > 0).mean()) * 100, 1) if h.height else None,
+        ))
+    res["limit_sell_vs_open"] = lim_so
+
     # 以开盘价为基准（事前可知）
     lim_o = []
     for x in [0, 5, 10, 15, 20, 30, 50, 80, 120]:

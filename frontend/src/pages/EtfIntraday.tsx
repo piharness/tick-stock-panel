@@ -615,6 +615,9 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
       </div>
 
       {/* 交互曲线：整体 + 选中行业覆盖，标注最佳买/卖点 */}
+      <details className="border-t border-border/60 pt-2">
+        <summary className="cursor-pointer text-[11px] text-muted hover:text-text">已证伪 · 各时点相对收盘的偏离（展开看形状）</summary>
+        <div className="mt-2">
       <Panel title="各时点成交价相对当日收盘的偏离" hint="0 线 = 当日收盘 · 蓝=整体 · 橙虚线=选中行业" flush>
         <div className="px-3 pt-2 pb-1">
           <TimingDeviationChart pooled={d.by_time} industry={indTiming ?? null} buy={curBuy} sell={curSell} />
@@ -636,9 +639,10 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
           ) : null}
         </div>
       </Panel>
+        </div>
+      </details>
 
-
-      <Panel title="限价单：挂多低能成交，成交后怎样" hint="以开盘价为基准向下挂" flush>
+      <Panel title="低吸：挂多低能成交" hint="被动挂单（maker）· 以开盘价向下挂" flush>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -665,6 +669,41 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
         </div>
         <div className="px-3 py-2 text-[11px] text-muted border-t border-border">
           挂得越低，接到的是越弱的标的。−30bp 档成交率 86%，但成交后中位还要再跌 —— 「买到便宜」与「买在低点」是两件事。
+        </div>
+      </Panel>
+
+      <Panel title="高抛：挂多高能成交" hint="被动挂单（maker）· 以开盘价为锚向上挂" tone="warn" flush>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <Th align="left">挂单价</Th>
+                <Th>成交率</Th>
+                <Th>卖价 vs 收盘（中位）</Th>
+                <Th>均值</Th>
+                <Th>胜率</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {(d.limit_sell ?? []).map(r => (
+                <tr key={r.x}>
+                  <Td align="left" className="tabular-nums">{r.x === 0 ? '开盘价' : `+${r.x}bp`}</Td>
+                  <Td>{pct(r.hit)}</Td>
+                  <Td><Signed v={r.vs_close_med} /></Td>
+                  <Td><Signed v={r.vs_close_mean} /></Td>
+                  <Td>{pct(r.win)}</Td>
+                </tr>
+              ))}
+              {(d.limit_sell ?? []).length === 0 && (
+                <tr><Td align="left" className="text-muted">样本未产出（需重跑 etf_intraday.py）</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="px-3 py-2 text-[11px] text-muted border-t border-border">
+          挂得越高，成交后价格往往还在涨：中位只剩 0–10bp，<b className="text-text">均值全为负</b>，胜率 50%。
+          个股 27 个月复算更差（中位 −4 ~ −18bp）。<b className="text-text">低吸有正优势、高抛没有</b>——
+          这不是两个对称的机会，别把「低吸的验证结果」直接套到高抛上。
         </div>
       </Panel>
 
@@ -729,12 +768,13 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
 
   return (
     <div className="space-y-4">
-      <Callout tone="accent" icon={Clock}>
-        <b>T+1 决定了形状的定义。</b>当日买入不可当日卖出，日内 T 只能是「先卖旧仓 → 尾盘买回」。
-        所以衡量的不是「低买高卖」，而是<b>「11:30 卖、14:45 买回」的价差</b>。
-        <span className="block mt-1 text-warning">
-          但这条已经在「策略」页被证伪：价差与当日涨跌的相关性是 −0.75，涨日 −74bp、跌日 +80bp，
-          毛 8bp 低于双边成本 12bp。<b>下面的表只作研究读留存，不是操作建议。</b>
+      <Callout tone="warn" icon={AlertTriangle}>
+        <b>这一页是存档，不是操作建议。</b>四格、个股机制验证、行业分布都已被证伪，默认折叠。
+        要执行的只有页尾那张「执行卡」：开仓用早盘，持有期内不操作。
+        <span className="block mt-1 text-muted">
+          注：原页写「T+1 决定形状——当日买入不可当日卖出」，但场内 ETF 为 T+0，该前提待确认；
+          相关推导只作历史存档，<b className="text-text">不构成对「低买高卖」本身的否定</b>——
+          被证伪的是「11:30 卖 / 14:45 买回」这个特定动作，不是被动挂单。
         </span>
       </Callout>
 
@@ -759,6 +799,9 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
         ]}
       />
 
+      <details className="border-t border-border/60 pt-2">
+        <summary className="cursor-pointer text-[11px] text-muted hover:text-text">已证伪 · 四格形状（展开看证据）</summary>
+        <div className="mt-2">
       <Panel title="四格：早盘涨跌 × 上午是否续创新高" hint="两个条件都可事前判定" flush>
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -798,6 +841,8 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
           不要用全天最高点判定 —— 那是偷看下午。
         </div>
       </Panel>
+        </div>
+      </details>
 
       {tss && (
         <Panel title="机制验证：把「四格」拿到个股 27 个月复算" hint="analysis/_diag_t_shape_stock.py · 研究快照" tone="warn" flush>
@@ -843,6 +888,9 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
         </Panel>
       )}
 
+      <details className="border-t border-border/60 pt-2">
+        <summary className="cursor-pointer text-[11px] text-muted hover:text-text">已证伪 · 日内 T 的行业分布（展开看证据）</summary>
+        <div className="mt-2">
       <Panel title="日内 T 的行业分布（已证伪 · 仅存档）" hint="全样本 d = 11:30/14:45 − 1 · 强度随市场状态走，不是稳定结构" tone="warn" flush>
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -882,6 +930,8 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
           「振幅大」不等于「能做 T」：银行振幅 192bp、d 是 −20.8bp，因为它日内单边，卖了买不回来。
         </div>
       </Panel>
+        </div>
+      </details>
 
       <Panel title="执行卡" hint="开仓用早盘，不做日内 T" flush>
         <table className="w-full">

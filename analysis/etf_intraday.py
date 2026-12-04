@@ -662,6 +662,9 @@ def main() -> None:
         windows=analysis.get("paired", {}),
         range=analysis["range"],
         limit_buy=analysis["limit_buy_vs_open"],
+        # 高抛的对称口径：以开盘价为锚（事前可知）。不要用 limit_sell_vs_vwap——
+        # 那条的锚是当日全天 VWAP，收盘后才算得出，挂单价等于偷看未来。
+        limit_sell=analysis.get("limit_sell_vs_open"),
         f30_cond=analysis["f30_cond"],
         month_consistency=analysis["month_sign_consistency"],
         shape=shape,
