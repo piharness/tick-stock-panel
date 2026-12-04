@@ -121,9 +121,13 @@ def test_roles_missing_seal_sorts_last():
     assert vanguard["symbol"] == "b"
 
 
-def test_roles_cap_rear():
-    stocks = [_stock(f"s{i}", 1, 1e8 - i, "10:00") for i in range(20)]
-    leader, vanguard, rear = sf.assign_roles(stocks)
+def test_roles_cap_rear_only_for_pathological_concepts():
+    """正常战场（≤20 只）后排必须全列，用户要看具体标的；只有病态概念才折叠。"""
+    normal = [_stock(f"n{i}", 1, 1e8 - i, "10:00") for i in range(20)]
+    assert len(sf.assign_roles(normal)[2]) == 18
+
+    huge = [_stock(f"h{i}", 1, 1e9 - i, "10:00") for i in range(60)]
+    leader, vanguard, rear = sf.assign_roles(huge)
     assert len(rear) == sf.MAX_REAR
     assert len({leader["symbol"], vanguard["symbol"]} | {s["symbol"] for s in rear}) == 2 + sf.MAX_REAR
 
