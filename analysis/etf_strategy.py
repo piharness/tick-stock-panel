@@ -46,18 +46,24 @@ LOT = 100                 # ETF 最小 100 份
 MIN_AMT_YI = 0.5          # F6：单只 ETF 近 45 自然日成交额中位数 ≥5,000 万（etf_pool 口径，非 20 日均值）
 
 
-def budget(equity: float, used_slots: int, *, slots: int = SLOTS) -> dict:
-    """今天还有几格、每格多少钱。`used_slots` 由账户持仓决定，不由候选数决定。"""
+def budget(equity: float, used_slots: int, *, slots: int = SLOTS,
+           frozen: str | None = None) -> dict:
+    """今天还有几格、每格多少钱。`used_slots` 由账户持仓决定，不由候选数决定。
+
+    `frozen` 非空 = 事实账待回写（已成交但还没记进 positions）：格位一律不开。
+    钱已经花出去了，按空仓算会把同一笔现金再分配一次。
+    """
     equity = float(equity or 0)
     used = max(0, min(int(used_slots), slots))
     slot = equity / slots if slots else 0.0
-    free = slots - used
+    free = 0 if frozen else slots - used
     return dict(equity=round(equity, 2), slots=slots, slot_amount=round(slot, 2),
                 used_slots=used, free_slots=free,
                 free_amount=round(slot * free, 2),
                 leg1_value=round(slot * used, 2),
                 # 剩余资金按契约去买国债，不是空着
-                defensive_target=round(equity - slot * used, 2))
+                defensive_target=round(equity - slot * used, 2),
+                frozen=frozen)
 
 
 def _carriers_for(industry: str, pool: Iterable[dict], k: int = CARRIERS_PER_ORDER) -> list[dict]:
@@ -126,7 +132,12 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     # 按笔数会把 6 格算成 12 格已用，后续计划永久 0 格。
     # 已成交但事实账还没回写的意向也占格：钱已经花出去了，不能当自由格再分配。
     committed = held | {ind for ind, st in ordered.items() if st == "filled"}
-    bud = budget(equity, len(committed), slots=slots)
+    pending = ((account or {}).get("meta") or {}).get("pending_fills") or {}
+    frozen = ""
+    if pending:
+        n = pending.get("legs")
+        frozen = f"事实账待回写{f'（{n} 条腿）' if n else ''}，先不开新格"
+    bud = budget(equity, len(committed), slots=slots, frozen=frozen or None)
 
     cands = [r for r in (layer.get("rows") or [])
              if r.get("verdict") in ("核心", "卫星")]
@@ -145,6 +156,9 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
             why = ("已成交待回写事实账（不重出）" if ordered[ind] == "filled"
                    else "已挂单未成交（未成交即放弃，不重出）")
             skipped.append(dict(industry=ind, why=why))
+            continue
+        if bud.get("frozen"):
+            skipped.append(dict(industry=ind, why=bud["frozen"]))
             continue
         if free <= 0:
             skipped.append(dict(industry=ind, why=f"格位已满（{slots} 格）—— 等下一轮回补或到期腾格"))

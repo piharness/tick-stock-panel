@@ -251,3 +251,14 @@ def test_filled_intent_blocks_without_position():
     assert plan["orders"] == []
     assert plan["budget"]["used_slots"] == 1          # 钱已花出去，不能当自由格
     assert any("已成交待回写" in s["why"] for s in plan["skipped"])
+
+
+def test_pending_fills_freezes_new_entries():
+    """事实账待回写时不开新格：否则会拿已经花掉的现金再开一格。"""
+    layer = _layer("2026-12-04", ["军工"])
+    acc = account(620_777.0)
+    acc["meta"] = dict(pending_fills=dict(asof="2026-12-04", legs=12))
+    plan = S.plan(layer, _pool(["军工"]), acc)
+    assert plan["orders"] == []
+    assert plan["budget"]["free_slots"] == 0
+    assert "待回写" in plan["skipped"][0]["why"]
