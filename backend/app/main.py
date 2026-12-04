@@ -46,6 +46,7 @@ from app.api import (
     pages_admin,
     paper,
     pipeline,
+    playbook,
     position_art,
     position_policies,
     regime,
@@ -885,6 +886,7 @@ app.include_router(rps.router)
 app.include_router(sector_rotation.router)
 app.include_router(shortline_radar.router)
 app.include_router(shortline_radar.legacy_router)
+app.include_router(playbook.router)
 
 # 二次开发路由与小粒度策略在所有核心路由后注册, 禁止覆盖核心路径。
 extension_registry, extension_load_errors = configure_backend_extensions(app)

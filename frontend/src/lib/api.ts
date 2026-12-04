@@ -1657,6 +1657,41 @@ export interface ShortlineFieldData {
   }
 }
 
+// ===== 套路裁决 =====
+/** 单个套路的每日滚动读数（页面 `/playbook` 唯一数据源）。 */
+export interface PlaybookData {
+  as_of: string | null
+  thermometer: {
+    n_days: number
+    /** 四量对次日打板收益的滚动相关系数 */
+    corr: { seal_rate: number | null; prom_1to2: number | null; premium_today: number | null; max_board: number | null }
+    latest: {
+      date: string
+      seal_rate: number | null
+      max_board: number
+      prom_1to2: number | null
+    }
+    series: Array<{ date: string; seal_rate: number | null; max_board: number; prom_1to2: number | null; premium_next: number | null }>
+  }
+  quant_seat: {
+    n: number
+    ret_next_open: number | null
+    win: number | null
+    /** 席位榜比行情晚几个交易日（龙虎榜 T+1 盘后披露的实锤） */
+    lhb_lag: number | null
+    latest_seat_date: string | null
+    series: Array<{ date: string; ret: number; win: number; n: number }>
+  }
+  bj_30cm: {
+    n: number
+    ret_next_open: number | null
+    win: number | null
+    /** 涨停池里北交所样本数（254 天 = 0，数据盲区） */
+    pool_samples: number
+    series: Array<{ date: string; ret: number; win: number; n: number }>
+  }
+}
+
 // ===== Strategy Engine =====
 /** 参数级联显隐条件 (UI 元数据, 后端原样透传)。三种形态可递归组合:
  *  { param, in } — values[param] ∈ in;  { all: [...] } — 全部成立;  { any: [...] } — 任一成立 */
@@ -6138,6 +6173,10 @@ export const api = {
   // 短线雷达：当日题材战场 + 战场内角色 + 游资席位（页面唯一数据源）
   shortlineField: (asOf?: string) =>
     request<ShortlineFieldData>(`/api/shortline-radar/battlefield${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
+
+  // 套路裁决：三个当前流行套路的每日滚动读数（页面唯一数据源）
+  playbook: (asOf?: string) =>
+    request<PlaybookData>(`/api/playbook${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
 
   reviewReportSave: (r: {
     as_of: string; focus?: string; content: string

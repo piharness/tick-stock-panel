@@ -185,6 +185,7 @@ export const QK = {
   // 短线雷达（博弈角色主场分类 + 资金位次标签）—— 日级离线计算, 不进 SSE 刷新
   shortlineRadar:       (asOf?: string) => ['shortline-radar', asOf ?? 'latest'] as const,
   shortlineField:       (asOf?: string) => ['shortline-field', asOf ?? 'latest'] as const,
+  playbook:             (asOf?: string) => ['playbook', asOf ?? 'latest'] as const,
 
   // 市场环境(Regime) — 日级离线计算, 不进 SSE 刷新
   // 历史查询键 = 实际请求三元组 (影响结果的参数全部进键): 'all' 在 coverage
