@@ -1976,9 +1976,18 @@ def _register_dragon_tiger_jobs(scheduler, repo) -> None:
 # ================================================================
 
 LIMIT_UP_POOL_JOB_ID = "limit_up_pool_daily"
+LIMIT_UP_POOL_SETTLE_JOB_ID = "limit_up_pool_daily_settle"
 LIMIT_UP_POOL_RETRY_JOB_ID = "limit_up_pool_daily_retry"
-# 收盘后即发布; 15:15 主跑, 18:20 幂等补一次（覆盖披露延迟/网络失败）
-LIMIT_UP_POOL_SLOTS = ((LIMIT_UP_POOL_JOB_ID, 15, 15), (LIMIT_UP_POOL_RETRY_JOB_ID, 18, 20))
+# 三个时点，配合 `should_replace` 的「只增不减」收敛：
+#   15:15 早看（复盘高峰），16:10 收敛（若接口有回补，这里补上），18:20 兜底。
+# 2026-12-04 实测：15:00 的 37 只就是当日终值（东财 tc=37 一致），
+# 说明涨停价由收盘集合竞价决定，收盘后即刻定稿；但接口仍可能在盘后回补个别标的，
+# 所以保留 16:10。不要为了「早」把 16:10 删掉，也不要为了「稳」把 15:15 删掉。
+LIMIT_UP_POOL_SLOTS = (
+    (LIMIT_UP_POOL_JOB_ID, 15, 15),
+    (LIMIT_UP_POOL_SETTLE_JOB_ID, 16, 10),
+    (LIMIT_UP_POOL_RETRY_JOB_ID, 18, 20),
+)
 
 
 def _run_limit_up_pool_pull(repo) -> None:
@@ -1993,19 +2002,35 @@ def _run_limit_up_pool_pull(repo) -> None:
 
         data_dir = repo.store.data_dir
         today = cn_today()
-        if svc.has_day(data_dir, today):
-            logger.info("limit_up_pool %s 已在缓存, 跳过", today)
-            return
         if _is_trading_day() is False:
             logger.info("limit_up_pool %s 休市, 跳过", today)
             return
+
+        existing = svc.load_day(data_dir, today)
         rows = svc.fetch_day(today)
         if not rows:
             logger.warning("limit_up_pool %s 拉取为空（休市或接口延迟）", today)
             return
+
+        # **只增不减**：接口在收盘后是增量发布的，15:00 抓 37 只、16:10 抓 90 只。
+        # 用「已有文件就跳过」会让先到的那份残缺快照永久生效（18:20 的补跑被挡住），
+        # 用「无脑覆盖」又会在网络抖动返回半页时把完整数据冲掉。所以按行数单调收敛。
+        if not svc.should_replace(len(existing), len(rows)):
+            if len(rows) < len(existing):
+                logger.warning(
+                    "limit_up_pool %s 本次 %s 行 < 已有 %s 行，判定为未发布完，保留已有",
+                    today, len(rows), len(existing),
+                )
+            else:
+                logger.info("limit_up_pool %s 已有 %s 行且本次相同, 跳过", today, len(existing))
+            return
+
         svc.write_day(data_dir, today, rows)
         reasons = sum(1 for r in rows if r.get("reason"))
-        logger.info("limit_up_pool %s 入库: %s 只 / %s 有原因", today, len(rows), reasons)
+        logger.info(
+            "limit_up_pool %s 入库: %s 只 / %s 有原因（原 %s 行）",
+            today, len(rows), reasons, len(existing),
+        )
     except Exception:  # 定时任务异常不得影响调度器主循环
         logger.exception("limit_up_pool scheduled pull 异常")
 

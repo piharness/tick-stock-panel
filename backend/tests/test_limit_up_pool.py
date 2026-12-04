@@ -90,3 +90,29 @@ def test_merge_reason_sources_prefers_pool():
     assert got["B"] == "只有龙虎榜"
     assert got["C"] == "只有涨停池"
     assert "D" not in got
+
+
+# ----------------------------------------------------------------------
+# 只增不减：收盘后接口是增量发布的
+# ----------------------------------------------------------------------
+def test_should_replace_is_monotonic():
+    """15:00 抓 37 只、16:10 抓 90 只 —— 必须允许后来的覆盖先到的。"""
+    assert pool.should_replace(0, 37) is True      # 首次写入
+    assert pool.should_replace(37, 90) is True     # 更完整，覆盖
+    assert pool.should_replace(37, 37) is False    # 相同，不重写
+    assert pool.should_replace(90, 37) is False    # 更少，判定未发布完，保留
+    assert pool.should_replace(0, 0) is False      # 空，不写
+    assert pool.should_replace(10, 0) is False     # 空，不覆盖
+
+
+# ----------------------------------------------------------------------
+# 只增不减：收盘后接口是增量发布的
+# ----------------------------------------------------------------------
+def test_should_replace_is_monotonic():
+    """15:00 抓 37 只、16:10 抓 90 只 —— 必须允许后来的覆盖先到的。"""
+    assert pool.should_replace(0, 37) is True      # 首次写入
+    assert pool.should_replace(37, 90) is True     # 更完整，覆盖
+    assert pool.should_replace(37, 37) is False    # 相同，不重写
+    assert pool.should_replace(90, 37) is False    # 更少，判定未发布完，保留
+    assert pool.should_replace(0, 0) is False      # 空，不写
+    assert pool.should_replace(10, 0) is False     # 空，不覆盖

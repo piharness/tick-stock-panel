@@ -323,6 +323,24 @@ def write_day(
     return path
 
 
+def should_replace(existing_rows: int, new_rows: int) -> bool:
+    """当日已落盘 N 行，新拉到 M 行时，是否写入/覆盖。
+
+    **只增不减**。同花顺的涨停池在收盘后是**增量发布**的：15:00 抓到 37 只、
+    16:10 抓到 90 只、18:20 才是完整快照。三种策略都试过：
+
+    - 「已有文件就跳过」→ 先到的残缺快照永久生效，18:20 被幂等挡住；
+    - 「无脑覆盖」→ 网络抖动返回半页时，会把已完整的 90 行冲成 37 行；
+    - **只增不减** → 行数单调收敛，重复拉取只会更好，不会更差。
+
+    代价：如果某天先写入了错误的「多几行」数据（例如接口回补了不该有的票），
+    后续更正确的少行数据不会覆盖。这种情况需要 --force 手动修，可接受。
+    """
+    if new_rows <= 0:
+        return False
+    return new_rows > existing_rows
+
+
 def load_day(data_dir: Path, trade_date: date_cls) -> dict[str, dict]:
     """页面路径：读本地一天，返回 symbol → 行。缺文件返回空字典（不现拉）。"""
     path = day_path(data_dir, trade_date)
