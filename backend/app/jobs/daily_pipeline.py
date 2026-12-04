@@ -1971,83 +1971,6 @@ def _register_dragon_tiger_jobs(scheduler, repo) -> None:
         )
 
 
-# ================================================================
-# 盘后涨停池增量 (data/limit_up_pool/date=*.parquet)
-# ================================================================
-
-LIMIT_UP_POOL_JOB_ID = "limit_up_pool_daily"
-LIMIT_UP_POOL_SETTLE_JOB_ID = "limit_up_pool_daily_settle"
-LIMIT_UP_POOL_RETRY_JOB_ID = "limit_up_pool_daily_retry"
-# 三个时点，配合 `should_replace` 的「只增不减」收敛：
-#   15:15 早看（复盘高峰），16:10 收敛（若接口有回补，这里补上），18:20 兜底。
-# 2026-12-04 实测：15:00 的 37 只就是当日终值（东财 tc=37 一致），
-# 说明涨停价由收盘集合竞价决定，收盘后即刻定稿；但接口仍可能在盘后回补个别标的，
-# 所以保留 16:10。不要为了「早」把 16:10 删掉，也不要为了「稳」把 15:15 删掉。
-LIMIT_UP_POOL_SLOTS = (
-    (LIMIT_UP_POOL_JOB_ID, 15, 15),
-    (LIMIT_UP_POOL_SETTLE_JOB_ID, 16, 10),
-    (LIMIT_UP_POOL_RETRY_JOB_ID, 18, 20),
-)
-
-
-def _run_limit_up_pool_pull(repo) -> None:
-    """把当日同花顺涨停池落进本地缓存（全量涨停原因 + 首封/开板/板型/封单）。
-
-    为什么单独排 job：接口只保留近一年，漏掉的一天过了窗口就永久缺失。
-    失败不阻断主流程：页面会回落到龙虎榜原因（覆盖率降到 ~38%，但不会空白）。
-    """
-    try:
-        from app.market_time import cn_today
-        from app.services import limit_up_pool as svc
-
-        data_dir = repo.store.data_dir
-        today = cn_today()
-        if _is_trading_day() is False:
-            logger.info("limit_up_pool %s 休市, 跳过", today)
-            return
-
-        existing = svc.load_day(data_dir, today)
-        rows = svc.fetch_day(today)
-        if not rows:
-            logger.warning("limit_up_pool %s 拉取为空（休市或接口延迟）", today)
-            return
-
-        # **只增不减**：接口在收盘后是增量发布的，15:00 抓 37 只、16:10 抓 90 只。
-        # 用「已有文件就跳过」会让先到的那份残缺快照永久生效（18:20 的补跑被挡住），
-        # 用「无脑覆盖」又会在网络抖动返回半页时把完整数据冲掉。所以按行数单调收敛。
-        if not svc.should_replace(len(existing), len(rows)):
-            if len(rows) < len(existing):
-                logger.warning(
-                    "limit_up_pool %s 本次 %s 行 < 已有 %s 行，判定为未发布完，保留已有",
-                    today, len(rows), len(existing),
-                )
-            else:
-                logger.info("limit_up_pool %s 已有 %s 行且本次相同, 跳过", today, len(existing))
-            return
-
-        svc.write_day(data_dir, today, rows)
-        reasons = sum(1 for r in rows if r.get("reason"))
-        logger.info(
-            "limit_up_pool %s 入库: %s 只 / %s 有原因（原 %s 行）",
-            today, len(rows), reasons, len(existing),
-        )
-    except Exception:  # 定时任务异常不得影响调度器主循环
-        logger.exception("limit_up_pool scheduled pull 异常")
-
-
-def _register_limit_up_pool_jobs(scheduler, repo) -> None:
-    for job_id, hour, minute in LIMIT_UP_POOL_SLOTS:
-        scheduler.add_job(
-            lambda: _run_limit_up_pool_pull(repo),
-            trigger=CronTrigger(day_of_week="mon-fri",
-                                hour=hour, minute=minute,
-                                timezone="Asia/Shanghai"),
-            id=job_id,
-            misfire_grace_time=3600,
-            replace_existing=True,
-        )
-
-
 def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
     """注册/更新定时复盘 job(工作日 mon-fri, Asia/Shanghai)。
 
@@ -2083,10 +2006,10 @@ def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
 PIPELINE_JOB_ID = "daily_pipeline"
 
 #: 盘后产出物已全部迁到 reconciler 的判据驱动（每 60s 巡检 due/verify/produce）：
-#: 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab 各是一件
-#: `Item`，没有固定时刻。15:35 的 cron 仍是管道的**主触发**（保留用户「最早启动
-#: 时刻」偏好与定时复盘的顺延语义）；`market_data` 收敛项是自愈安全网 —— 管道
-#: 被打断/软失败时无需等到次日，下一轮 tick 就补。两者都由行情写域单飞串行。
+#: 涨停池 / 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab
+#: 各是一件 `Item`，没有固定时刻。15:35 的 cron 仍是管道的**主触发**（保留用户
+#: 「最早启动时刻」偏好与定时复盘的顺延语义）；`market_data` 收敛项是自愈安全网
+#: —— 管道被打断/软失败时无需等到次日，下一轮 tick 就补。两者都由行情写域单飞串行。
 #:
 #: **龙虎榜 / 盘口定稿 / 盘前维表仍是绝对时刻任务**：它们的时点由上游披露或
 #: 用户偏好决定，与「数据齐没齐」无关，不套判据驱动。
@@ -2096,8 +2019,8 @@ def pipeline_schedule() -> dict:
     """今日自动化时刻表（**纯读**，无副作用）—— `/api/pipeline/schedule` 的数据源。
 
     只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿 / 龙虎榜）。盘后产出物
-    （名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab）已迁到
-    reconciler 判据驱动，没有固定时刻，由执行记录（source=item id）呈现。
+    （涨停池 / 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab）
+    已迁到 reconciler 判据驱动，没有固定时刻，由执行记录（source=item id）呈现。
     """
     sched = _prefs.get_pipeline_schedule()
     inst = _prefs.get_instruments_schedule()
@@ -2215,6 +2138,20 @@ def _etf_produce_busy() -> bool:
     )
 
 
+def _limit_up_pool_busy() -> bool:
+    """涨停池只写 `data/limit_up_pool`；与行情/ETF/决策域写集都不相交，但清库互斥。"""
+    from app.services.pipeline_jobs import (
+        GLOBAL_DOMAIN,
+        LIMIT_UP_POOL_DOMAIN,
+        job_store,
+    )
+
+    return (
+        job_store.active_id(LIMIT_UP_POOL_DOMAIN) is not None
+        or job_store.active_id(GLOBAL_DOMAIN) is not None
+    )
+
+
 def _stat_stamp(path: Path) -> dict | None:
     """一个上游文件的 (mtime, size)。缺失返回 None；只 stat，不读内容。"""
     try:
@@ -2293,6 +2230,102 @@ def _etf_intents(data_dir: Path) -> dict | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _limit_up_pool_reconciler_item(repo):
+    """涨停池这一件产出物的判据 —— 替代 15:15 / 16:10 / 18:20 三个「魔法时刻」。
+
+    `verify` 读 `data/limit_up_pool/date=*.parquet` 本身：非空、原因覆盖率 ≥90%、
+    且相对近 20 个已落盘交易日的行数中位数落在 [0.5×, 2×] 之内。中位数偏离只判
+    可疑并交给 reconciler 退避重拉，已落盘快照照常供页面使用，也不挡住其它产出。
+    """
+    from datetime import date as _date
+
+    from app.jobs.reconciler import Item
+    from app.services import limit_up_pool as svc
+
+    data_dir = repo.store.data_dir
+
+    def _target_day() -> _date | None:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        return _date.fromisoformat(exp) if exp else None
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if phase != "closed":
+            return False, "尚未收盘定稿"
+        if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
+            return False, "未到收盘定稿"
+        return True, ""
+
+    def _verify() -> bool:
+        day = _target_day()
+        if day is None:
+            return False
+        return svc.quality_report(data_dir, day)["ready"]
+
+    def _produce() -> bool:
+        day = _target_day()
+        if day is None:
+            return False
+
+        def _job(on_progress=None):
+            emit = on_progress or _noop
+            emit("limit_up_pool", 0, "拉取当日涨停池…")
+            before = svc.quality_report(data_dir, day)
+            rows = svc.fetch_day(day)
+            if not rows:
+                raise RuntimeError(f"{day} 拉取为空（休市或接口延迟）")
+            new_reasons = sum(1 for r in rows if r.get("reason"))
+            replaced = svc.should_replace(
+                before["rows"], len(rows),
+                existing_reasons=before["reason_rows"], new_reasons=new_reasons,
+            )
+            if replaced:
+                svc.write_day(data_dir, day, rows)
+                after = svc.quality_report(data_dir, day)
+            else:
+                after = before
+            if after["suspicious"]:
+                logger.warning(
+                    "limit_up_pool %s 可疑：%s 只 / 覆盖率 %.1%%，近 %d 日中位数 %.1f，"
+                    "已保留产出并继续退避重试",
+                    day, after["rows"], after["reason_rate"], after["median_samples"],
+                    after["median_rows"] or 0.0,
+                )
+            elif not after["ok"]:
+                logger.warning(
+                    "limit_up_pool %s 仍未达标：%s（原 %s 行 / 覆盖率 %.1%%）",
+                    day, "、".join(after["issues"]), before["rows"], before["reason_rate"],
+                )
+            else:
+                logger.info(
+                    "limit_up_pool %s 入库: %s 只 / 覆盖率 %.1%%（原 %s 行）",
+                    day, after["rows"], after["reason_rate"], before["rows"],
+                )
+            return {
+                "date": day.isoformat(),
+                "rows": after["rows"],
+                "reason_rate": after["reason_rate"],
+                "status": ("suspicious" if after["suspicious"]
+                           else "ok" if after["ready"] else "failed"),
+            }
+
+        ok = _run_tracked(_job, "limit_up_pool", kind="limit_up_pool", source="limit_up_pool")
+        # 可疑快照虽然落盘可用，但判据未通过，交给 reconciler 退避重试。
+        return ok and _verify()
+
+    return Item(
+        id="limit_up_pool", label="涨停池",
+        due=_due, verify=_verify, produce=_produce, busy=_limit_up_pool_busy,
+    )
 
 
 def _etf_watch_reconciler_item(repo):
@@ -2852,11 +2885,12 @@ def _register_reconciler(scheduler, repo, capset=None):
     """
     from app.jobs.reconciler import TICK_SECONDS, Reconciler
 
-    # 顺序有意：行情管道排最前（它是其它一切的上游），其后按依赖关系。
-    # 单个 tick 串行执行，管道那 33–73 分钟会占住这一轮，下游项本就因「上游未就绪」
-    # 判 not_due，等下一轮（60s 后）再收敛。
+    # 顺序有意：涨停池不依赖行情且页面要早看，排在可能跑 33–73 分钟的管道之前；
+    # 行情管道是其余行情下游的最前一项，其后按依赖关系。单个 tick 串行执行，管道那
+    # 33–73 分钟会占住这一轮，下游项本就因「上游未就绪」判 not_due，等下一轮再收敛。
     reconciler = Reconciler(
         [
+            _limit_up_pool_reconciler_item(repo),
             _market_data_reconciler_item(repo, capset),
             _slate_reconciler_item(repo),
             _five_min_fill_reconciler_item(repo),
@@ -2918,8 +2952,8 @@ def _sync_review_job(scheduler, repo, *, pipeline_sched: dict | None = None) -> 
 
 #: 任何配置下都必须在调度器里的 job（绝对时刻 / 间隔制注册，不随管道时刻变化）。
 #:
-#: 盘后产出物（名单 / 5min / 分钟完整性 / ETF / 雷达体检 / Lab）由 reconciler 判据
-#: 驱动，不是独立 job；管道 cron 是主触发、`market_data` 收敛项是自愈安全网。
+#: 盘后产出物（涨停池 / 名单 / 5min / 分钟完整性 / ETF / 雷达体检 / Lab）由
+#: reconciler 判据驱动，不是独立 job；管道 cron 是主触发、`market_data` 收敛项是自愈安全网。
 REQUIRED_SCHEDULER_JOBS = (
     "pre_market_instruments",
     PIPELINE_JOB_ID,
@@ -3083,10 +3117,9 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # **不随管道时刻移动**: 榜单由上游在 18:00 之后披露，与管道跑在几点无关；
     # 一年回溯窗口使漏采不可逆，所以它有自己的两个绝对时点。
     _register_dragon_tiger_jobs(scheduler, repo)
-    _register_limit_up_pool_jobs(scheduler, repo)
 
-    # 盘后产出物收敛循环：名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 /
-    # 雷达体检 / Lab / 行情管道（自愈补跑）各是一件判据驱动的产出物，每 60s 巡检。
+    # 盘后产出物收敛循环：涨停池 / 行情管道（自愈补跑）/ 名单 / 5min / 分钟完整性 /
+    # ETF 扫描 / ETF 决策台 / 雷达体检 / Lab 各是一件判据驱动的产出物，每 60s 巡检。
     _register_reconciler(scheduler, repo, capset)
 
     # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。

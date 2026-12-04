@@ -63,6 +63,9 @@ GLOBAL_DOMAIN = "global"
 #: `data/etf_watch/` 与 `data/etf_intraday/`，既不写行情 parquet，也不写名单/卡，
 #: 与 market / decision 的写集都不相交 ⇒ 独立轻量域，不进 `_HEAVY_DOMAINS`。
 ETF_DOMAIN = "etf"
+#: 涨停池产出的写域。只写 `data/limit_up_pool/`，不写行情 parquet、名单或 ETF 快照，
+#: 与 market / decision / etf 的写集都不相交 ⇒ 独立轻量域，不进 `_HEAVY_DOMAINS`。
+LIMIT_UP_POOL_DOMAIN = "limit_up_pool"
 
 _WRITE_DOMAINS: dict[str, str] = {
     "pipeline": MARKET_DOMAIN,
@@ -78,6 +81,7 @@ _WRITE_DOMAINS: dict[str, str] = {
     "slate": DECISION_DOMAIN,
     "etf_watch": ETF_DOMAIN,
     "etf_intraday": ETF_DOMAIN,
+    "limit_up_pool": LIMIT_UP_POOL_DOMAIN,
 }
 _DEFAULT_DOMAIN = MARKET_DOMAIN
 

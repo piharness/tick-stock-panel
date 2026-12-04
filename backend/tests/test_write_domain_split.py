@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import app.services.pipeline_jobs as pipeline_jobs
+from app.jobs import daily_pipeline as dp
 from app.services import heavy_job_limiter, preferences
 from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.pipeline_jobs import (
@@ -35,7 +36,6 @@ from app.services.pipeline_jobs import (
     JobStore,
     domain_of_kind,
 )
-from app.jobs import daily_pipeline as dp
 
 
 @pytest.fixture
