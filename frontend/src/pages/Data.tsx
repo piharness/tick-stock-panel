@@ -41,7 +41,7 @@ import { findDataSource } from '@/lib/dataSources'
 
 // 拆分出的子组件
 import { StatCard, type FieldTab, type CapLimitValue } from '@/components/data/StatCard'
-import { ActiveJobCard } from '@/components/data/ActiveJobCard'
+import { ActiveJobCard, stageKey } from '@/components/data/ActiveJobCard'
 import { SectionTitle } from '@/components/data/SectionTitle'
 import { TodayOpsTimeline } from '@/components/data/TodayOpsTimeline'
 import { SettingsModal } from '@/components/data/SettingsModal'
@@ -93,7 +93,10 @@ export function Data() {
 
   const history = useQuery({
     queryKey: QK.pipelineJobs,
-    queryFn: () => api.pipelineJobs(15),
+    // 取满 job_store 的保留上限(50): 一个正常交易日就有 ~40 条记录(决策卡/名单/5min
+    // 各占一条)。原先 15 条会把上午的盘前维表、15:35 的管道挤出去 —— 时刻表匹配不到
+    // source, 于是已成功的任务被显示成「待运行」。
+    queryFn: () => api.pipelineJobs(50),
     refetchInterval: activeJobId ? false : 60_000,
   })
 
@@ -187,6 +190,8 @@ export function Data() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK.preferences })
       qc.invalidateQueries({ queryKey: QK.dataStatus })
+      // 时刻表是「今天几点跑」的唯一渲染源, 改完时间不失效会让作战地图继续显示旧时刻
+      qc.invalidateQueries({ queryKey: QK.pipelineSchedule })
       setShowScheduleEdit(false)
     },
   })
@@ -197,6 +202,7 @@ export function Data() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK.preferences })
       qc.invalidateQueries({ queryKey: QK.dataStatus })
+      qc.invalidateQueries({ queryKey: QK.pipelineSchedule })
       setShowInstScheduleEdit(false)
     },
   })
@@ -373,6 +379,9 @@ export function Data() {
   const isLoading = status.isLoading
   const isRunning = job.data?.status === 'running' || job.data?.status === 'pending'
   const isStarting = startSync.isPending
+  // 自动触发（cron / reconciler / 维护链）与用户点「立即同步」在页面上要能分开：
+  // 否则定时任务跑到一半时，用户会以为自己刚才那一下还没生效。
+  const runningIsAuto = isRunning && (job.data?.source ?? 'manual') !== 'manual'
   // 同步历史只展示数据同步类任务；清库是破坏性操作，有自己的弹窗与横幅
   const historyJobs = (history.data?.jobs ?? []).filter(j => j.kind !== 'clear')
   const clearStageText = (stage?: string) =>
@@ -393,7 +402,11 @@ export function Data() {
   }, [maintenance.data])
   // none 档(无 key / 无效 key) → 禁用立即同步 (同步依赖付费档的批量端点)
   const isNoKey = settings.data?.mode === 'none'
-  const indexOverviewStats = s ? {
+  // 指数/ETF 的统计是多表拼出来的: 三张表全为 null(同步降级且缓存未热)时不要
+  // 拼一个「0 行」的假对象 —— 那会被卡片判成「暂无数据」, 而不是「统计暂缓」。
+  const indexStatsAvailable = !!(s?.index_daily || s?.index_enriched || s?.index_instruments)
+  const etfStatsAvailable = !!(s?.etf_daily || s?.etf_enriched || s?.etf_instruments)
+  const indexOverviewStats = s && indexStatsAvailable ? {
     rows: 0,
     earliest_date: s.index_daily?.earliest_date ?? s.index_enriched?.earliest_date ?? null,
     latest_date: s.index_daily?.latest_date ?? s.index_enriched?.latest_date ?? null,
@@ -401,7 +414,7 @@ export function Data() {
     trading_days: s.index_daily?.trading_days ?? s.index_enriched?.trading_days ?? 0,
   } : null
   // ETF 统计(后端已按 asset_type='etf' 从 index 存储中拆分)
-  const etfOverviewStats = s ? {
+  const etfOverviewStats = s && etfStatsAvailable ? {
     rows: 0,
     earliest_date: s.etf_daily?.earliest_date ?? s.etf_enriched?.earliest_date ?? null,
     latest_date: s.etf_daily?.latest_date ?? s.etf_enriched?.latest_date ?? null,
@@ -436,7 +449,7 @@ export function Data() {
     // regime 软失败时入 skipped_stages 的是 'regime'(非 stage 名), 也映射到该卡片
     regime: 'regime',
   }
-  const activeCard = isRunning && job.data ? STAGE_CARD[job.data.stage] ?? null : null
+  const activeCard = isRunning && job.data ? STAGE_CARD[stageKey(job.data.stage)] ?? null : null
 
   const skippedCards = new Set(
     (job.data?.result?.skipped_stages ?? [])
@@ -448,7 +461,7 @@ export function Data() {
   const [doneStages, setDoneStages] = useState<Set<string>>(new Set())
   useEffect(() => {
     if (!job.data?.stage) return
-    const stage = job.data.stage
+    const stage = stageKey(job.data.stage)
     if (stage === prevStageRef.current) return
     const prev = prevStageRef.current
     if (prev && STAGE_CARD[prev]) {
@@ -483,6 +496,7 @@ export function Data() {
             stats={s?.instruments}
             isInstrument
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'instruments'}
             done={doneStages.has('instruments')}
             skipped={skippedCards.has('instruments')}
@@ -501,6 +515,7 @@ export function Data() {
             stats={s?.daily}
             fresh={freshOf.daily}
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'daily'}
             done={doneStages.has('daily')}
             skipped={skippedCards.has('daily')}
@@ -521,6 +536,7 @@ export function Data() {
             hint="增量同步 · 全市场"
             stats={s?.adj_factor}
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'adj_factor'}
             done={doneStages.has('adj_factor')}
             skipped={skippedCards.has('adj_factor')}
@@ -542,6 +558,7 @@ export function Data() {
             stats={s?.enriched}
             fresh={freshOf.enriched}
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'enriched'}
             done={doneStages.has('enriched')}
             skipped={skippedCards.has('enriched')}
@@ -564,6 +581,7 @@ export function Data() {
             stats={indexOverviewStats}
             fresh={freshOf.index}
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'index_daily'}
             done={doneStages.has('index_daily')}
             skipped={skippedCards.has('index_daily')}
@@ -590,6 +608,7 @@ export function Data() {
             stats={etfOverviewStats}
             fresh={freshOf.etf}
             loading={isLoading}
+            statsPending={statsPending}
             tierKey="etf"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'daily')}
@@ -610,6 +629,7 @@ export function Data() {
             hint="全市场同步"
             stats={s?.minute}
             loading={isLoading}
+            statsPending={statsPending}
             active={activeCard === 'minute'}
             done={doneStages.has('minute')}
             skipped={skippedCards.has('minute')}
@@ -631,6 +651,7 @@ export function Data() {
             hint="财报 / 指标 / 历史股本"
             stats={s?.financials ? { rows: s.financials.rows } : null}
             loading={isLoading}
+            statsPending={statsPending}
             tierKey="financials"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'financial')}
@@ -677,7 +698,8 @@ export function Data() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => adjGate.guard(() => startSync.mutate())}
-              disabled={isStarting}
+              disabled={isStarting || isRunning}
+              title={isRunning ? '已有数据任务在运行，完成后再试' : undefined}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-accent/25 to-accent/10 border border-accent/30 text-accent text-xs font-medium hover:from-accent/35 hover:to-accent/20 disabled:opacity-40 transition-all duration-150 ${
                 !hasData && !isLoading && !isStarting && !isRunning ? 'animate-breath-sync' : ''
               }`}
@@ -687,7 +709,7 @@ export function Data() {
               ) : (
                 <Play className="h-3.5 w-3.5" />
               )}
-              {isStarting ? '启动中…' : isRunning ? '同步中…' : '立即同步'}
+              {isStarting ? '启动中…' : isRunning ? (runningIsAuto ? '自动同步中…' : '同步中…') : '立即同步'}
             </button>
             {isRunning && !!activeJobId && (
               <button
@@ -991,8 +1013,9 @@ export function Data() {
                 <div key={item.label} className="flex items-center justify-between text-[11px]">
                   <span className="text-muted">{item.label}</span>
                   <div className="flex items-center gap-3">
-                    <span className="font-mono text-secondary">{item.files ?? 0} 文件</span>
-                    <span className="font-mono text-muted w-16 text-right">{(item.size ?? 0).toFixed(1)} MB</span>
+                    {/* storage 为 null = busy 降级且冷启动缓存未热 → 未知, 不能显示成 0 文件 */}
+                    <span className="font-mono text-secondary">{item.files == null ? '—' : `${item.files} 文件`}</span>
+                    <span className="font-mono text-muted w-16 text-right">{item.size == null ? '—' : `${item.size.toFixed(1)} MB`}</span>
                   </div>
                 </div>
               ))}

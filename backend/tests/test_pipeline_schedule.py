@@ -43,6 +43,14 @@ def test_pipeline_schedule_has_only_absolute_time_tasks(monkeypatch):
     times = [t["at"] for t in out["tasks"]]
     assert times == sorted(times)
 
+    # 是否写 job 执行记录：盘口定稿/龙虎榜是纯 cron 回调，必须如实标注，
+    # 否则前端只能把「永远没有记录」显示成「待运行」。
+    assert by_id["pre_market_instruments"]["tracked"] is True
+    assert by_id[dp.PIPELINE_JOB_ID]["tracked"] is True
+    assert by_id["depth_finalize"]["tracked"] is False
+    assert by_id[dp.DRAGON_TIGER_JOB_ID]["tracked"] is False
+    assert by_id[dp.DRAGON_TIGER_RETRY_JOB_ID]["tracked"] is False
+
 
 def test_pipeline_schedule_moves_with_pipeline(monkeypatch):
     """管道挪到 17:00，时刻表里的管道时刻跟着走；龙虎榜不搬（等上游披露）。"""

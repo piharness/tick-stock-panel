@@ -6776,6 +6776,11 @@ export interface ScheduleTask {
   at: string
   /** 阶梯任务相对管道启动的分钟偏移（绝对时刻任务无此字段）。 */
   offset_min?: number
+  /**
+   * 是否写 job 执行记录。盘口定稿 / 龙虎榜是纯 cron 回调，从不落记录；
+   * 前端据此显示「不记录」而不是永远「待运行」。
+   */
+  tracked?: boolean
 }
 
 /** GET /api/pipeline/schedule —— 今日自动化时刻表（纯读）。 */
@@ -6790,6 +6795,7 @@ export interface PipelineSchedule {
 export type JobKind =
   | 'pipeline' | 'adj_factor' | 'instruments' | 'handbook'
   | 'clear' | 'integrity' | 'minute' | 'extend' | 'repair' | 'rebuild' | 'slate'
+  | 'five_min' | 'limit_up_pool' | 'etf_watch' | 'etf_intraday'
 
 export interface PipelineJob {
   id: string

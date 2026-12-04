@@ -126,3 +126,52 @@ it('source 区分同 kind 的不同调度任务（主跑 vs 补跑）', async ()
   expect(text).toContain('成功')
   expect(text).toContain('失败')
 })
+
+it('同一 source 重跑：叠加的是最新一条，不是最早那条', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
+  ]
+  // 先失败、后成功 —— 升序遍历若保留首条，会把已恢复的任务一直标成失败
+  const earlier = new Date(now.getTime() - 60_000).toISOString()
+  const text = await render([
+    job({ kind: 'pipeline', status: 'failed', stage: 'sync_daily', error: '上游超时', source: 'daily_pipeline', started_at: earlier }),
+    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
+  ], schedule)
+  expect(text).toContain('成功')
+  expect(text).not.toContain('失败')
+})
+
+it('时刻表之外的判据驱动记录必须显示（名单 / 5min / ETF 等没有固定时刻）', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
+  ]
+  const text = await render([
+    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
+    job({ kind: 'five_min', status: 'succeeded', source: 'five_min_fill', started_at: todayIso }),
+    job({ kind: 'slate', status: 'succeeded', source: 'daily_slate', started_at: todayIso }),
+  ], schedule)
+  expect(text).toContain('其他任务')
+  expect(text).toContain('5min 补尾')
+  expect(text).toContain('名单定稿')
+})
+
+it('判据驱动任务的重复记录按来源合并（决策卡一次落 5 条，不能变成 5 行）', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35' },
+  ]
+  const text = await render([
+    job({ kind: 'pipeline', status: 'succeeded', source: 'daily_pipeline' }),
+    ...Array.from({ length: 5 }, () => job({ kind: 'slate', status: 'succeeded', source: 'pipeline_decision_stage' })),
+  ], schedule)
+  expect(text.match(/决策卡生成/g)?.length).toBe(1)
+})
+
+it('不写执行记录的任务显示「不记录」，不伪装成「待运行」', async () => {
+  const schedule: ScheduleTask[] = [
+    { job_id: 'depth_finalize', label: '盘口定稿', kind: 'depth_finalize', at: '15:02', tracked: false },
+    { job_id: 'daily_pipeline', label: '盘后管道', kind: 'pipeline', at: '15:35', tracked: true },
+  ]
+  const text = await render([], schedule)
+  expect(text).toContain('不记录')
+  expect(text).toContain('待运行')
+})

@@ -23,12 +23,26 @@ const KIND_LABEL: Record<string, string> = {
   handbook: '旧手册（已归档）',
   adj_factor: '除权因子',
   minute: '分钟 K',
+  five_min: '5min 补尾',
+  limit_up_pool: '涨停池',
   rebuild: 'Enriched 重算',
   repair: '数据修补',
   integrity: '数据自检',
   extend: '历史扩展',
   instruments: '个股维表',
   clear: '清库',
+  etf_watch: 'ETF 扫描',
+  etf_intraday: 'ETF 决策台',
+}
+
+/** 判据驱动任务的来源 → 比 kind 更精确的名字（同 kind 下不同来源要分得开）。 */
+const SOURCE_LABEL: Record<string, string> = {
+  pipeline_decision_stage: '决策卡生成',
+  reconciler_market: '行情自愈补跑',
+  minute_completeness: '分钟完整性',
+  five_min_fill: '5min 补尾',
+  daily_slate: '名单定稿',
+  limit_up_pool: '涨停池',
   etf_watch: 'ETF 扫描',
   etf_intraday: 'ETF 决策台',
 }
@@ -117,6 +131,58 @@ const TONE_CLS = {
   idle: 'text-muted',
 } as const
 
+/** 一条执行记录（时刻表主轴与「其他任务」共用同一套行样式）。 */
+function JobRow({ job, time, label, onSelect }: {
+  job: PipelineJobSummary
+  time: string
+  label: string
+  onSelect: (id: string) => void
+}) {
+  const s = effStatus(job)
+  const m = META[s]
+  const Icon = m.icon
+  const summary = summarize(job)
+  return (
+    <button
+      onClick={() => onSelect(job.id)}
+      className="w-full px-5 py-3 hover:bg-elevated/50 transition-colors duration-150 ease-smooth text-left flex items-center gap-3"
+    >
+      <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{time}</span>
+      <Icon className={`h-4 w-4 shrink-0 ${m.cls} ${m.spin ? 'animate-spin' : ''}`} />
+      <span className="text-[13px] text-foreground shrink-0">{label}</span>
+      <span className="min-w-0 flex-1 flex items-center gap-2">
+        {summary && (
+          <span className="text-[11px] text-secondary font-mono truncate">{summary}</span>
+        )}
+        {s === 'failed' && job.error && (
+          <span className="text-[11px] text-danger truncate">{job.error}</span>
+        )}
+        {s === 'skipped' && job.error && (
+          <span className="text-[11px] text-muted truncate">{job.error}</span>
+        )}
+      </span>
+      <span className="shrink-0 flex items-center gap-2">
+        <span className="text-[11px] text-muted font-mono tabular-nums">
+          {job.duration_s != null ? formatDuration(job.duration_s) : ''}
+        </span>
+        <span className={`text-[10px] font-medium ${m.cls}`}>{m.label}</span>
+      </span>
+    </button>
+  )
+}
+
+const hm = (iso: string | null | undefined) => iso
+  ? new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  : '—'
+
+/**
+ * 一条记录的「所属时刻」：pending 任务的 started_at 为 null（start() 才写），
+ * 只用 started_at 会把排队中的任务从今日列表里丢掉，也会把「等槽失败」的任务
+ * 分到「更早的记录」里 —— 明明就发生在刚才。
+ */
+const jobTime = (j: PipelineJobSummary) =>
+  j.started_at ?? j.finished_at ?? j.last_progress_at ?? null
+
 export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
   jobs: PipelineJobSummary[]
   /** 今日自动化时刻表（可选）：提供时时间轴以「应有任务」为主轴，补齐还没到点的任务。 */
@@ -126,33 +192,49 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
   // 今日（按本地时区判断，与 isToday 对 last_pipeline_run 的用法一致）
   const today = useMemo(
     () => jobs
-      .filter(j => j.started_at && isToday(j.started_at))
-      .sort((a, b) => (a.started_at! < b.started_at! ? -1 : 1)),
+      .filter(j => { const t = jobTime(j); return !!t && isToday(t) })
+      .sort((a, b) => (jobTime(a)! < jobTime(b)! ? -1 : 1)),
     [jobs],
   )
   const earlier = useMemo(
-    () => jobs.filter(j => !j.started_at || !isToday(j.started_at)),
+    () => jobs.filter(j => { const t = jobTime(j); return !t || !isToday(t) }),
     [jobs],
   )
 
-  // 今日 job 记录按「触发来源」取最新一条（用于把执行状态叠加到时刻表上）。
-  // source 是「时刻表任务 ↔ 执行记录」的精确关联键：调度任务的 source 就是
-  // APScheduler job_id，与 schedule 的 job_id 一一对应；手动/旧记录无 source，
-  // 退回 `manual:<kind>` 不参与调度任务的匹配。
+  // 今日记录按「来源」去重，只留最新一条：
+  // - 决策阶段一次会为每张卡落一条记录（同一秒 5 条），不去重会把 hero 的「N 项」
+  //   灌成两位数，也会把真正的管道记录挤出列表；
+  // - 同一来源重跑时，用户要看的是「这项任务现在什么状态」。先失败后成功若两条都
+  //   计入，hero 会报「1 项失败」而列表里找不到对应的红行。
+  const todayRows = useMemo(() => {
+    const seen = new Set<string>()
+    const out: PipelineJobSummary[] = []
+    for (let i = today.length - 1; i >= 0; i--) {
+      const j = today[i]
+      const key = j.source && j.source !== 'manual' ? `s:${j.source}` : `i:${j.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(j)
+    }
+    return out.reverse()
+  }, [today])
+
+  // 时刻表任务 ↔ 执行记录：source 就是 APScheduler job_id，一一对应。
+  // today 是升序，直接覆盖写才是「最新一条」（旧实现用 !has() 保留了最早那条，
+  // 重跑后的状态反而看不到）。
   const jobBySource = useMemo(() => {
     const m = new Map<string, PipelineJobSummary>()
     for (const j of today) {
-      const key = j.source ?? `manual:${j.kind}`
-      if (!m.has(key)) m.set(key, j)
+      if (j.source) m.set(j.source, j)
     }
     return m
   }, [today])
 
   const counts = useMemo<Record<EffStatus, number>>(() => {
     const c: Record<EffStatus, number> = { succeeded: 0, failed: 0, running: 0, pending: 0, skipped: 0 }
-    for (const j of today) c[effStatus(j)]++
+    for (const j of todayRows) c[effStatus(j)]++
     return c
-  }, [today])
+  }, [todayRows])
 
   const v = verdict(counts)
   const VIcon = v.icon
@@ -162,6 +244,15 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
   const scheduledRows = useMemo(
     () => schedule?.map(t => ({ task: t, job: jobBySource.get(t.job_id) ?? null })) ?? null,
     [schedule, jobBySource],
+  )
+
+  // 时刻表只列「绝对时刻」任务；名单 / 5min / 分钟完整性 / ETF / 涨停池 / 雷达体检
+  // 都是判据驱动，没有固定时刻。它们原先被这张表整个吞掉，页面上只剩 5 行时刻表 ——
+  // 用户看不到今天真正跑过什么。这里把「时刻表之外的真实记录」补成第二段。
+  const scheduleIds = useMemo(() => new Set((schedule ?? []).map(t => t.job_id)), [schedule])
+  const otherRows = useMemo(
+    () => (schedule ? todayRows.filter(j => !j.source || !scheduleIds.has(j.source)) : []),
+    [todayRows, schedule, scheduleIds],
   )
 
   return (
@@ -195,98 +286,64 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
 
       {/* 今日任务时间轴：schedule 提供时以「应有任务」为主轴（含还没到点的），否则回退纯 job 记录 */}
       {scheduledRows ? (
-        <div className="divide-y divide-border/60">
-          {scheduledRows.map(({ task, job }) => {
-            if (job) {
-              const s = effStatus(job)
-              const m = META[s]
-              const Icon = m.icon
-              const summary = summarize(job)
+        <>
+          <div className="divide-y divide-border/60">
+            {scheduledRows.map(({ task, job }) => {
+              if (job) {
+                return (
+                  <JobRow key={task.job_id} job={job} time={task.at} label={task.label} onSelect={onSelect} />
+                )
+              }
+              // 没有执行记录：区分「还没到点/未触发」与「这类任务根本不写记录」。
+              // 盘口定稿与龙虎榜是纯 cron 回调，从不落 job 记录 —— 一律显示「待运行」
+              // 等于每天骗用户「还没跑」。
+              const untracked = task.tracked === false
               return (
-                <button
+                <div
                   key={task.job_id}
-                  onClick={() => onSelect(job.id)}
-                  className="w-full px-5 py-3 hover:bg-elevated/50 transition-colors duration-150 ease-smooth text-left flex items-center gap-3"
+                  className="w-full px-5 py-3 text-left flex items-center gap-3 opacity-60"
+                  title={untracked ? '该任务不写执行记录，产出请到对应页面查看' : undefined}
                 >
                   <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{task.at}</span>
-                  <Icon className={`h-4 w-4 shrink-0 ${m.cls} ${m.spin ? 'animate-spin' : ''}`} />
-                  <span className="text-[13px] text-foreground shrink-0">{task.label}</span>
-                  <span className="min-w-0 flex-1 flex items-center gap-2">
-                    {summary && (
-                      <span className="text-[11px] text-secondary font-mono truncate">{summary}</span>
-                    )}
-                    {s === 'failed' && job.error && (
-                      <span className="text-[11px] text-danger truncate">{job.error}</span>
-                    )}
-                    {s === 'skipped' && job.error && (
-                      <span className="text-[11px] text-muted truncate">{job.error}</span>
-                    )}
-                  </span>
-                  <span className="shrink-0 flex items-center gap-2">
-                    <span className="text-[11px] text-muted font-mono tabular-nums">
-                      {job.duration_s != null ? formatDuration(job.duration_s) : ''}
-                    </span>
-                    <span className={`text-[10px] font-medium ${m.cls}`}>{m.label}</span>
-                  </span>
-                </button>
+                  <CalendarClock className="h-4 w-4 shrink-0 text-muted" />
+                  <span className="text-[13px] text-muted shrink-0">{task.label}</span>
+                  <span className="flex-1" />
+                  <span className="text-[10px] font-medium text-muted">{untracked ? '不记录' : '待运行'}</span>
+                </div>
               )
-            }
-            // 还没到点（或到点但无记录）的任务：灰「待运行」
-            return (
-              <div
-                key={task.job_id}
-                className="w-full px-5 py-3 text-left flex items-center gap-3 opacity-60"
-              >
-                <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{task.at}</span>
-                <CalendarClock className="h-4 w-4 shrink-0 text-muted" />
-                <span className="text-[13px] text-muted shrink-0">{task.label}</span>
-                <span className="flex-1" />
-                <span className="text-[10px] font-medium text-muted">待运行</span>
+            })}
+          </div>
+
+          {otherRows.length > 0 && (
+            <div className="border-t border-border">
+              <div className="px-5 pt-3 pb-1 text-[10px] tracking-wide text-muted">
+                其他任务 · 判据驱动与手动（{otherRows.length}）
               </div>
-            )
-          })}
-        </div>
+              <div className="divide-y divide-border/60">
+                {otherRows.map(j => (
+                  <JobRow
+                    key={j.id}
+                    job={j}
+                    time={hm(jobTime(j))}
+                    label={(j.source ? SOURCE_LABEL[j.source] : undefined) ?? KIND_LABEL[j.kind] ?? j.kind}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       ) : today.length > 0 ? (
         <div className="divide-y divide-border/60">
-          {today.map(j => {
-            const s = effStatus(j)
-            const m = META[s]
-            const Icon = m.icon
-            const summary = summarize(j)
-            const time = j.started_at
-              ? new Date(j.started_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-              : '—'
-            return (
-              <button
-                key={j.id}
-                onClick={() => onSelect(j.id)}
-                className="w-full px-5 py-3 hover:bg-elevated/50 transition-colors duration-150 ease-smooth text-left flex items-center gap-3"
-              >
-                <span className="font-mono text-[11px] text-muted w-10 shrink-0 tabular-nums">{time}</span>
-                <Icon className={`h-4 w-4 shrink-0 ${m.cls} ${m.spin ? 'animate-spin' : ''}`} />
-                <span className="text-[13px] text-foreground shrink-0">
-                  {KIND_LABEL[j.kind] ?? j.kind}
-                </span>
-                <span className="min-w-0 flex-1 flex items-center gap-2">
-                  {summary && (
-                    <span className="text-[11px] text-secondary font-mono truncate">{summary}</span>
-                  )}
-                  {s === 'failed' && j.error && (
-                    <span className="text-[11px] text-danger truncate">{j.error}</span>
-                  )}
-                  {s === 'skipped' && j.error && (
-                    <span className="text-[11px] text-muted truncate">{j.error}</span>
-                  )}
-                </span>
-                <span className="shrink-0 flex items-center gap-2">
-                  <span className="text-[11px] text-muted font-mono tabular-nums">
-                    {j.duration_s != null ? formatDuration(j.duration_s) : ''}
-                  </span>
-                  <span className={`text-[10px] font-medium ${m.cls}`}>{m.label}</span>
-                </span>
-              </button>
-            )
-          })}
+          {todayRows.map(j => (
+            <JobRow
+              key={j.id}
+              job={j}
+              time={hm(jobTime(j))}
+              label={(j.source ? SOURCE_LABEL[j.source] : undefined) ?? KIND_LABEL[j.kind] ?? j.kind}
+              onSelect={onSelect}
+            />
+          ))}
         </div>
       ) : (
         <div className="px-5 py-8 text-center text-sm text-muted">
@@ -314,8 +371,8 @@ export function TodayOpsTimeline({ jobs, schedule, onSelect }: {
                   <Icon className={`h-3.5 w-3.5 shrink-0 ${m.cls} ${m.spin ? 'animate-spin' : ''}`} />
                   <span className="text-[11px] text-foreground">{KIND_LABEL[j.kind] ?? j.kind}</span>
                   <span className="text-[11px] text-muted font-mono">
-                    {j.started_at
-                      ? new Date(j.started_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                    {jobTime(j)
+                      ? new Date(jobTime(j)!).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
                       : '—'}
                   </span>
                   <span className="flex-1" />

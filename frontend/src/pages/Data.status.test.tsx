@@ -99,8 +99,20 @@ it('storage 为 null 时不崩, 存储卡片降级为占位', async () => {
   expect(host.textContent).toContain('—')  // 总大小降级占位
   // 各 storage 数值区降级显示, 不出现 NaN/undefined
   expect(host.textContent).not.toContain('undefined')
+  // 未知不能显示成 0: 同步期间「0 文件 0.0 MB」看起来像数据被清空了
+  expect(host.textContent).not.toContain('0 文件')
+  expect(host.textContent).not.toContain('0.0 MB')
   // busy 期间统计 null = 未知 (非"无数据"): 同步按钮不进首装引导呼吸态
   expect(host.querySelector('.animate-breath-sync')).toBeNull()
+})
+
+it('busy 且统计为 null → 卡片说「统计暂缓」而不是「暂无数据」', async () => {
+  const { api } = await import('@/lib/api')
+  vi.mocked(api.dataStatus).mockResolvedValue(busyStatus)
+
+  await renderPage()
+  // 数据画像卡（显隐由页面设置控制）至少要有 3 张走「暂缓」分支；修复前这里是 0
+  expect((host.textContent?.match(/统计暂缓/g) ?? []).length).toBeGreaterThanOrEqual(3)
 })
 
 it('非 busy 的空库 (stats_pending=false + 统计 null) 判为无数据, 显示首装引导', async () => {

@@ -2031,11 +2031,13 @@ def pipeline_schedule() -> dict:
 
     tasks: list[dict] = [
         {"job_id": "pre_market_instruments", "label": "盘前维表", "kind": "instruments",
-         "at": _fmt(inst["hour"], inst["minute"])},
+         "at": _fmt(inst["hour"], inst["minute"]), "tracked": True},
         {"job_id": PIPELINE_JOB_ID, "label": "盘后管道", "kind": "pipeline",
-         "at": _fmt(sched["hour"], sched["minute"])},
+         "at": _fmt(sched["hour"], sched["minute"]), "tracked": True},
+        # 盘口定稿与龙虎榜是纯 cron 回调，不写 job 记录（前端据此显示「不记录」，
+        # 而不是永远显示「待运行」——那会让用户以为任务一直没跑）。
         {"job_id": "depth_finalize", "label": "盘口定稿", "kind": "depth_finalize",
-         "at": _fmt(depth["hour"], depth["minute"])},
+         "at": _fmt(depth["hour"], depth["minute"]), "tracked": False},
     ]
     for jid, h, m in DRAGON_TIGER_SLOTS:
         tasks.append({
@@ -2043,6 +2045,7 @@ def pipeline_schedule() -> dict:
             "label": "龙虎榜" if jid == DRAGON_TIGER_JOB_ID else "龙虎榜兜底",
             "kind": "dragon_tiger",
             "at": _fmt(h, m),
+            "tracked": False,
         })
 
     tasks.sort(key=lambda t: t["at"])

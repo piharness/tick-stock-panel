@@ -94,7 +94,7 @@ export function StatCard({
   active = false, done = false, skipped = false, stagePct = 0,
   tierKey, capLimits, customProvider,
   auto, onSettings, onShowFields, settingsOpen, subLabel, localBadgeSuffix, fieldTabs,
-  onPull, pullTitle, fresh,
+  onPull, pullTitle, fresh, statsPending = false,
 }: {
   title: string
   hint: string
@@ -122,8 +122,14 @@ export function StatCard({
   pullTitle?: string
   /** 数据集新鲜度（仅「每天应有新数据」的行情表传入）：ok=最新，stale=落后。 */
   fresh?: 'ok' | 'stale'
+  /**
+   * 后端 busy 降级中（同步/预热/修复）：统计为 null 表示「暂缓计算」，不是「没有数据」。
+   * 两者必须分开显示 —— 定时任务跑到一半把整页画像说成「暂无数据」，等于谎报数据丢失。
+   */
+  statsPending?: boolean
 }) {
   const empty = loading || !stats || (stats.rows === 0 && !stats.trading_days && !stats.fields)
+  const pendingUnknown = !loading && !stats && statsPending
   const borderCls = active
     ? 'border-accent/50'
     : done
@@ -277,6 +283,13 @@ export function StatCard({
           <>
             <Skeleton w="w-20" h="h-8" />
             <Skeleton w="w-24" h="h-3" className="mt-1" />
+          </>
+        ) : pendingUnknown ? (
+          <>
+            <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-muted">…</div>
+            <div className="text-[11px] text-muted mt-0.5">
+              同步中 · 统计暂缓{renderFieldButtons()}
+            </div>
           </>
         ) : empty ? (
           <>
