@@ -21,7 +21,7 @@
  * 20 日超额 −1.85%（t −15.94）。唯一有正期望的动作仍是 LU-3，在首屏右侧。
  */
 import { useMemo, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, RefreshCw } from 'lucide-react'
 import {
@@ -730,9 +730,13 @@ function LuCard({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: stri
                   </span>
                 ))}
             {names.length > 8 && (
-              <span className="px-1 py-0.5 text-[10px] text-muted" title={names.slice(8).join(' / ')}>
-                +{names.length - 8} 只（完整清单见决策账本）
-              </span>
+              <Link
+                to="/decisions"
+                className="px-1 py-0.5 text-[10px] text-accent hover:underline"
+                title={names.slice(8).join(' / ')}
+              >
+                还有 {names.length - 8} 只 → 决策账本
+              </Link>
             )}
           </div>
         </>
