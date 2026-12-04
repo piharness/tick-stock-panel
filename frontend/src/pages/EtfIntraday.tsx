@@ -543,13 +543,6 @@ function TodayView({ d, holdings, onPreview }: {
   )
 }
 
-function median(xs: number[]): number | null {
-  if (!xs.length) return null
-  const s = [...xs].sort((a, b) => a - b)
-  const m = Math.floor(s.length / 2)
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
-}
-
 // ---------- 视图 2：怎么买 ----------
 function TimingView({ d }: { d: EtfIntradayPayload }) {
   const byInd = d.by_industry
@@ -567,40 +560,10 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
   const indTiming = selRow ? byInd.industries.find(i => i.industry === selRow.industry) : null
   const poolRow = selRow?.carrier ? d.etf_pool.find(p => p.symbol === selRow.carrier) : null
 
-  // 振幅参考输入：昨收自动带出、今开由用户开盘后填
-  const [prevClose, setPrevClose] = useState<string>('')
-  const [openPrice, setOpenPrice] = useState<string>('')
-  useEffect(() => {
-    setPrevClose(poolRow?.close != null ? String(poolRow.close) : '')
-    setOpenPrice('')
-  }, [sel, poolRow?.close])
-
-  // 载体不在池时，用该行业 ETF 的振幅中位回退
-  const indAmp = useMemo(() => {
-    const rows = selRow ? d.etf_pool.filter(p => p.industry === selRow.industry) : []
-    const up = poolRow?.up_bp ?? median(rows.map(p => p.up_bp))
-    const down = poolRow?.down_bp ?? median(rows.map(p => p.down_bp))
-    return { up, down }
-  }, [selRow, poolRow, d.etf_pool])
-
-  const amp = useMemo(() => {
-    const pc = parseFloat(prevClose)
-    const op = parseFloat(openPrice)
-    if (!(pc > 0) || !(op > 0) || indAmp.up == null || indAmp.down == null) return null
-    return { high: op + pc * (indAmp.up / 1e4), low: op - pc * (indAmp.down / 1e4), up: indAmp.up, down: indAmp.down }
-  }, [prevClose, openPrice, indAmp])
-
   // 选中行业的买/卖点是否显著（bootstrap 95% CI 不含 0 且 ≥3bp）；不显著回落整体参考点
   const useInd = !!(indTiming && (indTiming.buy.significant || indTiming.sell.significant))
   const curBuy = useInd ? indTiming!.buy : pooledBuy
   const curSell = useInd ? indTiming!.sell : pooledSell
-  const gapPct = useMemo(() => {
-    const pc = parseFloat(prevClose)
-    const op = parseFloat(openPrice)
-    if (!(pc > 0) || !(op > 0)) return null
-    return (op / pc - 1) * 100
-  }, [prevClose, openPrice])
-
   return (
     <div className="space-y-4">
       <Callout tone="warn" icon={AlertTriangle}>
@@ -615,17 +578,6 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
 
       <StatStrip
         items={[
-          {
-            label: '日均最便宜时点',
-            value: `${pooledBuy.hm}`,
-            tone: 'accent',
-            sub: `相对收盘 ${bp(pooledBuy.bp)}bp · 48 时点均值的最小值（样本内）`,
-          },
-          {
-            label: '日均最贵时点',
-            value: `${pooledSell.hm}`,
-            sub: `相对收盘 ${bp(pooledSell.bp)}bp · 与最便宜只隔 35 分钟，说明是噪声`,
-          },
           {
             label: '选中 ETF 振幅',
             value: poolRow ? `${poolRow.rng_bp}bp` : '--',
@@ -685,74 +637,6 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
         </div>
       </Panel>
 
-      {/* 振幅参考 */}
-      <Panel title="振幅参考" hint="昨收定标 · 今开定锚" flush>
-        <div className="px-3 py-3 space-y-3">
-          <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-            <label className="flex flex-col gap-1 text-[11px] text-muted">
-              昨日收盘价（昨收）
-              <input
-                type="number"
-                step="0.001"
-                min="0"
-                value={prevClose}
-                onChange={e => setPrevClose(e.target.value)}
-                placeholder="如 0.807"
-                className="mt-1 w-40 rounded-btn border border-border bg-elevated px-2 py-1.5 font-mono text-[13px] tabular-nums text-text focus:border-accent focus:outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] text-muted">
-              今日开盘价（今开，开盘后填）
-              <input
-                type="number"
-                step="0.001"
-                min="0"
-                value={openPrice}
-                onChange={e => setOpenPrice(e.target.value)}
-                placeholder="如 0.815"
-                className="mt-1 w-40 rounded-btn border border-border bg-elevated px-2 py-1.5 font-mono text-[13px] tabular-nums text-text focus:border-accent focus:outline-none"
-              />
-            </label>
-            {gapPct != null && (
-              <div className="text-[11px] text-muted pb-1.5">
-                今开较昨收 <span className={`font-mono tabular-nums ${gapPct >= 0 ? 'text-bull' : 'text-bear'}`}>{gapPct > 0 ? '+' : ''}{gapPct.toFixed(2)}%</span>
-              </div>
-            )}
-          </div>
-
-          {amp ? (
-            <div className="rounded-card border border-border bg-elevated/40 px-3 py-3">
-              <div className="mb-2 text-[11px] text-muted">
-                按「{selRow?.industry ?? '—'}」历史振幅（上 {amp.up.toFixed(0)}bp / 下 {amp.down.toFixed(0)}bp，昨收为标）：
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <div className="text-center">
-                  <div className="text-[10px] uppercase tracking-wide text-muted">参考最低</div>
-                  <div className="font-mono text-[18px] font-semibold tabular-nums text-accent">{amp.low.toFixed(3)}</div>
-                </div>
-                <div className="flex-1 border-t border-border" />
-                <div className="text-center">
-                  <div className="text-[10px] uppercase tracking-wide text-muted">今开锚</div>
-                  <div className="font-mono text-[14px] tabular-nums text-text">{parseFloat(openPrice).toFixed(3)}</div>
-                </div>
-                <div className="flex-1 border-t border-border" />
-                <div className="text-center">
-                  <div className="text-[10px] uppercase tracking-wide text-muted">参考最高</div>
-                  <div className="font-mono text-[18px] font-semibold tabular-nums text-warning">{amp.high.toFixed(3)}</div>
-                </div>
-              </div>
-              <div className="mt-2 text-[11px] text-muted">
-                参考带 = 今开 − 昨收×下振幅 ~ 今开 + 昨收×上振幅。这是历史振幅的<b>区间参考</b>，不是点预测；
-                单日振幅可能显著超出（样本期内也有极端日）。
-              </div>
-            </div>
-          ) : (
-            <div className="text-[11px] text-muted">
-              填入今开后，按该 ETF 的历史振幅给出今日可参考的最高/最低价。
-            </div>
-          )}
-        </div>
-      </Panel>
 
       <Panel title="限价单：挂多低能成交，成交后怎样" hint="以开盘价为基准向下挂" flush>
         <div className="overflow-x-auto">
@@ -817,13 +701,18 @@ function TimingView({ d }: { d: EtfIntradayPayload }) {
             上涨少赚 {((hg.split_20日上涨?.A_mean ?? 0) - (hg.split_20日上涨?.C_mean ?? 0)).toFixed(2)}pp、下跌少亏{' '}
             {Math.abs((hg.split_20日下跌?.A_mean ?? 0) - (hg.split_20日下跌?.C_mean ?? 0)).toFixed(2)}pp ——
             <b> 交换比接近 1:1，不是免费午餐</b>。
+            <span className="block mt-1">
+              样本 n={hg.meta?.n}，其中约 34% 事件来自份额拆分造成的假回撤标的；剔除后剩 314 个事件，
+              交换比仍为 1:1。<b className="text-text">结论不变，但 n 要打折看。</b>
+            </span>
           </div>
         </Panel>
       )}
 
       <Callout tone="warn" icon={AlertTriangle}>
-        <b>仓位不是「买多少」，是「按什么顺序买」。</b>核心仓 60% 分两次进场（T+1 开盘一半、T+2 开盘一半），
-        卫星仓 30% 一次进；剩下 10% 留给「同一行业二次探底」。不要用网格接卫星仓——卫星仓的产业周期不会在 20 日内修复，越补越重。
+        <b>仓位只有一套口径，别按页面的旧分层去算。</b>预算见「策略」页：权益 / 6 一格、最多 6 格、每格等权，
+        剩余资金买 511010。本页不再给 60% / 30% / 10% 的分层仓位——那是研究期望，不是可执行预算：
+        同日出现 2 个核心 + 4 个卫星时合计 240%，账户装不下。
       </Callout>
     </div>
   )
@@ -954,7 +843,7 @@ function ShapeView({ d }: { d: EtfIntradayPayload }) {
         </Panel>
       )}
 
-      <Panel title="哪些行业能做 T" hint="研究快照 · 全样本 d = 11:30/14:45 − 1" flush>
+      <Panel title="日内 T 的行业分布（已证伪 · 仅存档）" hint="全样本 d = 11:30/14:45 − 1 · 强度随市场状态走，不是稳定结构" tone="warn" flush>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
