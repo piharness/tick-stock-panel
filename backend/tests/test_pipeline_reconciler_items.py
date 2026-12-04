@@ -6,7 +6,7 @@
 
 现在每件产出物是一份 `Item`（due/verify/produce/inputs），由单一 60s 收敛循环巡检。
 这一组守三件事：
-1. `_register_reconciler` 注册全部 8 件产出物，顺序满足依赖（行情管道在前）；
+1. `_register_reconciler` 注册全部 9 件产出物，顺序满足依赖（涨停池先收敛、行情管道其次）；
 2. 绝对时刻任务（盘前维表/盘后管道 cron/盘口定稿/龙虎榜）仍在、不受阶梯删除影响；
 3. `apply_pipeline_schedule` 改时间只重排管道 cron + 复盘，不再有阶梯要搬。
 """
@@ -38,14 +38,16 @@ def _hm(scheduler, job_id: str) -> str:
 
 # ── 1. 收敛循环覆盖全部产出物 ───────────────────────────────────────
 
-def test_reconciler_registers_all_eight_items_in_dependency_order():
+def test_reconciler_registers_all_nine_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
-        "market_data", "daily_slate", "five_min_fill", "minute_completeness",
+        "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
         "etf_watch", "etf_intraday", "shortline_audit", "lab",
     ]
-    # 行情管道（自愈补跑）必须在最前 —— 它是其余一切的上游
-    assert rec.items[0].id == "market_data"
+    # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
+    # 行情管道仍是其余行情下游的最前一项。
+    assert rec.items[0].id == "limit_up_pool"
+    assert rec.items[1].id == "market_data"
 
 
 def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
@@ -150,7 +152,9 @@ async def test_start_scheduler_registers_absolute_jobs_and_reconciler(monkeypatc
         # 旧时间表阶梯与归档的手册链不得再注册任何一级
         for gone in ("decision_slate_finalize", "decision_slate_finalize_retry",
                      "shortline_audit_daily", "shortline_audit_daily_retry",
-                     "daily_pipeline_catchup", "scheduled_lab", "handbook_refresh"):
+                     "daily_pipeline_catchup", "scheduled_lab", "handbook_refresh",
+                     "limit_up_pool_daily", "limit_up_pool_daily_settle",
+                     "limit_up_pool_daily_retry"):
             assert gone not in {j.id for j in scheduler.get_jobs()}
     finally:
         scheduler.shutdown(wait=False)

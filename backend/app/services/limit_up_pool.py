@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import statistics
 import time
 import urllib.request
 from datetime import date as date_cls
@@ -31,6 +32,15 @@ from app.services.dragon_tiger import derive_thscode
 logger = logging.getLogger(__name__)
 
 POOL_DIR = "limit_up_pool"
+
+#: 盘后验收口径。固定下限只负责识别空快照；真实冰点日由中位数偏离承担软异常，
+#: 不能再拍一个「至少几十只」的门槛。原因覆盖率 90% 是硬门槛；偏离 [0.5×, 2×]
+#: 只判可疑并继续重试，不把真实但极端的交易日说成无效数据。
+VERIFY_MIN_ROWS = 1
+VERIFY_MIN_REASON_RATE = 0.90
+VERIFY_BASELINE_DAYS = 20
+VERIFY_MIN_ROW_RATIO = 0.5
+VERIFY_MAX_ROW_RATIO = 2.0
 
 _URL = (
     "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
@@ -323,22 +333,30 @@ def write_day(
     return path
 
 
-def should_replace(existing_rows: int, new_rows: int) -> bool:
-    """当日已落盘 N 行，新拉到 M 行时，是否写入/覆盖。
+def should_replace(
+    existing_rows: int,
+    new_rows: int,
+    *,
+    existing_reasons: int | None = None,
+    new_reasons: int | None = None,
+) -> bool:
+    """新快照是否应覆盖：行数绝不减少，同 row 数允许有效原因增加。
 
-    **只增不减**。同花顺的涨停池在收盘后是**增量发布**的：15:00 抓到 37 只、
-    16:10 抓到 90 只、18:20 才是完整快照。三种策略都试过：
+    同花顺在盘后增量发布，「文件存在就跳过」会冻住残缺快照，「无脑覆盖」又会让
+    网络半页冲掉完整数据，所以以行数单调收敛为主。原因也可能后于名单补齐；若只认
+    row 数，覆盖率验收发现不足后，后续同 row 数但原因更全的快照会永远写不进去。
 
-    - 「已有文件就跳过」→ 先到的残缺快照永久生效，18:20 被幂等挡住；
-    - 「无脑覆盖」→ 网络抖动返回半页时，会把已完整的 90 行冲成 37 行；
-    - **只增不减** → 行数单调收敛，重复拉取只会更好，不会更差。
-
-    代价：如果某天先写入了错误的「多几行」数据（例如接口回补了不该有的票），
-    后续更正确的少行数据不会覆盖。这种情况需要 --force 手动修，可接受。
+    不传原因计数时保持原契约：同 row 数不重写。
     """
-    if new_rows <= 0:
+    if new_rows <= 0 or new_rows < existing_rows:
         return False
-    return new_rows > existing_rows
+    if new_rows > existing_rows:
+        return True
+    return (
+        existing_reasons is not None
+        and new_reasons is not None
+        and new_reasons > existing_reasons
+    )
 
 
 def load_day(data_dir: Path, trade_date: date_cls) -> dict[str, dict]:
@@ -365,6 +383,65 @@ def days_available(data_dir: Path) -> list[date_cls]:
         except ValueError:
             continue
     return sorted(out)
+
+
+def quality_report(data_dir: Path, trade_date: date_cls) -> dict:
+    """读当日 parquet 本身，给出 reconciler 可直接消费的验收报告。
+
+    `ok` 只看硬门槛（非空、原因覆盖率 >=90%）；`suspicious` 是相对此前最多 20 个
+    已落盘交易日的行数中位数超出 [0.5×, 2×]。`ready = ok and not suspicious`：
+    可疑快照仍保留给页面使用，但 reconciler 会继续按退避曲线重拉。历史文件损坏只
+    让该基线样本缺席；当日文件损坏则显式抛错，绝不能被当成「没有涨停」。
+    """
+    path = day_path(data_dir, trade_date)
+    if not path.exists():
+        return {
+            "date": trade_date.isoformat(), "exists": False, "rows": 0,
+            "reason_rows": 0, "reason_rate": 0.0, "ok": False,
+            "median_rows": None, "median_samples": 0, "row_ratio": None,
+            "suspicious": False, "ready": False, "issues": ["当日文件缺失"],
+        }
+
+    df = pl.read_parquet(path)
+    rows = df.height
+    reason_rows = (
+        sum(1 for value in df["reason"].to_list() if value is not None and str(value).strip())
+        if "reason" in df.columns else 0
+    )
+    reason_rate = reason_rows / rows if rows else 0.0
+
+    previous_days = [d for d in days_available(data_dir) if d < trade_date]
+    previous_days = previous_days[-VERIFY_BASELINE_DAYS:]
+    baseline: list[int] = []
+    for previous in previous_days:
+        try:
+            baseline.append(pl.read_parquet(day_path(data_dir, previous), columns=["symbol"]).height)
+        except Exception as e:  # noqa: BLE001 — 软基线缺一样本不应否决当日有效产出
+            logger.warning("涨停池基线读取失败 %s: %s", previous, e)
+    median_rows = float(statistics.median(baseline)) if baseline else None
+    row_ratio = rows / median_rows if median_rows and median_rows > 0 else None
+    suspicious = row_ratio is not None and not (
+        VERIFY_MIN_ROW_RATIO <= row_ratio <= VERIFY_MAX_ROW_RATIO
+    )
+
+    issues: list[str] = []
+    if rows < VERIFY_MIN_ROWS:
+        issues.append(f"行数 {rows} < {VERIFY_MIN_ROWS}")
+    if rows and reason_rate < VERIFY_MIN_REASON_RATE:
+        issues.append(f"原因覆盖率 {reason_rate:.1%} < {VERIFY_MIN_REASON_RATE:.0%}")
+    ok = not issues
+    if suspicious:
+        issues.append(
+            f"行数/近{len(baseline)}日中位数={row_ratio:.2f}，"
+            f"超出 [{VERIFY_MIN_ROW_RATIO}, {VERIFY_MAX_ROW_RATIO}]"
+        )
+    return {
+        "date": trade_date.isoformat(), "exists": True, "rows": rows,
+        "reason_rows": reason_rows, "reason_rate": reason_rate, "ok": ok,
+        "median_rows": median_rows, "median_samples": len(baseline),
+        "row_ratio": row_ratio, "suspicious": suspicious,
+        "ready": ok and not suspicious, "issues": issues,
+    }
 
 
 def audit(data_dir: Path) -> dict:

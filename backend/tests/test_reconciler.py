@@ -87,6 +87,17 @@ def test_busy_item_is_skipped_silently():
     assert calls == []
 
 
+def test_one_unverified_artifact_does_not_block_later_items():
+    """可疑/未验收的一件进入退避后，后续产出仍要在同一轮继续巡检。"""
+    first, _ = _item(produce=lambda: False)
+    second, calls = _item(id="later")
+
+    out = Reconciler([first, second]).tick()
+
+    assert [row["action"] for row in out] == ["failed", "produced"]
+    assert calls == ["produce"]
+
+
 def test_failure_backs_off_then_retries():
     clock = _Clock()
     boom = {"n": 0}

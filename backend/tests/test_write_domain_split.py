@@ -30,6 +30,7 @@ from app.services.pipeline_jobs import (
     DECISION_DOMAIN,
     ETF_DOMAIN,
     GLOBAL_DOMAIN,
+    LIMIT_UP_POOL_DOMAIN,
     MARKET_DOMAIN,
     JobStore,
     domain_of_kind,
@@ -77,6 +78,13 @@ def test_etf_is_its_own_light_domain():
     assert ETF_DOMAIN not in pipeline_jobs._HEAVY_DOMAINS
     assert ETF_DOMAIN not in pipeline_jobs.DATA_DOMAINS
     assert ETF_DOMAIN != MARKET_DOMAIN and ETF_DOMAIN != DECISION_DOMAIN
+
+
+def test_limit_up_pool_is_its_own_light_domain():
+    """涨停池只写 data/limit_up_pool，不应等几十分钟的全市场行情管道。"""
+    assert domain_of_kind("limit_up_pool") == LIMIT_UP_POOL_DOMAIN
+    assert LIMIT_UP_POOL_DOMAIN not in pipeline_jobs._HEAVY_DOMAINS
+    assert LIMIT_UP_POOL_DOMAIN not in pipeline_jobs.DATA_DOMAINS
 
 
 def test_unknown_kind_falls_back_to_market():
