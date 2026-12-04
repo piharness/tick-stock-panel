@@ -46,6 +46,9 @@ _CN_TZ = timezone(timedelta(hours=8))
 
 #: 落盘 schema。字段名与 enriched 对齐（change_pct 为小数、turnover_rate 为百分数），
 #: 避免下游再把 10.08% 当成 0.1008 用错一次。
+#:
+#: `source` 区分同花顺直连（ths）与 Tushare 转发（tushare）。两者本是同一份榜单，
+#: 但 Tushare 的字段名/时间格式/单位都经过一次转换，回看时要知道这一行从哪来。
 COLUMNS: dict[str, pl.DataType] = {
     "symbol": pl.Utf8,
     "name": pl.Utf8,
@@ -61,6 +64,7 @@ COLUMNS: dict[str, pl.DataType] = {
     "float_mcap": pl.Float64,
     "change_pct": pl.Float64,
     "suc_rate": pl.Float64,
+    "source": pl.Utf8,
 }
 
 _BOARD_RE = re.compile(r"(\d+)\s*天\s*(\d+)\s*板")
@@ -123,6 +127,101 @@ def normalize_row(raw: dict) -> dict | None:
         "float_mcap": float(raw["currency_value"]) if raw.get("currency_value") is not None else None,
         "change_pct": change_pct,
         "suc_rate": float(raw["limit_up_suc_rate"]) if raw.get("limit_up_suc_rate") is not None else None,
+        "source": "ths",
+    }
+
+
+#: Tushare 的时间字段可能是 `09:25:00`、`092500`、`92500`、`09:25` 四种写法
+#: （文档没给样例，实测取决于接口版本）。四种都要认，认不出返回 None —— 宁可
+#: 显示「—」也不要猜一个 00:00，否则「首封中位」会被午夜污染。
+def _parse_clock(value: object) -> str | None:
+    """`092500` / `92500` / `09:25:00` / `09:25` → `09:25`。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text in {"0", "None", "nan"}:
+        return None
+    if ":" in text:
+        parts = text.split(":")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            hour, minute = int(parts[0]), int(parts[1])
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                return f"{hour:02d}:{minute:02d}"
+        return None
+    digits = text.zfill(6)
+    if len(digits) != 6 or not digits.isdigit():
+        return None
+    hour, minute = int(digits[:2]), int(digits[2:4])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _norm_tushare_symbol(value: object) -> str | None:
+    """Tushare 给的是 `000158.SZ`，已经是我们要的形态；只做形态校验。"""
+    text = str(value or "").strip().upper()
+    if len(text) != 9 or text[6] != ".":
+        return None
+    head, tail = text[:6], text[7:]
+    if not head.isdigit() or tail not in {"SH", "SZ", "BJ"}:
+        return None
+    return text
+
+
+def normalize_tushare_row(raw: dict) -> dict | None:
+    """Tushare `limit_list_ths` 单行 → 与同花顺直连**同一套 schema**。
+
+    字段对照（左 Tushare，右 本地）：
+        lu_desc → reason        open_num → opens         tag → high_days
+        status  → limit_type    limit_amount → seal_amount
+        first_lu_time → first_seal    last_lu_time → last_seal
+        turnover_rate → turnover_rate（都是百分数）
+        free_float → float_mcap       pct_chg → change_pct（百分数 → 小数）
+        limit_up_suc_rate → suc_rate
+
+    `seal_amount` 按文档的「封单额(元)」原样存。若某天接口改为给「封单量(手）」，
+    量级会差两个数量级 —— 届时用 `--check` 的封单中位数能立刻看出来，这里不猜。
+    """
+    symbol = _norm_tushare_symbol(raw.get("ts_code"))
+    if symbol is None:
+        return None
+    try:
+        change_pct = float(raw["pct_chg"]) / 100.0 if raw.get("pct_chg") is not None else None
+    except (TypeError, ValueError):
+        change_pct = None
+    opens = raw.get("open_num")
+
+    def _f(key: str) -> float | None:
+        value = raw.get(key)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    status = (str(raw.get("status")).strip() or None) if raw.get("status") else None
+    tag = (str(raw.get("tag")).strip() or None) if raw.get("tag") else None
+    boards = boards_of(tag)
+    if boards == 1 and status:
+        boards = boards_of(status)  # tag 缺失时退到 status 的「N连板」
+    return {
+        "symbol": symbol,
+        "name": raw.get("name"),
+        "reason": (str(raw.get("lu_desc")).strip() or None) if raw.get("lu_desc") else None,
+        "first_seal": _parse_clock(raw.get("first_lu_time")),
+        "last_seal": _parse_clock(raw.get("last_lu_time")),
+        "opens": int(opens) if opens is not None else 0,
+        "high_days": tag,
+        "boards": boards,
+        # 板型：status 是「一字板/T字板/换手板」；意外值原样保留，方便体检时发现
+        "limit_type": status,
+        "seal_amount": _f("limit_amount"),
+        "turnover_rate": _f("turnover_rate"),
+        "float_mcap": _f("free_float"),
+        "change_pct": change_pct,
+        "suc_rate": _f("limit_up_suc_rate"),
+        "source": "tushare",
     }
 
 
@@ -164,6 +263,40 @@ def fetch_day(trade_date: date_cls, *, sleep_s: float = 0.8) -> list[dict]:
     return rows
 
 
+#: Tushare `limit_list_ths` 的 limit_type 取值。只取涨停池：连板池是它的子集，
+#: 合并进来会重复计数。
+TUSHARE_LIMIT_TYPE = "涨停池"
+TUSHARE_FIELDS = ",".join([
+    "ts_code", "trade_date", "name", "lu_desc", "open_num", "tag", "status",
+    "first_lu_time", "last_lu_time", "limit_amount", "turnover_rate",
+    "free_float", "pct_chg", "limit_up_suc_rate",
+])
+
+
+def fetch_day_tushare(trade_date: date_cls, *, token: str) -> list[dict]:
+    """抓一天（Tushare 转发版）。非交易日返回空列表，不是错误。
+
+    单次上限 4000 条 —— 涨停最多 500 只左右，撞不到；真撞到说明接口语义变了，
+    记一条 warning 而不是静默截断。
+    """
+    from app.services import tushare_client
+
+    fields, items = tushare_client.call(
+        "limit_list_ths",
+        {"trade_date": trade_date.strftime("%Y%m%d"), "limit_type": TUSHARE_LIMIT_TYPE},
+        token=token,
+        fields=TUSHARE_FIELDS,
+    )
+    if len(items) >= 4000:
+        logger.warning("Tushare %s 返回 %s 行，触到单次上限，可能被截断", trade_date, len(items))
+    out: list[dict] = []
+    for raw in tushare_client.rows_as_dicts(fields, items):
+        row = normalize_tushare_row(raw)
+        if row is not None:
+            out.append(row)
+    return out
+
+
 def day_path(data_dir: Path, trade_date: date_cls) -> Path:
     return Path(data_dir) / POOL_DIR / f"date={trade_date.isoformat()}.parquet"
 
@@ -172,11 +305,18 @@ def has_day(data_dir: Path, trade_date: date_cls) -> bool:
     return day_path(data_dir, trade_date).exists()
 
 
-def write_day(data_dir: Path, trade_date: date_cls, rows: list[dict]) -> Path:
-    """原子写。空表也写（记住「这天已经拉过且没有涨停」）。"""
+def write_day(
+    data_dir: Path, trade_date: date_cls, rows: list[dict], *, source: str | None = None,
+) -> Path:
+    """原子写。空表也写（记住「这天已经拉过且没有涨停」）。
+
+    `source` 只给**没有自带 source 的行**兜底：`normalize_row` 写 `ths`、
+    `normalize_tushare_row` 写 `tushare`，调用方不需要重复声明。
+    """
     path = day_path(data_dir, trade_date)
     path.parent.mkdir(parents=True, exist_ok=True)
-    df = pl.DataFrame(rows, schema=COLUMNS) if rows else pl.DataFrame(schema=COLUMNS)
+    filled = [{**row, "source": row.get("source") or source or "ths"} for row in rows]
+    df = pl.DataFrame(filled, schema=COLUMNS) if filled else pl.DataFrame(schema=COLUMNS)
     tmp = path.with_name(path.name + ".part")
     df.write_parquet(tmp)
     tmp.replace(path)
@@ -207,3 +347,66 @@ def days_available(data_dir: Path) -> list[date_cls]:
         except ValueError:
             continue
     return sorted(out)
+
+
+def audit(data_dir: Path) -> dict:
+    """体检：覆盖范围、缺日、按源计数、首封缺失率、封单量级。
+
+    `seal_median` 是**单位哨兵**：同花顺给「元」，若某天 Tushare 改成给「手」，
+    中位数会一次掉两个数量级 —— 比逐行核对更早发现。
+    """
+    days = days_available(data_dir)
+    if not days:
+        return {"days": 0}
+
+    rows = reasons = 0
+    empty: list[date_cls] = []
+    by_source: dict[str, int] = {}
+    no_seal = 0
+    seal_values: list[float] = []
+    for day in days:
+        try:
+            df = pl.read_parquet(day_path(data_dir, day))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("体检读取失败 %s: %s", day, e)
+            continue
+        n = df.height
+        rows += n
+        if n == 0:
+            empty.append(day)
+            continue
+        reasons += int(df.filter(pl.col("reason").is_not_null()).height)
+        if "source" in df.columns:
+            for key, count in df.group_by("source").len().rows():
+                by_source[str(key)] = by_source.get(str(key), 0) + int(count)
+        else:
+            # 加 source 列之前落的盘：全部来自同花顺直连，标 legacy 而不假装是新数据
+            by_source["ths(legacy)"] = by_source.get("ths(legacy)", 0) + n
+        if "seal_amount" in df.columns:
+            no_seal += int(df.filter(pl.col("seal_amount").is_null()).height)
+            seal_values.extend(
+                v for v in df["seal_amount"].to_list() if v is not None and v > 0
+            )
+
+    try:
+        from app.services.trading_days import kline_trading_days
+
+        cal = [d for d in kline_trading_days(Path(data_dir)) if days[0] <= d <= days[-1]]
+    except Exception:  # noqa: BLE001
+        cal = []
+    missing = sorted(set(cal) - set(days))
+    seal_values.sort()
+    return {
+        "days": len(days),
+        "first": days[0].isoformat(),
+        "last": days[-1].isoformat(),
+        "rows": rows,
+        "reasons": reasons,
+        "reason_rate": reasons / max(rows, 1),
+        "empty_days": len(empty),
+        "calendar_days": len(cal),
+        "missing": [d.isoformat() for d in missing],
+        "by_source": by_source,
+        "no_seal": no_seal,
+        "seal_median": seal_values[len(seal_values) // 2] if seal_values else None,
+    }

@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("TICK_DATA_DIR", str(ROOT / "data"))
 
-from app.services import limit_up_pool as pool  # noqa: E402
-from app.services.trading_days import kline_trading_days  # noqa: E402
+from app.services import limit_up_pool as pool
+from app.services.trading_days import kline_trading_days
 
 DATA = Path(os.environ["TICK_DATA_DIR"])
 
@@ -42,35 +42,20 @@ def _calendar() -> list[date]:
 
 
 def check() -> int:
-    days = pool.days_available(DATA)
-    if not days:
+    """体检。统计口径只有一份（`pool.audit`），与 Tushare 回填脚本共用。"""
+    a = pool.audit(DATA)
+    if not a.get("days"):
         print("没有 limit_up_pool 数据；先跑一次回填。")
         return 1
-    import polars as pl
-
-    total = 0
-    reasons = 0
-    empty = []
-    for d in days:
-        f = pool.day_path(DATA, d)
-        try:
-            df = pl.read_parquet(f)
-        except Exception as e:  # noqa: BLE001
-            print(f"  {d} 读取失败: {e}")
-            continue
-        n = df.height
-        r = int(df.filter(pl.col("reason").is_not_null()).height)
-        total += n
-        reasons += r
-        if n == 0:
-            empty.append(d)
-    cal = _calendar()
-    in_range = [d for d in cal if days[0] <= d <= days[-1]]
-    missing = sorted(set(in_range) - set(days))
-    print(f"覆盖 {depths(days)}")
-    print(f"区间内交易日 {len(in_range)}，缺 {len(missing)} 天{('：' + ', '.join(map(str, missing[:10]))) if missing else ''}")
-    print(f"行数 {total}，有原因 {reasons}（{reasons / max(total, 1):.1%}），空表 {len(empty)} 天")
-    return 0 if not missing else 1
+    print(f"覆盖 {a['first']} → {a['last']}（{a['days']} 天）")
+    print(f"区间内交易日 {a['calendar_days']}，缺 {len(a['missing'])} 天"
+          + (f"：{', '.join(a['missing'][:10])}" if a["missing"] else ""))
+    print(f"行数 {a['rows']}，有原因 {a['reasons']}（{a['reason_rate']:.1%}），空表 {a['empty_days']} 天")
+    if a["by_source"]:
+        print("按来源：" + "，".join(f"{k} {v} 行" for k, v in sorted(a["by_source"].items())))
+    if a["seal_median"]:
+        print(f"封单额中位 {a['seal_median'] / 1e4:.0f} 万（缺 {a['no_seal']} 行）")
+    return 0 if not a["missing"] else 1
 
 
 def depths(days: list[date]) -> str:
