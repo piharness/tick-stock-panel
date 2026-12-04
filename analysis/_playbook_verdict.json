@@ -1,0 +1,21 @@
+{
+  "as_of": "2026-12-04",
+  "thermometer": {
+    "n_days": 251,
+    "r_seal_rate": -0.025,
+    "r_prom_1to2": -0.056,
+    "r_premium_today": -0.062,
+    "r_max_board": -0.023
+  },
+  "quant_seat": {
+    "n": 2522,
+    "ret_next_open": 1.32,
+    "win": 53.9
+  },
+  "bj_30cm": {
+    "pool_bj_days_samples": 0,
+    "n": 179,
+    "ret_next_open": 1.43,
+    "win": 49.7
+  }
+}
