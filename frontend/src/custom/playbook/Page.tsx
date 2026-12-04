@@ -17,6 +17,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { api, type PlaybookData } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
@@ -173,55 +174,26 @@ function QuantSeatCard({ d }: { d: PlaybookData['quant_seat'] }) {
   )
 }
 
-/** 北交所 30cm 卡。verdict 由胜率与数据盲区动态推导。 */
-function BjCard({ d }: { d: PlaybookData['bj_30cm'] }) {
-  const blind = d.pool_samples === 0
-  const coinFlip = d.win != null && d.win >= 45 && d.win <= 55
-  const verdict = blind ? '数据盲区' : coinFlip ? '胜率 ≈ 抛硬币' : '需要观察'
+/** 北交所 30cm 已独立成页，这里只放一个入口，不重复裁决。 */
+function BjEntryCard() {
   return (
     <article className="flex flex-col rounded-card border border-border bg-surface/60 p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-foreground">北交所 30cm 首板</h3>
-        <span className={cn('shrink-0 rounded-chip border px-1.5 py-0.5 text-[10px] font-medium', VERDICT_TONE.warn, VERDICT_TEXT.warn)}>
-          {verdict}
-        </span>
+        <span className="shrink-0 rounded-chip border px-1.5 py-0.5 text-[10px] font-medium text-secondary">已独立成页</span>
       </div>
       <p className="mt-1 text-[11px] leading-[1.6] text-secondary">
-        低位新题材轮动时切 30cm 套利，首板封住隔日给溢价。
-      </p>
-
-      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <div className="text-[10px] tracking-[0.08em] text-muted">次日开盘（累计）</div>
-          <div className="mt-0.5 truncate font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
-            {fmtPct(d.ret_next_open)}
-          </div>
-          <div className="mt-0.5 text-[10px] leading-[1.5] text-muted">均值正、中位 ≈ 0</div>
-        </div>
-        <div className="min-w-0">
-          <div className="text-[10px] tracking-[0.08em] text-muted">胜率</div>
-          <div className="mt-0.5 truncate font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
-            {d.win == null ? '—' : `${d.win.toFixed(1)}%`}
-          </div>
-          <div className="mt-0.5 text-[10px] leading-[1.5] text-muted">n = {d.n}</div>
-        </div>
-      </div>
-
-      <div className="mt-3 border-t border-border/60 pt-2">
-        <div className="text-[10px] tracking-[0.08em] text-muted">30cm 涨停次日开盘 · 滚动</div>
-        <Sparkline values={d.series.map(s => s.ret)} />
-      </div>
-
-      <p className="mt-2 text-[12px] leading-[1.75] text-secondary">
-        从日K识别到的北交所 30cm 涨停，均值正但胜率只有 {d.win == null ? '—' : `${d.win.toFixed(1)}%`}——
-        典型的长尾右偏：少数地天板拉高均值，多数隔日不涨。
+        低位新题材轮动时切 30cm 套利。它值得一个对照系——单独看「次日 +1.43%」会误以为是洼地，
+        只有把 10cm/20cm/30cm 三档并排，才能看见它中位≈0、胜率≈抛硬币。
       </p>
       <div className="mt-auto pt-3">
-        <Callout tone="warn" title="边界">
-          {blind
-            ? <>涨停池 254 个交易日里北交所样本是 <span className="font-mono tabular-nums">0</span>，这套打法在数据基础设施里是盲区——下面 30cm 的读数改从日K直接识别，别把它当成「验证过的套路」。</>
-            : '样本来自日K直接识别（change_pct≥29.5%），涨停池未覆盖北交所，口径与主板不同。'}
-        </Callout>
+        <Link
+          to="/bj30"
+          className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"
+        >
+          查看三档对照
+          <span aria-hidden>→</span>
+        </Link>
       </div>
     </article>
   )
@@ -285,7 +257,7 @@ export function Playbook() {
             <div className="mt-3 grid grid-cols-1 items-start gap-3 lg:grid-cols-3">
               <ThermometerCard d={data.thermometer} />
               <QuantSeatCard d={data.quant_seat} />
-              <BjCard d={data.bj_30cm} />
+              <BjEntryCard />
             </div>
           </section>
 

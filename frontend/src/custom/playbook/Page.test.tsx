@@ -33,10 +33,6 @@ const fixture: PlaybookData = {
     n: 581, ret_next_open: 1.07, win: 48.7, lhb_lag: 11, latest_seat_date: '2026-11-19',
     series: [{ date: '2026-11-19', ret: 1.07, win: 48.7, n: 10 }],
   },
-  bj_30cm: {
-    n: 184, ret_next_open: 1.69, win: 51.1, pool_samples: 0,
-    series: [{ date: '2026-12-04', ret: 1.69, win: 51.1, n: 4 }],
-  },
 }
 
 let host: HTMLDivElement
@@ -73,11 +69,14 @@ async function render() {
   return host
 }
 
-it('三个套路各带一个从数据推导的判定', async () => {
+it('两个套路各带一个从数据推导的判定，北交所指向独立页', async () => {
   const el = await render()
-  for (const v of ['无预测力', '有 edge，但散户吃不到', '数据盲区']) {
+  for (const v of ['无预测力', '有 edge，但散户吃不到']) {
     expect(el.textContent).toContain(v)
   }
+  // 北交所已独立成页，这里只给入口
+  expect(el.textContent).toContain('北交所 30cm 首板')
+  expect(el.textContent).toContain('查看三档对照')
 })
 
 it('情绪温度计四个量的 r 值都在，且标注无预测力', async () => {
@@ -95,13 +94,6 @@ it('量化席位卡带滞后天数与信息时间差边界', async () => {
   expect(el.textContent).toContain('量化首板平铺')
   expect(el.textContent).toContain('11')
   expect(el.textContent).toContain('龙虎榜是 T+1 盘后才披露')
-})
-
-it('北交所卡必须点明数据盲区', async () => {
-  const el = await render()
-  expect(el.textContent).toContain('北交所 30cm 首板')
-  expect(el.textContent).toContain('涨停池 254 个交易日里北交所样本是')
-  expect(el.textContent).toContain('0')
 })
 
 it('三把锁（负和 / 反身性 / 容量）必须都在', async () => {

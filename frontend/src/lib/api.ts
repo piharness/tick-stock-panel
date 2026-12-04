@@ -1682,14 +1682,6 @@ export interface PlaybookData {
     latest_seat_date: string | null
     series: Array<{ date: string; ret: number; win: number; n: number }>
   }
-  bj_30cm: {
-    n: number
-    ret_next_open: number | null
-    win: number | null
-    /** 涨停池里北交所样本数（254 天 = 0，数据盲区） */
-    pool_samples: number
-    series: Array<{ date: string; ret: number; win: number; n: number }>
-  }
 }
 
 // ===== 北交所 30cm =====

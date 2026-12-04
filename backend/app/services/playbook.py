@@ -34,16 +34,15 @@ import polars as pl
 logger = __import__("logging").getLogger(__name__)
 
 #: 载荷形状/口径变化时 +1：旧磁盘缓存自动失效。
-SCHEMA = 1
+#: v2: 温度计 premium_next 口径从 change_pct 均值改为次日开盘(open/close−1)，
+#:     并移除 bj_30cm 字段（北交所独立成页）。
+SCHEMA = 2
 
 #: 情绪温度计滚动窗口（交易日）。窗口越长约稳，但冷启动越慢。
 THERMO_WINDOW = 250
 
 #: 量化席位滚动窗口（交易日）。
 SEAT_WINDOW = 250
-
-#: 北交所样本窗口（交易日）。
-BJ_WINDOW = 300
 
 _GZIP_LEVEL = 6
 _CACHE_LOCK = threading.Lock()
@@ -156,15 +155,16 @@ def _thermometer(data_dir: Path, pool_days: list[date_cls], kdays: list[date_cls
             if prev_first:
                 today_b2 = set(cur.filter(pl.col("boards") == 2)["symbol"].to_list())
                 prom_1to2 = len(prev_first & today_b2) / len(prev_first)
-        # 次日溢价：T 日涨停票(剔一字) 在 T+1 的 change_pct 均值
+        # 次日开盘溢价：T 日涨停票(剔一字) 在 T+1 的 open/close−1 均值（与另两张卡同口径）
         premium_next = None
         nxt_d = pool_days[i + 1] if i + 1 < len(pool_days) else None
         if nxt_d is not None and nxt_d in kidx:
             nxt = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={nxt_d.isoformat()}" / "part.parquet")
-            cpx = dict(zip(nxt["symbol"].to_list(), nxt["change_pct"].to_list()))
+            curk = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet")
+            no = dict(zip(nxt["symbol"].to_list(), nxt["open"].to_list()))
+            cc = dict(zip(curk["symbol"].to_list(), curk["close"].to_list()))
             non_yz = cur.filter(pl.col("limit_type") != "一字板")
-            vals = [cpx.get(s) for s in non_yz["symbol"].to_list()]
-            vals = [v for v in vals if v is not None]
+            vals = [no[s] / cc[s] - 1 for s in non_yz["symbol"].to_list() if s in no and s in cc and cc[s] > 0]
             premium_next = float(sum(vals) / len(vals)) if vals else None
         rows.append(dict(
             date=d.isoformat(), seal_rate=seal_rate, max_board=max_board,
@@ -281,14 +281,7 @@ def _quant_seat(data_dir: Path, kdays: list[date_cls], as_of: date_cls) -> dict:
                 "n": len(gains),
             })
 
-    # 最新读数 = 最近有席位榜的那天
-    last = daily[-1] if daily else None
-    # 全窗口滚动胜率/均值（供卡片读一个稳定数）
-    all_g = []
-    for d in seat_days[-SEAT_WINDOW:]:
-        # 轻量：复用 daily 已算的（daily 就是逐日均值），这里对卡片给近 60 日累计
-        pass
-    # 直接用 daily 尾部 60 日平均
+    # 最新读数 = 近 60 个席位榜交易日的累计（均值按日、胜率按样本数加权）
     tail = daily[-60:]
     avg = sum(x["ret"] for x in tail) / len(tail) if tail else None
     win = sum(x["win"] * x["n"] for x in tail) / sum(x["n"] for x in tail) if tail else None
@@ -311,59 +304,6 @@ def _quant_seat(data_dir: Path, kdays: list[date_cls], as_of: date_cls) -> dict:
 
 
 # ======================================================================
-# 套路 3：北交所 30cm 首板
-# ======================================================================
-def _bj_30cm(data_dir: Path, kdays: list[date_cls], pool_days: list[date_cls]) -> dict:
-    pool = set()
-    for d in pool_days:
-        df = pl.read_parquet(Path(data_dir) / "limit_up_pool" / f"date={d.isoformat()}.parquet")
-        for s in df["symbol"].to_list():
-            if s.split(".")[1] == "BJ":
-                pool.add(s)
-    pool_samples = len(pool)
-
-    daily = []
-    for i, d in enumerate(kdays[-BJ_WINDOW - 1:]):
-        if i + 1 >= len(kdays[-BJ_WINDOW - 1:]):
-            continue
-        cur = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet")
-        up30 = cur.filter(
-            (pl.col("symbol").str.split(".").list.get(1) == "BJ") & (pl.col("change_pct") >= 0.295)
-        )
-        if up30.height == 0:
-            continue
-        nxt_d = kdays[-BJ_WINDOW - 1:][i + 1]
-        nxt = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={nxt_d.isoformat()}" / "part.parquet")
-        no = dict(zip(nxt["symbol"].to_list(), nxt["open"].to_list()))
-        cc = dict(zip(cur["symbol"].to_list(), cur["close"].to_list()))
-        gains = []
-        for s in up30["symbol"].to_list():
-            t_close = cc.get(s)
-            t1_open = no.get(s)
-            if t_close and t1_open and t_close > 0:
-                gains.append(t1_open / t_close - 1)
-        if gains:
-            daily.append({
-                "date": d.isoformat(),
-                "ret": round(float(sum(gains) / len(gains)) * 100, 2),
-                "win": round(float(sum(1 for g in gains if g > 0) / len(gains)) * 100, 1),
-                "n": len(gains),
-            })
-
-    all_n = sum(x["n"] for x in daily)
-    all_win = sum(x["win"] * x["n"] for x in daily) / all_n if all_n else None
-    all_ret = sum(x["ret"] * x["n"] for x in daily) / all_n if all_n else None
-
-    return {
-        "n": all_n,
-        "ret_next_open": round(all_ret, 2) if all_ret is not None else None,
-        "win": round(all_win, 1) if all_win is not None else None,
-        "pool_samples": pool_samples,
-        "series": daily[-120:],
-    }
-
-
-# ======================================================================
 # 组装
 # ======================================================================
 def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
@@ -373,14 +313,12 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
 
     thermo = _thermometer(data_dir, pool_days, kdays)
     seat = _quant_seat(data_dir, kdays, target if target else date_cls.max)
-    bj = _bj_30cm(data_dir, kdays, pool_days)
 
     return {
         "schema": SCHEMA,
         "as_of": target.isoformat() if target else None,
         "thermometer": thermo,
         "quant_seat": seat,
-        "bj_30cm": bj,
     }
 
 
