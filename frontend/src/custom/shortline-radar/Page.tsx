@@ -147,6 +147,8 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
     .filter((p): p is { m: FieldStock; r: number } => p.r != null)
     .sort((a, b) => a.r - b.r)
   const medianX = sealRatio(bf.first_seal_median)
+  const first = pts[0]?.m.first_seal ?? null
+  const last = pts[pts.length - 1]?.m.first_seal ?? null
 
   if (pts.length === 0) {
     return <div className="mt-1 text-[10px] text-muted">首封时间缺失（当日分钟分区未落盘）</div>
@@ -154,20 +156,27 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
 
   return (
     <div data-testid={`seal-band-${bf.key}`}>
-      <div className="relative mt-1 h-[26px]">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[10px] tracking-[0.08em] text-muted">首封中位</span>
+        <span className="truncate font-mono text-[10px] tabular-nums text-secondary">
+          {bf.first_seal_median ?? '—'}
+          <span className="ml-1.5 text-muted">范围 {first === last ? first : `${first}–${last}`}</span>
+        </span>
+      </div>
+      <div className="relative mt-1 h-[22px] rounded-[2px] bg-elevated/40">
         <span className="absolute inset-x-0 bottom-0 h-px bg-border" />
         {[sealRatio('10:30'), sealRatio('11:30'), sealRatio('14:00')].map((r, i) => (
           <span
             key={i}
             aria-hidden
-            className="absolute bottom-0 h-[4px] w-px bg-border"
+            className="absolute bottom-0 h-[3px] w-px bg-border"
             style={{ left: `${(r ?? 0) * 100}%` }}
           />
         ))}
         {medianX != null && (
           <span
             aria-hidden
-            className="absolute bottom-0 top-0 w-px bg-accent/45"
+            className="absolute bottom-0 top-0 w-px bg-accent/50"
             style={{ left: `${medianX * 100}%` }}
             title={`首封中位 ${bf.first_seal_median}`}
           />
@@ -180,7 +189,7 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
               'absolute h-[5px] w-[5px] -translate-x-1/2 rounded-full ring-2 ring-surface',
               sealDot(p.m.boards),
             )}
-            style={{ left: `${p.r * 100}%`, bottom: `${3 + (i % 3) * 7}px` }}
+            style={{ left: `${p.r * 100}%`, bottom: `${2 + (i % 3) * 6}px` }}
             title={`${p.m.name ?? p.m.symbol} · ${p.m.first_seal} 封 · ${p.m.boards} 板`}
           />
         ))}
@@ -190,6 +199,9 @@ function SealBand({ bf }: { bf: FieldBattlefield }) {
         <span>11:30</span>
         <span>15:00</span>
       </div>
+      <span className="sr-only">
+        首封时间 {first} 到 {last}，中位 {bf.first_seal_median ?? '未知'}
+      </span>
     </div>
   )
 }
@@ -235,9 +247,10 @@ function BoardLadder({ bf }: { bf: FieldBattlefield }) {
 }
 
 // ======================================================================
-// 角色：一行三格，名字可点开 K 线
+// 角色：与下方名单共用同一组列宽，三行排开 —— 比三列并排更省横向空间，
+// 也让「龙头 → 先锋 → 中军」天然带一点先后顺序。
 // ======================================================================
-function RoleMini({
+function RoleLine({
   role, hint, stock, extra, onOpen,
 }: {
   role: string
@@ -247,35 +260,35 @@ function RoleMini({
   onOpen: (s: string) => void
 }) {
   return (
-    <div className="min-w-0">
-      <div className="flex items-baseline gap-1">
-        <span className="shrink-0 text-[10px] font-medium tracking-[0.08em] text-muted">{role}</span>
-        <span className="truncate text-[10px] text-muted/80">{hint}</span>
-      </div>
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 border-b border-border/40 py-1 last:border-b-0">
+      <span className="w-7 shrink-0 text-[10px] text-muted">{role}</span>
+      <span className="w-[4.25rem] shrink-0 truncate text-[10px] text-muted/80">{hint}</span>
       {stock ? (
         <>
-          <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-            <button
-              type="button"
-              onClick={() => onOpen(stock.symbol)}
-              title={stock.reason ?? stock.name ?? stock.symbol}
-              className="min-w-0 truncate text-left text-[13px] font-medium leading-[1.4] text-foreground hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-            >
-              {stock.name ?? stock.symbol}
-            </button>
-            <span className={cn('shrink-0 rounded-chip border px-1 font-mono text-[10px] tabular-nums', boardChip(stock.boards))}>
-              {stock.boards}板
-            </span>
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-[10px] text-muted">
-            <span className={cn('font-mono tabular-nums', toneOf(stock.change_pct))}>{fmtPct(stock.change_pct)}</span>
-            {stock.first_seal && <span className="font-mono tabular-nums">{stock.first_seal} 封</span>}
-            <span className="font-mono tabular-nums">成交 {fmtAbs(stock.amount)}</span>
-            {extra}
-          </div>
+          <button
+            type="button"
+            onClick={() => onOpen(stock.symbol)}
+            title={stock.reason ?? stock.name ?? stock.symbol}
+            className="w-24 shrink-0 truncate text-left text-[13px] font-medium leading-[1.4] text-foreground hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          >
+            {stock.name ?? stock.symbol}
+          </button>
+          <span className={cn('w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] tabular-nums', boardChip(stock.boards))}>
+            {stock.boards}板
+          </span>
+          <span className="w-14 shrink-0 font-mono text-[10px] tabular-nums text-muted">
+            {stock.first_seal ? `${stock.first_seal} 封` : '—'}
+          </span>
+          <span className={cn('w-14 shrink-0 text-right font-mono text-[10px] tabular-nums', toneOf(stock.change_pct))}>
+            {fmtPct(stock.change_pct)}
+          </span>
+          <span className="hidden w-20 shrink-0 text-right font-mono text-[10px] tabular-nums text-secondary sm:block">
+            成交 {fmtAbs(stock.amount)}
+          </span>
+          {extra}
         </>
       ) : (
-        <div className="mt-1 text-[11px] text-muted">—</div>
+        <span className="text-[11px] text-muted">—</span>
       )}
     </div>
   )
@@ -433,25 +446,19 @@ function BattlefieldCard({
             <BoardLadder bf={bf} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[10px] tracking-[0.08em] text-muted">首封时间</span>
-              <span className="font-mono text-[10px] tabular-nums text-secondary">
-                首封中位 {bf.first_seal_median ?? '—'}
-              </span>
-            </div>
             <SealBand bf={bf} />
           </div>
         </div>
 
-        <div className="mt-2 grid grid-cols-3 gap-x-3 border-t border-border/60 pt-2">
-          <RoleMini role="龙头" hint="板数最高" stock={leader} onOpen={onOpenStock} />
-          <RoleMini role="先锋" hint="首封最早" stock={vanguard} onOpen={onOpenStock} />
-          <RoleMini
+        <div className="mt-2 border-t border-border/60 pt-1">
+          <RoleLine role="龙头" hint="板数最高" stock={leader} onOpen={onOpenStock} />
+          <RoleLine role="先锋" hint="首封最早" stock={vanguard} onOpen={onOpenStock} />
+          <RoleLine
             role="中军"
             hint="成交额最大"
             stock={mid ? midAsStock(mid) : null}
             onOpen={onOpenStock}
-            extra={mid?.via === 'concept' ? <span className="text-warning">（仅概念）</span> : null}
+            extra={mid?.via === 'concept' ? <span className="text-[10px] text-warning">（仅概念）</span> : null}
           />
         </div>
 
@@ -712,11 +719,16 @@ function LuCard({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: stri
           <div className="mt-1.5 flex flex-wrap gap-1">
             {names.length === 0
               ? <span className="text-[10px] text-muted">—</span>
-              : names.map(n => (
+              : names.slice(0, 8).map(n => (
                   <span key={n} className="rounded-chip border border-border/70 bg-elevated/50 px-1.5 py-0.5 text-[10px] text-secondary">
                     {n}
                   </span>
                 ))}
+            {names.length > 8 && (
+              <span className="px-1 py-0.5 text-[10px] text-muted" title={names.slice(8).join(' / ')}>
+                +{names.length - 8} 只（完整清单见决策账本）
+              </span>
+            )}
           </div>
         </>
       )}
@@ -1084,7 +1096,7 @@ export function ShortlineRadar() {
                 <p className="mt-1.5 text-[10px] text-muted">
                   按「{sortLabel}」排序 · 01 是当前排序第一 · 点卡片看全部成员
                 </p>
-                <div className="mt-2 grid grid-cols-1 gap-3 xl:grid-cols-2">
+                <div className="mt-2 grid grid-cols-1 items-start gap-3 xl:grid-cols-2 2xl:grid-cols-3">
                   {sorted.map((bf, i) => (
                     <BattlefieldCard
                       key={bf.key}
