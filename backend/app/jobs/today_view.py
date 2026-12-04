@@ -32,7 +32,16 @@ closed      休市
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+
+from .day_snapshot import (
+    fill_from_snapshot,
+    load as load_snapshot,
+    save as save_snapshot,
+    terminal_rows,
+)
+from .job_result import job_state, summarize_result
 
 CN_TZ = timezone(timedelta(hours=8))
 
@@ -84,33 +93,6 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat(timespec="seconds") if dt else None
 
 
-def _job_state(job: Mapping[str, Any]) -> str:
-    if job.get("status") == "failed" and job.get("stage") == "skipped":
-        return "skipped"
-    return {
-        "succeeded": "done",
-        "running": "running",
-        "pending": "running",
-        "failed": "failed",
-    }.get(str(job.get("status")), "waiting")
-
-
-def _summary(result: Any) -> str | None:
-    """任务结果 → 一句话读数。字段口径来自管道 result，前端不再各写一份。"""
-    if not isinstance(result, dict):
-        return None
-    parts: list[str] = []
-    if result.get("daily_days") is not None:
-        parts.append(f"日K {result['daily_days']} 日")
-    if result.get("adj_factor_symbols") is not None and result.get("daily_days") is None:
-        parts.append(f"除权因子 {result['adj_factor_symbols']} 只")
-    if result.get("enriched_days") is not None:
-        parts.append(f"指标 {result['enriched_days']} 行")
-    if result.get("minute_rows") is not None:
-        parts.append(f"分钟K {result['minute_rows']} 行")
-    return " · ".join(parts) or None
-
-
 def _row_from_job(
     *, row_id: str, label: str, origin: str, job: Mapping[str, Any], at: str | None = None,
 ) -> dict[str, Any]:
@@ -119,14 +101,14 @@ def _row_from_job(
         "label": label,
         "origin": origin,
         "at": at,
-        "state": _job_state(job),
+        "state": job_state(job),
         "reason": None,
         "job_id": job.get("id"),
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),
         "duration_s": job.get("duration_s"),
-        "summary": _summary(job.get("result")),
-        "error": job.get("error") if _job_state(job) in ("failed", "skipped") else None,
+        "summary": summarize_result(job.get("result")),
+        "error": job.get("error") if job_state(job) in ("failed", "skipped") else None,
         "produced_at": None,
         "retry_in_s": None,
     }
@@ -140,6 +122,7 @@ def build_today_view(
     jobs: Iterable[Mapping[str, Any]],
     now: datetime,
     criterion_items: Sequence[Mapping[str, Any]] = (),
+    reconciler_ready: bool = True,
 ) -> dict[str, Any]:
     """合成今日清单。纯函数：不读盘、不看时钟（`now` 由调用方给），便于钉住测试。"""
     now = now.astimezone(CN_TZ)
@@ -192,6 +175,11 @@ def build_today_view(
         elif task.get("tracked") is False:
             row["state"] = "unrecorded"
             row["reason"] = "该任务不写执行记录"
+        elif trading_day is None:
+            # 日历不可用（None）不能当成交易日：节假日会把每条时刻表都报成「无记录」。
+            # 宁可显示「判断不了」，也不要制造一场不存在的故障。
+            row["state"] = "waiting"
+            row["reason"] = "交易日历不可用，无法判断是否该跑"
         elif task["at"] <= now_hm:
             row["state"] = "missing"
             row["reason"] = "已过点，无执行记录"
@@ -241,7 +229,14 @@ def build_today_view(
         if state in ("retrying", "failed") and not error and job and job.get("status") == "failed":
             error = job.get("error")
             reason = error or reason
+        # 「成品可见时刻」：有成功的任务记录就用任务完成时刻（那是真正的产出时刻）；
+        # 没有记录的产出物（雷达体检/Lab）才退回巡检查看时刻。
         produced = item.get("produced_at")
+        job_finished = job.get("finished_at") if job and job_state(dict(job)) == "done" else None
+        if job_finished:
+            produced_iso = job_finished
+        else:
+            produced_iso = _iso(datetime.fromtimestamp(produced, CN_TZ)) if produced else None
         rows.append({
             "id": item_id,
             "label": it.get("label") or item.get("label") or item_id,
@@ -253,9 +248,9 @@ def build_today_view(
             "started_at": job.get("started_at") if job else None,
             "finished_at": job.get("finished_at") if job else None,
             "duration_s": job.get("duration_s") if job else None,
-            "summary": _summary(job.get("result")) if job else None,
+            "summary": summarize_result(job.get("result")) if job else None,
             "error": error,
-            "produced_at": _iso(datetime.fromtimestamp(produced, CN_TZ)) if produced else None,
+            "produced_at": produced_iso,
             "retry_in_s": item.get("retry_in_s"),
         })
 
@@ -284,8 +279,47 @@ def build_today_view(
         "trading_day": trading_day,
         "pipeline_at": schedule.get("pipeline_at"),
         "generated_at": _iso(now),
+        "reconciler_ready": reconciler_ready,
         "reconciler_tick_at": (
             _iso(datetime.fromtimestamp(reconciler_tick_at, CN_TZ)) if reconciler_tick_at else None
         ),
         "rows": rows,
     }
+
+
+# ── 快照：读模型在任务记录被淘汰时兜底 ───────────────────────────────
+#
+# 写入发生在 job_store 的终态路径（app/jobs/day_snapshot.py），与页面是否打开无关；
+# 这里只负责读 + 合并。任务记录仍是唯一真相，快照只补「记录已不在」的终态行。
+
+def build_today_view_with_snapshot(
+    *,
+    data_dir: Path,
+    schedule: Mapping[str, Any],
+    reconciler_rows: Sequence[Mapping[str, Any]],
+    reconciler_tick_at: float | None,
+    jobs: Iterable[Mapping[str, Any]],
+    now: datetime,
+    criterion_items: Sequence[Mapping[str, Any]] = (),
+    reconciler_ready: bool = True,
+) -> dict[str, Any]:
+    """读模型 + 当天快照。端点用这个；纯函数 `build_today_view` 仍可单独测试。"""
+    view = build_today_view(
+        schedule=schedule,
+        reconciler_rows=reconciler_rows,
+        reconciler_tick_at=reconciler_tick_at,
+        jobs=jobs,
+        now=now,
+        criterion_items=criterion_items,
+        reconciler_ready=reconciler_ready,
+    )
+    day = str(view["day"])
+    snap = load_snapshot(data_dir, day)
+    fill_from_snapshot(view, snap)
+    # 写侧可能还没记（旧记录/写侧崩溃）：把本轮看到的终态补进快照。
+    # 只在**合并结果变化**时写：运行中的行不是终态，若拿空 fresh 和旧 snap 比较，
+    # 每次 2s 轮询都会判定「不同」并重写一遍快照（9p 上纯属浪费）。
+    merged = {**snap, **terminal_rows(view)}
+    if merged != snap:
+        save_snapshot(data_dir, day, merged)
+    return view

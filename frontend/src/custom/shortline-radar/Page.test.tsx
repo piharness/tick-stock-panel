@@ -225,7 +225,11 @@ it('首屏先回答「钱在哪条题材」：只数有原因的票，并写明�
   const el = await render()
   expect(el.textContent).toContain('今天钱在「华为昇腾」')
   expect(el.textContent).toContain('3 只有涨停原因 · 最高 6 板')
-  expect(el.textContent).toContain('31 只有涨停原因')
+  // 闭口三块与总分母都必须在首屏：31 只可炒、5 归入战场、26 孤证、56 无原因
+  const closure = el.querySelector('[title*="可炒涨停 87 ="]')
+  expect(closure?.getAttribute('title')).toContain('战场 5')
+  expect(closure?.getAttribute('title')).toContain('孤证 26')
+  expect(closure?.getAttribute('title')).toContain('无原因 56')
   expect(el.textContent).toContain('没有原因就不归属')
   expect(el.textContent).toContain('常山北明')
   expect(el.textContent).toContain('华胜天成')
@@ -241,13 +245,31 @@ it('五个旧属性视图与观察池真的消失', async () => {
   }
 })
 
-it('排序键都是可见列', async () => {
+it('排序键都是卡里能看见的读数', async () => {
   const el = await render()
-  const header = el.querySelector('.rounded-card')
-  expect(header?.textContent).toContain('最高板')
-  expect(header?.textContent).toContain('首封中位')
-  expect(header?.textContent).toContain('成交额')
-  expect(header?.textContent).toContain('游资买入')
+  // 四个排序键：原因只数 / 最高板 / 成交额 / 游资买入
+  const sort = el.querySelector('[role="group"]')
+  for (const label of ['原因只数', '最高板', '成交额', '游资买入']) {
+    expect(sort?.textContent).toContain(label)
+  }
+  // 排序键对应的值必须在卡上：最高板是带标签的 chip，其余三项在卡脚
+  const card = el.querySelector('[data-testid="battlefield-华为昇腾"]')
+  expect(card?.textContent).toContain('3 只有原因')
+  expect(card?.textContent).toContain('最高 6 板')
+  expect(card?.textContent).toContain('首封中位')
+  expect(card?.textContent).toContain('成交额')
+  expect(card?.textContent).toContain('游资买入')
+})
+
+it('卡上的两个形状只读已有字段：板高分布与首封时间带', async () => {
+  const el = await render()
+  // 华为昇腾成员板数 6 / 2 / 1 → 1板 1 只、2板 1 只、4+ 1 只
+  const ladder = el.querySelector('[data-testid="ladder-华为昇腾"]')
+  const cells = Array.from(ladder?.children ?? []) as HTMLElement[]
+  expect(cells.map(c => c.getAttribute('title'))).toEqual(['1板 1 只', '2板 1 只', '3板 0 只', '4+ 1 只'])
+  // 首封带：每个有 first_seal 的成员一个点，缺时间的不画点（机器人 2 只都有）
+  expect(el.querySelectorAll('[data-testid="seal-band-华为昇腾"] [data-seal-dot]')).toHaveLength(3)
+  expect(el.querySelectorAll('[data-testid="seal-band-机器人"] [data-seal-dot]')).toHaveLength(2)
 })
 
 it('默认展开第一名：三名角色 + 全部有原因的成员 + 原始原因', async () => {

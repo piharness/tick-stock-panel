@@ -242,3 +242,163 @@ def test_registry_defines_rows_before_first_tick():
     assert by_id["daily_slate"]["reason"] == "等待首轮巡检"
     assert by_id["daily_slate"]["job_id"] == "s1"
     assert not [r for r in view["rows"] if r["origin"] == "manual"]
+
+
+def test_unknown_trading_day_does_not_cry_wolf():
+    """日历不可用时不能把每条时刻表都报成「无记录」——节假日会制造假故障。"""
+    view = _view(schedule=_schedule(trading_day=None))
+    row = _by_id(view)["pre_market_instruments"]
+    assert row["state"] == "waiting"
+    assert "日历不可用" in row["reason"]
+
+
+def test_reconciler_ready_flag_is_passed_through():
+    view = build_today_view(
+        schedule=_schedule(), reconciler_rows=(), reconciler_tick_at=None,
+        jobs=[], now=NOW, criterion_items=[], reconciler_ready=False,
+    )
+    assert view["reconciler_ready"] is False
+
+
+# ── 按天快照：任务记录被淘汰后，「今天跑过什么」不能跟着消失 ──────────────
+
+def _view_with_snapshot(tmp_path, *, jobs, day=NOW):
+    from app.jobs.today_view import build_today_view_with_snapshot
+
+    return build_today_view_with_snapshot(
+        data_dir=tmp_path, schedule=_schedule(), reconciler_rows=(),
+        reconciler_tick_at=None, jobs=list(jobs), now=day,
+    )
+
+
+def test_snapshot_survives_job_record_pruning(tmp_path):
+    first = _view_with_snapshot(tmp_path, jobs=[_job()])
+    assert _by_id(first)["daily_pipeline"]["state"] == "done"
+
+    # job_store 按文件数淘汰，上午的记录可能已经不在了 —— 快照要兜住
+    second = _view_with_snapshot(tmp_path, jobs=[])
+    row = _by_id(second)["daily_pipeline"]
+    assert row["state"] == "done"
+    assert row["summary"] and "日K 1 日" in row["summary"]
+    assert row["job_id"] is None, "记录已淘汰，不能再指向一个会 404 的详情"
+    assert row["job_id"] is None, "记录已淘汰，不能再指向一个会 404 的详情"
+
+
+def test_snapshot_does_not_turn_a_real_miss_into_done(tmp_path):
+    """没有终态快照的「已过点无记录」必须保持 missing，不能被空快照洗绿。"""
+    view = _view_with_snapshot(tmp_path, jobs=[])
+    assert _by_id(view)["pre_market_instruments"]["state"] == "missing"
+
+
+def test_snapshot_prunes_old_days(tmp_path):
+    from app.jobs import day_snapshot
+
+    old_day = "2026-11-01"
+    path = day_snapshot._path(tmp_path, old_day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"day": "2026-11-01", "rows": {}}', encoding="utf-8")
+
+    day_snapshot.save(tmp_path, "2026-12-04", {"daily_pipeline": {"id": "daily_pipeline"}})
+
+    assert not path.exists(), "超过 7 天的快照要清掉"
+    assert day_snapshot._path(tmp_path, "2026-12-04").exists()
+
+
+# ── 按天快照：任务记录被淘汰后，「今天跑过什么」不能跟着消失 ──────────────
+
+def _view_with_snapshot(tmp_path, *, jobs, day=NOW):
+    from app.jobs.today_view import build_today_view_with_snapshot
+
+    return build_today_view_with_snapshot(
+        data_dir=tmp_path, schedule=_schedule(), reconciler_rows=(),
+        reconciler_tick_at=None, jobs=list(jobs), now=day,
+    )
+
+
+def test_snapshot_survives_job_record_pruning(tmp_path):
+    first = _view_with_snapshot(tmp_path, jobs=[_job()])
+    assert _by_id(first)["daily_pipeline"]["state"] == "done"
+
+    # job_store 按文件数淘汰，上午的记录可能已经不在了 —— 快照要兜住
+    second = _view_with_snapshot(tmp_path, jobs=[])
+    row = _by_id(second)["daily_pipeline"]
+    assert row["state"] == "done"
+    assert row["summary"] and "日K 1 日" in row["summary"]
+    assert row["job_id"] is None, "记录已淘汰，不能再指向一个会 404 的详情"
+    assert row["job_id"] is None, "记录已淘汰，不能再指向一个会 404 的详情"
+
+
+def test_snapshot_does_not_turn_a_real_miss_into_done(tmp_path):
+    """没有终态快照的「已过点无记录」必须保持 missing，不能被空快照洗绿。"""
+    view = _view_with_snapshot(tmp_path, jobs=[])
+    assert _by_id(view)["pre_market_instruments"]["state"] == "missing"
+
+
+def test_snapshot_prunes_old_days(tmp_path):
+    from app.jobs import day_snapshot
+
+    old_day = "2026-11-01"
+    path = day_snapshot._path(tmp_path, old_day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"day": "2026-11-01", "rows": {}}', encoding="utf-8")
+
+    day_snapshot.save(tmp_path, "2026-12-04", {"daily_pipeline": {"id": "daily_pipeline"}})
+
+    assert not path.exists(), "超过 7 天的快照要清掉"
+    assert day_snapshot._path(tmp_path, "2026-12-04").exists()
+
+
+def test_terminal_job_writes_snapshot_without_page_open(tmp_path):
+    """快照由任务终态写入，不依赖「页面刚好开着」——这是它区别于读时兜底的关键。"""
+    from app.jobs import day_snapshot
+    from app.market_time import cn_today
+    from app.services.pipeline_jobs import JobStore
+
+    store = JobStore(store_dir=tmp_path / "job_store")
+    jid, _ = store.create(kind="pipeline", source="daily_pipeline")
+    store.start(jid)
+    store.succeed(jid, {"daily_days": 1})
+
+    snap = day_snapshot.load(tmp_path, cn_today().isoformat())
+    assert snap["daily_pipeline"]["state"] == "done"
+    assert snap["daily_pipeline"]["job_id"] == jid
+    assert "日K 1 日" in snap["daily_pipeline"]["summary"]
+
+
+def test_terminal_job_writes_snapshot_without_page_open(tmp_path):
+    """快照由任务终态写入，不依赖「页面刚好开着」——这是它区别于读时兜底的关键。"""
+    from app.jobs import day_snapshot
+    from app.market_time import cn_today
+    from app.services.pipeline_jobs import JobStore
+
+    store = JobStore(store_dir=tmp_path / "job_store")
+    jid, _ = store.create(kind="pipeline", source="daily_pipeline")
+    store.start(jid)
+    store.succeed(jid, {"daily_days": 1})
+
+    snap = day_snapshot.load(tmp_path, cn_today().isoformat())
+    assert snap["daily_pipeline"]["state"] == "done"
+    assert snap["daily_pipeline"]["job_id"] == jid
+    assert "日K 1 日" in snap["daily_pipeline"]["summary"]
+
+
+def test_criterion_time_prefers_successful_job_finish():
+    """有成功任务记录时，「产出时刻」取任务完成时刻，而不是巡检查看时刻。"""
+    jobs = [_job(id="p1", kind="limit_up_pool", source="limit_up_pool",
+                 started_at="2026-12-04T07:50:00Z", finished_at="2026-12-04T07:51:00Z",
+                 duration_s=60, result=None)]
+    rows = [{"id": "limit_up_pool", "label": "涨停池", "action": "ready",
+             "produced_at": 1796373900.0}]
+    row = _by_id(_view(jobs=jobs, reconciler_rows=rows))["limit_up_pool"]
+    assert row["produced_at"] == "2026-12-04T07:51:00Z"
+
+
+def test_criterion_time_prefers_successful_job_finish():
+    """有成功任务记录时，「产出时刻」取任务完成时刻，而不是巡检查看时刻。"""
+    jobs = [_job(id="p1", kind="limit_up_pool", source="limit_up_pool",
+                 started_at="2026-12-04T07:50:00Z", finished_at="2026-12-04T07:51:00Z",
+                 duration_s=60, result=None)]
+    rows = [{"id": "limit_up_pool", "label": "涨停池", "action": "ready",
+             "produced_at": 1796373900.0}]
+    row = _by_id(_view(jobs=jobs, reconciler_rows=rows))["limit_up_pool"]
+    assert row["produced_at"] == "2026-12-04T07:51:00Z"

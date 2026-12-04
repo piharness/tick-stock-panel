@@ -45,7 +45,7 @@ afterEach(async () => {
   host.remove()
 })
 
-async function render(rows: TodayRow[], tickAt: string | null = '2026-12-04T08:50:00Z') {
+async function render(rows: TodayRow[], tickAt: string | null = new Date().toISOString()) {
   await act(async () => {
     root.render(<TodayOpsTimeline rows={rows} tickAt={tickAt} onSelect={() => {}} />)
   })
@@ -159,4 +159,31 @@ it('只有等待 → hero 说明「等待上游就绪」，而不是「暂无任
   ])
   expect(text).toContain('等待上游就绪')
   expect(text).toContain('今日 enriched 未落盘')
+})
+
+it('后端新增未知状态 → 按「待条件」兜底，不整页崩', async () => {
+  const text = await render([
+    row({ id: 'x', state: 'brand_new' as unknown as TodayRow['state'], reason: '新状态' }),
+  ])
+  expect(text).toContain('待条件')
+  expect(text).toContain('新状态')
+})
+
+it('调度器未运行 → 判据驱动段说「巡检未启动」，而不是「等待首轮」', async () => {
+  await act(async () => {
+    root.render(
+      <TodayOpsTimeline rows={[]} tickAt={null} reconcilerReady={false} onSelect={() => {}} />,
+    )
+  })
+  expect(host.textContent).toContain('判据巡检未启动')
+  expect(host.textContent).toContain('状态无法判断')
+})
+
+it('巡检超过 5 分钟没更新 → 标黄提示，而不是显示一个旧时刻', async () => {
+  const stale = new Date(Date.now() - 12 * 60_000).toISOString()
+  const text = await render([
+    row({ id: 's', label: '每日名单', origin: 'criterion', at: null, state: 'waiting' }),
+  ], stale)
+  expect(text).toContain('巡检已 12 分钟未更新')
+  expect(host.querySelector('.text-warning')).not.toBeNull()
 })

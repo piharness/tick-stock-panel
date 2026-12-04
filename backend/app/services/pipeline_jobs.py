@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+from app.jobs import day_snapshot
 from app.jobs.stages import stage_key, stage_spec
 
 logger = logging.getLogger(__name__)
@@ -523,6 +524,7 @@ class JobStore:
             self._active_jobs.pop(job["id"], None)
             self._forget_active(job["id"])
             self._write_file(job)
+        _record_day_snapshot(job, self._store_dir.parent)
         logger.warning(
             "job_store: 补录中断任务 %s (%s, 原状态 %s)",
             job["id"], reason, prev,
@@ -678,6 +680,7 @@ class JobStore:
             # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
             # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
             self._write_file(j)
+        _record_day_snapshot(j, self._store_dir.parent)
 
     def fail(self, job_id: str, error: str) -> None:
         with self._lock:
@@ -693,6 +696,7 @@ class JobStore:
             # 只属于 create()/record_skipped()(唯一新增文件的路径) —— 否则
             # 「盘上刚好 50 个」这个稳态会让每次收尾都白扫一遍目录。
             self._write_file(j)
+        _record_day_snapshot(j, self._store_dir.parent)
 
     def record_skipped(self, kind: str, reason: str) -> str:
         """为「被单飞挡下的调度触发」落一条终态记录, 不进 `_active_jobs`。
@@ -729,6 +733,7 @@ class JobStore:
             self._trim_if_needed()
             self._file_count += 1
             self._write_file(job)
+        _record_day_snapshot(job, self._store_dir.parent)
         return job["id"]
 
     # ===== progress =====
@@ -1055,6 +1060,18 @@ def _summary(j: dict[str, Any]) -> dict[str, Any]:
         "result": j["result"],
         "error": j["error"],
     }
+
+
+def _record_day_snapshot(job: dict[str, Any], data_dir: Any) -> None:
+    """终态投影：写一笔「今日时刻表」快照。
+
+    任务记录按文件数淘汰，忙日会把当天上午的记录删掉；快照让读模型不再依赖那个
+    窗口。写失败绝不能影响任务收尾 —— 它只是展示层的物化视图。
+    """
+    try:
+        day_snapshot.record_terminal(job, data_dir)
+    except Exception:  # noqa: BLE001
+        logger.warning("day snapshot write failed: job=%s", job.get("id"), exc_info=True)
 
 
 def _duration_s(j: dict[str, Any]) -> float | None:

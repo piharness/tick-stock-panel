@@ -643,3 +643,25 @@ def test_run_all_survives_materialize_failure(tmp_path, monkeypatch):
 
     assert out["skipped"] is True
     assert "converged" in out
+
+
+def test_run_all_flattens_pipeline_result(monkeypatch):
+    """管道结果必须拍平到顶层：任务面板/今日读模型按同一套字段读 summary。"""
+    from app.jobs import daily_pipeline as dp
+
+    seq = iter([_domain_status(kline_stale=True), _domain_status(kline_stale=False)])
+    monkeypatch.setattr(svc, "_snapshot", lambda _d: next(seq))
+    monkeypatch.setattr(svc, "reset_cache", lambda: None)
+    monkeypatch.setattr(
+        dp, "run_pipeline_guarded",
+        lambda *a, **k: {"daily_days": 1, "enriched_days": 10, "skipped_stages": [],
+                         "skipped_cards": []},
+    )
+
+    out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
+
+    assert out["daily_days"] == 1
+    assert out["enriched_days"] == 10
+    assert out["executed"] == ["pipeline"]
+    assert out["converged"] is True
+    assert "pipeline" not in out

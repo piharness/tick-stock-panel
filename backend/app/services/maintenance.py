@@ -528,6 +528,12 @@ def run_all(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
     """
     out = _run_plan(repo, capset, data_dir, progress)
     _materialize_derived(repo)
+    # 管道结果拍平到顶层：任务面板/今日读模型/「上次跑完」都按同一套字段
+    # (daily_days / enriched_days / skipped_cards ...) 读结果，嵌套一层就全读不到。
+    # maintenance 自己的 status/plan/executed/converged 保留。
+    pipeline_result = out.pop("pipeline", None)
+    if isinstance(pipeline_result, dict):
+        return {**pipeline_result, **out}
     return out
 
 

@@ -93,3 +93,9 @@ def test_summary_keeps_written_display_fields():
     out = _summary(new)
     assert out["stage_label"] == "同步日 K"
     assert out["stage_card"] == "daily"
+
+
+def test_dynamic_clear_stages_have_labels():
+    """清库按目录上报（clear:kline_daily …），动态阶段族也要有可读名字。"""
+    assert stage_spec("clear:kline_daily").label == "清除 kline_daily"
+    assert stage_spec("clear").label == "清除数据"

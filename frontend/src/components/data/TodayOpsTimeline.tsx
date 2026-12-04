@@ -53,12 +53,16 @@ function countStates(rows: TodayRow[]): Counts {
     done: 0, running: 0, waiting: 0, retrying: 0,
     failed: 0, skipped: 0, missing: 0, unrecorded: 0, closed: 0,
   }
-  for (const r of rows) c[r.state]++
+  for (const r of rows) {
+    // 未知状态按「待条件」计数：否则 hero 的 N 项会漏掉它，chip 也对不上
+    if (r.state in c) c[r.state]++
+    else c.waiting++
+  }
   return c
 }
 
 /** hero：一屏回答「今天要不要我管」。严重度从高到低。 */
-function verdict(c: Counts) {
+function verdict(c: Counts, reconcilerReady: boolean) {
   if (c.running > 0) {
     return { tone: 'busy' as const, label: '进行中', icon: Loader2, spin: true,
       detail: `${c.running} 项进行中 · ${c.done} 项已完成` }
@@ -74,6 +78,10 @@ function verdict(c: Counts) {
   if (c.retrying > 0) {
     return { tone: 'warn' as const, label: `${c.retrying} 项重试中`, icon: RotateCw, spin: true,
       detail: '失败后按 5→10→30 分钟退避，无需手动干预' }
+  }
+  if (!reconcilerReady) {
+    return { tone: 'warn' as const, label: '判据巡检未启动', icon: AlertTriangle, spin: false,
+      detail: '调度器未运行，名单 / 5min / 分钟完整性 / ETF / 涨停池的状态无法判断' }
   }
   if (c.skipped > 0 && c.done === 0) {
     return { tone: 'warn' as const, label: '部分任务被跳过', icon: CircleSlash, spin: false,
@@ -113,7 +121,8 @@ function rowReason(row: TodayRow): string | null {
 }
 
 function Row({ row, onSelect }: { row: TodayRow; onSelect: (id: string) => void }) {
-  const m = META[row.state]
+  // 后端新增状态时不能让整页崩：未知状态按「待条件」画，同时保留原始文字。
+  const m = META[row.state] ?? META.waiting
   const Icon = m.icon
   const reason = rowReason(row)
   // hm 对空值返回 ''，这里必须用 || 逐级回退（?? 会被空串截断）
@@ -150,24 +159,33 @@ function Row({ row, onSelect }: { row: TodayRow; onSelect: (id: string) => void 
     : <div className={className}>{body}</div>
 }
 
-function GroupHeader({ title, note }: { title: string; note?: string | null }) {
+function GroupHeader({ title, note, warn = false }: {
+  title: string
+  note?: string | null
+  /** 巡检已经很久没更新：说明调度器/巡检线程可能停了，不能只显示一个旧时刻。 */
+  warn?: boolean
+}) {
   return (
     <div className="flex items-center justify-between px-5 pt-3 pb-1 border-t border-border">
       <span className="text-[10px] tracking-wide text-muted">{title}</span>
-      {note && <span className="text-[10px] text-muted/80 font-mono">{note}</span>}
+      {note && (
+        <span className={`text-[10px] font-mono ${warn ? 'text-warning' : 'text-muted/80'}`}>{note}</span>
+      )}
     </div>
   )
 }
 
-export function TodayOpsTimeline({ rows, tickAt, onSelect }: {
+export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelect }: {
   /** 后端合成的今日清单：时刻表 + 判据驱动 + 手动，已按组排好。 */
   rows: TodayRow[]
   /** 最近一轮判据巡检的时刻（ISO），只做说明。 */
   tickAt?: string | null
+  /** false = 调度器没起来，判据驱动整组无法判断（不是「今天没有」）。 */
+  reconcilerReady?: boolean
   onSelect: (id: string) => void
 }) {
   const counts = useMemo(() => countStates(rows), [rows])
-  const v = verdict(counts)
+  const v = verdict(counts, reconcilerReady)
   const VIcon = v.icon
 
   const groups = useMemo(() => ({
@@ -177,7 +195,14 @@ export function TodayOpsTimeline({ rows, tickAt, onSelect }: {
   }), [rows])
 
   const chips: TodayRowState[] = ['done', 'running', 'failed', 'retrying', 'missing', 'skipped', 'waiting']
-  const tickNote = tickAt ? `巡检于 ${hm(tickAt)}` : '等待首轮巡检'
+  const tickAgeMin = tickAt
+    ? Math.floor((Date.now() - new Date(tickAt).getTime()) / 60_000)
+    : null
+  const tickStale = tickAgeMin != null && tickAgeMin >= 5
+  const tickNote = !reconcilerReady
+    ? '判据巡检未启动'
+    : tickStale ? `巡检已 ${tickAgeMin} 分钟未更新`
+      : tickAt ? `巡检于 ${hm(tickAt)}` : '等待首轮巡检'
 
   return (
     <div className="rounded-card border border-border overflow-hidden">
@@ -206,7 +231,7 @@ export function TodayOpsTimeline({ rows, tickAt, onSelect }: {
         </div>
       </div>
 
-      {rows.length === 0 ? (
+      {rows.length === 0 && reconcilerReady ? (
         <div className="px-5 py-8 text-center text-sm text-muted">
           今日暂无自动化任务记录 —— 点右上角「立即同步」开始。
         </div>
@@ -217,16 +242,22 @@ export function TodayOpsTimeline({ rows, tickAt, onSelect }: {
               {groups.clock.map(r => <Row key={`${r.origin}:${r.id}`} row={r} onSelect={onSelect} />)}
             </div>
           )}
-          {(groups.criterion.length > 0 || !tickAt) && (
+          {(groups.criterion.length > 0 || !tickAt || !reconcilerReady) && (
             <>
-              <GroupHeader title={`判据驱动 · 按产出收敛（${groups.criterion.length}）`} note={tickNote} />
+              <GroupHeader
+                title={`判据驱动 · 按产出收敛（${groups.criterion.length}）`}
+                note={tickNote}
+                warn={tickStale || !reconcilerReady}
+              />
               {groups.criterion.length > 0 ? (
                 <div className="divide-y divide-border/60">
                   {groups.criterion.map(r => <Row key={`${r.origin}:${r.id}`} row={r} onSelect={onSelect} />)}
                 </div>
               ) : (
                 <div className="px-5 py-3 text-[11px] text-muted">
-                  首轮巡检尚未完成（每 60 秒一轮）—— 名单 / 5min / 分钟完整性 / ETF / 涨停池会在这里出现。
+                  {reconcilerReady
+                    ? '首轮巡检尚未完成（每 60 秒一轮）—— 名单 / 5min / 分钟完整性 / ETF / 涨停池会在这里出现。'
+                    : '判据巡检未启动（调度器未运行）—— 名单 / 5min / 分钟完整性 / ETF / 涨停池的状态无法判断。'}
                 </div>
               )}
             </>

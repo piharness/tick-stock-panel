@@ -82,6 +82,10 @@ def stage_key(raw: str) -> str:
 def stage_spec(raw: str) -> StageSpec:
     """阶段 → 展示信息。未登记时按原样展示并留一条告警（说明词汇表漏了一项）。"""
     key = stage_key(raw)
+    # 清库按目录逐个上报（`clear:kline_daily` …），是一个**动态阶段族**：
+    # 目录清单在 data.py 里，不可能逐个登记。前缀规则是它唯一的归属。
+    if key.startswith("clear:"):
+        return StageSpec(f"清除 {key.split(':', 1)[1]}")
     spec = STAGES.get(key)
     if spec is None:
         if key not in _warned:

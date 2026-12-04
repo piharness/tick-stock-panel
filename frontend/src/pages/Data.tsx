@@ -385,9 +385,6 @@ export function Data() {
   // 否则定时任务跑到一半时，用户会以为自己刚才那一下还没生效。
   const runningIsAuto = isRunning && (job.data?.source ?? 'manual') !== 'manual'
   // 同步历史只展示数据同步类任务；清库是破坏性操作，有自己的弹窗与横幅
-  const clearStageText = (stage?: string) =>
-    stage?.startsWith('clear:') ? `清除 ${stage.slice('clear:'.length)}`
-      : stage === 'clear' ? '清理缓存与视图' : '准备'
   // 契约 (与 Dashboard/回测页的 stats_pending 同族): busy 降级 (预热/同步/
   // 修复期间) 统计为 null = 未知 → 按有数据对待, 不误禁"修复数据"; 非 busy
   // 的 null = 表确为空 (后端空表返回 null 而非 rows:0) → 显示首装引导。
@@ -1061,10 +1058,25 @@ export function Data() {
                   </div>
                 ))}
               </div>
+            ) : today.isError ? (
+              <div className="rounded-card border border-danger/40 bg-danger/5 px-5 py-4">
+                <div className="text-sm text-danger">今日执行状态读取失败</div>
+                <div className="mt-1 text-[11px] text-muted">
+                  {String((today.error as Error)?.message ?? '未知原因')}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void today.refetch()}
+                  className="mt-2 rounded-btn border border-border px-2 py-1 text-[11px] text-secondary hover:text-foreground"
+                >
+                  重试
+                </button>
+              </div>
             ) : (
               <TodayOpsTimeline
                 rows={today.data?.rows ?? []}
                 tickAt={today.data?.reconciler_tick_at}
+                reconcilerReady={today.data?.reconciler_ready !== false}
                 onSelect={handleJobClick}
               />
             )}
@@ -1414,7 +1426,7 @@ export function Data() {
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-secondary">
                         <span className="truncate">
-                          {clearStageText(clearJob.data?.stage)}
+                          {clearJob.data?.stage_label ?? '准备'}
                           {clearJob.data?.log?.length ? ` · ${clearJob.data.log[clearJob.data.log.length - 1].msg}` : ''}
                         </span>
                         <span className="shrink-0 font-mono tabular-nums">{clearJob.data?.progress ?? 0}%</span>

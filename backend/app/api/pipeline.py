@@ -55,11 +55,12 @@ def get_today(request: Request) -> dict:
     被时刻表整段吞掉；任务记录一超限，已成功的管道就被显示成「待运行」。问题应该由
     知道答案的一方回答 —— 这个端点就是那一层，页面只渲染 rows。
     """
-    from app.jobs.today_view import build_today_view
+    from app.jobs.today_view import build_today_view_with_snapshot
     from app.market_time import cn_now
 
     rec = getattr(request.app.state, "reconciler", None)
-    return build_today_view(
+    return build_today_view_with_snapshot(
+        data_dir=request.app.state.repo.store.data_dir,
         schedule=daily_pipeline.pipeline_schedule(),
         # 注册表定「今天该有哪几件产出物」，最近一轮巡检定「各自到哪一步」
         criterion_items=[
@@ -69,6 +70,9 @@ def get_today(request: Request) -> dict:
         reconciler_tick_at=getattr(rec, "last_tick_at", 0.0) or None,
         jobs=job_store.list_recent(limit=50),
         now=cn_now(),
+        # 调度器没起来（或 --no-scheduler）时判据驱动整组是空的；页面要能说
+        # 「巡检未启动」，而不是静默少 9 行。
+        reconciler_ready=bool(getattr(rec, "items", ())),
     )
 
 

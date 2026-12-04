@@ -224,7 +224,9 @@ def test_success_clears_persisted_backoff(tmp_path):
     clock.advance(BACKOFF_STEPS_S[0])
     ok["value"] = True
     assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "produced"
-    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]
+    assert saved["attempts"] == 0 and saved["last_attempt_at"] == 0.0, "退避必须清零"
+    assert saved["produced_at"] > 0, "产出时刻要留着：页面用它回答「什么时候好的」"
 
     clock.advance(1)
     ok["value"] = False
@@ -246,7 +248,9 @@ def test_ready_from_the_other_entry_clears_persisted_backoff(tmp_path):
     out = Reconciler([item], clock=clock, state_path=path).tick()[0]
 
     assert out["action"] == "ready"
-    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]
+    assert saved["attempts"] == 0 and saved["last_attempt_at"] == 0.0, "退避必须清零"
+    assert saved["produced_at"] > 0
 
 
 def test_corrupt_state_file_degrades_to_an_empty_history(tmp_path):
@@ -334,12 +338,15 @@ def test_success_resets_the_backoff():
 # 答不了「算的时候用的是不是全套数据」。
 
 def test_item_without_inputs_keeps_the_state_shape(tmp_path):
-    """不跟踪输入的项，状态文件仍只有退避那两个字段（格式只增不改）。"""
+    """不跟踪输入的项：不写 inputs（没有基线可比），但要留产出时刻。"""
     item, _ = _item()
     path = tmp_path / "state.json"
     Reconciler([item], state_path=path).tick()
 
-    assert json.loads(path.read_text(encoding="utf-8"))["items"] == {}
+    saved = json.loads(path.read_text(encoding="utf-8"))["items"]["thing"]
+    assert "inputs" not in saved
+    assert saved["attempts"] == 0
+    assert saved["produced_at"] > 0
 
 
 def test_produce_records_the_fingerprint(tmp_path):
@@ -938,3 +945,52 @@ def test_failure_reason_survives_restart(tmp_path):
     assert state.last_error
     reloaded.tick()
     assert {r["id"]: r for r in reloaded.last_rows}["bad"]["last_error"] == state.last_error
+
+
+def test_ready_item_without_inputs_gets_produced_at():
+    """没有 inputs 的产出物（涨停池/雷达体检/Lab）也要有「看到成品」的时刻。"""
+    clock = _Clock()
+    item, _ = _item(id="pool", label="涨停池", verify=lambda: True)
+    rec = Reconciler([item], clock=clock, state_path=None)
+    rec.tick()
+    row = {r["id"]: r for r in rec.last_rows}["pool"]
+    assert row["action"] == "ready"
+    assert row["produced_at"] == clock.now
+
+
+def test_produced_at_survives_restart_for_no_input_items(tmp_path):
+    """涨停池/雷达体检/Lab 没有输入指纹，产出时刻仍要跨重启保留 —— 否则页面每次
+    重启都把它显示成「刚刚产出」。"""
+    path = tmp_path / "s.json"
+    clock = _Clock()
+    item = Item(
+        id="pool", label="涨停池", due=lambda: (True, ""),
+        verify=lambda: True, produce=lambda: True, busy=lambda: False,
+    )
+    Reconciler([item], clock=clock, state_path=path).tick()
+    first = clock.now
+    clock.advance(100)
+
+    reloaded = Reconciler([item], clock=clock, state_path=path)
+    reloaded.tick()
+    row = {r["id"]: r for r in reloaded.last_rows}["pool"]
+    assert row["produced_at"] == first
+
+
+def test_produced_at_survives_restart_for_no_input_items(tmp_path):
+    """涨停池/雷达体检/Lab 没有输入指纹，产出时刻仍要跨重启保留 —— 否则页面每次
+    重启都把它显示成「刚刚产出」。"""
+    path = tmp_path / "s.json"
+    clock = _Clock()
+    item = Item(
+        id="pool", label="涨停池", due=lambda: (True, ""),
+        verify=lambda: True, produce=lambda: True, busy=lambda: False,
+    )
+    Reconciler([item], clock=clock, state_path=path).tick()
+    first = clock.now
+    clock.advance(100)
+
+    reloaded = Reconciler([item], clock=clock, state_path=path)
+    reloaded.tick()
+    row = {r["id"]: r for r in reloaded.last_rows}["pool"]
+    assert row["produced_at"] == first

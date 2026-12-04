@@ -21,14 +21,6 @@ import { cn } from '@/lib/cn'
 /** 自动尝试的幂等键：按「应收盘日」隔离，第二天重新武装；失败后同一天不再自动跑。 */
 const autoKey = (expected: string | null) => `tsp:maintenance:auto:${expected ?? 'unknown'}`
 
-const STAGE: Record<string, string> = {
-  init: '准备',
-  maintenance: '维护',
-  handbook: '旧手册（已归档）',
-}
-const stageText = (stage: string) =>
-  stage.startsWith('pipeline') ? '行情同步' : STAGE[stage] ?? stage
-
 const PHASE: Record<string, string> = {
   closed: '已收盘',
   pre_close: '盘中',
@@ -170,7 +162,7 @@ export function MaintenanceCard() {
             <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.max(2, job.progress)}%` }} />
           </div>
           <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-secondary">
-            <span className="truncate">{stageText(job.stage)}{job.message ? ` · ${job.message}` : ''}</span>
+            <span className="truncate">{job.stage_label ?? job.stage}{job.message ? ` · ${job.message}` : ''}</span>
             <span className="shrink-0 font-mono tabular-nums">{job.progress}%</span>
           </div>
         </div>

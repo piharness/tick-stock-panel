@@ -6820,10 +6820,12 @@ export interface TodayRow {
 
 export interface TodayView {
   day: string
-  /** null = 交易日历不可用（按交易日处理）。 */
+  /** null = 交易日历不可用（按「判断不了」处理，不报「无记录」）。 */
   trading_day: boolean | null
   pipeline_at: string
   generated_at: string
+  /** 判据巡检是否已注册；false = 调度器没起来，判据驱动整组无法判断。 */
+  reconciler_ready?: boolean
   reconciler_tick_at?: string | null
   rows: TodayRow[]
 }

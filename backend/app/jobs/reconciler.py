@@ -125,8 +125,8 @@ class _State:
 
     @property
     def has_record(self) -> bool:
-        """这条状态值不值得落盘：退避档位或输入指纹，有一个就算。"""
-        return bool(self.attempts) or self.inputs is not None
+        """这条状态值不值得落盘：退避档位、输入指纹、产出时刻，有一个就算。"""
+        return bool(self.attempts) or self.inputs is not None or bool(self.produced_at)
 
 
 @dataclass
@@ -197,18 +197,18 @@ class Reconciler:
                 and last_attempt_at >= 0
             )
             backoff_ok = valid_attempts and valid_timestamp
-            if not backoff_ok and inputs is None:
-                logger.warning("reconciler: %s 的退避状态无效，已忽略", item_id)
-                continue
-            if not backoff_ok:
-                logger.warning("reconciler: %s 的退避状态无效，只保留输入指纹", item_id)
             produced_at = raw.get("produced_at")
             valid_produced_at = (
                 isinstance(produced_at, (int, float))
                 and not isinstance(produced_at, bool)
                 and math.isfinite(produced_at)
-                and produced_at >= 0
+                and produced_at > 0
             )
+            if not backoff_ok and inputs is None and not valid_produced_at:
+                logger.warning("reconciler: %s 的退避状态无效，已忽略", item_id)
+                continue
+            if not backoff_ok:
+                logger.warning("reconciler: %s 的退避状态无效，只保留产出时刻/输入指纹", item_id)
             states[item_id] = _State(
                 attempts=attempts if backoff_ok else 0,
                 last_attempt_at=float(last_attempt_at) if backoff_ok else 0.0,
@@ -233,6 +233,7 @@ class Reconciler:
             # 所以这是「只增不改」的格式演进，不做 version 升级（升级会让回滚变成读不懂）。
             if state.inputs is not None:
                 entry["inputs"] = state.inputs
+            if state.produced_at:
                 entry["produced_at"] = state.produced_at
             if state.last_error:
                 entry["last_error"] = state.last_error
@@ -358,6 +359,12 @@ class Reconciler:
 
         stale = self._stale_reason(item, state) if ready else None
         if ready and stale is None:
+            # 没有 inputs 的产出物（涨停池/雷达体检/Lab）不走 _capture_inputs，
+            # produced_at 会一直是 0 —— 页面就只能显示「—」。这里补一个观测时刻：
+            # 它不参与判定，只回答「今天什么时候看到它成品的」。
+            if not state.produced_at:
+                state.produced_at = self.clock()
+                self._save_states()
             if state.attempts:
                 logger.info("reconciler: %s 已产出（此前 %d 次尝试）", item.id, state.attempts)
                 self._reset_attempts(state)
@@ -401,6 +408,7 @@ class Reconciler:
         if not ok:
             return self._after_failure(item, state, "produce 返回失败")
         self._reset_attempts(state)
+        state.produced_at = self.clock()
         self._capture_inputs(item, state)
         self._save_states()
         logger.info("reconciler: %s 本轮产出完成", item.id)
