@@ -1692,6 +1692,36 @@ export interface PlaybookData {
   }
 }
 
+// ===== 北交所 30cm =====
+/** 北交所 30cm 涨停的独立裁决读数（页面 `/bj30` 唯一数据源）。 */
+export interface Bj30Data {
+  as_of: string | null
+  /** 涨停池里北交所样本数（254 天 = 0，数据盲区） */
+  pool_bj_samples: number
+  /** 三档涨停次日开盘溢价对照（同口径，日K直接识别） */
+  compare: {
+    cm10: { n: number; mean: number | null; median: number | null; win: number | null }
+    cm20: { n: number; mean: number | null; median: number | null; win: number | null }
+    cm30: { n: number; mean: number | null; median: number | null; win: number | null }
+  }
+  bj_30cm: {
+    n: number
+    mean: number | null
+    median: number | null
+    win: number | null
+    p10: number | null
+    p25: number | null
+    p75: number | null
+    p90: number | null
+    /** 次日涨超 10%（地天板）的占比 —— 长尾右偏的来源 */
+    tail_gt10pct: number | null
+    /** 次日亏钱的占比 */
+    loss_ratio: number | null
+  }
+  series: Array<{ date: string; n: number; ret: number; win: number }>
+  recent_records: Array<{ date: string; symbol: string; ret: number }>
+}
+
 // ===== Strategy Engine =====
 /** 参数级联显隐条件 (UI 元数据, 后端原样透传)。三种形态可递归组合:
  *  { param, in } — values[param] ∈ in;  { all: [...] } — 全部成立;  { any: [...] } — 任一成立 */
@@ -6177,6 +6207,10 @@ export const api = {
   // 套路裁决：三个当前流行套路的每日滚动读数（页面唯一数据源）
   playbook: (asOf?: string) =>
     request<PlaybookData>(`/api/playbook${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
+
+  // 北交所 30cm：三档涨停对照 + 长尾分布（页面唯一数据源）
+  bj30: (asOf?: string) =>
+    request<Bj30Data>(`/api/bj30${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
 
   reviewReportSave: (r: {
     as_of: string; focus?: string; content: string

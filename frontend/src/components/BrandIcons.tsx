@@ -101,6 +101,16 @@ export const IconConcept = make(
   </>,
 )
 
+/** 北交所 30cm — 三档涨跌停（10/20/30）递增柱，最高档实心强调 */
+export const IconBj30 = make(
+  <>
+    <line x1="3.5" y1="20.5" x2="20.5" y2="20.5" />
+    <line x1="6" y1="20.5" x2="6" y2="14" />
+    <line x1="12" y1="20.5" x2="12" y2="8.5" />
+    <rect x="15.5" y="4" width="4.5" height="16.5" fill="currentColor" stroke="none" />
+  </>,
+)
+
 /** 行业分析 — 直角立柱大厦 (sector/行业) */
 export const IconIndustry = make(
   <>
