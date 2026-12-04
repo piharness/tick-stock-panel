@@ -600,7 +600,8 @@ def main() -> None:
     pool, ladder = etf_pool(ind_map)
 
     # 预算与执行计划：把「候选 → 今天开几格、挂什么价、买哪只」翻成人能照着做的三行。
-    # 账户事实读 `data/etf_watch/account.json`（JB0 的唯一执行真相），
+    # 两个事实源各答一件事：`account.json` 答「已持有」，`intents` 答「已下单」。
+    # 只看持仓会把「挂过但未成交」的主张每天重出（2026-12-04：6 个行业 × 2 条腿）；
     # 仓位不再由 LAYER_RULES 的 pos 决定 —— 那是研究分层的期望，不是预算。
     print("[etf_intraday] strategy plan ...", flush=True)
     account = {}
@@ -611,7 +612,7 @@ def main() -> None:
         except json.JSONDecodeError:
             account = {}
     try:
-        plan = etf_strategy.plan(layer, pool, account)
+        plan = etf_strategy.plan(layer, pool, account, intents=intents)
     except Exception as exc:  # 计划失败不能拖垮整份产出：页面会标「计划不可用」
         print(f"  [warn] strategy plan failed: {exc}", flush=True)
         plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})

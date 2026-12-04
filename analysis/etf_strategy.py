@@ -92,19 +92,37 @@ def _rank_key(row: dict) -> tuple:
 
 
 def plan(layer: dict, pool: list[dict], account: dict, *,
-         slots: int = SLOTS, carriers: int = CARRIERS_PER_ORDER) -> dict:
-    """把当日分层结果 + 载体池 + 账户事实，翻成预算、指令与跳过原因。
+         slots: int = SLOTS, carriers: int = CARRIERS_PER_ORDER,
+         intents: dict | None = None) -> dict:
+    """把当日分层结果 + 载体池 + 账户事实 + 意向表，翻成预算、指令与跳过原因。
 
     `layer` 是 `etf_intraday.industry_layer()` 的返回；`pool` 是 `etf_pool()` 的行；
-    `account` 是 `data/etf_watch/account.json`。三个入参都是只读的。
+    `account` 是 `data/etf_watch/account.json`（持仓事实）；`intents` 是
+    `etf_intents.summary()`（下单事实）。四个入参都是只读的。
+
+    「已持有」与「已下单」是两个状态，必须分开看：positions 只回答前者。
+    只看 positions 时，空仓账户会把一条已经挂过、当天未成交的主张每天重出一遍
+    （2026-12-04 实测：6 个行业 × 2 条腿，连续两天同一批单）。
     """
     state = (account or {}).get("state") or {}
     equity = float(state.get("equity") or 0)
     positions = ((state.get("leg1") or {}).get("positions") or [])
     held = {str(p.get("industry")) for p in positions if p.get("industry")}
+
+    # 已下单未成交：意向 first_seen 早于今天 ⇒ 这笔主张已经有过一个执行日，
+    # 按预注册「未成交则放弃，不追已修复出区间的事件」不再重出。
+    # 今天新建的意向（first_seen == asof）照常出单，否则会把新信号也挡掉。
+    asof = str(layer.get("asof") or "")
+    ordered: dict[str, str] = {}
+    for row in (intents or {}).get("rows") or []:
+        seen = str(row.get("first_seen") or "")
+        if row.get("state") in ("open", "filled") and seen and asof and seen < asof:
+            ordered[str(row.get("industry"))] = str(row.get("state"))
     # 格位按**行业**数，不按持仓笔数：一个格子可能拆成 2 只载体（2026-12-04 的 12 条腿），
     # 按笔数会把 6 格算成 12 格已用，后续计划永久 0 格。
-    bud = budget(equity, len(held), slots=slots)
+    # 已成交但事实账还没回写的意向也占格：钱已经花出去了，不能当自由格再分配。
+    committed = held | {ind for ind, st in ordered.items() if st == "filled"}
+    bud = budget(equity, len(committed), slots=slots)
 
     cands = [r for r in (layer.get("rows") or [])
              if r.get("verdict") in ("核心", "卫星")]
@@ -118,6 +136,11 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
         ind = r["industry"]
         if ind in held:
             skipped.append(dict(industry=ind, why="账户已持有该行业（不重配、不追加）"))
+            continue
+        if ind in ordered:
+            why = ("已成交待回写事实账（不重出）" if ordered[ind] == "filled"
+                   else "已挂单未成交（未成交即放弃，不重出）")
+            skipped.append(dict(industry=ind, why=why))
             continue
         if free <= 0:
             skipped.append(dict(industry=ind, why=f"格位已满（{slots} 格）—— 等下一轮回补或到期腾格"))
@@ -165,9 +188,12 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     return dict(
         version="v2",
         identity=dict(
-            policy="JB0：六格等权 + 固定 20 日 + 国债吃余量",
+            # JB0 是预算与持有期的口径；入场不是段首回放，而是当日候选 + 格位。
+            # 两者混写成「JB0」会让 12-04 那 12 条腿被误读成 JB0 入场。
+            policy="JB0 预算（六格等权 + 固定 20 日 + 国债吃余量）；入场按当日候选，非段首回放",
             contract="docs/structural-edge/account-runbook.md §0",
             account_asof=(account or {}).get("asof"),
+            intents_asof=(intents or {}).get("asof"),
         ),
         budget=bud,
         positions=[dict(industry=p.get("industry"), symbol=p.get("symbol"),

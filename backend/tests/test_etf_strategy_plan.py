@@ -174,3 +174,59 @@ def test_plan_positions_passthrough():
     assert plan["positions"][0]["industry"] == "军工"
     assert plan["positions"][0]["held"] == 7
     assert plan["budget"]["used_slots"] == 1
+
+
+# ---------- 已下单 ≠ 已持有（2026-12-04） ----------
+#
+# 现场：12-02 出的 6 笔单在 12-03 未成交，账户清空后 positions=[]；
+# 12-04 重跑时同样的 6 个行业仍是 CANDIDATE，plan 又出了一遍同样的 6 笔。
+# 根因不是账户空，是 plan 只问 positions，不问 intents。
+
+def _layer(asof: str, inds: list[str]) -> dict:
+    return dict(asof=asof, rows=[cand(i, -0.42) for i in inds])
+
+
+def _intent(ind: str, first_seen: str, state: str = "open") -> dict:
+    return dict(industry=ind, symbol=f"{ind}1", state=state, first_seen=first_seen)
+
+
+def _pool(inds: list[str]) -> list[dict]:
+    return [carrier_row(i, f"{i}1", 1.0, 9.0) for i in inds]
+
+
+def test_plan_does_not_reemit_old_open_intent():
+    """昨天挂过、未成交：今天不再重出（未成交即放弃）。"""
+    layer = _layer("2026-12-04", ["军工", "电子"])
+    intents = dict(asof="2026-12-04",
+                   rows=[_intent("军工", "2026-12-02"), _intent("电子", "2026-12-02")])
+    plan = S.plan(layer, _pool(["军工", "电子"]), account(620_777.0), intents=intents)
+    assert plan["orders"] == []
+    assert all("已挂单未成交" in s["why"] for s in plan["skipped"])
+
+
+def test_plan_emits_for_intent_created_today():
+    """今天新建的意向照常出单，否则新信号永远进不来。"""
+    layer = _layer("2026-12-04", ["军工"])
+    intents = dict(asof="2026-12-04", rows=[_intent("军工", "2026-12-04")])
+    plan = S.plan(layer, _pool(["军工"]), account(620_777.0), intents=intents)
+    assert [o["industry"] for o in plan["orders"]] == ["军工"]
+
+
+def test_unfilled_intent_does_not_consume_slot():
+    """未成交不占格位：没成交就没占用资金，新信号仍可用这一格。"""
+    layer = _layer("2026-12-04", ["军工", "电子"])
+    intents = dict(asof="2026-12-04", rows=[_intent("军工", "2026-12-02")])
+    plan = S.plan(layer, _pool(["军工", "电子"]), account(620_777.0), intents=intents)
+    assert [o["industry"] for o in plan["orders"]] == ["电子"]
+    assert plan["budget"]["used_slots"] == 0
+
+
+def test_filled_intent_blocks_without_position():
+    """已成交但事实账还没回写：也不能重出（成交与回写之间有一个时间差）。"""
+    layer = _layer("2026-12-04", ["军工"])
+    intents = dict(asof="2026-12-04",
+                   rows=[_intent("军工", "2026-12-02", state="filled")])
+    plan = S.plan(layer, _pool(["军工"]), account(620_777.0), intents=intents)
+    assert plan["orders"] == []
+    assert plan["budget"]["used_slots"] == 1          # 钱已花出去，不能当自由格
+    assert any("已成交待回写" in s["why"] for s in plan["skipped"])
