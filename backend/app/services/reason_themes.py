@@ -105,6 +105,23 @@ def is_stop(token: str) -> bool:
     return bool(token.endswith("国资") and len(token) <= 6)
 
 
+#: 子串匹配的**已知误判**：中文没有分词器时，短词根会嵌在无关词里。
+#: `国家电网预中标` 含「家电」、`光伏建筑一体化` 里的「建筑」不是词根但要小心同类。
+#: 这里把真实语料里扫到的钉住（2026-12-04，60 天语料共 13 个冲突 token）：
+#: 匹配前先把左列替换成右列，既排除误判，又保住真正该命中的词根。
+SUBSTRING_FALSE_POSITIVES: dict[str, str] = {
+    "国家电网": "电网",
+}
+
+
+def _unmask(token: str) -> str:
+    """把已知误判子串替换成正确词根，再交给子串匹配。"""
+    for wrong, right in SUBSTRING_FALSE_POSITIVES.items():
+        if wrong in token:
+            token = token.replace(wrong, right)
+    return token
+
+
 # ======================================================================
 # 家族归并
 # ======================================================================
@@ -118,14 +135,20 @@ def build_family_map(token_counts: Counter[str] | dict[str, int]) -> dict[str, s
     为什么不做通用前后缀合并：`拟收购*` / `半导体*` / `*零部件` 这些通用词
     会把全市场串成一个组件（实测：12-03 的 8 条题材被并成「人形机器人」一条）。
     该合并的等价说法（`AI漫剧`→`AI短剧`）放 `SYNONYMS`，一条一行，可审。
+
+    **排序必须完全确定**：`THEME_ROOTS` 有 40 个 2 字词根，`sorted(key=len)` 对
+    同长度的相对顺序取决于 frozenset 的迭代顺序（受 PYTHONHASHSEED 影响），而
+    `光伏储能` / `航空军工` 这类 token 会同时匹配两个同长度词根 —— 实测同一份
+    数据三次跑出 908/919/912 个周期。所以同长度再按字典序排，跨进程一致。
     """
-    roots = sorted(THEME_ROOTS, key=len, reverse=True)  # 最长优先
+    roots = sorted(THEME_ROOTS, key=lambda r: (-len(r), r))  # 最长优先，同长按字面
     out: dict[str, str] = {}
     for token, count in token_counts.items():
         if not token or count < 1 or is_stop(token) or token in GENERIC_PARENTS:
             continue
+        probe = _unmask(token)
         for root in roots:
-            if root in token:
+            if root in probe:
                 out[token] = root
                 break
         else:

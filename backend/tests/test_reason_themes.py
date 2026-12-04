@@ -139,3 +139,53 @@ def test_merge_names_by_largest_member():
     canonical, _ = rt.merge_themes(stock_families, counts)
     # 首词成员更多的是「算力」，合并后名字取它
     assert canonical["华为昇腾"] == "算力"
+
+
+# ----------------------------------------------------------------------
+# 确定性：同一份语料，跨进程必须给出同一张映射
+# ----------------------------------------------------------------------
+def test_family_map_is_deterministic_across_hash_seeds():
+    """`THEME_ROOTS` 有 40 个 2 字词根，同长度词根的顺序曾经取决于 set 哈希。
+
+    后果不是「分得不好看」，而是**同一份数据三次跑出 908/919/912 个题材周期**。
+    进程内跑两次抓不到这个问题（hash 只在进程启动时随机一次），必须起子进程。
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import json;from collections import Counter;"
+        "from app.services import reason_themes as rt;"
+        "c=Counter({t:3 for t in ['光伏储能','航空军工','港口物流','家居零售','CPO光模块','国家电网预中标']});"
+        "print(json.dumps(rt.build_family_map(c),ensure_ascii=False,sort_keys=True))"
+    )
+    outputs = set()
+    for seed in ("0", "1", "2", "12345"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": "."}
+        proc = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120,
+        )
+        assert proc.returncode == 0, proc.stderr[-500:]
+        outputs.add(proc.stdout.strip())
+    assert len(outputs) == 1, f"跨进程不相同：{outputs}"
+
+
+def test_same_length_roots_do_not_depend_on_set_order():
+    """同长度词根按字典序（Unicode 码位），不按 set 迭代顺序。
+
+    断言的是**可预测**，不是「语义更对」：`航空军工` 归「军工」是因为
+    '军'(U+519B) < '航'(U+822A)，不是因为军工更贴切。这类复合词本来就该由
+    SYNONYMS 或人工裁决，规则只负责不让它随进程漂移。
+    """
+    fam = rt.build_family_map(Counter({"光伏储能": 2, "航空军工": 2}))
+    assert fam["光伏储能"] == "储能"   # '储'(U+50A8) < '光'(U+5149)
+    assert fam["航空军工"] == "军工"   # '军'(U+519B) < '航'(U+822A)
+    # 再跑一次必须一样
+    assert rt.build_family_map(Counter({"光伏储能": 2})) == {"光伏储能": "储能"}
+
+
+def test_substring_false_positive_is_masked():
+    """`国家电网预中标` 字面含「家电」，但它是电网 —— 子串匹配的固有误判。"""
+    fam = rt.build_family_map(Counter({"国家电网预中标": 3}))
+    assert fam["国家电网预中标"] == "电网"
