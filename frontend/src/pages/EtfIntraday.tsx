@@ -306,16 +306,21 @@ function TodayView({ d, holdings, onPreview }: {
           { label: '卫星（20 日）', value: String(t.counts['卫星'] ?? 0), sub: '到期就走' },
           {
             label: '今天能开',
-            value: bud ? `${plan?.counts?.planned ?? 0} / ${bud.free_slots} 格` : '--',
-            tone: 'accent',
-            sub: bud ? `一格 ${(bud.slot_amount / 1e4).toFixed(1)} 万 · 已用 ${bud.used_slots} 格` : '账户读数缺失',
+            value: bud ? (bud.frozen ? '冻结' : `${plan?.counts?.planned ?? 0} / ${bud.free_slots} 格`) : '--',
+            tone: bud?.frozen ? 'warn' : 'accent',
+            sub: bud
+              ? (bud.frozen ?? `一格 ${(bud.slot_amount / 1e4).toFixed(1)} 万 · 已用 ${bud.used_slots} 格`)
+              : '账户读数缺失',
           },
           { label: '禁入 / 容量不够', value: `${t.counts['禁入'] ?? 0} / ${t.counts['容量不够'] ?? 0}`, tone: 'warn', sub: '趋势向下或装不下钱' },
         ]}
       />
 
       <Callout tone="accent" icon={Clock}>
-        <b>今天（{t.asof ?? '--'}）有 {actionable.length} 个候选，账户还能开 {bud?.free_slots ?? '--'} 格。</b>
+        <b>今天（{t.asof ?? '--'}）有 {actionable.length} 个候选。</b>
+        {bud?.frozen
+          ? <b className="text-warning">账户冻结：{bud.frozen}。</b>
+          : <>账户还能开 {bud?.free_slots ?? '--'} 格。</>}
         位置门槛按象限分：核心 dd ≤ −30%、卫星 −50% &lt; dd ≤ −35%、观察 dd ≤ −45%。
         <b>档位只决定期望持有期，不决定仓位</b>：一格 = 权益 / 6，超出格位的候选进「跳过」。
       </Callout>
@@ -614,7 +619,8 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
             {
               label: '已用 / 剩余格',
               value: `${bud.used_slots} / ${bud.free_slots}`,
-              sub: `腿 1 市值 ${money(bud.leg1_value)}`,
+              tone: bud.frozen && bud.free_slots === 0 ? 'warn' : undefined,
+              sub: bud.frozen ?? `腿 1 市值 ${money(bud.leg1_value)}`,
             },
             {
               label: '国债（剩余资金）',

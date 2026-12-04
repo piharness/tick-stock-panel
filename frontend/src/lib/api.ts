@@ -7740,6 +7740,8 @@ export interface EtfStrategyBudget {
   free_amount: number
   leg1_value: number
   defensive_target: number
+  /** 非空 = 今天不开新格（如事实账待回写），页面直接展示原因。 */
+  frozen?: string
 }
 
 export interface EtfStrategyPosition {
