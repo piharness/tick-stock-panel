@@ -319,7 +319,7 @@ function TodayView({ d, holdings, onPreview }: {
     <div className="space-y-4">
       <StatStrip
         items={[
-          { label: '核心（期望 200 日）', value: String(t.counts['核心'] ?? 0), tone: 'accent', sub: '低波行业的高波时刻' },
+          { label: '核心（研究期望 200 日）', value: String(t.counts['核心'] ?? 0), tone: 'accent', sub: '账户统一按 JB0 执行 20 日' },
           { label: '卫星（20 日）', value: String(t.counts['卫星'] ?? 0), sub: '产业周期，到期就走' },
           {
             label: '今天能开',

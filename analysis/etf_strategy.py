@@ -155,7 +155,8 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
             legs=legs,
             entry="次日开盘挂限价 = 信号收盘 ×1.03；未成交则放弃（不追已修复出区间的事件）",
             exit=f"进场后第 {HOLD_DAYS} 个交易日收盘卖出（不加价格止损）",
-            why=f'{r.get("verdict")} · dd {r.get("dd")}% · vol 分位 {r.get("vol_pct")}% · 载体拆 {len(legs)} 只',
+            why=(f'{r.get("verdict")} · dd {r.get("dd")}% · vol 分位 {r.get("vol_pct")}% · 载体拆 {len(legs)} 只'
+                 + ('（研究期望 200 日，账户按 JB0 执行 20 日）' if r.get("verdict") == "核心" else '')),
         ))
         free -= 1
 

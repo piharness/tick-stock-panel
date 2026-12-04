@@ -617,6 +617,25 @@ def main() -> None:
         plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})
     print(f"  可开 {plan.get('budget', {}).get('free_slots')} 格 / 计划 {len(plan.get('orders', []))} 笔", flush=True)
 
+    # 载体统一：以**实际下单的第一腿**为准，回填到「今天」页的候选行。
+    # 否则「今天」显示 best_symbol（etf_watch 扫描口径）、「策略」按成交额前 2 下单，
+    # 同一行业在两页是两个代码（2026-12-04 电新：今天 515790、下单 159387+159755）。
+    # 顺带补 close/limit —— industry_layer 只有代码没有价格，今天页会显示 None。
+    _ord = {o["industry"]: o for o in (plan.get("orders") or []) if o.get("legs")}
+    for _r in (layer.get("rows") or []):
+        _o = _ord.get(_r.get("industry"))
+        if _o:
+            _lg = _o["legs"][0]
+            _r["carrier"], _r["carrier_name"] = _lg["symbol"], _lg["name"]
+            _r["close"], _r["limit"], _r["amount"] = _lg["close"], _lg["limit"], _o["amount"]
+            _r["legs"] = [dict(symbol=x["symbol"], name=x["name"], close=x["close"], shares=x["shares"])
+                          for x in _o["legs"]]
+        else:
+            _p = next((x for x in pool if x.get("industry") == _r.get("industry")), None)
+            if _p:
+                _r["carrier"], _r["carrier_name"] = _p["symbol"], _p["name"]
+                _r["close"] = _p.get("close")
+
     # 个股对照：27 个月的机制验证。页面上的「个股」数字必须来自这里，
     # 不能在 tsx 里硬编码 —— 否则页面与诊断脚本就有了两个真相。
     # 每日调度用 --reuse-stock：它是一份「研究快照」，不随行情每天变，
