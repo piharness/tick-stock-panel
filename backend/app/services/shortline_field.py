@@ -435,6 +435,7 @@ def caliber() -> dict:
         "synonyms": dict(rt.SYNONYMS),
         "stop_token_count": len(rt.STOP_TOKENS),
         "theme_history": {
+            "window_days": theme_history.HISTORY_WINDOW_DAYS,
             "segment_gap": theme_history.SEGMENT_GAP,
             "min_members": theme_history.MIN_MEMBERS,
             "tiers": {"evergreen": theme_history.TIER_EVERGREEN, "mid": theme_history.TIER_MID},

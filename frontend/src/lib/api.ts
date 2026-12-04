@@ -1639,6 +1639,8 @@ export interface ShortlineFieldData {
     synonyms: Record<string, string>
     stop_token_count: number
     theme_history: {
+      /** 统计窗口（交易日）：与研究里的 survival 基线一致，硬截断 */
+      window_days: number
       segment_gap: number
       min_members: number
       tiers: { evergreen: number; mid: number }

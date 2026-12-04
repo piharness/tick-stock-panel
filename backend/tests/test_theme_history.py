@@ -139,3 +139,65 @@ def test_survival_constants_are_ordered():
     assert s["all"] < s["evergreen"] and s["all"] > s["event"]
     i = th.IN_SAMPLE_SURVIVAL
     assert i["evergreen"] > i["mid"] > i["event"]
+
+
+# ----------------------------------------------------------------------
+# 三个「静默失效」的防线
+# ----------------------------------------------------------------------
+def test_window_is_capped_to_baseline(tmp_path: Path):
+    """窗口必须硬截断在 253 天：分层门槛是绝对值，窗口一变全体漂移。
+
+    Tushare 补进 2023-11 之后的 497 天后，若不做截断，「算力」的成型天数会从
+    119 涨到 400 左右，几乎所有题材都越过 ≥10 天的常青门槛，而页面上的
+    45.1% 还是 253 天算的 —— 数字与数据脱节且没有任何报错。
+    """
+    base = date(2024, 1, 1)
+    total = th.HISTORY_WINDOW_DAYS + 20
+    for i in range(total):
+        _write(tmp_path, base + timedelta(days=i), [("000001.SZ", "算力"), ("000002.SZ", "算力")])
+
+    out = th.compute(tmp_path, FAMILIES)
+    assert out["window_days"] == th.HISTORY_WINDOW_DAYS
+    assert out["survival_basis_days"] == th.HISTORY_WINDOW_DAYS
+    # 只统计最后 253 天，所以 formed_days 不能超过窗口
+    assert out["stats"]["算力"]["formed_days"] <= th.HISTORY_WINDOW_DAYS
+    # 前 20 天被截掉：首个成型日不应是最早那天
+    assert out["stats"]["算力"]["first_active"] > (base + timedelta(days=19)).isoformat()
+
+
+def test_code_stamp_changes_with_caliber(monkeypatch):
+    """改任何影响归属的常量，指纹都必须变，否则旧缓存会静默沿用。"""
+    before = th._code_stamp()
+    monkeypatch.setattr(th.rt, "THEME_ROOTS", frozenset({"算力", "光伏", "新增词根"}))
+    assert th._code_stamp() != before
+
+
+def test_cache_invalidates_when_code_changes(tmp_path: Path, monkeypatch):
+    base = date(2024, 1, 2)
+    _write(tmp_path, base, [("000001.SZ", "算力"), ("000002.SZ", "算力")])
+    th.load(tmp_path, FAMILIES)
+    cache = tmp_path / "user_data" / th.CACHE_NAME
+    first = cache.read_text(encoding="utf-8")
+
+    # 只改口径，不动数据
+    monkeypatch.setattr(th, "SEGMENT_GAP", 1)
+    th.load(tmp_path, FAMILIES)
+    second = cache.read_text(encoding="utf-8")
+    assert second != first, "改了口径但缓存没失效"
+
+
+def test_empty_families_does_not_poison_cache(tmp_path: Path):
+    """空映射是「不归并」模式（每个 token 自成一族），不是「无结果」。
+
+    这种统计对页面是错的（`算力租赁` 和 `算力` 会被拆成两条），如果写进缓存，
+    下一份真实语料会因指纹相同而永不重算。所以空映射只算不存。
+    """
+    base = date(2024, 1, 2)
+    _write(tmp_path, base, [("000001.SZ", "算力"), ("000002.SZ", "算力")])
+    out = th.load(tmp_path, {})
+    assert out["stats"], "空映射仍会给出「不归并」的统计"
+    assert not (tmp_path / "user_data" / th.CACHE_NAME).exists()
+
+    # 之后用真实映射进来，必须能算出真结果（证明没被空缓存挡住）
+    real = th.load(tmp_path, FAMILIES)
+    assert real["stats"]["算力"]["formed_days"] == 1

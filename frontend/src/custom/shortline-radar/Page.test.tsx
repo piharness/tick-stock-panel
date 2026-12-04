@@ -139,7 +139,7 @@ const fixture: ShortlineFieldData = {
     synonyms: { 'AI漫剧': 'AI短剧', '抗量子芯片': '抗量子密码' },
     stop_token_count: 96,
     theme_history: {
-      segment_gap: 3, min_members: 2, tiers: { evergreen: 10, mid: 4 },
+      window_days: 253, segment_gap: 3, min_members: 2, tiers: { evergreen: 10, mid: 4 },
       next_day_survival: { evergreen: 0.451, mid: 0.176, event: 0.145, all: 0.265 },
       note: 'walk-forward 样本外：前半窗口定类、后半验证；是全类均值，不是个体概率',
     },

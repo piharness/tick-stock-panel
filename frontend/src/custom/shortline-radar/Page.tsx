@@ -388,7 +388,9 @@ function BattlefieldRow({
                 {bf.history.tier_label} {bf.history.formed_days}天/{bf.history.segments}段
               </span>
             ) : bf.theme_age != null ? (
-              <span className="font-mono tabular-nums">本轮第 {bf.age_capped ? `≥${bf.theme_age}` : bf.theme_age} 天</span>
+              <span className="font-mono tabular-nums">
+                本轮 {bf.age_capped ? `≥${bf.theme_age}` : `第 ${bf.theme_age}`} 天
+              </span>
             ) : null}
             {bf.n_linked > 0 && (
               <span className="font-mono tabular-nums text-muted">疑似扩散 {bf.n_linked}（仅概念）</span>
@@ -447,7 +449,10 @@ function BattlefieldRow({
                   </span>
                 </>
               )}
-              <span className="text-muted/80">（walk-forward 样本外 · 全类均值）</span>
+              <span className="text-muted/80">
+                （walk-forward 样本外 · 全类均值
+                {bf.history.window_days ? ` · 窗口 ${bf.history.window_days} 天` : ''}）
+              </span>
             </div>
           )}
           <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-3', bf.history ? 'mt-3 border-t border-border/70 pt-3' : 'border-t border-border/70 pt-3')}>
@@ -698,7 +703,7 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
         <div>
           <div className="text-[10px] tracking-[0.08em] text-muted">题材历史怎么算</div>
           <p className="mt-1 leading-[1.6]">
-            取全部可得的涨停池，当日该题材 ≥{c.theme_history.min_members} 只涨停算「成型」，
+            取最近 {c.theme_history.window_days} 个交易日的涨停池，当日该题材 ≥{c.theme_history.min_members} 只涨停算「成型」，
             相邻成型日间隔 ≤{c.theme_history.segment_gap} 个交易日算同一段。
             按窗口内成型天数分三档：常青 ≥{c.theme_history.tiers.evergreen} 天、
             中期 {c.theme_history.tiers.mid}–{c.theme_history.tiers.evergreen - 1} 天、事件 ≤{c.theme_history.tiers.mid - 1} 天。

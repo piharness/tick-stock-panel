@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -43,6 +44,15 @@ SEGMENT_GAP = 3
 
 #: 当日 ≥ 此只数才算题材成型。1 只是孤证，不是战场。
 MIN_MEMBERS = 2
+
+#: 历史统计窗口（交易日）。**必须与 `NEXT_DAY_SURVIVAL` 的基线一致。**
+#:
+#: 分层门槛（≥10 天常青）是**绝对值**，窗口一变就失效：补进 2023-11 之后的 497 天后，
+#: 窗口从 253 变 750，「算力」的成型天数会从 119 涨到 400 左右，几乎所有题材都会
+#: 越过 10 天门槛 —— 页面会满屏「常青」，而 45.1% 那个数字还是 253 天算出来的。
+#: 所以这里**硬截断**：只统计最近 253 天。要拉长窗口，必须重跑
+#: `analysis/_research_theme_persistence.py` 并同步 `NEXT_DAY_SURVIVAL`。
+HISTORY_WINDOW_DAYS = 253
 
 #: 分层门槛（窗口内成型天数）。与研究脚本一致，改这里必须同时改文档。
 TIER_EVERGREEN = 10
@@ -97,11 +107,18 @@ def tier_of(formed_days: int) -> str:
 
 
 def compute(data_dir: Path, families: dict[str, str]) -> dict:
-    """全窗口统计。`families` 由调用方传入，保证与本页其他地方用同一张映射。"""
+    """全窗口统计。`families` 由调用方传入，保证与本页其他地方用同一张映射。
+
+    `families` 为空时不会「返回空」—— `families.get(norm, norm)` 会让每个 token
+    自成一族（不归并）。这种结果对页面是错的（`算力租赁` 与 `算力` 会被拆开），
+    所以 `load()` 对空映射只算不存。
+    """
     data_dir = Path(data_dir)
     days = limit_up_pool.days_available(data_dir)
     if not days:
         return {"as_of": None, "window_days": 0, "stats": {}}
+    # 硬截断：门槛是绝对值，窗口变长会让分层整体漂移（见 HISTORY_WINDOW_DAYS 注释）
+    days = days[-HISTORY_WINDOW_DAYS:]
 
     active: dict[str, list[int]] = defaultdict(list)
     for i, day in enumerate(days):
@@ -137,6 +154,7 @@ def compute(data_dir: Path, families: dict[str, str]) -> dict:
     return {
         "as_of": days[-1].isoformat(),
         "window_days": len(days),
+        "survival_basis_days": HISTORY_WINDOW_DAYS,
         "stats": stats,
     }
 
@@ -145,14 +163,33 @@ def _cache_path(data_dir: Path) -> Path:
     return Path(data_dir) / "user_data" / CACHE_NAME
 
 
+def _code_stamp() -> str:
+    """口径指纹：任何影响归属的常量变了，缓存都必须失效。
+
+    只按涨停池 mtime 失效是不够的 —— 改了 `THEME_ROOTS`、`SEGMENT_GAP` 或
+    `SUBSTRING_FALSE_POSITIVES` 后，旧缓存仍会命中，页面继续显示旧口径的数字，
+    而且**没有任何报错**。这类「静默沿用旧结果」比崩溃更难发现。
+    """
+    parts = [
+        str(SEGMENT_GAP),
+        str(MIN_MEMBERS),
+        str(HISTORY_WINDOW_DAYS),
+        ",".join(sorted(rt.THEME_ROOTS)),
+        ",".join(sorted(f"{k}={v}" for k, v in rt.SYNONYMS.items())),
+        ",".join(sorted(f"{k}={v}" for k, v in rt.SUBSTRING_FALSE_POSITIVES.items())),
+        str(len(rt.STOP_TOKENS)),
+    ]
+    return hashlib.blake2b("::".join(parts).encode(), digest_size=8).hexdigest()
+
+
 def _fingerprint(data_dir: Path) -> str:
-    """输入指纹：涨停池目录 mtime + 天数。新增一天就变。"""
+    """输入指纹：涨停池目录 mtime + 天数 + 口径版本。任一变化都会失效。"""
     base = Path(data_dir) / limit_up_pool.POOL_DIR
     try:
         mtime = base.stat().st_mtime_ns
     except OSError:
         return "missing"
-    return f"{mtime}:{len(limit_up_pool.days_available(Path(data_dir)))}"
+    return f"{mtime}:{len(limit_up_pool.days_available(Path(data_dir)))}:{_code_stamp()}"
 
 
 def load(data_dir: Path, families: dict[str, str]) -> dict:
@@ -161,6 +198,12 @@ def load(data_dir: Path, families: dict[str, str]) -> dict:
     重算约 6–8 秒（253 天），所以只在「新增了一天的涨停池」时发生一次。
     """
     data_dir = Path(data_dir)
+    if not families:
+        # 空映射算出来的 stats 一定是空的。若写进缓存，下一份真实语料会读到这份空结果
+        # 并因为指纹相同而永不重算 —— 直接返回，不落盘。
+        logger.warning("题材历史：families 为空，跳过缓存读写")
+        return compute(data_dir, families)
+
     stamp = _fingerprint(data_dir)
     path = _cache_path(data_dir)
 
