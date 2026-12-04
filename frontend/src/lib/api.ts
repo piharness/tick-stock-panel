@@ -7633,6 +7633,8 @@ export interface EtfIntradayTodayRow {
   verdict: string
   reason: string
   old_status: string | null
+  /** 载体最新收盘价（市价，原始口径）。产物里一直有，早先的类型漏了。 */
+  close?: number | null
 }
 
 export interface EtfIntradayLayerRule {
