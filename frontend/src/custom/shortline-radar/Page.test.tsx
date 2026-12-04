@@ -37,6 +37,10 @@ const huawei: FieldBattlefield = {
   key: '华为昇腾', name: '华为昇腾', tokens: ['华为昇腾', '算力租赁'],
   n_limit_up: 3, n_linked: 17, max_boards: 6, ge2: 1, amount: 114.5e8,
   first_seal_median: '09:48', theme_age: 10, age_capped: false,
+  history: {
+    key: '算力', formed_days: 119, segments: 11, max_run: 104,
+    tier: 'evergreen', tier_label: '常青', next_day: 0.451, window_days: 253,
+  },
   hm_net: -5.65e7, hm_buy: 2.1e8, hm_stocks: 2, hm_seats: ['玉兰路', 'T王'],
   reasons: ['华为昇腾+算力+词元工厂', '算力租赁+华为昇腾+软件'],
   related: [{ name: '网络安全', n: 2 }],
@@ -76,6 +80,10 @@ const robot: FieldBattlefield = {
   key: '机器人', name: '机器人', tokens: ['人形机器人'],
   n_limit_up: 2, n_linked: 0, max_boards: 1, ge2: 0, amount: 300e8,
   first_seal_median: '09:48', theme_age: 3, age_capped: false,
+  history: {
+    key: '机器人', formed_days: 1, segments: 1, max_run: 1,
+    tier: 'event', tier_label: '事件', next_day: 0.145, window_days: 253,
+  },
   hm_net: null, hm_buy: null, hm_stocks: 0, hm_seats: [],
   reasons: [], related: [], aliases: [],
   leader: stock({
@@ -130,6 +138,11 @@ const fixture: ShortlineFieldData = {
     theme_roots: ['算力', '光伏', '机器人', 'PCB'],
     synonyms: { 'AI漫剧': 'AI短剧', '抗量子芯片': '抗量子密码' },
     stop_token_count: 96,
+    theme_history: {
+      segment_gap: 3, min_members: 2, tiers: { evergreen: 10, mid: 4 },
+      next_day_survival: { evergreen: 0.451, mid: 0.176, event: 0.145, all: 0.265 },
+      note: 'walk-forward 样本外：前半窗口定类、后半验证；是全类均值，不是个体概率',
+    },
     role_rules: {
       leader: '板数最高，同板取成交额最大',
       vanguard: '剩余里首封时间最早，同时刻取成交额大的',
@@ -247,6 +260,21 @@ it('默认展开第一名：三名角色 + 全部有原因的成员 + 原始原�
   expect(el.textContent).toContain('神州数码')
   expect(el.textContent).toContain('华为昇腾+算力+词元工厂')
   expect(el.textContent).toContain('09:34 封')
+})
+
+it('战场行给「历史成型天数/段数」，不是「第几天」', async () => {
+  const el = await render()
+  // 算力：常青 119 天 / 11 段。这一栏是研究结论的落地：
+  // 「第几天」无样本外分辨力，「历史成型次数」有（45.1% vs 14.5%）。
+  expect(rows(el)[0].textContent).toContain('常青 119天/11段')
+  expect(rows(el)[1].textContent).toContain('事件 1天/1段')
+  // 展开后有完整口径：最长连续 + 同类次日存活率 + 样本外标注
+  expect(el.textContent).toContain('题材历史')
+  expect(el.textContent).toContain('成型 119 天 / 11 段')
+  expect(el.textContent).toContain('最长一段 104 天')
+  expect(el.textContent).toContain('同类次日仍成型')
+  expect(el.textContent).toContain('45.1%')
+  expect(el.textContent).toContain('walk-forward 样本外 · 全类均值')
 })
 
 it('「疑似扩散」只作提示、明写仅概念，且不进计数', async () => {

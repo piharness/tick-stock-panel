@@ -43,7 +43,7 @@ from pathlib import Path
 
 import polars as pl
 
-from app.services import limit_up_pool
+from app.services import limit_up_pool, theme_history
 from app.services import reason_themes as rt
 
 logger = logging.getLogger(__name__)
@@ -434,6 +434,13 @@ def caliber() -> dict:
         "theme_roots": sorted(rt.THEME_ROOTS),
         "synonyms": dict(rt.SYNONYMS),
         "stop_token_count": len(rt.STOP_TOKENS),
+        "theme_history": {
+            "segment_gap": theme_history.SEGMENT_GAP,
+            "min_members": theme_history.MIN_MEMBERS,
+            "tiers": {"evergreen": theme_history.TIER_EVERGREEN, "mid": theme_history.TIER_MID},
+            "next_day_survival": theme_history.NEXT_DAY_SURVIVAL,
+            "note": "walk-forward 样本外：前半窗口定类、后半验证；是全类均值，不是个体概率",
+        },
         "role_rules": {
             "leader": "板数最高，同板取成交额最大",
             "vanguard": "剩余里首封时间最早，同时刻取成交额大的",
@@ -632,6 +639,8 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         for s, toks in day_reasons.items()
     }
     canonical, _edges = rt.merge_themes(stock_families, family_counts)
+    # 历史成型天数/段数：回答「它是老兵还是新兵」。读缓存，只在涨停池新增一天时重算。
+    history = theme_history.load(data_dir, families)
 
     lu_map = {r["symbol"]: r for r in lu.rows(named=True)}
     name_map = dict(inst.select(["symbol", "name"]).rows()) if "name" in inst.columns else {}
@@ -792,6 +801,8 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
             age = sum(1 for d in win if start <= d <= latest)
             capped = age >= WINDOW_DAYS
 
+        hist = theme_history.lookup(history, theme, members, families)
+
         net_vals = [m["hm_net"] for m in members if m["hm_net"] is not None]
         seats = sorted({seat for m in members for seat in m["hm_seats"]})
         # 同一批票会一起说的其他题材（弱监督：股票自己说的）
@@ -816,6 +827,7 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
             "first_seal_median": _fmt_median_seal([m["first_seal"] for m in members]),
             "theme_age": age,
             "age_capped": capped,
+            "history": hist,
             "hm_net": _r(sum(net_vals), 0) if net_vals else None,
             "hm_buy": _r(sum(m["hm_buy"] or 0.0 for m in members), 0) if net_vals else None,
             "hm_stocks": len(net_vals),

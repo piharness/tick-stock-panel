@@ -90,6 +90,13 @@ function boardChip(boards: number): string {
   return 'border-border bg-elevated/60 text-secondary'
 }
 
+/** 题材分层的语气：常青用正文色（最稳），中期次要，事件用警示色（次日存活 14.5%）。 */
+function tierTone(tier: 'evergreen' | 'mid' | 'event'): string {
+  if (tier === 'evergreen') return 'text-foreground'
+  if (tier === 'mid') return 'text-secondary'
+  return 'text-warning'
+}
+
 const ROLE_LABEL: Record<FieldStock['role'], string> = {
   leader: '龙头',
   vanguard: '先锋',
@@ -376,11 +383,13 @@ function BattlefieldRow({
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted">
             <span className="font-mono tabular-nums">{bf.n_limit_up} 只有原因</span>
-            {bf.theme_age != null && (
-              <span className={cn('font-mono tabular-nums', bf.theme_age <= 1 && 'text-warning')}>
-                第 {bf.age_capped ? `≥${bf.theme_age}` : bf.theme_age} 天
+            {bf.history ? (
+              <span className={cn('font-mono tabular-nums', tierTone(bf.history.tier))}>
+                {bf.history.tier_label} {bf.history.formed_days}天/{bf.history.segments}段
               </span>
-            )}
+            ) : bf.theme_age != null ? (
+              <span className="font-mono tabular-nums">本轮第 {bf.age_capped ? `≥${bf.theme_age}` : bf.theme_age} 天</span>
+            ) : null}
             {bf.n_linked > 0 && (
               <span className="font-mono tabular-nums text-muted">疑似扩散 {bf.n_linked}（仅概念）</span>
             )}
@@ -415,7 +424,33 @@ function BattlefieldRow({
 
       {open && (
         <div className="pb-4 pl-1 pr-1">
-          <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-3 sm:grid-cols-3">
+          {bf.history && (
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 border-t border-border/70 pt-3 text-[10px] text-muted">
+              <span className="tracking-[0.08em]">题材历史</span>
+              <span className={cn('font-mono tabular-nums', tierTone(bf.history.tier))}>
+                {bf.history.tier_label}
+              </span>
+              <span className="text-border">·</span>
+              <span className="font-mono tabular-nums">
+                成型 {bf.history.formed_days} 天 / {bf.history.segments} 段
+              </span>
+              <span className="text-border">·</span>
+              <span className="font-mono tabular-nums">最长一段 {bf.history.max_run} 天</span>
+              {bf.history.next_day != null && (
+                <>
+                  <span className="text-border">·</span>
+                  <span>
+                    同类次日仍成型{' '}
+                    <span className="font-mono tabular-nums text-foreground">
+                      {(bf.history.next_day * 100).toFixed(1)}%
+                    </span>
+                  </span>
+                </>
+              )}
+              <span className="text-muted/80">（walk-forward 样本外 · 全类均值）</span>
+            </div>
+          )}
+          <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-3', bf.history ? 'mt-3 border-t border-border/70 pt-3' : 'border-t border-border/70 pt-3')}>
             <RoleCell role="龙头" hint={ROLE_HINT.leader} stock={leader} onOpen={onOpenStock} />
             <RoleCell role="先锋" hint={ROLE_HINT.vanguard} stock={vanguard} onOpen={onOpenStock} />
             <RoleCell
@@ -659,6 +694,28 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
             原因是同花顺概念与涨停原因几乎正交（首词字面命中 27.2%）。
           </p>
           <p className="mt-1 text-warning">{p.note}</p>
+        </div>
+        <div>
+          <div className="text-[10px] tracking-[0.08em] text-muted">题材历史怎么算</div>
+          <p className="mt-1 leading-[1.6]">
+            取全部可得的涨停池，当日该题材 ≥{c.theme_history.min_members} 只涨停算「成型」，
+            相邻成型日间隔 ≤{c.theme_history.segment_gap} 个交易日算同一段。
+            按窗口内成型天数分三档：常青 ≥{c.theme_history.tiers.evergreen} 天、
+            中期 {c.theme_history.tiers.mid}–{c.theme_history.tiers.evergreen - 1} 天、事件 ≤{c.theme_history.tiers.mid - 1} 天。
+          </p>
+          <p className="mt-1 leading-[1.6]">
+            三档的次日仍成型概率（walk-forward 样本外）：
+            常青 <span className="font-mono tabular-nums text-foreground">{pct(c.theme_history.next_day_survival.evergreen)}</span>、
+            中期 <span className="font-mono tabular-nums">{pct(c.theme_history.next_day_survival.mid)}</span>、
+            事件 <span className="font-mono tabular-nums text-warning">{pct(c.theme_history.next_day_survival.event)}</span>，
+            全池 {pct(c.theme_history.next_day_survival.all)}。
+            <span className="text-warning"> 这是全类均值，不是某条题材的个体概率。</span>
+          </p>
+          <p className="mt-1 text-muted">
+            「本轮第 N 天」没有样本外分辨力：机器人已成型 169 天、最长一段 92 天，
+            而消息题材第 2 天就会死 —— 问「第几天」对两者给同一个答案。
+            见 <span className="font-mono">docs/theme-persistence.md</span>。
+          </p>
         </div>
         <div>
           <div className="text-[10px] tracking-[0.08em] text-muted">角色怎么定</div>

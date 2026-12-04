@@ -1565,8 +1565,21 @@ export interface FieldBattlefield {
   ge2: number
   amount: number
   first_seal_median: string | null
+  /** 本轮第几天：从窗口内最早首板日算起（描述性，无样本外预测力） */
   theme_age: number | null
   age_capped: boolean
+  /** 题材历史：成型天数/段数。研究表明「历史成型次数」比「第几天」有预测力 */
+  history: {
+    key: string
+    formed_days: number
+    segments: number
+    max_run: number
+    tier: 'evergreen' | 'mid' | 'event'
+    tier_label: string
+    /** 同类题材的样本外次日存活率（全类均值，不是这条题材的个体概率） */
+    next_day: number | null
+    window_days: number | null
+  } | null
   hm_net: number | null
   hm_buy: number | null
   hm_stocks: number
@@ -1625,6 +1638,13 @@ export interface ShortlineFieldData {
     theme_roots: string[]
     synonyms: Record<string, string>
     stop_token_count: number
+    theme_history: {
+      segment_gap: number
+      min_members: number
+      tiers: { evergreen: number; mid: number }
+      next_day_survival: Record<'evergreen' | 'mid' | 'event' | 'all', number>
+      note: string
+    }
     role_rules: Record<'leader' | 'vanguard' | 'mid' | 'rear', string>
     propagation_holdout: {
       concept_jaccard: number
