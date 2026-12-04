@@ -112,9 +112,13 @@
    已下单未成交不再重出；格位满、从未下单的意向不算已动作，腾格后仍可进场。
 5. 现金腿只从事实账算 `available = equity − leg1`；`cash_leg` 的 40/60 是影子，不进事实账。
 
-> 待办（拆分时必须一起做）：`etf_intents._match_fill` 目前只读 `data/paper/accounts`，
-> ETF 事实账不在那里，6 条 `open` 不会自动结案。接不上事实账/成交账，20 日卖出后
-> 这 6 个行业会被 `open` 意向继续挡到 60 日过期。
+> 待办（拆分时必须一起做）：
+> ① `etf_intents._match_fill` 目前只读 `data/paper/accounts`，ETF 事实账不在那里，
+> 6 条 `open` 不会自动结案。接不上事实账/成交账，20 日卖出后这 6 个行业会被
+> `open` 意向继续挡到 60 日过期。
+> ② 事实账要有自己的**卖出指令**：`plan()` 只出 BUY；`etf_watch_account.py` 的 SELL
+> 绑在 replay 的 `open_positions` 上。拆完后必须让事实账按 `entry + 20 个交易日`
+> 出 SELL（或新加 `fact_instructions`），否则 12 条腿到期无人提醒 —— 这比重复下单更静默。
 
 ## 1. 每日流程（收盘后 3 分钟）
 
