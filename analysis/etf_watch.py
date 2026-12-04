@@ -21,12 +21,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,9 @@ IDX_PART = ROOT / "data/kline_index_enriched"
 OUT_DIR = ROOT / "data/etf_watch"
 DAILY_DIR = OUT_DIR / "daily"
 LEDGER = OUT_DIR / "ledger.jsonl"
+REGIME_SHADOW_CONFIG = Path(__file__).resolve().with_name("etf_regime_shadow_prereg.json")
+REGIME_SHADOW_SHA256 = "6a0314ef3f07f018ff135f75e2d70901f91ef1683b1410fc3f57d8d61439a917"
+BJT = timezone(timedelta(hours=8))
 
 # 与 `_diag_industry_etf_asym_bt.py` 同一组阈值（那边是预算，这边是判定，数值必须一致）
 LOW, DEEP = -0.35, -0.50     # 低吸区间：跌 35~50%
@@ -388,6 +392,169 @@ def v1_verdict(events: list[dict], settles: list[dict]) -> dict:
     return out
 
 
+# ---------------------------------------------------- 下行·低波影子门前向确认
+def _regime_shadow_protocol() -> tuple[dict, str]:
+    """读取封签协议；任何字节漂移都 fail-closed，不能拿改过的口径继续裁决。"""
+    raw = REGIME_SHADOW_CONFIG.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != REGIME_SHADOW_SHA256:
+        raise RuntimeError("市场状态影子门预注册配置已漂移；请升版本并重开一轮")
+    cfg = json.loads(raw.decode("utf-8"))
+    if cfg.get("hold_sessions") != HOLD:
+        raise RuntimeError("影子门持有期与账本 HOLD 不一致")
+    return cfg, digest
+
+
+def _registered_on_signal_date(event: dict) -> bool:
+    """新事件只认北京时间信号日当日登记，阻止看过结果后的历史回填。"""
+    value = event.get("registered_at")
+    if not value:
+        return False
+    try:
+        registered = datetime.fromisoformat(str(value))
+    except ValueError:
+        return False
+    return (registered.utcoffset() == timedelta(hours=8)
+            and registered.date().isoformat() == event.get("date"))
+
+
+def _regime_shadow_clusters(events: list[dict], settles: dict[str, dict]) -> list[dict]:
+    by_month: dict[str, list[dict]] = {}
+    for event in events:
+        by_month.setdefault(event["date"][:7], []).append(event)
+    rows: list[dict] = []
+    for month, items in sorted(by_month.items()):
+        rets: list[float] = []
+        missing = 0
+        for event in items:
+            settle = settles.get(event["id"])
+            value = settle.get("ret20") if settle else None
+            if value is None or not np.isfinite(float(value)):
+                missing += 1
+            else:
+                rets.append(float(value))
+        complete = missing == 0 and len(rets) == len(items)
+        rows.append({
+            "month": month,
+            "events": len(items),
+            "missing_events": missing,
+            "complete": complete,
+            # 仅供到期后的内部计算；COLLECTING 输出绝不带这个字段。
+            "value": float(np.mean(rets)) if complete else None,
+        })
+    return rows
+
+
+def regime_shadow_verdict(events: list[dict], settles: list[dict]) -> dict:
+    """「下行·低波」候选排除门的固定样本、一次读取裁决。
+
+    到期前只报结构进度，不计算任何收益；每组最早 12 个登记月簇全部结算后，
+    才按封签协议计算目标收益与目标−对照的月度簇 bootstrap 区间。
+    """
+    cfg, digest = _regime_shadow_protocol()
+    whitelist = set(cfg["existing_unsettled_ids"])
+    grouped: dict[str, list[dict]] = {"target": [], "control": []}
+    excluded = Counter()
+    for event in events:
+        if event.get("id") not in whitelist:
+            if event.get("date", "") < cfg["new_events_start"]:
+                excluded["outside_frozen_cohort"] += 1
+                continue
+            if cfg["require_same_day_registration"] and not _registered_on_signal_date(event):
+                excluded["late_or_missing_registration"] += 1
+                continue
+        if not event.get("signal") or not event.get("r3"):
+            excluded["not_signal_or_f3_blocked"] += 1
+            continue
+        state = event.get("state")
+        if state == cfg["target_state"]:
+            grouped["target"].append(event)
+        elif state in cfg["control_states"]:
+            grouped["control"].append(event)
+        else:
+            excluded["other_state"] += 1
+
+    smap = {s["id"]: s for s in settles}
+    clusters = {name: _regime_shadow_clusters(items, smap) for name, items in grouped.items()}
+    need = int(cfg["required_months_per_group"])
+    groups: dict[str, dict] = {}
+    for name, rows in clusters.items():
+        first = rows[:need]
+        complete = sum(bool(r["complete"]) for r in first)
+        groups[name] = {
+            "events": sum(r["events"] for r in first),
+            "observed_months": len(rows),
+            "complete_months": complete,
+            "pending_months": len(first) - complete,
+            "pending_events": sum(r["missing_events"] for r in first),
+            "progress": f"{complete}/{need}",
+        }
+    groups["target"]["state"] = cfg["target_state"]
+    groups["control"]["states"] = cfg["control_states"]
+    out = {
+        "version": cfg["version"],
+        "frozen_at": cfg["frozen_at"],
+        "protocol_sha256": digest,
+        "required_months_per_group": need,
+        "target": groups["target"],
+        "control": groups["control"],
+        "excluded": dict(sorted(excluded.items())),
+        "read_policy": "每组最早 12 个登记月簇全部结算后一次读取；不足时不输出收益",
+    }
+    ready = all(len(clusters[name]) >= need
+                and all(r["complete"] for r in clusters[name][:need])
+                for name in ("target", "control"))
+    if not ready:
+        out["status"] = "COLLECTING"
+        return out
+
+    used = {name: clusters[name][:need] for name in ("target", "control")}
+    values = {name: np.asarray([r["value"] for r in rows], dtype=float)
+              for name, rows in used.items()}
+    boot = cfg["bootstrap"]
+    rng = np.random.default_rng(int(boot["seed"]))
+    n_boot = int(boot["resamples"])
+    draws = {
+        name: rng.choice(vals, size=(n_boot, len(vals)), replace=True).mean(axis=1)
+        for name, vals in values.items()
+    }
+    diff = draws["target"] - draws["control"]
+    alpha = (1.0 - float(boot["confidence"])) * 100.0 / 2.0
+
+    def interval(draw: np.ndarray) -> tuple[float, float]:
+        lo, hi = np.percentile(draw, [alpha, 100.0 - alpha])
+        return float(lo), float(hi)
+
+    target_lo, target_hi = interval(draws["target"])
+    diff_lo, diff_hi = interval(diff)
+    threshold = float(cfg["decision"]["effect_threshold"])
+    if target_hi < threshold and diff_hi < threshold:
+        decision = "PROMOTE"
+        why = "目标绝对收益与目标−对照的 95% CI 上界均小于 0"
+    elif target_lo > threshold or diff_lo > threshold:
+        decision = "REJECT"
+        why = "目标绝对收益或目标相对优势的 95% CI 下界大于 0"
+    else:
+        decision = "UNRESOLVED"
+        why = "固定样本终点仍未达到方向性判据；不得改口径后再读一次"
+    out.update({
+        "status": "DECIDED",
+        "decision": decision,
+        "why": why,
+        "analysis": {
+            "clusters_used": {name: [r["month"] for r in rows] for name, rows in used.items()},
+            "target_ret20_bp": round(float(values["target"].mean()) * 1e4, 1),
+            "target_ci95_bp": [round(target_lo * 1e4, 1), round(target_hi * 1e4, 1)],
+            "control_ret20_bp": round(float(values["control"].mean()) * 1e4, 1),
+            "difference_bp": round(float((values["target"] - values["control"]).mean()) * 1e4, 1),
+            "difference_ci95_bp": [round(diff_lo * 1e4, 1), round(diff_hi * 1e4, 1)],
+            "bootstrap": boot,
+        },
+        "read_policy": "本次最早 12 个完整月簇已冻结；后续事件不改变裁决",
+    })
+    return out
+
+
 # ---------------------------------------------------------------- 主判定
 def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
          ledger_events: list[dict], ctx: ScanContext | None = None) -> tuple[dict, pd.DataFrame]:
@@ -481,6 +648,7 @@ def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
 
     new_events: list[dict] = []
     seen_ids = {e["id"] for e in ledger_events}
+    registered_at = datetime.now(BJT).isoformat(timespec="seconds")
     for ind in flag.columns:
         if asof not in enter.index or not bool(enter.at[asof, ind]):
             continue
@@ -506,6 +674,8 @@ def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
             "amt20": rec["amt20"],
             "reasons": rec["reasons"],
             "source": "live",
+            # 前向预注册的登记时戳：信号日后补录不能混入确认样本。
+            "registered_at": registered_at,
         })
 
     band = [x for x in rows if x["r1"]]
@@ -573,11 +743,13 @@ def main() -> None:
     all_events = events + payload["new_events"]
     all_settles = settles + new_settles
     v1 = v1_verdict(all_events, all_settles)
+    regime_shadow = regime_shadow_verdict(all_events, all_settles)
     payload["ledger"] = {
         "events": sorted(all_events, key=lambda x: (x["date"], x["industry"])),
         "settles": all_settles,
         "pending": pending_settlements(all_events, all_settles, nav),
         "v1": v1,
+        "regime_shadow": regime_shadow,
         "low_vol_band_entries": sum(1 for e in all_events if not e["signal"]),
     }
     idx_sessions = pd.DatetimeIndex(sorted(set(idx["date"])))
@@ -615,6 +787,11 @@ def main() -> None:
             print(f"   - {r}")
     print(f"\n账本：事件 {len(all_events)} / 已结算 {len(all_settles)} / "
           f"V1 {v1['state']} {v1.get('progress', '')}")
+    if regime_shadow["status"] == "COLLECTING":
+        print(f"影子门：目标 {regime_shadow['target']['progress']} / "
+              f"对照 {regime_shadow['control']['progress']}（未到期不读收益）")
+    else:
+        print(f"影子门：{regime_shadow['decision']} —— {regime_shadow['why']}")
     if new_settles:
         print(f"本次结算 {len(new_settles)} 笔")
 

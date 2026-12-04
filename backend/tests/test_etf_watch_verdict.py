@@ -85,3 +85,128 @@ def test_two_bad_clusters_retire_unconditionally(rels):
 
     assert v1["state"] == "RETIRED"
     assert "V4" in v1["why"]
+
+
+# ---------------------------------------------------------------- 下行·低波影子门
+def _shadow_ev(day: str, industry: str, state: str, *, signal: bool = True,
+               r3: bool = True, registered_at: str | None = None) -> dict:
+    return {
+        "type": "event", "id": f"{day}|{industry}", "date": day, "industry": industry,
+        "state": state, "signal": signal, "r3": r3,
+        "registered_at": registered_at if registered_at is not None else f"{day}T15:20:00+08:00",
+    }
+
+
+def _shadow_st(day: str, industry: str, ret20: float) -> dict:
+    return {"type": "settle", "id": f"{day}|{industry}", "ret20": ret20}
+
+
+def _shadow_year(target: float, control: float) -> tuple[list[dict], list[dict]]:
+    months = [f"2027-{m:02d}-20" for m in range(1, 13)]
+    events: list[dict] = []
+    settles: list[dict] = []
+    for day in months:
+        events.extend([
+            _shadow_ev(day, "目标行业", "下行·低波"),
+            _shadow_ev(day, "对照行业", "下行·高波"),
+        ])
+        settles.extend([
+            _shadow_st(day, "目标行业", target),
+            _shadow_st(day, "对照行业", control),
+        ])
+    return events, settles
+
+
+def test_shadow_collecting_has_no_outcome_and_rejects_backfill():
+    events = [
+        # 冻结白名单允许没有新字段的首批未结算事件。
+        {"id": "2026-11-20|机械", "date": "2026-11-20", "industry": "机械",
+         "state": "下行·低波", "signal": True, "r3": True},
+        # 非白名单旧事件：即使补了当日时戳，也不能挤进确认样本。
+        _shadow_ev("2026-11-21", "旧回填", "下行·低波"),
+        # 新事件跨日登记：结果可能已可见，fail-closed。
+        _shadow_ev("2027-01-20", "晚登记", "下行·低波", registered_at="2027-01-21T08:00:00+08:00"),
+        # 非高波信号与 F3 已拦截事件都不是本实验总体。
+        _shadow_ev("2027-01-20", "低波", "下行·低波", signal=False),
+        _shadow_ev("2027-01-20", "牛低波", "上行·低波", r3=False),
+    ]
+
+    shadow = etf_watch.regime_shadow_verdict(events, [])
+
+    assert shadow["status"] == "COLLECTING"
+    assert "analysis" not in shadow       # 未到期不能泄露任何收益统计
+    assert shadow["target"]["events"] == 1
+    assert shadow["target"]["progress"] == "0/12"
+    assert shadow["excluded"]["outside_frozen_cohort"] == 1
+    assert shadow["excluded"]["late_or_missing_registration"] == 1
+    assert shadow["excluded"]["not_signal_or_f3_blocked"] == 2
+
+
+def test_shadow_month_is_one_cluster_and_partial_month_blocks():
+    events = [
+        {"id": "2026-11-20|机械", "date": "2026-11-20", "industry": "机械",
+         "state": "下行·低波", "signal": True, "r3": True},
+        {"id": "2026-11-26|汽车", "date": "2026-11-26", "industry": "汽车",
+         "state": "下行·低波", "signal": True, "r3": True},
+    ]
+    settles = [_shadow_st("2026-11-20", "机械", -0.02)]
+
+    partial = etf_watch.regime_shadow_verdict(events, settles)
+    assert partial["target"]["events"] == 2
+    assert partial["target"]["observed_months"] == 1
+    assert partial["target"]["complete_months"] == 0
+    assert partial["target"]["pending_events"] == 1
+
+    settles.append(_shadow_st("2026-11-26", "汽车", -0.04))
+    complete = etf_watch.regime_shadow_verdict(events, settles)
+    assert complete["target"]["progress"] == "1/12"
+    assert "analysis" not in complete     # 一个完整月也不能提前读均值
+
+
+def test_shadow_promote_uses_two_negative_cis_and_freezes_first_twelve_months():
+    events, settles = _shadow_year(target=-0.02, control=0.03)
+
+    decided = etf_watch.regime_shadow_verdict(events, settles)
+
+    assert decided["status"] == "DECIDED"
+    assert decided["decision"] == "PROMOTE"
+    assert decided["analysis"]["target_ci95_bp"][1] < 0
+    assert decided["analysis"]["difference_ci95_bp"][1] < 0
+
+    # 揭盲后第 13 个月再好，也不能改写这次固定样本裁决。
+    events.append(_shadow_ev("2028-01-20", "目标行业", "下行·低波"))
+    settles.append(_shadow_st("2028-01-20", "目标行业", 0.50))
+    assert etf_watch.regime_shadow_verdict(events, settles)["analysis"] == decided["analysis"]
+
+
+def test_shadow_reject_when_target_or_relative_advantage_is_positive():
+    events, settles = _shadow_year(target=0.02, control=-0.01)
+
+    decided = etf_watch.regime_shadow_verdict(events, settles)
+
+    assert decided["decision"] == "REJECT"
+    assert decided["analysis"]["target_ci95_bp"][0] > 0
+    assert decided["analysis"]["difference_ci95_bp"][0] > 0
+
+
+def test_shadow_unresolved_does_not_get_relabelled_as_pass():
+    events, settles = _shadow_year(target=0.0, control=0.0)
+    # 目标组有正有负，区间跨 0；不是「没亏」更不是「通过」。
+    for i, settle in enumerate(s for s in settles if s["id"].endswith("|目标行业")):
+        settle["ret20"] = -0.02 if i % 2 == 0 else 0.02
+
+    decided = etf_watch.regime_shadow_verdict(events, settles)
+
+    assert decided["decision"] == "UNRESOLVED"
+
+
+def test_shadow_protocol_drift_fails_closed(tmp_path, monkeypatch):
+    drifted = tmp_path / "prereg.json"
+    drifted.write_text(
+        etf_watch.REGIME_SHADOW_CONFIG.read_text(encoding="utf-8") + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(etf_watch, "REGIME_SHADOW_CONFIG", drifted)
+
+    with pytest.raises(RuntimeError, match="已漂移"):
+        etf_watch.regime_shadow_verdict([], [])
