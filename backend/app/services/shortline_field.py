@@ -37,6 +37,7 @@ import logging
 import os
 import threading
 import time
+from collections import Counter
 from datetime import date as date_cls
 from pathlib import Path
 
@@ -64,15 +65,11 @@ BROAD_CONCEPTS: frozenset[str] = frozenset({
     "科创50", "专精特新", "独角兽", "AH股", "创业板概念",
 })
 
-#: 一个战场至少要有几只涨停才算「交火」。
-MIN_LIMIT_UP = 2
+#: 一个题材至少要有几只「有涨停原因」的票才算战场。1 只是孤证，不是战场。
+MIN_THEME_MEMBERS = 2
 
-#: 一屏最多几个战场：第 9 名之后每多一个，注意力就被摊薄一分。
-TOP_BATTLEFIELDS = 8
-
-#: 后排最多列几只。短线战场通常 10–20 只，30 只是防病态概念的保险丝；
-#: 用户要「看具体标的」，所以不做「只列 6 只」的截断。
-MAX_REAR = 30
+#: 建家族词典的语料窗口（交易日）。要覆盖「一年只出现几次」的题材词。
+REASON_CORPUS_DAYS = 120
 
 #: 中军的最小成交额：低于这个数的大市值票只是「挂着」，不是战场容量。
 MID_MIN_AMOUNT = 3e7
@@ -120,6 +117,22 @@ def _resolve(days: list[date_cls], as_of: date_cls | None) -> date_cls | None:
         return days[-1]
     i = bisect.bisect_right(days, as_of)
     return days[i - 1] if i > 0 else None
+
+
+def _industries(data_dir: Path) -> dict[str, str]:
+    """symbol → 一级行业（同花顺）。用于中军：跨行业的大票不是这条题材的中军。"""
+    path = Path(data_dir) / "ext_data" / "ext_hy_ths" / "part.parquet"
+    if not path.exists():
+        return {}
+    try:
+        df = pl.read_parquet(path, columns=["symbol", "所属同花顺行业"])
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict[str, str] = {}
+    for sym, ind in df.rows():
+        if sym and ind:
+            out[str(sym).upper()] = str(ind).split("-")[0]
+    return out
 
 
 def _instruments(data_dir: Path) -> pl.DataFrame:
@@ -335,30 +348,6 @@ def load_lhb(data_dir: Path, as_of: date_cls) -> dict:
 # ======================================================================
 # 战场切分（纯函数，便于测试）
 # ======================================================================
-def greedy_cover(
-    candidates: list[dict], concept_syms: dict[str, list[str]], *,
-    min_fresh: int = MIN_LIMIT_UP, limit: int = TOP_BATTLEFIELDS,
-) -> list[dict]:
-    """按给定顺序逐个「吃掉」尚未归属的票，返回互斥的战场列表。
-
-    candidates 每项至少含 concept/n/maxb/amt，且**已排序**（调用方负责口径）。
-    返回每项加 `n_fresh`（本次新增覆盖）与 `stocks`。`n_fresh < min_fresh` 的概念
-    不成为战场——否则第 7、8 名会退化成「某只票的别名」。
-    """
-    assigned: set[str] = set()
-    out: list[dict] = []
-    for cand in candidates:
-        if len(out) >= limit:
-            break
-        syms = concept_syms.get(cand["concept"]) or []
-        fresh = [s for s in syms if s not in assigned]
-        if len(fresh) < min_fresh:
-            continue
-        assigned.update(fresh)
-        out.append({**cand, "n_fresh": len(fresh), "stocks": fresh})
-    return out
-
-
 def assign_roles(stocks: list[dict]) -> tuple[dict | None, dict | None, list[dict]]:
     """战场内部角色：龙头 / 先锋 / 后排（中军另算，来自概念成员而非涨停名单）。
 
@@ -383,7 +372,7 @@ def assign_roles(stocks: list[dict]) -> tuple[dict | None, dict | None, list[dic
         pool.remove(vanguard)
 
     rear = sorted(pool, key=lambda s: (-(s.get("boards") or 0), -(s.get("amount") or 0.0)))
-    return leader, vanguard, rear[:MAX_REAR]
+    return leader, vanguard, rear
 
 
 def pick_mid(members: list[dict]) -> dict | None:
@@ -412,12 +401,15 @@ def _empty(as_of: date_cls | None = None, reason: str = "no_data") -> dict:
         "prev_as_of": None,
         "state": reason,
         "summary": {
-            "limit_up": 0, "broken": 0, "seal_rate": None, "max_boards": 0,
-            "ge2": 0, "battlefields": 0, "assigned": 0, "unassigned": 0,
-            "first_seal_median": None, "hm_net": 0.0, "hm_stocks": 0, "hm_seats": 0,
+            "limit_up": 0, "eligible": 0, "reason_stocks": 0, "theme_stocks": 0,
+            "singleton_stocks": 0, "unlabeled": 0, "assigned": 0, "unassigned": 0,
+            "battlefields": 0, "broken": 0, "seal_rate": None, "max_boards": 0,
+            "ge2": 0, "first_seal_median": None, "hm_net": 0.0, "hm_buy": 0.0,
+            "hm_stocks": 0, "hm_seats": 0,
         },
         "battlefields": [],
-        "unassigned": [],
+        "singletons": [],
+        "unlabeled": [],
         "seats": [],
         "lhb": {"trade_date": None, "reason_stocks": 0, "hot_money_stocks": 0},
         "caliber": caliber(),
@@ -425,31 +417,38 @@ def _empty(as_of: date_cls | None = None, reason: str = "no_data") -> dict:
 
 
 def caliber() -> dict:
-    """口径常量集中出口：前端渲染图例，不再抄第二份数字。"""
+    """口径常量与**否证记录**集中出口：前端渲染图例，不再抄第二份数字。"""
+    from app.services import reason_themes as rt
+
     return {
         "window_days": WINDOW_DAYS,
+        "reason_corpus_days": REASON_CORPUS_DAYS,
+        "min_theme_members": MIN_THEME_MEMBERS,
+        "mid_min_amount": MID_MIN_AMOUNT,
         "concept_min_members": CONCEPT_MIN_MEMBERS,
         "concept_max_members": CONCEPT_MAX_MEMBERS,
-        "min_limit_up": MIN_LIMIT_UP,
-        "top_battlefields": TOP_BATTLEFIELDS,
-        "mid_min_amount": MID_MIN_AMOUNT,
-        "max_rear": MAX_REAR,
+        "theme_roots": sorted(rt.THEME_ROOTS),
+        "synonyms": dict(rt.SYNONYMS),
+        "stop_token_count": len(rt.STOP_TOKENS),
         "role_rules": {
             "leader": "板数最高，同板取成交额最大",
             "vanguard": "剩余里首封时间最早，同时刻取成交额大的",
-            "mid": "题材成员中今日成交额最大且 ≥ 3000 万（通常不涨停；与龙头同一只时标「龙头即中军」）",
-            "rear": "其余按（板数, 成交额）降序，超过 30 只才折叠",
+            "mid": "题材成员（含疑似扩散）中今日成交额最大且 ≥ 3000 万；通常不涨停",
+            "rear": "其余按（板数, 成交额）降序，全部列出",
         },
-        "broad_concepts": sorted(BROAD_CONCEPTS),
+        # 为什么没有「归属传播」：三种方法都在留出法上失败。数字必须跟着 payload 走，
+        # 否则下一版很容易又把它当成一个「可以试试」的选项。
+        "propagation_holdout": {
+            "concept_jaccard": 0.118,
+            "strict_shared_concept": 0.056,
+            "concept_nb_top3": 0.031,
+            "note": "同花顺概念与涨停原因几乎正交（首词字面命中 27.2%）；没有原因 = 没有题材，不猜。",
+        },
     }
 
 
 def _r(v, digits: int):
-    """载荷数字统一收精度：金额到元、涨跌到 4 位、换手到 2 位。
-
-    JSON 里一个 double 是 19.7 字节，`-56524895.73999998` 这种二进制尾巴既不美观，
-    也会让前端 `===` 比较（测试）变得脆弱。
-    """
+    """载荷数字统一收精度：金额到元、涨跌到 4 位、换手到 2 位。"""
     if v is None:
         return None
     try:
@@ -465,17 +464,62 @@ def _fmt_median_seal(values: list[str]) -> str | None:
     return vals[len(vals) // 2]
 
 
+# ======================================================================
+# 原因语料（家族词典的唯一输入）
+# ======================================================================
+_CORPUS_CACHE: tuple[str, int, object] | None = None
+_CORPUS_LOCK = threading.Lock()
+
+
+def reason_corpus(data_dir: Path) -> Counter[str]:
+    """近 REASON_CORPUS_DAYS 个交易日的涨停原因词频（任意位置）。
+
+    读的是本地龙虎榜缓存（页面路径不许现拉 provider：单次 4.7s）。
+    目录 mtime 变了（新增一天）才重读；120 个 JSON 约 300ms，进程内缓存 30 分钟。
+    """
+    from app.services import reason_themes as rt
+
+    base = Path(data_dir) / "dragon_tiger"
+    try:
+        stamp = base.stat().st_mtime_ns
+    except OSError:
+        return Counter()
+    global _CORPUS_CACHE
+    with _CORPUS_LOCK:
+        if _CORPUS_CACHE and _CORPUS_CACHE[0] == str(base) and _CORPUS_CACHE[1] == stamp:
+            return _CORPUS_CACHE[2]  # type: ignore[return-value]
+        files = sorted(base.glob("date=*.json"))[-REASON_CORPUS_DAYS:]
+        counts: Counter[str] = Counter()
+        for path in files:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for item in (payload.get("all") or {}).get("stock_items") or []:
+                for token in rt.parse_reason(item.get("limit_reason")):
+                    counts[rt.normalize_token(token)] += 1
+        _CORPUS_CACHE = (str(base), stamp, counts)
+        return counts
+
+
 def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
-    """构建当日战场载荷。任何一级数据缺失都降级，不抛异常。"""
+    """构建当日战场载荷。任何一级数据缺失都降级，不抛异常。
+
+    题材只由**个股自己的涨停原因**定义：没有原因 = 没有题材。概念仅用于两件事：
+    战场别名（读者对照同花顺）与「疑似扩散」提示（不计入任何计数）。
+    """
+    from app.services import reason_themes as rt
+
     data_dir = Path(data_dir)
     days = _enriched_days(data_dir)
     latest = _resolve(days, as_of)
     if latest is None:
         return _empty(None, "no_kline")
-    prev = days[days.index(latest) - 1] if latest in days and days.index(latest) > 0 else None
+    idx = days.index(latest)
+    prev = days[idx - 1] if idx > 0 else None
 
     inst = _instruments(data_dir)
-    win = days[max(0, days.index(latest) + 1 - WINDOW_DAYS): days.index(latest) + 1]
+    win = days[max(0, idx + 1 - WINDOW_DAYS): idx + 1]
     hist = _recompute_limit_state(data_dir, win, inst)
     if hist.is_empty():
         return _empty(latest, "no_kline")
@@ -485,15 +529,13 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         return _empty(latest, "no_kline")
 
     lu_all = day.filter(pl.col("signal_limit_up"))
-    # 战场只在「可炒的那一池」里切：ST 是 5% 板的状态桶、北交所是 30% 的另一套生态，
-    # 混进来会让「最高板」和「首封时间」失去可比性。
+    # 战场只在「可炒的那一池」里切：ST 是 5% 板的状态桶、北交所是 30% 的另一套生态。
     lu = (
         lu_all.join(inst.select(["symbol", "name", "float_shares"]), on="symbol", how="left")
         .filter(~pl.col("name").fill_null("").str.contains("ST"))
         .filter(~pl.col("symbol").str.ends_with(".BJ"))
         .with_columns((pl.col("raw_close") * pl.col("float_shares")).alias("mcap"))
     )
-    # 首板日：本窗口内第一次涨停的日期（> 窗口则记为窗口首日，仅作参考）
     first_lu = (
         hist.filter(pl.col("signal_limit_up"))
         .group_by("symbol").agg(pl.col("date").min().alias("first_lu_date"))
@@ -521,51 +563,71 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         )
 
     lhb = load_lhb(data_dir, latest)
-    seat_rows = []
+    seat_rows: list[dict] = []
     for sym, rows in lhb["seats"].items():
         for r in rows:
             seat_rows.append({"symbol": sym, "seat": r["seat"], "net": r["net"]})
     if seat_rows:
         seat_df = pl.DataFrame(seat_rows).group_by("symbol").agg(
             pl.col("net").sum().alias("hm_net"),
-            # 毛买 = 只加正的席位净额。净额会被买卖对冲，回答不了「游资在这条题材里投了多少」。
             pl.when(pl.col("net") > 0).then(pl.col("net")).otherwise(0.0).sum().alias("hm_buy"),
             pl.col("seat").unique().alias("hm_seats"),
         )
         lu = lu.join(seat_df, on="symbol", how="left")
 
-    # ── 战场：概念窄化 → 候选排序 → 贪心覆盖 ──
-    pairs_all = _concept_pairs(data_dir)
-    pairs = narrow_concepts(pairs_all)
-    lu_syms = set(lu["symbol"].to_list())
-    candidates: list[dict] = []
-    concept_syms: dict[str, list[str]] = {}
-    concept_members: dict[str, int] = {}
-    stock_concepts: dict[str, set[str]] = {}
-    if not pairs.is_empty():
-        hit = lu.select(["symbol", "boards", "amount"]).join(pairs, on="symbol", how="inner")
-        if not hit.is_empty():
-            cand = (
-                hit.group_by("concept").agg(
-                    pl.col("symbol").n_unique().alias("n"),
-                    pl.col("boards").max().alias("maxb"),
-                    pl.col("amount").sum().alias("amt"),
-                )
-                .filter(pl.col("n") >= MIN_LIMIT_UP)
-                .sort(["n", "maxb", "amt"], descending=True)
-            )
-            candidates = cand.rows(named=True)
-        counts = dict(pairs.group_by("concept").len().rows())
-        # concept_syms 只保留当日涨停的票：贪心覆盖切的是涨停名单，不是概念全成分。
-        for concept, syms in pairs.group_by("concept").agg(pl.col("symbol")).rows():
-            concept_syms[concept] = [s for s in syms if s in lu_syms]
-            concept_members[concept] = int(counts.get(concept, len(syms)))
-        for sym, concept in pairs.select(["symbol", "concept"]).rows():
-            stock_concepts.setdefault(sym, set()).add(concept)
+    # ── 题材：原因 → 家族 → 共提及合并 ──
+    families = rt.build_family_map(reason_corpus(data_dir))
+    lu_syms = lu["symbol"].to_list()
+    day_reasons = {
+        s: rt.parse_reason(lhb["reasons"].get(s)) for s in lu_syms if lhb["reasons"].get(s)
+    }
+    family_counts, _first_tokens = rt.theme_counts(day_reasons, families)
+    seeds = {f for f, n in family_counts.items() if n >= MIN_THEME_MEMBERS}
+    stock_families = {
+        s: {families.get(rt.normalize_token(t), rt.normalize_token(t)) for t in toks}
+        & seeds
+        for s, toks in day_reasons.items()
+    }
+    canonical, _edges = rt.merge_themes(stock_families, family_counts)
 
-    cover = greedy_cover(candidates, concept_syms)
+    lu_map = {r["symbol"]: r for r in lu.rows(named=True)}
+    name_map = dict(inst.select(["symbol", "name"]).rows()) if "name" in inst.columns else {}
+    theme_members: dict[str, list[str]] = {}
+    singleton_rows: list[dict] = []
+    unlabeled_syms: list[str] = []
 
-    # 概念成员（含未涨停的）用于中军；ST 不进中军（它们的市值不代表题材容量）
+    for sym in lu_syms:
+        tokens = day_reasons.get(sym, [])
+        if not tokens:
+            unlabeled_syms.append(sym)
+            continue
+        fam, token = rt.pick_theme(tokens, family_counts, families)
+        if fam is None:
+            unlabeled_syms.append(sym)
+            continue
+        theme = canonical.get(fam, fam)
+        if family_counts.get(fam, 0) < MIN_THEME_MEMBERS and theme == fam:
+            # 孤证：有原因、但同族只有它一只
+            row = lu_map[sym]
+            singleton_rows.append({
+                "symbol": sym, "name": row.get("name"), "boards": int(row.get("boards") or 0),
+                "change_pct": _r(row.get("change_pct"), 4),
+                "amount": _r(row.get("amount"), 0),
+                "token": token,
+                "reason": lhb["reasons"].get(sym),
+            })
+            continue
+        theme_members.setdefault(theme, []).append(sym)
+
+    # 概念只做两件事：别名 + 疑似扩散（都不计数）
+    pairs = narrow_concepts(_concept_pairs(data_dir))
+    # 用**有序列表**而不是 set：下面按概念投票时，集合的迭代顺序会决定平票结果，
+    # 同一份数据两次构建可能给出不同的「疑似扩散」归属（实测 16 vs 17）。
+    stock_concepts: dict[str, list[str]] = {}
+    for sym, concept in pairs.select(["symbol", "concept"]).sort(["symbol", "concept"]).rows():
+        stock_concepts.setdefault(sym, []).append(concept)
+
+    industries = _industries(data_dir)
     member_quotes = None
     if not pairs.is_empty():
         member_quotes = (
@@ -576,111 +638,170 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
             .join(pairs, on="symbol", how="inner")
         )
 
-    # 席位榜里的票可能不在今日涨停名单里（龙虎榜与涨停是两个集合），名字从维表补齐，
-    # 否则前端只能显示代码。
-    name_map = dict(inst.select(["symbol", "name"]).rows()) if "name" in inst.columns else {}
-    lu_map = {r["symbol"]: r for r in lu.rows(named=True)}
+    theme_concepts: dict[str, Counter] = {}
+    for theme, members in theme_members.items():
+        counter: Counter = Counter()
+        for sym in members:
+            for c in stock_concepts.get(sym, ()):
+                counter[c] += 1  # 计数与顺序无关
+        theme_concepts[theme] = counter
+    concept_theme: dict[str, list[str]] = {}
+    for theme, counter in theme_concepts.items():
+        for c, n in counter.items():
+            if n >= 2:
+                concept_theme.setdefault(c, []).append(theme)
+    linked: dict[str, list[str]] = {}
+    for sym in unlabeled_syms:
+        votes: Counter = Counter()
+        for c in stock_concepts.get(sym, ()):
+            for theme in concept_theme.get(c, ()):
+                votes[theme] += 1
+        if votes:
+            # 平票按题材名排序，保证同一份数据两次构建给出同一个归属
+            theme, n = max(votes.items(), key=lambda kv: (kv[1], kv[0]))
+            if n >= 2:
+                linked.setdefault(theme, []).append(sym)
+
     battlefields: list[dict] = []
-    assigned: set[str] = set()
-    for c in cover:
-        name = c["concept"]
-        stocks = []
-        for sym in c["stocks"]:
-            r = lu_map.get(sym)
-            if r is None:
-                continue
-            stocks.append({
+    for theme, member_syms in theme_members.items():
+        members: list[dict] = []
+        for sym in member_syms:
+            row = lu_map[sym]
+            tokens = day_reasons.get(sym, [])
+            fam, token = rt.pick_theme(tokens, family_counts, families)
+            members.append({
                 "symbol": sym,
-                "name": r.get("name"),
-                "boards": int(r.get("boards") or 0),
-                "change_pct": _r(r.get("change_pct"), 4),
-                "amount": _r(r.get("amount"), 0),
-                "turnover_rate": _r(r.get("turnover_rate"), 2),
-                "mcap": _r(r.get("mcap"), 0),
-                "first_seal": r.get("first_seal"),
-                "opens": int(r.get("opens") or 0),
-                "first_lu_date": r["first_lu_date"].isoformat() if r.get("first_lu_date") else None,
-                "hm_net": _r(r.get("hm_net"), 0),
-                "hm_buy": _r(r.get("hm_buy"), 0),
-                "hm_seats": r.get("hm_seats") or [],
+                "name": row.get("name"),
+                "boards": int(row.get("boards") or 0),
+                "change_pct": _r(row.get("change_pct"), 4),
+                "amount": _r(row.get("amount"), 0),
+                "turnover_rate": _r(row.get("turnover_rate"), 2),
+                "mcap": _r(row.get("mcap"), 0),
+                "first_seal": row.get("first_seal"),
+                "opens": int(row.get("opens") or 0),
+                "first_lu_date": row["first_lu_date"].isoformat() if row.get("first_lu_date") else None,
+                "hm_net": _r(row.get("hm_net"), 0),
+                "hm_buy": _r(row.get("hm_buy"), 0),
+                "hm_seats": row.get("hm_seats") or [],
+                "token": token,
                 "reason": lhb["reasons"].get(sym),
             })
-        assigned.update(s["symbol"] for s in stocks)
-        leader, vanguard, rear = assign_roles(stocks)
+        members.sort(key=lambda m: (-m["boards"], -(m["amount"] or 0)))
+        leader, vanguard, rear = assign_roles(members)
+        role_of = {leader["symbol"]: "leader"} if leader else {}
+        if vanguard:
+            role_of[vanguard["symbol"]] = "vanguard"
+        for m in rear:
+            role_of[m["symbol"]] = "rear"
+        for m in members:
+            m["role"] = role_of.get(m["symbol"], "rear")
+
+        aliases = [
+            {"name": c, "overlap": n}
+            for c, n in sorted(theme_concepts[theme].items(), key=lambda kv: (-kv[1], kv[0]))
+            if n >= 2 and rt.normalize_token(c) != theme
+        ][:4]
+        # 中军：题材别名概念里成交额最大的那只（通常不涨停，所以不在成员里）。
+        # 它是唯一允许来自「概念」的角色，且必须标 via=concept —— 中军回答的是
+        # 「这条题材有没有容量承接大资金」，不是「谁涨停了」。
         mid = None
-        if member_quotes is not None:
-            members = member_quotes.filter(pl.col("concept") == name)
-            if not members.is_empty():
+        # 中军必须和题材成员处在同一个一级行业：否则「网络安全」的中军会选出光迅科技
+        # （它也被打了网络安全标签），「机器人」的中军会选出宁德时代。
+        ind_counts = Counter(industries.get(m["symbol"], "") for m in members)
+        ind_counts.pop("", None)
+        # 只有「过半成员同行业」时才用它当中军约束。3 只票分属 3 个行业时，
+        # most_common 会随便挑一个，把澜起科技选成抗量子密码的中军。
+        theme_ind = None
+        if ind_counts:
+            top_ind, top_n = ind_counts.most_common(1)[0]
+            if top_n * 2 >= len(members):
+                theme_ind = top_ind
+        alias_names = [a["name"] for a in aliases[:2]]
+        if member_quotes is not None and alias_names and theme_ind:
+            pool_rows = member_quotes.filter(
+                pl.col("concept").is_in(alias_names)
+                & pl.col("symbol").is_in([s for s, ind in industries.items() if ind == theme_ind])
+            )
+            if not pool_rows.is_empty():
                 picked = pick_mid(
-                    members.select(["symbol", "name", "mcap", "amount", "change_pct"]).rows(named=True),
+                    pool_rows.select(["symbol", "name", "mcap", "amount", "change_pct"]).rows(named=True),
                 )
                 if picked is not None:
+                    in_theme = picked["symbol"] in theme_members[theme]
                     mid = {
                         "symbol": picked["symbol"], "name": picked["name"],
-                        "mcap": _r(picked["mcap"], 0), "amount": _r(picked["amount"], 0),
-                        "change_pct": _r(picked["change_pct"], 4),
+                        "mcap": _r(picked.get("mcap"), 0), "amount": _r(picked.get("amount"), 0),
+                        "change_pct": _r(picked.get("change_pct"), 4),
                         "is_leader": bool(leader and picked["symbol"] == leader["symbol"]),
                         "boards": int(lu_map.get(picked["symbol"], {}).get("boards") or 0),
+                        "via": "reason" if in_theme else "concept",
                     }
-        # 别名：与该战场共享 ≥2 只涨停的其他概念（读者据此认出「同一个故事的另一名字」）
-        aliases: list[tuple[str, int]] = []
-        tally: dict[str, int] = {}
-        for sym in c["stocks"]:
-            for other in stock_concepts.get(sym, ()):
-                if other != name:
-                    tally[other] = tally.get(other, 0) + 1
-        aliases = sorted(
-            ((k, v) for k, v in tally.items() if v >= 2), key=lambda kv: (-kv[1], kv[0]),
-        )[:3]
 
-        # 题材年龄 = 窗口内最早首板日到 as_of 的交易日数（"打到第几回合"）。
-        # 首板日被窗口截断时标记 capped，页面写「≥12 天」，不假装知道更早的历史。
-        first_days = [s["first_lu_date"] for s in stocks if s.get("first_lu_date")]
+        first_days = [m["first_lu_date"] for m in members if m.get("first_lu_date")]
         age, capped = None, False
         if first_days:
             start = min(date_cls.fromisoformat(d) for d in first_days)
             age = sum(1 for d in win if start <= d <= latest)
             capped = age >= WINDOW_DAYS
 
-        net_vals = [s["hm_net"] for s in stocks if s["hm_net"] is not None]
-        seats = sorted({seat for s in stocks for seat in s["hm_seats"]})
+        net_vals = [m["hm_net"] for m in members if m["hm_net"] is not None]
+        seats = sorted({seat for m in members for seat in m["hm_seats"]})
+        # 同一批票会一起说的其他题材（弱监督：股票自己说的）
+        related: Counter = Counter()
+        for sym in member_syms:
+            for tok in day_reasons.get(sym, []):
+                norm = rt.normalize_token(tok)
+                if rt.is_stop(norm):
+                    continue
+                other = canonical.get(families.get(norm, norm), norm)
+                if other != theme:
+                    related[other] += 1
         battlefields.append({
-            "key": name,
-            "name": name,
-            "symbols": [s["symbol"] for s in stocks],
-            "n_limit_up": len(stocks),
-            "n_fresh": c["n_fresh"],
-            "n_concept": concept_members.get(name, int(c["n"])),
-            "max_boards": max((s["boards"] for s in stocks), default=0),
-            "ge2": sum(1 for s in stocks if s["boards"] >= 2),
-            "amount": _r(sum(s["amount"] or 0.0 for s in stocks), 0),
-            "first_seal_median": _fmt_median_seal([s["first_seal"] for s in stocks]),
+            "key": theme,
+            "name": theme,
+            "tokens": sorted({m["token"] for m in members if m.get("token")}),
+            "n_limit_up": len(members),
+            "n_linked": len(linked.get(theme, [])),
+            "max_boards": max((m["boards"] for m in members), default=0),
+            "ge2": sum(1 for m in members if m["boards"] >= 2),
+            "amount": _r(sum(m["amount"] or 0.0 for m in members), 0),
+            "first_seal_median": _fmt_median_seal([m["first_seal"] for m in members]),
             "theme_age": age,
             "age_capped": capped,
             "hm_net": _r(sum(net_vals), 0) if net_vals else None,
-            "hm_buy": _r(sum(s["hm_buy"] or 0.0 for s in stocks), 0) if net_vals else None,
+            "hm_buy": _r(sum(m["hm_buy"] or 0.0 for m in members), 0) if net_vals else None,
             "hm_stocks": len(net_vals),
             "hm_seats": seats,
-            "reasons": [s["reason"] for s in stocks if s["reason"]][:3],
-            "aliases": [{"name": a, "overlap": n} for a, n in aliases],
+            "reasons": [m["reason"] for m in members if m["reason"]][:5],
+            "related": [{"name": k, "n": v} for k, v in related.most_common(3) if v >= 2],
+            "aliases": aliases,
             "leader": leader,
             "vanguard": vanguard,
             "mid": mid,
             "rear": rear,
-            "rear_more": max(0, len(stocks) - 1 - (1 if vanguard else 0) - len(rear)),
+            "members": members,
         })
 
-    unassigned = [
-        {
-            "symbol": r["symbol"], "name": r.get("name"),
-            "boards": int(r.get("boards") or 0),
-            "change_pct": _r(r.get("change_pct"), 4), "amount": _r(r.get("amount"), 0),
-        }
-        for r in lu.rows(named=True) if r["symbol"] not in assigned
-    ]
-    unassigned.sort(key=lambda x: (-(x["boards"] or 0), -(x["amount"] or 0.0)))
+    # 不截断：被截掉的战场成员既不在列表里、也不在未归队里，闭口会破。
+    # 原因题材天然只有几条（≥2 只有原因），页面向下滚即可。
+    battlefields.sort(
+        key=lambda b: (-b["n_limit_up"], -b["max_boards"], -(b["amount"] or 0), b["name"])
+    )
 
-    # ── 席位榜：当日净买最大的几家，附带它们买了什么 ──
+    unlabeled = [
+        {
+            "symbol": sym, "name": lu_map[sym].get("name"),
+            "boards": int(lu_map[sym].get("boards") or 0),
+            "change_pct": _r(lu_map[sym].get("change_pct"), 4),
+            "amount": _r(lu_map[sym].get("amount"), 0),
+            "concepts": sorted(stock_concepts.get(sym, ()))[:5],
+            "reason": lhb["reasons"].get(sym),
+        }
+        for sym in unlabeled_syms
+    ]
+    unlabeled.sort(key=lambda x: (-(x["boards"] or 0), -(x["amount"] or 0.0)))
+    singleton_rows.sort(key=lambda x: (-(x["boards"] or 0), -(x["amount"] or 0.0)))
+
     seat_board: list[dict] = []
     if seat_rows:
         by_seat: dict[str, dict] = {}
@@ -693,26 +814,32 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
             item["n"] = len(item["rows"])
         seat_board = sorted(by_seat.values(), key=lambda x: -x["net"])[:8]
 
+    theme_stocks = sum(len(v) for v in theme_members.values())
     lu_total = int(lu_all.height)
     eligible = int(lu.height)
     broken = int(day.filter(pl.col("signal_broken_limit_up").fill_null(False)).height) \
         if "signal_broken_limit_up" in day.columns else 0
     boards_col = lu["boards"].to_list() if lu.height else []
-    seal_rate = round(lu_total / (lu_total + broken) * 100, 1) if (lu_total + broken) else None
-    hm_total = float(sum(r["net"] for r in seat_rows)) if seat_rows else 0.0
 
     summary = {
         "limit_up": lu_total,
         "eligible": eligible,
+        "reason_stocks": len(day_reasons),
+        "theme_stocks": theme_stocks,
+        "singleton_stocks": len(singleton_rows),
+        "unlabeled": len(unlabeled),
+        "assigned": theme_stocks,
+        "unassigned": len(singleton_rows) + len(unlabeled),
+        "battlefields": len(battlefields),
         "broken": broken,
-        "seal_rate": seal_rate,
+        "seal_rate": round(lu_total / (lu_total + broken) * 100, 1) if (lu_total + broken) else None,
         "max_boards": max(boards_col) if boards_col else 0,
         "ge2": sum(1 for b in boards_col if b >= 2),
-        "battlefields": len(battlefields),
-        "assigned": len(assigned),
-        "unassigned": len(unassigned),
-        "first_seal_median": _fmt_median_seal([r.get("first_seal") for r in lu.rows(named=True)]),
-        "hm_net": _r(hm_total, 0),
+        "first_seal_median": _fmt_median_seal(
+            [lu_map[s].get("first_seal") for s in lu_syms]
+        ),
+        "hm_net": _r(sum(r["net"] for r in seat_rows), 0) if seat_rows else 0.0,
+        "hm_buy": _r(sum(r["net"] for r in seat_rows if r["net"] > 0), 0) if seat_rows else 0.0,
         "hm_stocks": len(lhb["seats"]),
         "hm_seats": len({r["seat"] for r in seat_rows}) if seat_rows else 0,
     }
@@ -723,7 +850,8 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         "state": "ok",
         "summary": summary,
         "battlefields": battlefields,
-        "unassigned": unassigned[:20],
+        "singletons": singleton_rows,
+        "unlabeled": unlabeled,
         "seats": [
             {
                 "name": s["name"], "net": _r(s["net"], 0), "n": s["n"],

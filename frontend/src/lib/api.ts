@@ -1509,7 +1509,8 @@ export interface ShortlineRadarData {
 
 // ===== 短线雷达 · 题材战场 =====
 // 与后端 app/services/shortline_field.py 的 payload 一一对应。
-// 「角色」是当日盘口的描述，不是预测：全样本首板后买入 20 日超额 −1.85%（t −15.94）。
+// 题材**只由个股自己的涨停原因**定义：没有原因 = 没有题材（不传播、不猜）。
+// 角色是当日盘口的描述，不是预测：全样本首板后买入 20 日超额 −1.85%（t −15.94）。
 export interface FieldStock {
   symbol: string
   name: string | null
@@ -1525,10 +1526,14 @@ export interface FieldStock {
   first_lu_date: string | null
   /** 龙虎榜游资净买（元）；该股不在游资榜上时为 null（≠ 0） */
   hm_net: number | null
-  /** 毛买（只加正的席位净额）：回答「游资投了多少」，净额回答「净流入/流出」 */
+  /** 毛买（只加正的席位净额） */
   hm_buy: number | null
   hm_seats: string[]
   reason: string | null
+  /** 该股原因里命中的题材词（原话） */
+  token: string | null
+  /** 题材内角色：龙头 / 先锋 / 后排 */
+  role: 'leader' | 'vanguard' | 'rear'
 }
 
 export interface FieldMid {
@@ -1539,38 +1544,37 @@ export interface FieldMid {
   change_pct: number | null
   is_leader: boolean
   boards: number
+  /** reason = 它本身也在战场名单里；concept = 来自题材别名概念（通常不涨停） */
+  via: 'reason' | 'concept'
 }
 
 export interface FieldBattlefield {
   key: string
   name: string
-  /** 该战场的涨停票（互斥；Σ + 未归属 = 可炒涨停） */
-  symbols: string[]
+  /** 成员各自的原因词（原话），用于显示题材的别名 */
+  tokens: string[]
+  /** 有涨停原因、且归到本题材的票数（唯一计数口径） */
   n_limit_up: number
-  /** 本次新增覆盖：贪心切分里这条题材真正贡献的票数 */
-  n_fresh: number
-  /** 概念成分股数（不是涨停数） */
-  n_concept: number
+  /** 仅概念相连、**没有**涨停原因的票数：提示扩散，不计入任何加总 */
+  n_linked: number
   max_boards: number
   ge2: number
   amount: number
   first_seal_median: string | null
-  /** 题材年龄：窗口内最早首板日到 as_of 的交易日数（"打到第几回合"） */
   theme_age: number | null
-  /** 首板日被窗口截断（真实年龄 ≥ window_days） */
   age_capped: boolean
   hm_net: number | null
-  /** 毛买：只加正的席位净额。净额回答「净流入/流出」，毛买回答「游资投了多少」 */
   hm_buy: number | null
   hm_stocks: number
   hm_seats: string[]
   reasons: string[]
+  related: { name: string; n: number }[]
   aliases: { name: string; overlap: number }[]
   leader: FieldStock | null
   vanguard: FieldStock | null
   mid: FieldMid | null
   rear: FieldStock[]
-  rear_more: number
+  members: FieldStock[]
 }
 
 export interface ShortlineFieldData {
@@ -1579,34 +1583,51 @@ export interface ShortlineFieldData {
   state: 'ok' | 'no_kline' | 'no_data'
   summary: {
     limit_up: number
-    /** 可炒涨停：剔除 ST 与北交所后的池子（战场只在这个池子里切） */
+    /** 可炒涨停：剔除 ST 与北交所后的池子 */
     eligible: number
+    /** 有涨停原因的票数 */
+    reason_stocks: number
+    /** 归入某个战场的票数（= assigned） */
+    theme_stocks: number
+    /** 有原因、但同族只有它一只（孤证） */
+    singleton_stocks: number
+    /** 没有涨停原因（或原因全是噪声词） */
+    unlabeled: number
+    assigned: number
+    unassigned: number
+    battlefields: number
     broken: number
     seal_rate: number | null
     max_boards: number
     ge2: number
-    battlefields: number
-    assigned: number
-    unassigned: number
     first_seal_median: string | null
     hm_net: number
+    hm_buy: number
     hm_stocks: number
     hm_seats: number
   }
   battlefields: FieldBattlefield[]
-  unassigned: { symbol: string; name: string | null; boards: number; change_pct: number | null; amount: number | null }[]
+  singletons: { symbol: string; name: string | null; boards: number; change_pct: number | null; amount: number | null; token: string; reason: string | null }[]
+  unlabeled: { symbol: string; name: string | null; boards: number; change_pct: number | null; amount: number | null; concepts: string[]; reason: string | null }[]
   seats: { name: string; net: number; n: number; rows: { symbol: string; name: string | null; net: number }[] }[]
   lhb: { trade_date: string | null; reason_stocks: number; hot_money_stocks: number }
   caliber: {
     window_days: number
+    reason_corpus_days: number
+    min_theme_members: number
+    mid_min_amount: number
     concept_min_members: number
     concept_max_members: number
-    min_limit_up: number
-    top_battlefields: number
-    mid_min_amount: number
-    max_rear: number
+    theme_roots: string[]
+    synonyms: Record<string, string>
+    stop_token_count: number
     role_rules: Record<'leader' | 'vanguard' | 'mid' | 'rear', string>
-    broad_concepts: string[]
+    propagation_holdout: {
+      concept_jaccard: number
+      strict_shared_concept: number
+      concept_nb_top3: number
+      note: string
+    }
   }
 }
 

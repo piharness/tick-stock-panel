@@ -1,24 +1,23 @@
 /**
  * 短线雷达 —— 今天的钱在哪条题材里打。
  *
- * 定位（2026-12-04 之后）：**一张战场地图 + 一份可执行动作**。
- * 旧版的「全市场 / 蓝筹 / 白马 / 龙头 / 妖股」是给 5,500 只票逐个贴属性标签：
- * 标签可叠加（307 只同时带 2 个），既不能表达个股之间的关联，也不能表达资金方向。
- * 新版换成「题材战场」这一个对象，因为短线资金从来是按题材结阵的：
+ * 第十三版（2026-12-04）：题材的**唯一定义**是「个股自己的涨停原因」。
  *
- *   战场 = 当日涨停票按窄概念聚类后的互斥切分（贪心覆盖，Σ 战场 + 未归属 = 可炒涨停）
- *   梯队 = 龙头（板数）/ 先锋（首封最早）/ 中军（板块成交额最大）/ 后排（其余）
- *   席位 = 龙虎榜上游资昵称买了谁（谁在场，不是买点）
- *   买点 = 唯一有正期望的动作，仍然是 LU-3（涨停次日砸盘反转）
+ * 上一版按同花顺窄概念做互斥切分，名字却和盘面讲的不是一回事：12-03 的第一战场
+ * 叫「网络安全 20 只」，可这批票的涨停原因写的是「华为昇腾+算力」「抗量子密码+
+ * 网络安全」——概念名是分类，原因才是故事。
  *
- * 三条纪律：
- *   1. 角色是**当日盘口的描述**，不是预测：全样本首板后买入 20 日超额 −1.85%（t −15.94）。
- *   2. 排序键必须可见（涨停 / 最高板 / 成交额 / 游资净买），不做黑盒综合分。
- *   3. 龙虎榜日期与行情日期不同时，必须把两个日期都写出来 —— 游资榜盘后披露，
- *      把它读成「今天的钱」是这一页最容易犯的错。
+ * 这一版把原因做成弱监督：原因 → 词族 → 共提及合并 → 战场。三条纪律：
+ *   1. **不传播**。没有涨停原因 = 没有题材。三种把标签扩散到无原因票的方法
+ *      （概念 Jaccard 11.8%、严格同概念 5.6%、朴素贝叶斯 top-3 3.1%）都被留出法否掉，
+ *      同花顺概念与涨停原因几乎正交（首词字面命中 27.2%）。页面宁可显示「无原因」，
+ *      也不把猜测写成事实。
+ *   2. **首词优先**。原因串是「主因+次因」（`民爆+机器人+军工` 讲的是民爆）。
+ *   3. **计数只认原因**。战场里的「涨停 n 只」全部有原话；仅概念相连的票只作
+ *      「疑似扩散」提示，不进任何加总（`Σ 战场 + 孤证 + 无原因 = 可炒涨停`）。
  *
- * 归属：扩展域官方页面，经 custom/shortline-radar/extension.tsx 注册路由与导航；
- * 对核心能力均为只读 import（api/QK/组件/格式化），不承载核心域语义。
+ * 角色（龙头/先锋/中军/后排）是当日盘口的描述，不是预测：全样本首板后买入
+ * 20 日超额 −1.85%（t −15.94）。唯一有正期望的动作仍是 LU-3，压缩在页面底部。
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -42,20 +41,20 @@ import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { SHORTLINE_RADAR_PAGE_SUBTITLE, SHORTLINE_RADAR_PAGE_TITLE } from './meta'
 import { LU_STUDY } from './luBuyPoint'
 
-// ===== 排序键：四个都必须是表里能看见的值，否则用户无法核对顺序 =====
+// ===== 排序键：四个都必须是表里能看见的值 =====
 type SortKey = 'n' | 'boards' | 'amount' | 'hm'
 
 const SORTS: { key: SortKey; label: string }[] = [
-  { key: 'n', label: '涨停家数' },
+  { key: 'n', label: '原因只数' },
   { key: 'boards', label: '最高板' },
   { key: 'amount', label: '成交额' },
-  { key: 'hm', label: '游资净买' },
+  { key: 'hm', label: '游资买入' },
 ]
 
 function sortValue(b: FieldBattlefield, k: SortKey): number {
   if (k === 'boards') return b.max_boards
   if (k === 'amount') return b.amount
-  if (k === 'hm') return b.hm_net ?? Number.NEGATIVE_INFINITY
+  if (k === 'hm') return b.hm_buy ?? Number.NEGATIVE_INFINITY
   return b.n_limit_up
 }
 
@@ -91,6 +90,12 @@ function boardChip(boards: number): string {
   return 'border-border bg-elevated/60 text-secondary'
 }
 
+const ROLE_LABEL: Record<FieldStock['role'], string> = {
+  leader: '龙头',
+  vanguard: '先锋',
+  rear: '后排',
+}
+
 const ROLE_HINT = {
   leader: '板数最高',
   vanguard: '首封最早',
@@ -104,17 +109,12 @@ function Verdict({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: strin
   const s = data.summary
   const top = data.battlefields[0] ?? null
   const lag = Boolean(data.lhb.trade_date && data.as_of && data.lhb.trade_date !== data.as_of)
+  const coverage = s.eligible > 0 ? Math.round((s.reason_stocks / s.eligible) * 100) : 0
 
-  // 「游资最多的战场」用毛买（只加正的席位净额）：净额会被买卖对冲，
-  // 一条题材里有人砸 1 亿、有人接 1 亿，净额是 0，但游资显然在这儿。
-  const hmTop = [...data.battlefields]
-    .filter(b => b.hm_buy != null && b.hm_buy > 0)
-    .sort((a, b) => (b.hm_buy ?? 0) - (a.hm_buy ?? 0))[0] ?? null
-
-  const hero = top ? `今天钱在「${top.name}」` : '今天没有成形的战场'
+  const hero = top ? `今天钱在「${top.name}」` : '今天没有成形的题材'
   const heroSub = top
-    ? `${top.n_limit_up} 只涨停 · 最高 ${top.max_boards} 板 · 板块成交 ${fmtAbs(top.amount)}`
-    : `${s.eligible} 只可炒涨停里，${s.unassigned} 只找不到第二只同题材的伴`
+    ? `${top.n_limit_up} 只有涨停原因 · 最高 ${top.max_boards} 板 · 成交 ${fmtAbs(top.amount)}`
+    : `${s.eligible} 只可炒涨停里，只有 ${s.reason_stocks} 只有涨停原因`
 
   return (
     <section className="border-y border-border">
@@ -159,24 +159,18 @@ function Verdict({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: strin
               <span className={cn('font-mono tabular-nums', toneOf(top.mid.change_pct))}>
                 {fmtPct(top.mid.change_pct)}
               </span>
+              {top.mid.via === 'concept' && <span className="text-[10px] text-muted">（仅概念）</span>}
             </span>
           )}
         </div>
       )}
 
-      {hmTop && (
-        <div className="mt-1 text-[10px] text-muted">
-          游资买入最集中：
-          <span className="ml-1 text-secondary">{hmTop.name}</span>
-          <span className="ml-1 font-mono tabular-nums text-bull">{fmtYi(hmTop.hm_buy, 2)}</span>
-          <span className="ml-1 font-mono tabular-nums">
-            （{hmTop.hm_seats.length} 席 / {hmTop.hm_stocks} 只）
-          </span>
-          {hmTop.key !== top?.key && top && (
-            <span className="ml-2">与涨停最拥挤的战场不是同一条 —— 人多不等于钱多。</span>
-          )}
-        </div>
-      )}
+      <p className="mt-1 text-[10px] leading-[1.6] text-muted">
+        可炒涨停 {s.eligible} 只里，<span className="font-mono tabular-nums text-secondary">{s.reason_stocks}</span> 只有涨停原因（{coverage}%），
+        其中 {s.theme_stocks} 只归入 {s.battlefields} 个题材、{s.singleton_stocks} 只是孤证；
+        另外 <span className="font-mono tabular-nums text-secondary">{s.unlabeled}</span> 只没有原因。
+        <span className="text-warning"> 没有原因就不归属 —— 不猜。</span>
+      </p>
 
       <StatStrip
         className="mt-3 pb-3"
@@ -187,12 +181,20 @@ function Verdict({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: strin
             value: `${s.limit_up} / ${s.eligible}`,
             sub: `封板率 ${s.seal_rate == null ? '—' : `${s.seal_rate}%`}（炸板 ${s.broken}）`,
           },
-          { label: '最高连板', value: `${s.max_boards} 板`, sub: `2 板以上 ${s.ge2} 只` },
-          { label: '首封中位', value: s.first_seal_median ?? '—', sub: '可炒涨停的首次封板时刻' },
           {
-            label: '战场覆盖',
-            value: `${s.assigned} / ${s.eligible}`,
-            sub: `${s.battlefields} 个战场 · 未归属 ${s.unassigned}`,
+            label: '有涨停原因',
+            value: `${s.reason_stocks}`,
+            sub: `战场 ${s.theme_stocks} · 孤证 ${s.singleton_stocks} · 无原因 ${s.unlabeled}`,
+          },
+          {
+            label: '最高连板',
+            value: `${s.max_boards} 板`,
+            sub: `2 板以上 ${s.ge2} 只`,
+          },
+          {
+            label: '首封中位',
+            value: s.first_seal_median ?? '—',
+            sub: '全部可炒涨停的首次封板时刻',
           },
         ]}
       />
@@ -201,11 +203,11 @@ function Verdict({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: strin
         <span className="tracking-[0.08em]">龙虎榜 {data.lhb.trade_date ?? '无数据'}</span>
         {lag && <span className="text-warning">滞后于行情日（盘后披露，不是今天的钱）</span>}
         <span aria-hidden className="text-border">·</span>
-        <span className="font-mono tabular-nums">{s.hm_seats} 席 · 净买 {fmtYi(s.hm_net)}</span>
-        <span aria-hidden className="text-border">·</span>
         <span className="font-mono tabular-nums">
-          覆盖 {s.hm_stocks} 只 · 有原因 {data.lhb.reason_stocks} 只
+          {s.hm_seats} 席 · 净买 {fmtYi(s.hm_net)} · 毛买 {fmtYi(s.hm_buy)}
         </span>
+        <span aria-hidden className="text-border">·</span>
+        <span className="font-mono tabular-nums">覆盖 {s.hm_stocks} 只</span>
       </div>
     </section>
   )
@@ -268,19 +270,52 @@ function RoleCell({
   )
 }
 
-/** 中军不是涨停票：复用同一张角色格，但只填它有的字段。 */
 function midAsStock(mid: NonNullable<FieldBattlefield['mid']>): FieldStock {
   return {
     symbol: mid.symbol, name: mid.name, boards: mid.boards,
     change_pct: mid.change_pct, amount: mid.amount, turnover_rate: null,
     mcap: mid.mcap, first_seal: null, opens: 0, first_lu_date: null,
-    hm_net: null, hm_buy: null, hm_seats: [], reason: null,
+    hm_net: null, hm_buy: null, hm_seats: [], reason: null, token: null, role: 'rear',
   }
 }
 
 // ======================================================================
 // 战场行
 // ======================================================================
+function MemberRow({ m, onOpen }: { m: FieldStock; onOpen: (s: string) => void }) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-1.5 py-0.5 text-[11px]">
+      <span className="w-8 shrink-0 text-[10px] text-muted">{ROLE_LABEL[m.role]}</span>
+      <button
+        type="button"
+        onClick={() => onOpen(m.symbol)}
+        className="w-24 shrink-0 truncate text-left text-foreground hover:text-accent"
+        title={m.reason ?? undefined}
+      >
+        {m.name ?? m.symbol}
+      </button>
+      <span className={cn('w-9 shrink-0 rounded-chip border px-1 text-center font-mono text-[10px] tabular-nums', boardChip(m.boards))}>
+        {m.boards}板
+      </span>
+      <span className="w-11 shrink-0 font-mono text-[10px] tabular-nums text-muted">
+        {m.first_seal ?? '—'}
+      </span>
+      <span className={cn('w-14 shrink-0 text-right font-mono text-[10px] tabular-nums', toneOf(m.change_pct))}>
+        {fmtPct(m.change_pct)}
+      </span>
+      <span className="hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums text-secondary sm:block">
+        {fmtAbs(m.amount)}
+      </span>
+      <span className={cn('hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums sm:block', toneOf(m.hm_net))}>
+        {m.hm_net == null ? '—' : fmtYi(m.hm_net, 2)}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-[10px] text-muted" title={m.reason ?? undefined}>
+        {m.reason ?? ''}
+      </span>
+    </div>
+  )
+}
+
 function BattlefieldRow({
   bf, rank, open, onToggle, onOpenStock,
 }: {
@@ -312,22 +347,24 @@ function BattlefieldRow({
         <span className="min-w-0">
           <span className="flex items-baseline gap-1.5">
             <span className="truncate text-[14px] font-medium text-foreground">{bf.name}</span>
-            {bf.n_fresh < bf.n_limit_up && (
-              <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">
-                新增 {bf.n_fresh}
+            {bf.tokens.length > 1 && (
+              <span className="shrink-0 truncate font-mono text-[10px] tabular-nums text-muted">
+                {bf.tokens.filter(t => t !== bf.name).slice(0, 2).join(' / ')}
               </span>
             )}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted">
-            <span className="font-mono tabular-nums">{bf.n_limit_up} 只涨停</span>
+            <span className="font-mono tabular-nums">{bf.n_limit_up} 只有原因</span>
             {bf.theme_age != null && (
               <span className={cn('font-mono tabular-nums', bf.theme_age <= 1 && 'text-warning')}>
                 第 {bf.age_capped ? `≥${bf.theme_age}` : bf.theme_age} 天
               </span>
             )}
-            {bf.ge2 > 0 && <span className="font-mono tabular-nums">2 板+ {bf.ge2}</span>}
-            {bf.aliases.length > 0 && (
-              <span className="truncate">别名 {bf.aliases.map(a => a.name).join(' / ')}</span>
+            {bf.n_linked > 0 && (
+              <span className="font-mono tabular-nums text-muted">疑似扩散 {bf.n_linked}（仅概念）</span>
+            )}
+            {bf.related.length > 0 && (
+              <span className="truncate">常一起说 {bf.related.map(r => r.name).join(' / ')}</span>
             )}
           </span>
         </span>
@@ -343,8 +380,8 @@ function BattlefieldRow({
         <span className="hidden text-right font-mono text-[11px] tabular-nums text-secondary sm:block">
           {fmtAbs(bf.amount)}
         </span>
-        <span className={cn('hidden text-right font-mono text-[11px] tabular-nums sm:block', toneOf(bf.hm_net))}>
-          {bf.hm_net == null ? '—' : fmtYi(bf.hm_net, 2)}
+        <span className={cn('hidden text-right font-mono text-[11px] tabular-nums sm:block', toneOf(bf.hm_buy))}>
+          {bf.hm_buy ? fmtYi(bf.hm_buy, 2) : '—'}
         </span>
 
         <span className="flex items-center justify-end gap-2">
@@ -362,61 +399,117 @@ function BattlefieldRow({
             <RoleCell role="先锋" hint={ROLE_HINT.vanguard} stock={vanguard} onOpen={onOpenStock} />
             <RoleCell
               role="中军"
-              hint={ROLE_HINT.mid}
+              hint={mid?.via === 'concept' ? '同行业·成交额最大（仅概念）' : ROLE_HINT.mid}
               stock={mid ? midAsStock(mid) : null}
               onOpen={onOpenStock}
               extra={mid?.is_leader ? <span className="text-warning">龙头即中军</span> : null}
             />
           </div>
 
-          {bf.rear.length > 0 && (
-            <div className="mt-3 border-t border-border/70 pt-2">
-              <div className="text-[10px] tracking-[0.08em] text-muted">
-                后排 {bf.rear.length + bf.rear_more} 只
-                {bf.rear_more > 0 && `（列 ${bf.rear.length}，其余 ${bf.rear_more}）`}
-              </div>
-              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                {bf.rear.map(s => (
-                  <button
-                    key={s.symbol}
-                    type="button"
-                    onClick={() => onOpenStock(s.symbol)}
-                    className="inline-flex items-baseline gap-1 text-[11px]"
-                  >
-                    <span className="text-secondary hover:text-foreground">{s.name}</span>
-                    <span className="font-mono tabular-nums text-muted">{s.boards}板</span>
-                    {s.first_seal && <span className="font-mono tabular-nums text-muted">{s.first_seal}</span>}
-                    <span className={cn('font-mono tabular-nums', toneOf(s.change_pct))}>{fmtPct(s.change_pct)}</span>
-                  </button>
-                ))}
-              </div>
+          <div className="mt-3 border-t border-border/70 pt-2">
+            <div className="text-[10px] tracking-[0.08em] text-muted">战场名单（全部有涨停原因）</div>
+            {/* 列宽与 MemberRow 共用同一组 w-*，否则表头会飘到右边 */}
+            <div className="mt-1 flex items-baseline gap-1.5 border-b border-border/50 pb-0.5 text-[10px] text-muted">
+              <span className="w-8 shrink-0">角色</span>
+              <span className="w-24 shrink-0">名称</span>
+              <span className="w-9 shrink-0 text-center">板</span>
+              <span className="w-11 shrink-0">首封</span>
+              <span className="w-14 shrink-0 text-right">涨跌</span>
+              <span className="hidden w-16 shrink-0 text-right sm:block">成交</span>
+              <span className="hidden w-16 shrink-0 text-right sm:block">游资净买</span>
+              <span className="min-w-0 flex-1">涨停原因</span>
+            </div>
+            <div className="mt-1">
+              {bf.members.map(m => <MemberRow key={m.symbol} m={m} onOpen={onOpenStock} />)}
+            </div>
+          </div>
+
+          {bf.n_linked > 0 && (
+            <div className="mt-2 border-t border-border/70 pt-2 text-[10px] leading-[1.6] text-muted">
+              <span className="text-warning">疑似扩散 {bf.n_linked} 只</span>
+              ：与战场里 ≥2 只票共享窄概念、但
+              <strong className="font-medium text-secondary">没有</strong>
+              涨停原因，不计入上面的任何数字。
             </div>
           )}
 
-          {bf.reasons.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t border-border/70 pt-2 text-[10px]">
-              <span className="shrink-0 tracking-[0.08em] text-muted">涨停原因</span>
-              {bf.reasons.map((r, i) => (
-                <span key={i} className="rounded-chip border border-border/70 bg-elevated/40 px-1.5 py-0.5 text-secondary">
-                  {r}
+          {bf.aliases.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[10px] text-muted">
+              <span className="shrink-0 tracking-[0.08em]">同花顺概念</span>
+              {bf.aliases.map(a => (
+                <span key={a.name} className="rounded-chip border border-border/70 bg-elevated/40 px-1.5 py-0.5 text-secondary">
+                  {a.name}
+                  <span className="ml-1 font-mono tabular-nums text-muted">{a.overlap}</span>
                 </span>
               ))}
             </div>
           )}
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
-            <span className="font-mono tabular-nums">概念成分 {bf.n_concept} 只</span>
-            {bf.hm_seats.length > 0 && (
-              <span>
-                游资 {bf.hm_seats.slice(0, 6).join(' / ')}
-                {bf.hm_seats.length > 6 ? ' …' : ''}
-              </span>
-            )}
-            {bf.hm_net == null && bf.hm_stocks === 0 && <span className="text-warning">该战场无游资榜数据</span>}
-          </div>
         </div>
       )}
     </div>
+  )
+}
+
+// ======================================================================
+// 未归队：孤证 + 无原因
+// ======================================================================
+function Unassigned({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: string) => void }) {
+  const [tab, setTab] = useState<'none' | 'single'>('none')
+  const none = data.unlabeled
+  const single = data.singletons
+  const list = tab === 'none' ? none : single
+
+  return (
+    <section>
+      <SectionHeading
+        title="未归队"
+        lead="没有可用的涨停原因（未披露，或全是财报/回购这类噪声词）就不归属；有原因但同族只有一只，是孤证。两张单子都不进战场统计。"
+        right={(
+          <Segmented
+            size="sm"
+            items={[
+              { key: 'none', label: '未归因', count: none.length },
+              { key: 'single', label: '孤证', count: single.length },
+            ]}
+            value={tab}
+            onChange={k => setTab(k as 'none' | 'single')}
+          />
+        )}
+      />
+      {list.length === 0 ? (
+        <div className="py-6 text-center text-[11px] text-muted">这一类为空。</div>
+      ) : (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+          {list.map(item => (
+            <button
+              key={item.symbol}
+              type="button"
+              onClick={() => onOpen(item.symbol)}
+              className="inline-flex max-w-full items-baseline gap-1.5 text-[11px]"
+              title={item.reason ?? undefined}
+            >
+              <span className="shrink-0 rounded-chip border px-1 font-mono text-[10px] tabular-nums text-muted">
+                {item.boards}板
+              </span>
+              <span className="shrink-0 text-secondary hover:text-foreground">{item.name}</span>
+              {'token' in item ? (
+                <span className="shrink-0 rounded-chip border border-border/70 bg-elevated/40 px-1 text-[10px] text-secondary">
+                  {item.token}
+                </span>
+              ) : (
+                <span className="truncate text-[10px] text-muted">
+                  {item.concepts.slice(0, 3).join(' / ')}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-2 text-[10px] leading-[1.6] text-muted">
+        「未归因」不是「没有故事」，是龙虎榜没披露可用的涨停原因（12-03 全市场上榜 79 只，只有 33 只带原因）。
+        把它归到某个题材需要猜——三种猜法都在留出法上失败（见口径）。
+      </p>
+    </section>
   )
 }
 
@@ -459,7 +552,7 @@ function SeatBoard({ data, onOpen }: { data: ShortlineFieldData; onOpen: (s: str
 }
 
 // ======================================================================
-// 明日买点（压缩成一条，细节仍指向账本）
+// 明日买点
 // ======================================================================
 function LuStrip({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: string | null }) {
   const ready = lu?.status === 'ready'
@@ -493,7 +586,7 @@ function LuStrip({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: str
       </div>
       <p className="mt-1.5 text-[10px] leading-[1.6] text-muted">
         代价：T+2 开盘后日内最低点中位 {LU_STUDY.mddMedian}、p10 {LU_STUDY.mddP10}，
-        {LU_STUDY.breach5} 的样本盘中跌破 −5%。唯一有正期望的动作只有这一个；上面的战场与角色是地图，不是买点。
+        {LU_STUDY.breach5} 的样本盘中跌破 −5%。唯一有正期望的动作只有这一个；上面的题材与角色是地图，不是买点。
       </p>
     </section>
   )
@@ -504,34 +597,49 @@ function LuStrip({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: str
 // ======================================================================
 function MethodPanel({ data }: { data: ShortlineFieldData }) {
   const c = data.caliber
+  const p = c.propagation_holdout
+  const pct = (v: number) => `${(v * 100).toFixed(1)}%`
   return (
     <section>
-      <SectionHeading title="口径" lead="这些数字凭什么可信，以及它们不回答什么。" />
+      <SectionHeading title="口径" lead="题材从哪来、为什么不猜，以及这一页不回答什么。" />
       <div className="mt-2 grid grid-cols-1 gap-x-8 gap-y-4 text-[11px] leading-[1.7] text-secondary sm:grid-cols-2">
         <div>
-          <div className="text-[10px] tracking-[0.08em] text-muted">战场怎么切</div>
+          <div className="text-[10px] tracking-[0.08em] text-muted">题材怎么定</div>
           <ol className="mt-1 list-decimal space-y-1 pl-4">
             <li>
-              概念先窄化：成员数 {c.concept_min_members}–{c.concept_max_members} 只，剔除{' '}
-              {c.broad_concepts.length} 个非题材标签（融资融券 / 沪深股通 / 预增 / 摘帽…）。
-              全市场 390 个概念、每股中位 11 个标签，不窄化必得「融资融券是第一战场」。
+              取每只涨停股的**涨停原因**（龙虎榜原文，如 `华为昇腾+算力+词元工厂`），
+              按「主因+次因」取第一个非噪声词；噪声词（财报/回购/增持/定增/国资…）共 {c.stop_token_count} 个。
             </li>
             <li>
-              按（涨停家数, 最高板, 成交额）降序做贪心覆盖：每条题材只「吃掉」尚未归属的票，
-              显示的新增覆盖就是它的边际信息；同一只票不会出现在两个战场。
+              同族归并：词里包含的**最长伞形词根**（{c.theme_roots.slice(0, 8).join('、')}…）
+              决定家族；等价说法（{Object.keys(c.synonyms).slice(0, 4).join('、')}…）走同义词表。
             </li>
             <li>
-              可炒池 = 剔除 ST 与北交所后的涨停（ST 是 5% 板的状态桶，北交所是 30% 的另一套生态）。
-              Σ 战场 + 未归属 = 可炒池，页面上三个数可以互相核对。
+              共提及合并：同一批票会在原因里同时说 A 和 B（≥3 只、且小族 60% 认可），
+              就把 A、B 并成一个题材，名字取首词成员最多的那个。
+            </li>
+            <li>
+              一个题材至少 {c.min_theme_members} 只有原因才算战场。Σ 战场 + 孤证 + 无原因 = 可炒涨停，
+              页面上三个数可以互相核对。
             </li>
           </ol>
+        </div>
+        <div>
+          <div className="text-[10px] tracking-[0.08em] text-muted">为什么不把无原因的票也归进去</div>
+          <p className="mt-1">
+            试过三种传播，全部用「隐藏 30% 原因再预测」检验：
+            概念最近邻 {pct(p.concept_jaccard)}、严格同概念 {pct(p.strict_shared_concept)}、
+            概念→题材朴素贝叶斯 top-3 {pct(p.concept_nb_top3)}。
+            原因是同花顺概念与涨停原因几乎正交（首词字面命中 27.2%）。
+          </p>
+          <p className="mt-1 text-warning">{p.note}</p>
         </div>
         <div>
           <div className="text-[10px] tracking-[0.08em] text-muted">角色怎么定</div>
           <ul className="mt-1 space-y-1">
             <li><span className="text-foreground">龙头</span>：{c.role_rules.leader}</li>
             <li><span className="text-foreground">先锋</span>：{c.role_rules.vanguard}（首封时间来自 1 分钟数据）</li>
-            <li><span className="text-foreground">中军</span>：{c.role_rules.mid}</li>
+            <li><span className="text-foreground">中军</span>：{c.role_rules.mid}；必须与成员同属一个一级行业（过半成员同行业时才给）</li>
             <li><span className="text-foreground">后排</span>：{c.role_rules.rear}</li>
           </ul>
         </div>
@@ -539,17 +647,18 @@ function MethodPanel({ data }: { data: ShortlineFieldData }) {
           <div className="text-[10px] tracking-[0.08em] text-muted">数据边界</div>
           <ul className="mt-1 space-y-1">
             <li>连板数由近 {c.window_days} 个交易日重算，不读日分区里的存储列（当日快照路径会丢前一日状态）。</li>
-            <li>概念成分是当前快照、无历史版本：回看旧日期存在归属漂移，越近越准。</li>
-            <li>龙虎榜盘后披露：行情日与榜单日不同时，页头与战场卡片两处都写出日期。</li>
-            <li>涨停原因只覆盖上榜股的一部分，缺的显示为空，不做推断。</li>
+            <li>原因语料取近 {c.reason_corpus_days} 个交易日的龙虎榜缓存；家族词典每天重算，不做跨日持久化。</li>
+            <li>龙虎榜盘后披露、只覆盖部分涨停：12-03 可炒 87 只，有原因 {data.summary.reason_stocks} 只。</li>
+            <li>概念只用于「同花顺概念」别名、中军候选与「疑似扩散」提示，不参与战场计数。</li>
+            <li>「游资买入」是毛买：只加正的席位净额。净买会被买卖对冲，0 不代表没人买。</li>
           </ul>
         </div>
-        <div>
+        <div className="sm:col-span-2">
           <div className="text-[10px] tracking-[0.08em] text-muted">它不回答什么</div>
           <p className="mt-1">
             角色是<strong className="font-medium text-foreground">当日盘口的描述</strong>，不是预测。
             全样本「首板后开盘买入」20 日超额 −1.85%（t −15.94），见顶确认时买入 −26.9%；
-            龙虎榜上榜后 20 日 −400~−500bp。所以这一页只回答「今天谁在打、打到第几回合」，
+            龙虎榜上榜后 20 日 −400~−500bp。这一页只回答「今天谁在打、打到第几回合」，
             不回答「明天买哪只」。
           </p>
         </div>
@@ -569,7 +678,6 @@ export function ShortlineRadar() {
 
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [preview, setPreview] = useState<string | null>(null)
-  const [unassignedOpen, setUnassignedOpen] = useState(false)
 
   const q = useQuery<ShortlineFieldData>({
     queryKey: QK.shortlineField(asOf || undefined),
@@ -606,13 +714,12 @@ export function ShortlineRadar() {
   }, [data, sortKey])
 
   const isOpen = (key: string) => open[key] ?? key === sorted[0]?.key
-  const unassignedTop = data?.unassigned ?? []
 
   return (
     <PageFrame
       width="full"
       title={SHORTLINE_RADAR_PAGE_TITLE}
-      eyebrow="短线雷达 · 今日战场 · 谁在打 · 打到第几回合"
+      eyebrow="短线雷达 · 今日题材 · 涨停原因 · 谁在打"
       subtitle={SHORTLINE_RADAR_PAGE_SUBTITLE}
       meta={(
         <>
@@ -647,7 +754,7 @@ export function ShortlineRadar() {
       )}
     >
       {q.isLoading ? (
-        <div className="py-16 text-center text-[12px] text-muted">正在读取今日战场…</div>
+        <div className="py-16 text-center text-[12px] text-muted">正在读涨停原因…</div>
       ) : q.isError ? (
         <Callout tone="danger" title="接口读取失败">
           后端未响应或数据目录不可读。先点「刷新」重试；持续失败请检查后端日志。
@@ -663,9 +770,9 @@ export function ShortlineRadar() {
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-baseline gap-2">
-                <h3 className="text-[14px] font-semibold text-foreground">战场榜</h3>
+                <h3 className="text-[14px] font-semibold text-foreground">题材战场</h3>
                 <span className="text-[10px] text-muted">
-                  按「{SORTS.find(s => s.key === sortKey)!.label}」排序 · 点行展开梯队
+                  按「{SORTS.find(s => s.key === sortKey)!.label}」排序 · 点行展开名单
                 </span>
               </div>
               <Segmented
@@ -679,17 +786,19 @@ export function ShortlineRadar() {
             <div className="mt-2 rounded-card border border-border bg-surface/40 px-3">
               <div className="hidden grid-cols-[24px_minmax(0,1.2fr)_repeat(4,minmax(0,0.7fr))_16px] gap-x-3 border-b border-border/70 py-1.5 text-[10px] tracking-[0.08em] text-muted sm:grid">
                 <span>#</span>
-                <span>战场 / 别名</span>
+                <span>题材 / 原因词</span>
                 <span className="text-right">最高板</span>
                 <span className="text-right">首封中位</span>
                 <span className="text-right">成交额</span>
-                <span className="text-right">游资净买{data.lhb.trade_date ? ` ${data.lhb.trade_date.slice(5)}` : ''}</span>
+                <span className="text-right">
+                  游资买入{data.lhb.trade_date ? ` ${data.lhb.trade_date.slice(5)}` : ''}
+                </span>
                 <span />
               </div>
 
               {sorted.length === 0 ? (
                 <div className="py-10 text-center text-[12px] text-muted">
-                  今天没有满足「同题材 ≥ 2 只涨停」的战场：{data.summary.eligible} 只可炒涨停全是散兵。
+                  今天没有「≥2 只有涨停原因」的题材：{data.summary.reason_stocks} 只有原因，全是孤证或散兵。
                 </div>
               ) : (
                 sorted.map((bf, i) => (
@@ -704,43 +813,9 @@ export function ShortlineRadar() {
                 ))
               )}
             </div>
-
-            {unassignedTop.length > 0 && (
-              <div className="mt-2">
-                <button
-                  type="button"
-                  onClick={() => setUnassignedOpen(v => !v)}
-                  className="flex items-center gap-1.5 text-[10px] text-muted hover:text-secondary"
-                >
-                  <ChevronDown size={12} className={cn('transition-transform', unassignedOpen && 'rotate-180')} />
-                  未归属 {data.summary.unassigned} 只（没有第二只同题材涨停的散兵）
-                  {unassignedTop[0] && (
-                    <span className="text-secondary">
-                      · 最高 {unassignedTop[0].boards} 板 {unassignedTop[0].name}
-                    </span>
-                  )}
-                </button>
-                {unassignedOpen && (
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 rounded-card border border-border/70 bg-elevated/20 px-3 py-2">
-                    {unassignedTop.map(s => (
-                      <button
-                        key={s.symbol}
-                        type="button"
-                        onClick={() => setPreview(s.symbol)}
-                        className="inline-flex items-baseline gap-1 text-[11px]"
-                      >
-                        <span className="text-secondary hover:text-foreground">{s.name}</span>
-                        <span className="font-mono tabular-nums text-muted">{s.boards}板</span>
-                        <span className={cn('font-mono tabular-nums', toneOf(s.change_pct))}>
-                          {fmtPct(s.change_pct)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
           </section>
+
+          <Unassigned data={data} onOpen={setPreview} />
 
           <SeatBoard data={data} onOpen={setPreview} />
 

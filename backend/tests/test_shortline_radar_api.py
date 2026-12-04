@@ -66,7 +66,9 @@ def test_battlefield_degrades_on_empty_dir(tmp_path: Path):
     body = r.json()
     assert body["state"] == "no_kline"
     assert body["battlefields"] == []
-    assert body["caliber"]["min_limit_up"] >= 2
+    assert body["caliber"]["min_theme_members"] >= 2
+    # 口径里必须带着「不传播」的否证记录，页面才能解释为什么不猜
+    assert body["caliber"]["propagation_holdout"]["concept_jaccard"] < 0.2
 
 
 def test_battlefield_etag_roundtrip(tmp_path: Path, monkeypatch):
