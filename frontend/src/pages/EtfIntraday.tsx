@@ -233,6 +233,33 @@ function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
           </>
         )}
       </div>
+      {g.forward && (
+        <div className="px-3 py-2 border-t border-border text-[11px] text-muted">
+          <b className="text-text">前向预注册 · {g.forward.version}</b>
+          <span className="ml-2 tabular-nums" title={`协议哈希 ${g.forward.protocol_sha256}`}>
+            目标 {g.forward.target.progress} · 对照 {g.forward.control.progress}
+          </span>
+          {g.forward.status === 'ERROR' ? (
+            <span className="ml-2 text-warning">
+              协议校验失败：{g.forward.error ?? '原因未知'}。实验已停，V1 继续记录。
+            </span>
+          ) : g.forward.status === 'COLLECTING' ? (
+            <span className="ml-2">两组最早 12 个完整月簇前不读收益；缺失月阻塞、不跳过。</span>
+          ) : (
+            <span className="ml-2 inline-flex items-center gap-2">
+              <Badge tone={g.forward.decision === 'PROMOTE' ? 'danger' : g.forward.decision === 'REJECT' ? 'accent' : 'warn'}>
+                {g.forward.decision}
+              </Badge>
+              {g.forward.why}
+              {g.forward.analysis && (
+                <span className="tabular-nums">
+                  目标 {g.forward.analysis.target_ret20_bp}bp / 差 {g.forward.analysis.difference_bp}bp
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>

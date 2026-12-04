@@ -200,7 +200,7 @@ def test_shadow_unresolved_does_not_get_relabelled_as_pass():
     assert decided["decision"] == "UNRESOLVED"
 
 
-def test_shadow_protocol_drift_fails_closed(tmp_path, monkeypatch):
+def test_shadow_protocol_drift_stops_experiment_without_killing_recorder(tmp_path, monkeypatch):
     drifted = tmp_path / "prereg.json"
     drifted.write_text(
         etf_watch.REGIME_SHADOW_CONFIG.read_text(encoding="utf-8") + "\n",
@@ -208,5 +208,18 @@ def test_shadow_protocol_drift_fails_closed(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(etf_watch, "REGIME_SHADOW_CONFIG", drifted)
 
-    with pytest.raises(RuntimeError, match="已漂移"):
-        etf_watch.regime_shadow_verdict([], [])
+    shadow = etf_watch.regime_shadow_verdict([], [])
+
+    assert shadow["status"] == "ERROR"
+    assert "已漂移" in shadow["error"]
+    assert "analysis" not in shadow
+
+
+def test_shadow_protocol_accepts_windows_crlf_checkout(tmp_path, monkeypatch):
+    crlf = tmp_path / "prereg.json"
+    raw = etf_watch.REGIME_SHADOW_CONFIG.read_bytes()
+    crlf.write_bytes(raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(etf_watch, "REGIME_SHADOW_CONFIG", crlf)
+
+    shadow = etf_watch.regime_shadow_verdict([], [])
+    assert shadow["status"] == "COLLECTING"

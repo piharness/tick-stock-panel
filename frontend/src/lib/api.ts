@@ -7121,7 +7121,15 @@ export interface EtfWatchPayload {
   market: { state: string; hs300_close: number; ma60: number; vol_pct: number | null; trend_up: boolean; f3_active: boolean }
   counts: { industries: number; in_band: number; signal: number; candidate: number; deep: number; clusters_today: number; note: string }
   industries: EtfWatchIndustry[]
-  ledger: { events: EtfWatchEvent[]; settles: EtfWatchSettle[]; pending?: EtfWatchPending[]; v1: EtfWatchVerdict; low_vol_band_entries: number }
+  ledger: {
+    events: EtfWatchEvent[]
+    settles: EtfWatchSettle[]
+    pending?: EtfWatchPending[]
+    v1: EtfWatchVerdict
+    /** 下行·低波影子门；旧快照没有该字段。 */
+    regime_shadow?: EtfRegimeShadow
+    low_vol_band_entries: number
+  }
   data: {
     etf: { base: string; base_last: string; part_days_added: string[]; last: string; rows: number }
     index: { base: string; base_last: string; part_days_added: string[]; last: string }
@@ -7714,6 +7722,44 @@ export interface EtfIntentSummary {
   orphans: { symbol: string; accounts: string[]; note: string }[]
 }
 
+/** 「下行·低波」影子门的前向预注册账本：到期前只有进度，没有收益。 */
+export interface EtfRegimeShadowGroup {
+  /** 最早 12 个登记月簇内的事件数（超过终点的后续样本不计入本次裁决）。 */
+  events: number
+  observed_months: number
+  complete_months: number
+  pending_months: number
+  pending_events: number
+  progress: string
+  state?: string
+  states?: string[]
+}
+
+export interface EtfRegimeShadow {
+  version: string
+  frozen_at: string | null
+  protocol_sha256: string | null
+  required_months_per_group: number
+  status: 'COLLECTING' | 'DECIDED' | 'ERROR'
+  target: EtfRegimeShadowGroup
+  control: EtfRegimeShadowGroup
+  excluded: Record<string, number>
+  read_policy: string
+  decision?: 'PROMOTE' | 'REJECT' | 'UNRESOLVED'
+  why?: string
+  /** 协议哈希漂移等原因导致实验停止；V1 账本仍继续记录。 */
+  error?: string
+  analysis?: {
+    clusters_used: { target: string[]; control: string[] }
+    target_ret20_bp: number
+    target_ci95_bp: [number, number]
+    control_ret20_bp: number
+    difference_bp: number
+    difference_ci95_bp: [number, number]
+    bootstrap: { resamples: number; seed: number; confidence: number }
+  }
+}
+
 /** 市场状态门：把 F3 的五档 regime + 历史低位买 EV 翻成「今天能不能出手」的可读判定。 */
 export interface EtfMarketGateState {
   state: string
@@ -7736,6 +7782,8 @@ export interface EtfMarketGate {
   verdict: string | null
   reason: string | null
   states: EtfMarketGateState[]
+  /** 下行·低波影子门的前向确认进度；缺席表示账本尚未由新脚本重建。 */
+  forward?: EtfRegimeShadow | null
 }
 
 export interface EtfIntradayPayload {

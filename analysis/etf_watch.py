@@ -394,8 +394,12 @@ def v1_verdict(events: list[dict], settles: list[dict]) -> dict:
 
 # ---------------------------------------------------- 下行·低波影子门前向确认
 def _regime_shadow_protocol() -> tuple[dict, str]:
-    """读取封签协议；任何字节漂移都 fail-closed，不能拿改过的口径继续裁决。"""
-    raw = REGIME_SHADOW_CONFIG.read_bytes()
+    """读取封签协议；任何内容漂移都 fail-closed，不能拿改过的口径继续裁决。
+
+    哈希前把 CRLF 归一成 LF：Windows `core.autocrlf=true` 会在 checkout 时改换行，
+    这不是协议内容变化，不应把实验误停。
+    """
+    raw = REGIME_SHADOW_CONFIG.read_bytes().replace(b"\r\n", b"\n")
     digest = hashlib.sha256(raw).hexdigest()
     if digest != REGIME_SHADOW_SHA256:
         raise RuntimeError("市场状态影子门预注册配置已漂移；请升版本并重开一轮")
@@ -403,6 +407,24 @@ def _regime_shadow_protocol() -> tuple[dict, str]:
     if cfg.get("hold_sessions") != HOLD:
         raise RuntimeError("影子门持有期与账本 HOLD 不一致")
     return cfg, digest
+
+
+def _regime_shadow_error(message: str) -> dict:
+    """协议自检失败：只停实验，不阻断当天的 V1 事件记录。"""
+    empty = {"events": 0, "observed_months": 0, "complete_months": 0,
+             "pending_months": 0, "pending_events": 0, "progress": "—"}
+    return {
+        "version": "unavailable",
+        "frozen_at": None,
+        "protocol_sha256": None,
+        "required_months_per_group": 0,
+        "status": "ERROR",
+        "error": message,
+        "target": {**empty, "state": "下行·低波"},
+        "control": {**empty, "states": ["下行·高波", "过渡", "上行·高波"]},
+        "excluded": {},
+        "read_policy": "协议校验失败，未计算任何收益",
+    }
 
 
 def _registered_on_signal_date(event: dict) -> bool:
@@ -451,7 +473,10 @@ def regime_shadow_verdict(events: list[dict], settles: list[dict]) -> dict:
     到期前只报结构进度，不计算任何收益；每组最早 12 个登记月簇全部结算后，
     才按封签协议计算目标收益与目标−对照的月度簇 bootstrap 区间。
     """
-    cfg, digest = _regime_shadow_protocol()
+    try:
+        cfg, digest = _regime_shadow_protocol()
+    except RuntimeError as exc:
+        return _regime_shadow_error(str(exc))
     whitelist = set(cfg["existing_unsettled_ids"])
     grouped: dict[str, list[dict]] = {"target": [], "control": []}
     excluded = Counter()
@@ -790,6 +815,8 @@ def main() -> None:
     if regime_shadow["status"] == "COLLECTING":
         print(f"影子门：目标 {regime_shadow['target']['progress']} / "
               f"对照 {regime_shadow['control']['progress']}（未到期不读收益）")
+    elif regime_shadow["status"] == "ERROR":
+        print(f"影子门：协议校验失败 —— {regime_shadow['error']}")
     else:
         print(f"影子门：{regime_shadow['decision']} —— {regime_shadow['why']}")
     if new_settles:

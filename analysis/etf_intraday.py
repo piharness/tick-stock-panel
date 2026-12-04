@@ -390,7 +390,7 @@ def market_gate() -> dict:
     watch_p = DATA / "etf_watch" / "latest.json"
     out = dict(asof=None, state=None, hs300=None, ma60=None, vol_pct=None,
                trend_up=None, f3_active=None, ev=None, verdict=None, reason=None,
-               states=[])
+               states=[], forward=None)
     if not watch_p.exists():
         out["reason"] = "etf_watch/latest.json 不存在，先跑 analysis/etf_watch.py"
         return out
@@ -399,7 +399,9 @@ def market_gate() -> dict:
     out.update(asof=w.get("meta", {}).get("asof"),
                state=mkt.get("state"), hs300=mkt.get("hs300_close"),
                ma60=mkt.get("ma60"), vol_pct=mkt.get("vol_pct"),
-               trend_up=mkt.get("trend_up"), f3_active=mkt.get("f3_active"))
+               trend_up=mkt.get("trend_up"), f3_active=mkt.get("f3_active"),
+               # 前向确认进度来自账本的唯一产地，不在页面重算收益。
+               forward=(w.get("ledger") or {}).get("regime_shadow"))
 
     asym_p = Path(__file__).resolve().parent / "_diag_industry_etf_asym_result.json"
     state_ev: dict[str, dict] = {}
