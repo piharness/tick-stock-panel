@@ -210,6 +210,8 @@ def main() -> None:
     ap.add_argument("--adoption", type=str, default=ADOPTION)
     ap.add_argument("--force-replay", action="store_true",
                     help="丢弃手工重置标记，从启用日全量重放（会复活重置前持仓，确认后再用）")
+    ap.add_argument("--check", action="store_true",
+                    help="只校验现有 account.json 的恒等式与腿1 汇总，不重放、不写盘")
     args = ap.parse_args()
 
     prev: dict = {}
@@ -218,6 +220,16 @@ def main() -> None:
             prev = json.loads(OUT.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             prev = {}
+    if args.check:
+        errs = state_errors(prev.get("state") or {})
+        if errs:
+            raise SystemExit("账户自检失败：\n  - " + "\n  - ".join(errs))
+        st = prev.get("state") or {}
+        print(f"账户自检通过：权益 {float(st.get('equity') or 0):,.0f} = 现金 "
+              f"{float(st.get('cash') or 0):,.0f} + 债券 "
+              f"{float((st.get('defensive') or {}).get('value') or 0):,.0f} + 腿1 "
+              f"{float((st.get('leg1') or {}).get('value') or 0):,.0f}")
+        return
     blocked = replay_guard(prev, args.force_replay)
     if blocked:
         raise SystemExit(blocked)
