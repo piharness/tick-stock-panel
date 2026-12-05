@@ -42,7 +42,8 @@ def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
         "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
-        "etf_watch", "etf_intraday", "etf_prereg_forward", "shortline_audit", "lab",
+        "etf_watch", "etf_watch_settle_fills", "etf_watch_settle", "etf_intraday",
+        "etf_prereg_forward", "shortline_audit", "lab",
     ]
     # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
     # 行情管道仍是其余行情下游的最前一项。
@@ -249,3 +250,119 @@ def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypa
     item = dp._minute_completeness_reconciler_item(repo, capset=None)
     assert item.produce(), "产出应成功"
     assert set(captured["symbols"]) == {"600519.SH", "000001.SZ"}
+
+
+# ── 挂单结算 / 账户盯市（2026-12-05）─────────────────────────────
+
+def test_etf_settle_fills_due_only_when_open_orders_exists(monkeypatch, tmp_path):
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_settle_fills_reconciler_item(repo)
+
+    # 无挂单是常态：verify 真（无事）、due 假（不算缺失、不退避）
+    assert item.verify() is True
+    assert item.due() == (False, "无挂单待判")
+
+    (watch / "open_orders.json").write_text('{"asof":"2026-12-03","orders":[]}', encoding="utf-8")
+    assert item.verify() is False
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (True, "")
+
+
+def test_etf_settle_requires_account_then_settled_fills(monkeypatch, tmp_path):
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_settle_reconciler_item(repo)
+
+    # 无账户 → 不 due（settle 续记不建账）
+    assert item.due() == (False, "账户未建立（settle 续记不建账）")
+
+    (watch / "account.json").write_text('{"meta":{}}', encoding="utf-8")
+    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
+    assert item.due() == (False, "挂单未结算（先 settle_fills）")
+
+    (watch / "open_orders.json").unlink()
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (True, "")
+
+    # verify 只认「盯市到当日」的 settle_asof
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda d: ("2026-12-04", "postclose"))
+    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-04"}}', encoding="utf-8")
+    assert item.verify() is True
+    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-03"}}', encoding="utf-8")
+    assert item.verify() is False
+
+
+def test_etf_intraday_due_waits_for_settle_fills(monkeypatch, tmp_path):
+    """挂单没结算就 plan，会读到残留 open_orders 而误冻结 —— 必须先结算。"""
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_intraday_reconciler_item(repo)
+
+    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (False, "挂单未结算（先 settle_fills）")
+
+    (watch / "open_orders.json").unlink()
+    assert item.due() == (True, "")
+
+
+# ── 挂单结算 / 账户盯市（2026-12-05）─────────────────────────────
+
+def test_etf_settle_fills_due_only_when_open_orders_exists(monkeypatch, tmp_path):
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_settle_fills_reconciler_item(repo)
+
+    # 无挂单是常态：verify 真（无事）、due 假（不算缺失、不退避）
+    assert item.verify() is True
+    assert item.due() == (False, "无挂单待判")
+
+    (watch / "open_orders.json").write_text('{"asof":"2026-12-03","orders":[]}', encoding="utf-8")
+    assert item.verify() is False
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (True, "")
+
+
+def test_etf_settle_requires_account_then_settled_fills(monkeypatch, tmp_path):
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_settle_reconciler_item(repo)
+
+    # 无账户 → 不 due（settle 续记不建账）
+    assert item.due() == (False, "账户未建立（settle 续记不建账）")
+
+    (watch / "account.json").write_text('{"meta":{}}', encoding="utf-8")
+    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
+    assert item.due() == (False, "挂单未结算（先 settle_fills）")
+
+    (watch / "open_orders.json").unlink()
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (True, "")
+
+    # verify 只认「盯市到当日」的 settle_asof
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda d: ("2026-12-04", "postclose"))
+    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-04"}}', encoding="utf-8")
+    assert item.verify() is True
+    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-03"}}', encoding="utf-8")
+    assert item.verify() is False
+
+
+def test_etf_intraday_due_waits_for_settle_fills(monkeypatch, tmp_path):
+    """挂单没结算就 plan，会读到残留 open_orders 而误冻结 —— 必须先结算。"""
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    item = dp._etf_intraday_reconciler_item(repo)
+
+    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    assert item.due() == (False, "挂单未结算（先 settle_fills）")
+
+    (watch / "open_orders.json").unlink()
+    assert item.due() == (True, "")

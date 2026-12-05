@@ -2249,6 +2249,23 @@ def _etf_intents(data_dir: Path) -> dict | None:
         return None
 
 
+def _etf_open_orders(data_dir: Path) -> dict | None:
+    """挂单账本（open_orders.json）。存在 = 有挂出待判成交的订单。"""
+    p = Path(data_dir) / "etf_watch" / "open_orders.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _etf_account(data_dir: Path) -> dict | None:
+    p = Path(data_dir) / "etf_watch" / "account.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def _limit_up_pool_reconciler_item(repo):
     """涨停池这一件产出物的判据 —— 替代 15:15 / 16:10 / 18:20 三个「魔法时刻」。
 
@@ -2467,10 +2484,122 @@ def _etf_intraday_reconciler_item(repo):
             "index_full": _stat_stamp(base / "backfill_20261117" / "index_daily_full.parquet"),
         }
 
+    def _due() -> tuple[bool, str]:
+        # 挂单必须先结算（settle_fills）再 plan：否则读到残留的 open_orders 会误冻结。
+        if (Path(data_dir) / "etf_watch" / "open_orders.json").exists():
+            return False, "挂单未结算（先 settle_fills）"
+        return _etf_due(data_dir, need_upstream=True)
+
     return Item(
         id="etf_intraday",
         label="ETF 决策台",
-        due=lambda: _etf_due(data_dir, need_upstream=True),
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
+def _etf_settle_fills_reconciler_item(repo):
+    """挂单成交结算：判昨日挂单（开盘 vs 限价）→ 回写 positions → 删挂单账本。
+
+    `verify` = 挂单账本不存在（已结算 / 今天没挂单）。`due` 只在「有挂单待判」时成立
+    —— 无挂单是常态、不是缺失，不该留失败记录也不该退避。
+    不设 `inputs` 指纹：它的「产出」就是删掉输入本身，拿输入做指纹会退化成每轮重跑。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    oo_path = Path(data_dir) / "etf_watch" / "open_orders.json"
+
+    def _verify() -> bool:
+        return not oo_path.exists()
+
+    def _due() -> tuple[bool, str]:
+        if not oo_path.exists():
+            return False, "无挂单待判"
+        return _etf_due(data_dir, need_upstream=False)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_watch_settle_fills.py",
+                args=[],
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_watch_settle_fills",
+            )
+            if not _verify():
+                raise RuntimeError("挂单账本仍在（结算未删单）")
+            return {"settled": True}
+
+        return _run_tracked(_job, "etf_watch_settle_fills", kind="etf_watch_settle_fills",
+                            source="etf_watch_settle_fills")
+
+    return Item(
+        id="etf_watch_settle_fills",
+        label="挂单成交结算",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+    )
+
+
+def _etf_settle_reconciler_item(repo):
+    """账户盯市续记：按当日收盘重估持仓 + 补 equity_tail 末点（`--settle`）。
+
+    `verify` = `account.meta.settle_asof == exp`（已盯市到当日）。`due` 要求挂单账本
+    不存在 —— settle_fills 没结算完就盯市，会把「半成品持仓」当成事实。
+    账户未建立时不 due（settle 续记不建账），etf_intraday 也不依赖它。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    acct_path = Path(data_dir) / "etf_watch" / "account.json"
+    oo_path = Path(data_dir) / "etf_watch" / "open_orders.json"
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        acct = _etf_account(data_dir)
+        return bool(acct) and acct.get("meta", {}).get("settle_asof") == exp
+
+    def _due() -> tuple[bool, str]:
+        if not acct_path.exists():
+            return False, "账户未建立（settle 续记不建账）"
+        if oo_path.exists():
+            return False, "挂单未结算（先 settle_fills）"
+        return _etf_due(data_dir, need_upstream=False)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_watch_account.py",
+                args=["--settle"],
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_watch_settle",
+            )
+            if not _verify():
+                raise RuntimeError("账户未盯市到当日")
+            acct = _etf_account(data_dir) or {}
+            return {"settle_asof": acct.get("meta", {}).get("settle_asof")}
+
+        return _run_tracked(_job, "etf_watch_settle", kind="etf_watch_settle",
+                            source="etf_watch_settle")
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        base = Path(data_dir)
+        return {"etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet")}
+
+    return Item(
+        id="etf_watch_settle",
+        label="账户盯市续记",
+        due=_due,
         verify=_verify,
         produce=_produce,
         busy=_etf_produce_busy,
@@ -2990,6 +3119,8 @@ def _register_reconciler(scheduler, repo, capset=None):
             _five_min_fill_reconciler_item(repo),
             _minute_completeness_reconciler_item(repo, capset),
             _etf_watch_reconciler_item(repo),
+            _etf_settle_fills_reconciler_item(repo),
+            _etf_settle_reconciler_item(repo),
             _etf_intraday_reconciler_item(repo),
             _etf_prereg_forward_reconciler_item(repo),
             _shortline_audit_reconciler_item(repo),
