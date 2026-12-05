@@ -1,0 +1,421 @@
+{
+  "meta": {
+    "rows": 219167,
+    "industries": 20,
+    "etfs": 413,
+    "window": [
+      "2018-01-19",
+      "2026-11-17"
+    ],
+    "min_core_amt_yi": 2.0
+  },
+  "by_vr": {
+    "vr<1 缩量": {
+      "n": 131444,
+      "ind5": {
+        "tag": "vr<1 缩量",
+        "n": 130327,
+        "mean_bp": 0.8,
+        "median_bp": -0.8,
+        "win_pct": 49.4
+      },
+      "ind20": {
+        "tag": "vr<1 缩量",
+        "n": 128153,
+        "mean_bp": 2.3,
+        "median_bp": -1.8,
+        "win_pct": 49.3
+      },
+      "all20": {
+        "tag": "vr<1 缩量",
+        "n": 128153,
+        "mean_bp": -1.0,
+        "median_bp": -58.8,
+        "win_pct": 45.2
+      }
+    },
+    "1-1.5": {
+      "n": 65797,
+      "ind5": {
+        "tag": "1-1.5",
+        "n": 65311,
+        "mean_bp": -0.4,
+        "median_bp": -1.7,
+        "win_pct": 48.8
+      },
+      "ind20": {
+        "tag": "1-1.5",
+        "n": 63858,
+        "mean_bp": -0.7,
+        "median_bp": -1.5,
+        "win_pct": 49.4
+      },
+      "all20": {
+        "tag": "1-1.5",
+        "n": 63858,
+        "mean_bp": -0.8,
+        "median_bp": -63.9,
+        "win_pct": 45.2
+      }
+    },
+    "1.5-2": {
+      "n": 14281,
+      "ind5": {
+        "tag": "1.5-2",
+        "n": 14198,
+        "mean_bp": -5.5,
+        "median_bp": -4.2,
+        "win_pct": 47.6
+      },
+      "ind20": {
+        "tag": "1.5-2",
+        "n": 13850,
+        "mean_bp": -10.9,
+        "median_bp": -7.5,
+        "win_pct": 47.6
+      },
+      "all20": {
+        "tag": "1.5-2",
+        "n": 13850,
+        "mean_bp": 12.5,
+        "median_bp": -60.2,
+        "win_pct": 45.8
+      }
+    },
+    "2-3 放量": {
+      "n": 5807,
+      "ind5": {
+        "tag": "2-3 放量",
+        "n": 5786,
+        "mean_bp": 5.0,
+        "median_bp": 0.4,
+        "win_pct": 50.2
+      },
+      "ind20": {
+        "tag": "2-3 放量",
+        "n": 5657,
+        "mean_bp": -8.5,
+        "median_bp": -4.5,
+        "win_pct": 48.3
+      },
+      "all20": {
+        "tag": "2-3 放量",
+        "n": 5657,
+        "mean_bp": 14.5,
+        "median_bp": -61.2,
+        "win_pct": 45.4
+      }
+    },
+    ">3 巨量": {
+      "n": 1838,
+      "ind5": {
+        "tag": ">3 巨量",
+        "n": 1833,
+        "mean_bp": -15.0,
+        "median_bp": -6.7,
+        "win_pct": 46.1
+      },
+      "ind20": {
+        "tag": ">3 巨量",
+        "n": 1798,
+        "mean_bp": -29.6,
+        "median_bp": -11.2,
+        "win_pct": 46.5
+      },
+      "all20": {
+        "tag": ">3 巨量",
+        "n": 1798,
+        "mean_bp": -3.4,
+        "median_bp": -92.6,
+        "win_pct": 45.6
+      }
+    }
+  },
+  "signal_vr2_up": {
+    "desc": "vr>=2 且当日上涨",
+    "n": 5063,
+    "ind5": {
+      "tag": "sig5",
+      "n": 5054,
+      "mean_bp": 0.2,
+      "median_bp": -2.0,
+      "win_pct": 48.8
+    },
+    "ind20": {
+      "tag": "sig20",
+      "n": 4946,
+      "mean_bp": -18.7,
+      "median_bp": -10.6,
+      "win_pct": 46.7
+    },
+    "all20": {
+      "tag": "sig_all20",
+      "n": 4946,
+      "mean_bp": 11.2,
+      "median_bp": -78.5,
+      "win_pct": 44.9
+    },
+    "abs_fwd20_pct": 1.22,
+    "abs_fwd5_pct": 0.01,
+    "vs_quiet_ind20_bp": -20.6
+  },
+  "control_quiet": {
+    "desc": "vr<1 且当日上涨（不放量）",
+    "n": 54063,
+    "ind20": {
+      "tag": "ctl20",
+      "n": 52892,
+      "mean_bp": 1.9,
+      "median_bp": -2.5,
+      "win_pct": 49.0
+    },
+    "all20": {
+      "tag": "ctl_all20",
+      "n": 52892,
+      "mean_bp": -0.4,
+      "median_bp": -60.5,
+      "win_pct": 45.2
+    }
+  },
+  "core": {
+    "desc": "同行业当日成交额第一 且成交额≥2亿",
+    "n": 15912,
+    "ind5": {
+      "tag": "core5",
+      "n": 15820,
+      "mean_bp": -2.3,
+      "median_bp": -2.3,
+      "win_pct": 47.8
+    },
+    "ind20": {
+      "tag": "core20",
+      "n": 15594,
+      "mean_bp": -6.4,
+      "median_bp": -6.7,
+      "win_pct": 46.1
+    },
+    "all20": {
+      "tag": "core_all20",
+      "n": 15594,
+      "mean_bp": -6.4,
+      "median_bp": -66.9,
+      "win_pct": 45.2
+    },
+    "abs_fwd20_pct": 0.05,
+    "vs_noncore_ind20_bp": -6.9
+  },
+  "noncore": {
+    "desc": "同行业其他 ETF",
+    "n": 203255,
+    "ind20": {
+      "tag": "non20",
+      "n": 197722,
+      "mean_bp": 0.5,
+      "median_bp": -1.6,
+      "win_pct": 49.4
+    },
+    "all20": {
+      "tag": "non_all20",
+      "n": 197722,
+      "mean_bp": 0.9,
+      "median_bp": -60.2,
+      "win_pct": 45.2
+    }
+  },
+  "core_and_vr": {
+    "desc": "容量核心 且 vr>=1.5 且上涨",
+    "n": 1762,
+    "ind20": {
+      "tag": "corevr20",
+      "n": 1729,
+      "mean_bp": -28.4,
+      "median_bp": -13.0,
+      "win_pct": 44.7
+    },
+    "all20": {
+      "tag": "corevr_all20",
+      "n": 1729,
+      "mean_bp": 9.9,
+      "median_bp": -62.8,
+      "win_pct": 47.1
+    }
+  },
+  "monthly": {
+    "vr2_up_ind20": {
+      "n_months": 81,
+      "mean_bp": -15.6,
+      "t": -2.77,
+      "n_pos": 32
+    },
+    "core_ind20": {
+      "n_months": 95,
+      "mean_bp": -5.8,
+      "t": -1.12,
+      "n_pos": 40
+    },
+    "core_vs_non_diff": {
+      "n_months": 95,
+      "mean_bp": -5.8,
+      "t": -1.12,
+      "n_pos": 40
+    }
+  },
+  "by_year": {
+    "2018": {
+      "n_sig": 14,
+      "ind20_bp": 2.6,
+      "n_core": 17,
+      "core_ind20_bp": -6.0
+    },
+    "2019": {
+      "n_sig": 57,
+      "ind20_bp": -4.9,
+      "n_core": 228,
+      "core_ind20_bp": -21.8
+    },
+    "2020": {
+      "n_sig": 142,
+      "ind20_bp": -18.6,
+      "n_core": 919,
+      "core_ind20_bp": -0.4
+    },
+    "2021": {
+      "n_sig": 222,
+      "ind20_bp": -7.2,
+      "n_core": 1714,
+      "core_ind20_bp": -7.1
+    },
+    "2022": {
+      "n_sig": 296,
+      "ind20_bp": -40.2,
+      "n_core": 1994,
+      "core_ind20_bp": 18.7
+    },
+    "2023": {
+      "n_sig": 515,
+      "ind20_bp": -8.2,
+      "n_core": 2093,
+      "core_ind20_bp": -5.4
+    },
+    "2024": {
+      "n_sig": 980,
+      "ind20_bp": -10.2,
+      "n_core": 2272,
+      "core_ind20_bp": -16.3
+    },
+    "2025": {
+      "n_sig": 1522,
+      "ind20_bp": -1.8,
+      "n_core": 3320,
+      "core_ind20_bp": -1.2
+    },
+    "2026": {
+      "n_sig": 1315,
+      "ind20_bp": -49.5,
+      "n_core": 3355,
+      "core_ind20_bp": -22.1
+    }
+  },
+  "by_industry": {
+    "交运": {
+      "n_sig": 6,
+      "ind20_bp": -269.4,
+      "win": 33.3
+    },
+    "传媒": {
+      "n_sig": 172,
+      "ind20_bp": 17.5,
+      "win": 44.2
+    },
+    "公用环保": {
+      "n_sig": 107,
+      "ind20_bp": 6.1,
+      "win": 51.4
+    },
+    "军工": {
+      "n_sig": 244,
+      "ind20_bp": -5.6,
+      "win": 47.1
+    },
+    "农业": {
+      "n_sig": 130,
+      "ind20_bp": -5.5,
+      "win": 46.9
+    },
+    "券商": {
+      "n_sig": 508,
+      "ind20_bp": -5.9,
+      "win": 45.1
+    },
+    "化工": {
+      "n_sig": 125,
+      "ind20_bp": -126.8,
+      "win": 40.0
+    },
+    "医药": {
+      "n_sig": 599,
+      "ind20_bp": -34.3,
+      "win": 45.2
+    },
+    "地产基建": {
+      "n_sig": 262,
+      "ind20_bp": -78.2,
+      "win": 40.5
+    },
+    "有色": {
+      "n_sig": 271,
+      "ind20_bp": 1.6,
+      "win": 50.9
+    },
+    "机械": {
+      "n_sig": 180,
+      "ind20_bp": -4.3,
+      "win": 43.3
+    },
+    "汽车": {
+      "n_sig": 65,
+      "ind20_bp": 31.1,
+      "win": 56.9
+    },
+    "消费": {
+      "n_sig": 331,
+      "ind20_bp": -50.1,
+      "win": 40.5
+    },
+    "煤炭钢铁": {
+      "n_sig": 57,
+      "ind20_bp": -32.9,
+      "win": 45.6
+    },
+    "电子": {
+      "n_sig": 548,
+      "ind20_bp": -22.5,
+      "win": 42.5
+    },
+    "电新": {
+      "n_sig": 447,
+      "ind20_bp": 41.5,
+      "win": 51.7
+    },
+    "石油": {
+      "n_sig": 75,
+      "ind20_bp": -37.1,
+      "win": 30.7
+    },
+    "计算机": {
+      "n_sig": 670,
+      "ind20_bp": -22.1,
+      "win": 47.0
+    },
+    "通信": {
+      "n_sig": 135,
+      "ind20_bp": -23.1,
+      "win": 49.6
+    },
+    "银行": {
+      "n_sig": 131,
+      "ind20_bp": -17.1,
+      "win": 48.9
+    }
+  }
+}

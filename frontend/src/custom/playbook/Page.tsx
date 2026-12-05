@@ -250,7 +250,7 @@ export function Playbook() {
             <p className="mt-2 text-[12px] leading-[1.75] text-muted">
               这一年的招法全景见{' '}
               <a
-                href="/docs/recent-playbook-2026.html"
+                href="/recent-playbook-2026.html"
                 target="_blank"
                 rel="noreferrer"
                 className="font-medium text-accent hover:underline"
