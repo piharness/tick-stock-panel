@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>战法年鉴 · 2026 期 | 这一年流传的 10 条一招鲜</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#ececea; --paper:#fff; --ink:#22221f; --ink2:#4a4a42; --muted:#8a8578;
+    --line:#e2e0d8; --line2:#d8d5c9;
+    --green:#0F6E56; --green-bg:#E1F5EE; --green-ink:#085041;
+    --blue:#0C447C; --blue-ink:#1f3a56;
+    --amber:#854F0B; --amber-bg:#FAEEDA; --amber-ink:#633806;
+    --grey:#5F5E5A; --grey-bg:#F1EFE8;
+  }
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    -webkit-font-smoothing:antialiased;line-height:1.6;
+  }
+  .page{max-width:1000px;margin:0 auto;background:var(--paper);padding:52px 56px 40px}
+
+  .kick{font-size:11px;letter-spacing:.22em;color:var(--muted);text-transform:uppercase;margin-bottom:14px}
+  h1{font-size:31px;font-weight:600;letter-spacing:-.015em;line-height:1.22;margin-bottom:16px}
+  h1 span{color:var(--green)}
+  .lead{font-size:14.5px;line-height:1.75;color:var(--ink2);padding-left:15px;border-left:3px solid var(--green);margin-bottom:12px}
+  .meta{font-size:11px;color:var(--muted);padding-left:18px;line-height:1.7}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:32px 0 0}
+  .kpi{border-top:2px solid var(--line2);padding-top:11px}
+  .kpi .n{font-size:10px;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;line-height:1.4}
+  .kpi .v{font-size:25px;font-weight:600;letter-spacing:-.02em;color:var(--blue);font-variant-numeric:tabular-nums;line-height:1}
+  .kpi .v s{font-size:12px;font-weight:400;color:var(--muted);text-decoration:none;margin-left:5px}
+  .kpi .s{font-size:10.5px;color:var(--muted);margin-top:6px;line-height:1.5}
+
+  h2{font-size:11px;font-weight:600;letter-spacing:.16em;color:var(--muted);margin:38px 0 12px;text-transform:uppercase}
+  .rule{height:1px;background:var(--line);margin:34px 0 0}
+
+  table{width:100%;border-collapse:collapse}
+  th{font-size:10px;font-weight:500;letter-spacing:.1em;color:var(--muted);text-align:left;padding:0 0 8px;border-bottom:1px solid var(--line2)}
+  td{padding:11px 0;border-bottom:1px solid var(--line);vertical-align:top;font-size:12.5px;line-height:1.55}
+  tr.hot td{background:var(--green-bg)}
+  tr.hot td:first-child{border-left:3px solid var(--green);padding-left:11px}
+  tr.hot td:first-child{padding-left:11px}
+  .name{font-weight:600;font-size:13.5px;letter-spacing:-.005em}
+  .entry{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+  .src{font-size:11px;color:var(--ink2)}
+  .src code{font-family:"SFMono-Regular",Consolas,monospace;font-size:10px;color:var(--muted);display:block;margin-top:2px}
+  .tag{display:inline-block;font-size:10.5px;font-weight:500;padding:2px 7px;border-radius:4px;white-space:nowrap}
+  .t-dead{background:var(--grey-bg);color:var(--grey)}
+  .t-part{background:var(--amber-bg);color:var(--amber-ink)}
+  .t-new{background:var(--green-bg);color:var(--green-ink)}
+  .t-done{background:#E8EEF7;color:var(--blue-ink)}
+
+  .three{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{border-top:2px solid var(--line2);padding-top:12px}
+  .card .k{font-size:10px;letter-spacing:.12em;color:var(--muted);margin-bottom:7px}
+  .card .t{font-size:14px;font-weight:600;margin-bottom:7px;letter-spacing:-.01em}
+  .card .b{font-size:12px;line-height:1.7;color:var(--ink2)}
+  .card .b em{font-style:normal;color:var(--amber);font-weight:500}
+
+  .questions{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .q{border:1px solid var(--line2);border-top:3px solid var(--green);border-radius:6px;padding:18px 20px}
+  .q .tag{margin-bottom:9px}
+  .q h3{font-size:16px;font-weight:600;letter-spacing:-.01em;margin-bottom:9px}
+  .q p{font-size:12.5px;line-height:1.72;color:var(--ink2);margin-bottom:9px}
+  .q dl{font-size:11.5px;line-height:1.65;color:var(--ink2)}
+  .q dt{color:var(--muted);font-size:10px;letter-spacing:.08em;margin-top:7px}
+  .q dd{font-family:"SFMono-Regular",Consolas,monospace;font-size:11px;color:var(--blue-ink)}
+
+  .cred{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .cred .c{background:var(--grey-bg);border-radius:6px;padding:13px 15px}
+  .cred .lv{font-size:11px;font-weight:600;letter-spacing:.1em;margin-bottom:6px}
+  .cred .lv.a{color:var(--green-ink)} .cred .lv.b{color:var(--blue-ink)} .cred .lv.c{color:var(--amber-ink)}
+  .cred .s{font-size:11px;line-height:1.65;color:var(--ink2)}
+
+  .quote{margin-top:32px;padding:18px 24px;background:#faf9f5;border-left:3px solid var(--blue)}
+  .quote p{font-size:14px;line-height:1.75;color:var(--blue-ink)}
+  .quote span{display:block;font-size:10.5px;color:var(--muted);margin-top:8px}
+
+  footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted);line-height:1.75;display:flex;justify-content:space-between;gap:24px}
+  footer code{font-family:"SFMono-Regular",Consolas,monospace;font-size:10px}
+
+  @media (max-width:760px){
+    .page{padding:32px 22px}
+    h1{font-size:24px}
+    .kpis,.three,.cred{grid-template-columns:repeat(2,1fr)}
+    .questions{grid-template-columns:1fr}
+    footer{flex-direction:column}
+  }
+  @media print{
+    @page{size:A4;margin:12mm}
+    body{background:#fff}
+    .page{max-width:none;padding:0}
+    .q,.card,.cred .c{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <div class="kick">战法年鉴 · 2026 期 · 冻结于 2026-12-05</div>
+  <h1>这一年流传的 10 条一招鲜，<br><span>只有 2 条是真正的新题目</span></h1>
+  <p class="lead">
+    把「最近一年市场在用什么」和本项目的裁决账本逐条对账，结果是：10 条里 6 条已经被证伪或已裁决，
+    2 条只是部分覆盖，<strong>真正没跑过数据的只有「尾盘隔夜法」和「容量核心战法」</strong>。
+    这份文件的价值不是清单本身，而是把研究范围从 10 条压到 2 条。
+  </p>
+  <p class="meta">
+    观察窗口 2025-12 → 2026-12 · 数字来源分三层（见页末），一手数据止于 2026-12-04 收盘<br>
+    本文件是观察记录，不是回测结论；外部数字不构成本项目对任何招法的背书
+  </p>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="n">打板次日溢价</div>
+      <div class="v">1.7%<s>← 4.2%</s></div>
+      <div class="s">2023 → 2026，缩水六成</div>
+    </div>
+    <div class="kpi">
+      <div class="n">炸板率</div>
+      <div class="v">68%<s>← 40%</s></div>
+      <div class="s">封住 vs 炸开，已成少数派</div>
+    </div>
+    <div class="kpi">
+      <div class="n">游资席位成交占比</div>
+      <div class="v">6.8%<s>← 12%</s></div>
+      <div class="s">2026Q1，人的博弈让位算法</div>
+    </div>
+    <div class="kpi">
+      <div class="n">1 进 2 晋级率 · 12-04</div>
+      <div class="v">9.46%</div>
+      <div class="s">7/74，退潮日的真实承接力</div>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+
+  <h2>对账：流传的招法 vs 本地裁决</h2>
+  <table>
+    <thead>
+      <tr><th style="width:47%">这一年流传的</th><th style="width:33%">本地产地</th><th style="width:20%">状态</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="name">打板 / 连板接力</span><span class="entry">涨停价买入，赌次日溢价与连板</span></td>
+        <td class="src">三次独立证伪<code>dragon-comeback · low-position-dragon · old-beast-revival</code></td>
+        <td><span class="tag t-dead">已证伪 ×3</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">涨停双响炮 / 一进二 / 短线精灵</span><span class="entry">形态战法，买点仍在涨停价或次日高开</span></td>
+        <td class="src">本质是同一个买点换名<code>归入上一条</code></td>
+        <td><span class="tag t-dead">已证伪</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">老妖股 / 老龙头复活</span><span class="entry">妖过 → 沉寂半年 → 重新点火后追入</span></td>
+        <td class="src">点火后 −146bp，月度 t −6.75；「老」是空变量<code>old-beast-revival</code></td>
+        <td><span class="tag t-dead">已证伪</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">龙虎榜席位跟随</span><span class="entry">看到知名席位买入后跟单</span></td>
+        <td class="src">上榜股 H20 跑输 400–500bp，越出名抛压越大<code>dragon-tiger-org-vs-hotmoney</code></td>
+        <td><span class="tag t-dead">已证伪</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">红利 / 银行防御底仓</span><span class="entry">2026 下半年的风格切换产物</span></td>
+        <td class="src">能提收益但收益/回撤单调下降，不准入<code>leg2-dividend · leg2-rule</code></td>
+        <td><span class="tag t-dead">已证伪</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">量化首板平铺</span><span class="entry">首板平铺 → 次日顶一字 → 快进快出</span></td>
+        <td class="src">有 edge，但席位榜比行情晚 11 个交易日<code>/playbook · lhb_lag</code></td>
+        <td><span class="tag t-done">已裁决·吃不到</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">首板隔日</span><span class="entry">首板次日高开卖，不做连板</span></td>
+        <td class="src">只覆盖了「打板溢价衰减」与「温度计 r≈0」，未单独测隔日分布<code>limitup-thermometer-verdict</code></td>
+        <td><span class="tag t-part">部分</span></td>
+      </tr>
+      <tr>
+        <td><span class="name">行业主题 ETF 轮动</span><span class="entry">宽基 → 半导体/机器人/AI/黄金</span></td>
+        <td class="src">位置梯度真、月度可执行版证伪；70% 玩家没赚钱<code>industry-etf-asymmetry</code></td>
+        <td><span class="tag t-part">部分</span></td>
+      </tr>
+      <tr class="hot">
+        <td><span class="name">尾盘隔夜法</span><span class="entry">14:30–14:50 买、次日 10:00 前卖，绕开打板买不进</span></td>
+        <td class="src">无本地裁决 —— 这是本年最流行的散户打法，没跑过<code>—</code></td>
+        <td><span class="tag t-new">真新题目</span></td>
+      </tr>
+      <tr class="hot">
+        <td><span class="name">容量核心战法</span><span class="entry">主线 + 30–120 亿成交额中军 + 趋势龙头</span></td>
+        <td class="src">无本地裁决 —— 2026-09 才成型的新范式<code>—</code></td>
+        <td><span class="tag t-new">真新题目</span></td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="meta" style="padding-left:0;margin-top:10px">
+    另有一条不计入表：<strong>趋势波段</strong>（章盟主寒武纪 475 建仓 → 1199 卖出，回报 114%）。
+    它是「换持仓周期」而不是可检验规则，属于非命题——个案无法做题，只能当生态证据。
+  </p>
+
+  <div class="rule"></div>
+
+  <h2>为什么今年集体换皮：三条贯穿观察</h2>
+  <div class="three">
+    <div class="card">
+      <div class="k">半衰期</div>
+      <div class="t">从「年」压到「周」</div>
+      <div class="b">量化打板从业者的原话：「因子衰减极快，这周好使，下周就失效。」
+        首板隔日溢价 11-09 是 <em>+6.13%、胜率 81%</em>，11-15 变 <em>−2.36%、胜率 28%</em>——
+        六天翻面。你学会的时候，它已经换形态了。</div>
+    </div>
+    <div class="card">
+      <div class="k">瓶颈</div>
+      <div class="t">从「选股」移到「择时」</div>
+      <div class="b">同一批选股条件（首板、早封、封单厚、近 20 日涨停），在不同星期符号相反。
+        选股不再是瓶颈，<em>判断「今天是什么状态」才是</em>。所以活下来的游资都在讲情绪节点，
+        不讲选股公式。</div>
+    </div>
+    <div class="card">
+      <div class="k">容量</div>
+      <div class="t">从「小票」移到「容量票 / ETF」</div>
+      <div class="b">游资：小票连板 → 30–120 亿容量核心；散户：个股 → 行业主题 ETF
+        （个人持有行业 ETF 占比 <em>51.54%</em>，首次超过机构）。同一条容量逻辑，两种载体。</div>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+
+  <h2>两条真题目：下一步该跑什么</h2>
+  <div class="questions">
+    <div class="q">
+      <span class="tag t-new">新题目 1</span>
+      <h3>尾盘隔夜法的隔夜溢价分布</h3>
+      <p>这是本年散户侧最流行的打法，入口可成交、不依赖打板，但没有任何人给出过分布。
+        它把「涨停基因」用在尾盘低吸上，正好避开了本地已证伪的两格（点火后追高、封死买不到）。</p>
+      <dl>
+        <dt>可证伪命题</dt>
+        <dd>按「涨幅 3–5% + 量比&gt;1 + 换手 5–10% + 流通 50–200 亿 + 近 20 日涨停 + 站上分时均价」
+          筛出的票，14:45 买入、次日 10:00 卖出的溢价，中位数与胜率是多少？</dd>
+        <dt>数据</dt>
+        <dd>kline_5min（14:45 价）+ 日K（换手/流通/涨停基因）</dd>
+        <dt>对照</dt>
+        <dd>同日同价位随机票的隔夜溢价 · 按市场状态（涨停家数/封板率）分层</dd>
+      </dl>
+    </div>
+    <div class="q">
+      <span class="tag t-new">新题目 2</span>
+      <h3>容量核心是否真有超额</h3>
+      <p>2026-09 才成型的新范式，声称「替代小票连板」。它自己写明了适用条件
+        （两市成交额 ≥8000 亿），这恰好说明它是状态依赖的——可以按状态切开测。</p>
+      <dl>
+        <dt>可证伪命题</dt>
+        <dd>成交额稳定 30–120 亿、流通 ≥80 亿、所属板块当日涨停 ≥10 家的标的，
+          突破后的 5/10/20 日超额是否为正？比同板块非核心票高多少？</dd>
+        <dt>数据</dt>
+        <dd>kline_daily_enriched（成交额/流通）+ limit_up_pool（板块涨停家数）</dd>
+        <dt>对照</dt>
+        <dd>同板块非核心票 · 同成交额档但非龙头的票 · 按两市成交额 ≥/&lt; 8000 亿分层</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+
+  <h2>可信度分层（这张表按层读，不要混读）</h2>
+  <div class="cred">
+    <div class="c">
+      <div class="lv a">A · 一手数据</div>
+      <div class="s">Agu 打板统计（12-04 涨停 37 / 炸板 27 / 1进2 9.46%）、大波浪连板天梯
+        （首板继续率 16.8%；2023 年 20.8% → 2026 年 15.6%）、韭研 AI 复盘（首板隔日
+        +6.13% / +2.36% / −2.36%）。<strong>可当事实，但窗口短、单日样本小。</strong></div>
+    </div>
+    <div class="c">
+      <div class="lv b">B · 主流财经媒体</div>
+      <div class="s">中国基金报、21 财经、每经、腾讯新闻（游资退场、通道整改、量化占比、
+        ETF 规模与持有人结构）。<strong>可当行业共识，数字有出处。</strong></div>
+    </div>
+    <div class="c">
+      <div class="lv c">C · 自媒体 / 社区</div>
+      <div class="s">淘股吧教学帖、公众号战法、财富号席位表（开源西安「五虎」胜率 75–90%）。
+        <strong>只代表流传形态，不代表有效；席位胜率类数字一律不信。</strong></div>
+    </div>
+  </div>
+
+  <div class="quote">
+    <p>「最近一年的一招鲜」这个问题的正确答案不是一张清单，而是：
+      没有稳定的一招，只有「今天该不该出手」的判断——因为同一动作一周内胜率能从 81% 掉到 28%。</p>
+    <span>本文件结论 · 与 /playbook「裁决不是推荐」同一立场：这里是地图，不是买点</span>
+  </div>
+
+  <footer>
+    <div>
+      源记录 <code>docs/recent-playbook-2026.md</code><br>
+      可复现性：本文件不含本地回测，数字逐条标注来源层级；两条新题目尚未跑数
+    </div>
+    <div style="text-align:right">
+      冻结 2026-12-05 · 只追加不改写<br>
+      下期：2027 期（当年 12 月）
+    </div>
+  </footer>
+
+</main>
+</body>
+</html>

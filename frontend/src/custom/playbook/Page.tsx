@@ -247,6 +247,18 @@ export function Playbook() {
               这边裁决「被传颂的套路还剩多少 edge」。裁决不是推荐——每张卡先给判定，再用每日滚动读数撑住判定，
               边界（散户吃不到、数据盲区）永远比套路本身更醒目。
             </p>
+            <p className="mt-2 text-[12px] leading-[1.75] text-muted">
+              这一年的招法全景见{' '}
+              <a
+                href="/docs/recent-playbook-2026.html"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-accent hover:underline"
+              >
+                2026 战法年鉴
+              </a>
+              —— 它只做对账（10 条流传的招法里，6 条本地已裁决、2 条部分覆盖、2 条是真新题目），不做裁决。
+            </p>
           </section>
 
           <section>
