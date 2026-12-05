@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EtfIntraday } from './EtfIntraday'
-import type { EtfIntradayPayload } from '@/lib/api'
+import type { EtfIntradayPayload, EtfIntradayPrereg, EtfWatchAccount } from '@/lib/api'
 
 const SKIP = '已挂单未成交（未成交即放弃，不重出）'
 
@@ -125,10 +125,100 @@ function payload(): EtfIntradayPayload {
   } as unknown as EtfIntradayPayload
 }
 
+// 两个可缺席的读：默认不在，专门用例里再放进来。
+let mockAccount: EtfWatchAccount | null = null
+let mockPrereg: EtfIntradayPrereg | null = null
+
+/** 12 条腿待核销的账户快照 —— 2026-12-04 的真实形状（已清空买入记录、现金全转国债）。 */
+function accountWithPending(): EtfWatchAccount {
+  return {
+    meta: {
+      generated_at: '2026-12-03 08:13:46',
+      policy: 'JB0',
+      engine: 'etf_watch_leg2_rule.replay_joint',
+      adoption: '2026-11-20',
+      init: 600000,
+      slots: 6,
+      defensive: { symbol: '511010.SH', name: '511010 国债ETF国泰' },
+      rules: {},
+      entry: { mode: 'next_open_limit', cap_pct: 3, valid_until: '14:50', note: '' },
+      cleared_at: '2026-12-04T10:31:49',
+      cleared_note: '买入记录清空（2026-12-04），权益保留，现金全额转国债',
+      pending_fills: {
+        asof: '2026-12-04',
+        legs: 12,
+        industries: ['军工', '化工', '通信', '电新', '有色', '电子'],
+        note: '12-04 的 12 条腿成交待回写（symbol/shares/price）；回写后删除本字段',
+      },
+    },
+    asof: '2026-12-04',
+    state: {
+      equity: 620777, cash: 0,
+      defensive: { value: 620777, weight: 1 },
+      leg1: { value: 0, positions: [] },
+      trades_closed: 0,
+    },
+    instructions: [],
+    equity_tail: [['2026-12-02', 620777]],
+  } as unknown as EtfWatchAccount
+}
+
+function preregPayload(): EtfIntradayPrereg {
+  return {
+    registered_at: '2026-12-05 19:28:17',
+    status: 'COLLECTING',
+    required_clusters: 3,
+    evaluation_after: '2027-12-05 或 ≥3 个新簇（取较晚）',
+    forward_start: '2026-12-05',
+    protocol: 'H1：3+3 相对全 20 日……',
+    protocol_sha256: 'a193f24708b6c5a6c31caa145f4d666b0c9b75849708d1b63a0fa6e80eb55e44',
+    configs: { all20: '6 格 HOLD=20，全事件', '3+3': '3 格 HOLD=200 + 3 格 HOLD=20' },
+    cost_budget_pct: 1.5,
+    baseline: {
+      all20: { ann: 0.0739, mdd: -0.1805, worst20: -0.1537, ratio: 0.409, years: 7.01 },
+      '3+3': { ann: 0.051, mdd: -0.1496, worst20: -0.0985, ratio: 0.341, years: 7.01 },
+    },
+    oos_split_cluster: 4,
+    oos_dry_run: {
+      early: {
+        all20: { ann: 0.0545, mdd: -0.0655, worst20: -0.0545, ratio: 0.832, years: 5.3 },
+        '3+3': { ann: 0.0387, mdd: -0.1496, worst20: -0.0985, ratio: 0.259, years: 5.3 },
+      },
+      late: {
+        all20: { ann: 0.0918, mdd: -0.1805, worst20: -0.1537, ratio: 0.509, years: 2.95 },
+        '3+3': { ann: 0.0654, mdd: -0.1206, worst20: -0.0952, ratio: 0.542, years: 2.95 },
+      },
+    },
+    verdict: { tail_ok: true, cost_ok: false, switch: false },
+    decision: 'keep_all20',
+    forward: {
+      asof: '2026-12-04',
+      status: 'COLLECTING',
+      forward_start: '2026-12-05',
+      required_clusters: 3,
+      evaluation_after: '2027-12-05',
+      progress: '0/3',
+      settled20: 0,
+      settled200: 0,
+      closed_clusters: 0,
+      decision: null,
+    },
+  } as unknown as EtfIntradayPrereg
+}
+
 vi.mock('@/lib/api', () => ({
   api: {
     etfIntraday: async () => payload(),
     etfIntradayHoldings: async () => ({ items: {} }),
+    // 账户与前向预注册是「可缺席」的读：不在时页面必须优雅降级（today 仍可读、规则页给提示）。
+    etfWatchAccount: async () => {
+      if (!mockAccount) throw new Error('404 Not Found')
+      return mockAccount
+    },
+    etfIntradayPrereg: async () => {
+      if (!mockPrereg) throw new Error('404 Not Found')
+      return mockPrereg
+    },
   },
 }))
 
@@ -141,6 +231,8 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   window.location.hash = ''
+  mockAccount = null
+  mockPrereg = null
 })
 
 afterEach(() => {
@@ -206,4 +298,57 @@ it('今日候选之外的主张单独成段，不混进候选卡', async () => {
   // 银行不在今日候选里，不应出现在任何卡片标题中
   const titles = [...host.querySelectorAll('article h3')].map(h => h.textContent ?? '')
   expect(titles.some(t => t.includes('银行'))).toBe(false)
+})
+
+// ---------- 2026-12-05 三版：账本待核销 + 前向预注册 ----------
+/**
+ * 三条用例钉住的都是「同一批事实在页面上不能说三种话」：
+ *   1) 12 条腿锁格时，格位必须说「占用」而不是「已用 0 + 空余 0」；
+ *   2) 收益数字必须来自预注册基线，旧窗口的 7.72% 不得复述；
+ *   3) 账户读不到时页面不许崩（账户是「可缺席」的读）。
+ */
+
+it('账本待核销：12 条腿锁格时首屏说「占用 6 / 6」，不再出现「已用 0 + 空余 0」', async () => {
+  mockAccount = accountWithPending()
+  await render()
+  const text = host.textContent!
+  expect(text).toContain('格位被锁')
+  expect(text).toContain('账本待核销')
+  expect(text).toMatch(/占用\s*6\s*\/\s*6/)
+  expect(text).not.toContain('已用 0')
+  expect(text).toContain('12 条腿待核销')
+  // 六个被锁的行业都要点名 —— 「待核销」是唯一能解死锁的对象
+  for (const ind of ['军工', '化工', '通信', '电新', '有色', '电子']) expect(text).toContain(ind)
+  // 许可与容量相反这件事必须写出来，否则读者只看到「不开新格」
+  expect(text).toContain('许可在，容量不在')
+})
+
+it('前向预注册：规则页出进度、评估时点与判据，年化/回撤来自基线而不是写死的旧值', async () => {
+  mockPrereg = preregPayload()
+  window.location.hash = '#rules'
+  await render()
+  const text = host.textContent!
+  expect(text).toContain('0/3')
+  expect(text).toContain('2027-12-05')
+  expect(text).toContain('收集期不输出收益')
+  expect(text).toContain('7.4%')
+  expect(text).toContain('-18.1%')
+  expect(text).toContain('维持全 20 日')
+  // 旧口径（窗口停在 11-20、只算已平仓）的数字不得再出现在页面上
+  expect(text).not.toContain('7.72')
+})
+
+it('账户缺席（读不到 account.json）时今天页照常可读，且不出现账本条', async () => {
+  await render()
+  const text = host.textContent!
+  expect(text).toContain('今日结论')
+  // 没有待核销就没有这条 —— 空账本不该被渲染成「一切正常」
+  expect(text).not.toContain('账本待核销')
+})
+
+it('预注册缺席时规则页给降级提示，而不是留一块空白', async () => {
+  window.location.hash = '#rules'
+  await render()
+  expect(host.textContent).toContain('还没有预注册协议')
+  expect(host.textContent).toContain('规则与证据等级')
 })

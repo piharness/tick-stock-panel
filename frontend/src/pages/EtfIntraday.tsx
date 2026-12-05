@@ -18,6 +18,16 @@
  *   1) 位置门槛按「趋势 × 周期」象限分，不是全行业一条线；
  *   2) 仓位由六格预算给，档位只表达期望持有期；
  *   3) 不做日内 T：开仓在早盘，按限价挂单，持有到第 20 个交易日（核心档 200 日只是期望）。
+ *
+ * 2026-12-05 三版（口径诚实化）。二版把「一个行业一个可判断对象」做对了，但它把
+ * 引擎给的三份读数当成互不相干的事实并列展示，于是首屏同时出现三句互相矛盾的话：
+ *   「不开新格」+「已用 0 / 6」且「空余 0 格」+「6 个可下注 · 市场门出手」。
+ * 三句都是真的，矛盾在**账本没核销**：12 条腿挂在 12-04 开盘，既没成交到账、也没作废。
+ * 本版不再新增视觉语言，只做三件事：
+ *   1) 格位说「占用 / 待核销」而不是「空 + 斜线」——错误状态不能长得像正常状态；
+ *   2) 决策条下面加一条「账本待核销」：卡在哪 / 为什么读数不可信 / 怎么解；
+ *   3) 把预注册实验升格为一等公民（今天页一行 + 规则页一张表），
+ *      并把写死的证据数字改成从产出物读——写死的数字会随重跑悄悄变成假话。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -28,11 +38,13 @@ import {
   type EtfIntradayLayerRule,
   type EtfIntradayMapRow,
   type EtfIntradayPayload,
+  type EtfIntradayPrereg,
   type EtfIntradayTodayRow,
   type EtfMarketGate,
   type EtfMarketGateState,
   type EtfStrategyOrder,
   type EtfStrategyPosition,
+  type EtfWatchAccount,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
@@ -189,12 +201,28 @@ function DepthBar({
 }
 
 // ---------- 决策条 ----------
-type Decision = { label: string; tone: 'accent' | 'warn' | 'neutral'; why: string }
+type Decision = { label: string; tone: 'accent' | 'warn' | 'danger' | 'neutral'; why: string }
+type PendingFills = NonNullable<EtfWatchAccount['meta']['pending_fills']>
 
-function decisionOf(d: EtfIntradayPayload): Decision {
+/**
+ * 今日结论。顺序即优先级：**账本没核销 > 冻结 > 有单可开 > 空着 > 满格**。
+ *
+ * `pending` 必须排在 `frozen` 前面：两者会同时成立（frozen 就是 pending 造成的那一句），
+ * 但 frozen 的文案（「事实账待回写，先不开新格」）只说了结果，没说「哪几格、几块钱、
+ * 有多大概率其实已经买了」。运营死锁要靠后一组信息来解，不是靠「不开新格」四个字。
+ */
+function decisionOf(d: EtfIntradayPayload, pending?: PendingFills): Decision {
   const plan = d.strategy
   const bud = plan?.budget
   const planned = plan?.counts?.planned ?? 0
+  if (pending) {
+    const legs = pending.legs ?? pending.industries.length * 2
+    return {
+      label: '格位被锁',
+      tone: 'danger',
+      why: `${legs} 条腿待核销 · ${pending.industries.length} 格占用 · 今天计划 0 单 —— 卡在账本，不在策略。`,
+    }
+  }
   if (!bud) {
     return { label: '账户读数缺失', tone: 'warn', why: '预算计划没有生成，今天不给格位建议；候选表仍然可读。' }
   }
@@ -209,25 +237,33 @@ function decisionOf(d: EtfIntradayPayload): Decision {
 }
 
 const DECISION_TEXT: Record<Decision['tone'], string> = {
-  accent: 'text-accent', warn: 'text-warning', neutral: 'text-foreground',
+  accent: 'text-accent', warn: 'text-warning', danger: 'text-danger', neutral: 'text-foreground',
 }
 
 /**
- * 六格容量：一列一格，按「已持有 → 已挂单 → 空」填。
+ * 六格容量：一列一格，按「已持有 → 已挂单 → 待核销 → 空」填。
+ *
+ * 三种非空状态必须长得不一样，因为它们对「能不能开新格」的答案不同：
+ *   持有 = 钱在标的里；已挂单 = 钱在委托里；待核销 = 钱**可能已经出去了，只是没记账**。
+ * 前一版把后两种都画成空格的斜线，于是「已用 0 / 6 但空余 0 格」自相矛盾。
  * 冻结时剩下的格子画斜线而不是留空：空 = 还能开，冻结 = 不能开，两者不是一回事。
  */
 function SlotCells({
-  slots, positions, orders, frozen,
+  slots, positions, orders, frozen, pending,
 }: {
   slots: number
   positions: EtfStrategyPosition[]
   orders: EtfStrategyOrder[]
   frozen?: string
+  /** 待核销的行业名，一格一个；超出格数的部分不再画（决策条文案里有总数）。 */
+  pending?: string[]
 }) {
   const cells = Array.from({ length: slots }, (_, i) => {
     if (i < positions.length) return { key: `p${i}`, kind: 'used' as const, label: positions[i].industry }
     const o = orders[i - positions.length]
     if (o) return { key: `o${i}`, kind: 'pending' as const, label: o.industry }
+    const unsettled = pending?.[i]
+    if (unsettled) return { key: `u${i}`, kind: 'unsettled' as const, label: unsettled }
     return { key: `e${i}`, kind: frozen ? 'frozen' as const : 'empty' as const, label: '' }
   })
   return (
@@ -239,14 +275,20 @@ function SlotCells({
               'h-2.5 rounded-[1px] border',
               c.kind === 'used' && 'border-accent/30 bg-accent',
               c.kind === 'pending' && 'border-accent/25 bg-accent/35',
+              c.kind === 'unsettled' && 'border-warning/45 bg-warning/10',
               c.kind === 'empty' && 'border-border/70 bg-muted/15',
               c.kind === 'frozen' && 'border-border/70 bg-muted/10',
             )}
-            style={c.kind === 'frozen'
-              ? { backgroundImage: 'repeating-linear-gradient(135deg, hsl(var(--fg-muted) / 0.55) 0 1px, transparent 1px 3px)' }
-              : undefined}
+            style={c.kind === 'unsettled'
+              ? { backgroundImage: 'repeating-linear-gradient(135deg, hsl(var(--warning) / 0.55) 0 1px, transparent 1px 3px)' }
+              : c.kind === 'frozen'
+                ? { backgroundImage: 'repeating-linear-gradient(135deg, hsl(var(--fg-muted) / 0.55) 0 1px, transparent 1px 3px)' }
+                : undefined}
           />
-          <div className={cn('mt-1 truncate text-[10px] leading-none', c.label ? 'text-secondary' : 'text-muted/60')}>
+          <div className={cn(
+            'mt-1 truncate text-[10px] leading-none',
+            c.kind === 'unsettled' ? 'text-warning' : c.label ? 'text-secondary' : 'text-muted/60',
+          )}>
             {c.label || (c.kind === 'frozen' ? '' : '空')}
           </div>
         </div>
@@ -255,15 +297,18 @@ function SlotCells({
   )
 }
 
-function DecisionBar({ d }: { d: EtfIntradayPayload }) {
+function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccount }) {
   const plan = d.strategy
   const bud = plan?.budget
   const gate = d.market_gate
-  const v = decisionOf(d)
+  const pending = acct?.meta?.pending_fills
+  const v = decisionOf(d, pending)
   const slots = bud?.slots ?? plan?.rules?.slots ?? 6
   const core = d.today.counts['核心'] ?? 0
   const sat = d.today.counts['卫星'] ?? 0
   const free = bud?.free_slots ?? 0
+  // 待核销的行业按「一格一个行业」占位，与引擎 committed 的口径一致（不按笔数）。
+  const occupied = pending ? Math.min(slots, pending.industries.length) : (bud?.used_slots ?? 0)
   const gateTone = gate?.verdict === '空仓' ? 'danger' : gate?.verdict === '降仓观察' ? 'warn' : 'accent'
 
   return (
@@ -281,9 +326,11 @@ function DecisionBar({ d }: { d: EtfIntradayPayload }) {
           <div className="flex items-baseline justify-between gap-3">
             <Label>六格容量</Label>
             <span className="flex items-baseline gap-2">
-              {bud?.frozen && <Badge tone="warn">冻结</Badge>}
+              {pending
+                ? <Badge tone="warn">待核销</Badge>
+                : bud?.frozen && <Badge tone="warn">冻结</Badge>}
               <span className="font-mono text-[10px] leading-4 tabular-nums text-muted">
-                已用 {bud?.used_slots ?? 0}
+                {pending ? '占用' : '已用'} {occupied}
                 <span className="text-muted/60"> / {slots}</span>
               </span>
             </span>
@@ -293,10 +340,13 @@ function DecisionBar({ d }: { d: EtfIntradayPayload }) {
             positions={plan?.positions ?? []}
             orders={plan?.orders ?? []}
             frozen={bud?.frozen}
+            pending={pending?.industries}
           />
           <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[10px] leading-4 text-muted">
             <span>每格 <span className="font-mono tabular-nums text-secondary">{money(bud?.slot_amount)}</span> = 权益 ÷ {slots}</span>
-            <span>空余 <span className="font-mono tabular-nums text-secondary">{free}</span> 格</span>
+            {pending
+              ? <span className="text-warning">0 格可用 · {pending.legs ?? occupied * 2} 条腿待核销</span>
+              : <span>空余 <span className="font-mono tabular-nums text-secondary">{free}</span> 格</span>}
           </div>
         </div>
 
@@ -325,6 +375,90 @@ function DecisionBar({ d }: { d: EtfIntradayPayload }) {
             ) : (
               <span className="text-muted">市场门缺失 —— 只按行业判定</span>
             )}
+          </div>
+          {pending && (
+            <p className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-warning">
+              市场门给的是「许可」，格位给的是「容量」—— 今天两者相反：许可在，容量不在。
+            </p>
+          )}
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
+// ---------- 账本待核销（三方对账） ----------
+/**
+ * 为什么这一条必须在首屏，而且排在市场门前面：
+ * 它是唯一「今天不解决就会漏单」的事。预算说 0 格可用、账户说 100% 国债、意向表说 6 个
+ * 行业 open —— 三个读数各自都合理，只有并排才看得出它们指的是同一批钱。
+ *
+ * 页面不提供「核销」按钮。写账的唯一入口是 `analysis/etf_watch_account.py`：
+ * 页面再开一个写入点，就会出现「页面记的和脚本记的不一样」（本仓母题 #1）。
+ * 这里给的是判据和路径，不是操作。
+ */
+function LedgerBand({ acct }: { acct?: EtfWatchAccount }) {
+  const pf = acct?.meta?.pending_fills
+  if (!pf) return null
+  const legs = pf.legs ?? pf.industries.length * 2
+  const perSlot = pf.industries.length ? Math.round(legs / pf.industries.length) : 1
+  const st = acct?.state
+  const cleared = acct?.meta?.cleared_at
+  const entry = acct?.meta?.entry
+
+  return (
+    <Panel
+      tone="danger"
+      title="账本待核销"
+      hint={`asof ${pf.asof} · ${legs} 条腿 · 账户 ${acct?.asof ?? '--'}`}
+    >
+      <div className="grid gap-4 lg:grid-cols-3 lg:gap-6">
+        <div className="min-w-0">
+          <Label>卡在哪</Label>
+          <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">
+            {legs} 条腿（{pf.industries.length} 个行业 × {perSlot} 只载体）在 {pf.asof} 开盘挂出后，
+            既没有成交到账、也没有作废。系统按「钱可能已经出去了」处理：锁住 {Math.min(pf.industries.length, acct?.meta?.slots ?? 6)} 格，
+            今天计划 0 单，候选全部跳过。
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {pf.industries.map(ind => (
+              <span key={ind} className="rounded-chip border border-warning/40 px-1.5 text-[10px] leading-4 text-warning">
+                {ind}
+              </span>
+            ))}
+          </div>
+          {pf.note && <div className="mt-2 text-[10px] leading-4 text-muted">账本原话：{pf.note}</div>}
+        </div>
+
+        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <Label>为什么账户读数不可信</Label>
+          <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">
+            {cleared
+              ? <>买入记录在 <span className="font-mono tabular-nums">{cleared.replace('T', ' ')}</span> 被清空、现金全额转国债，
+                所以「国债占权益 100%」不是仓位，是清空后的残值。</>
+              : <>持仓表还是空的，但这批腿可能已经成交 —— 空仓只是「没记账」的另一种说法。</>}
+            核销前，腿 1 <span className="font-mono tabular-nums text-foreground">{money(st?.leg1?.value)}</span>、
+            现金 <span className="font-mono tabular-nums text-foreground">{money(st?.cash)}</span>、
+            国债 <span className="font-mono tabular-nums text-foreground">{money(st?.defensive?.value)}</span>
+            这三项只能当占位读数，不能当仓位读数。
+          </p>
+          <p className="mt-1.5 text-[10px] leading-[1.6] text-muted">
+            判据：限价 = 信号日收盘 × {(entry?.cap_pct ?? 3).toFixed(0)}%（{entry?.mode ?? 'next_open_limit'}），
+            当日开盘价 ≤ 限价即成交、按开盘价记。12-04 的 12 条腿要用 12-03 收盘价去比 12-04 开盘价 ——
+            页面没有这两个数，所以页面不替你判。
+          </p>
+        </div>
+
+        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <Label>怎么解（三步，缺一步就还会再锁）</Label>
+          <ol className="mt-1.5 list-inside list-decimal space-y-1 text-[11px] leading-[1.65] text-secondary">
+            <li>按上面的判据逐腿判成交，得到 symbol / shares / price。</li>
+            <li>回写 <code className="text-[10px]">state.leg1.positions</code>，删掉 <code className="text-[10px]">meta.pending_fills</code> —— 格位立刻释放。</li>
+            <li>未成交的腿把对应意向置 <code className="text-[10px]">invalidated</code>：意向还是 <code className="text-[10px]">open</code> 的话，
+              该行业会一直显示「已挂单未成交」，直到 60 日自然过期。</li>
+          </ol>
+          <div className="mt-2 text-[10px] leading-4 text-muted">
+            写账走 <code className="text-[10px]">analysis/etf_watch_account.py</code>；页面不提供回写按钮。
           </div>
         </div>
       </div>
@@ -410,7 +544,7 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
   )
 }
 
-function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
+function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg?: EtfIntradayPrereg }) {
   if (!g || !g.state) return null
   const tone = g.verdict === '空仓' ? 'danger' : g.verdict === '降仓观察' ? 'warn' : 'accent'
   const gap = g.hs300 != null && g.ma60 != null ? (g.hs300 / g.ma60 - 1) * 100 : null
@@ -472,12 +606,26 @@ function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
             )}
           </p>
 
-          {/* 验证状态放在读数下面：它回答的是「这个门靠不靠得住」，不是「今天买不买」 */}
-          {fwd && (
-            <div className="mt-3 border-t border-border/60 pt-2 text-[10px] leading-4 text-muted" title={fwd.read_policy}>
-              <span className="text-secondary">前瞻影子账</span>
-              {' '}· {fwd.status === 'COLLECTING' ? '采集中' : fwd.status === 'DECIDED' ? '已裁决' : '异常'}
-              {' '}· 目标组 {fwd.target.progress} 月 · 对照组 {fwd.control.progress} 月
+          {/* 两条验证线放在读数下面并排：都在回答「这个结论靠不靠得住」，不是「今天买不买」。
+              前一条管市场门（五档 regime），后一条管仓位配置（20 日 vs 3+3）。 */}
+          {(fwd || prereg) && (
+            <div className="mt-3 space-y-1 border-t border-border/60 pt-2 text-[10px] leading-4 text-muted">
+              {fwd && (
+                <div title={fwd.read_policy}>
+                  <span className="text-secondary">前瞻影子账</span>
+                  {' '}· {fwd.status === 'COLLECTING' ? '采集中' : fwd.status === 'DECIDED' ? '已裁决' : '异常'}
+                  {' '}· 目标组 {fwd.target.progress} 月 · 对照组 {fwd.control.progress} 月
+                </div>
+              )}
+              {prereg && (
+                <div>
+                  <span className="text-secondary">前向预注册</span>
+                  {' '}· 全 20 日 vs 3+3 · {prereg.forward?.status === 'DECIDED' ? '已裁决' : '采集中'}
+                  {' '}· <span className="font-mono tabular-nums">{prereg.forward?.progress ?? prereg.forward_progress ?? '--'}</span> 簇
+                  {' '}· 最早 {prereg.forward?.evaluation_after ?? prereg.evaluation_after}
+                  {' '}<a href="#rules" className="text-accent hover:underline">对照表 →</a>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -710,14 +858,17 @@ function CandidateCard({
 }
 
 // ---------- 视图 1：今天 ----------
-function TodayView({ d, holdings, onPreview }: {
+function TodayView({ d, acct, prereg, holdings, onPreview }: {
   d: EtfIntradayPayload
+  acct?: EtfWatchAccount
+  prereg?: EtfIntradayPrereg
   holdings: Record<string, { codes: string[]; names: string[] }> | undefined
   onPreview: (symbol: string, name?: string) => void
 }) {
   const t = d.today
   const plan = d.strategy
   const bud = plan?.budget
+  const pending = acct?.meta?.pending_fills
 
   const actionable = useMemo(
     () => t.rows.filter(isActionable).sort((a, b) => verdictRank(a) - verdictRank(b) || a.dd - b.dd),
@@ -743,16 +894,17 @@ function TodayView({ d, holdings, onPreview }: {
 
   return (
     <div className="space-y-6">
-      <DecisionBar d={d} />
+      <DecisionBar d={d} acct={acct} />
+      <LedgerBand acct={acct} />
 
-      {bud?.frozen && (
+      {bud?.frozen && !pending && (
         <Callout tone="warn" icon={AlertTriangle} className="max-w-[100ch]">
           <b>冻结只锁仓位，不锁判断。</b>
           候选照常扫描、主张照常建档，只是不开新格 —— 今天下面的卡片仍然要读，明天解冻后它们就是第一批可执行的对象。
         </Callout>
       )}
 
-      <MarketGate g={d.market_gate} />
+      <MarketGate g={d.market_gate} prereg={prereg} />
 
       <SectionHeading
         no="01"
@@ -905,16 +1057,42 @@ function TodayView({ d, holdings, onPreview }: {
   )
 }
 
+/** 小数 → 百分数（预注册基线一律以小数存：0.0739 = 7.39%）。 */
+function pct1(v: number | null | undefined, digits = 1) {
+  if (v == null || Number.isNaN(v)) return '--'
+  return `${(v * 100).toFixed(digits)}%`
+}
+
+/** OOS 干跑只作基线、不作证据 —— 这一行必须写清楚，否则它会被当成「3+3 输过」的证据。 */
+function oosLine(p: EtfIntradayPrereg): string | null {
+  const e = p.oos_dry_run?.early
+  const l = p.oos_dry_run?.late
+  const ea = e?.all20
+  const e3 = e?.['3+3']
+  const la = l?.all20
+  const l3 = l?.['3+3']
+  if (!ea || !e3 || !la || !l3) return null
+  const lateCost = (la.ann - l3.ann) * 100
+  return `OOS 干跑（按簇 ${p.oos_split_cluster ?? '--'} 切前后半）：早期 3+3 的回撤反而更深（${pct1(e3.mdd)} vs ${pct1(ea.mdd)}），`
+    + `晚期更好（${pct1(l3.mdd)} vs ${pct1(la.mdd)}）但年化代价 ${lateCost.toFixed(2)}pp 超预算 —— `
+    + '干跑只作基线，不作证据；证据是前向 ≥3 簇。'
+}
+
 // ---------- 视图 2：规则 ----------
 const LEVEL_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
   已采纳: 'accent', 已验证: undefined, 待验证: 'warn', 禁止: 'danger',
 }
 
-function RulesView({ d }: { d: EtfIntradayPayload }) {
+function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatchAccount; prereg?: EtfIntradayPrereg }) {
   const plan = d.strategy
   const res = d.research.strategy?.data
   const bud = plan?.budget
   const holdDays = plan?.rules?.hold_days ?? 20
+  const pending = acct?.meta?.pending_fills
+  // 收益数字一律从预注册基线读：写死的那种「依据」会随重跑悄悄变成假话。
+  const base20 = prereg?.baseline?.all20
+  const base33 = prereg?.baseline?.['3+3']
+  const costBudget = prereg?.cost_budget_pct ?? 1.5
 
   if (!plan && !res) {
     return (
@@ -940,7 +1118,10 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
     {
       rule: '仓位',
       now: '权益 / 6 一格，最多 6 格，剩余买 511010 国债',
-      why: 'JB0 回放 年化 7.78% / MDD −7.72%；档位仓位在 6 个候选时合计 240%，装不下',
+      why: base20
+        ? `JB0 回放（按日盯市、含未平仓）年化 ${pct1(base20.ann)} / MDD ${pct1(base20.mdd)} / 最差 20 日 ${pct1(base20.worst20)}`
+          + `；档位仓位在 6 个候选时合计 240%，装不下`
+        : 'JB0 回放：收益读数以预注册基线为准（协议未落盘时读不到）；档位仓位在 6 个候选时合计 240%，装不下',
       level: '已采纳',
     },
     {
@@ -973,6 +1154,16 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
       why: '14 个排序变量里 13 个月度 CI 含 0；唯一排除 0 的关注度变量过不了多重检验 ⇒ 只当分配规则，不当 alpha',
       level: '待验证',
     },
+    {
+      rule: '分仓',
+      now: '不做 3 核心 + 3 卫星；维持全 20 日',
+      why: base33 && base20
+        ? `3+3 年化 ${pct1(base33.ann)}（比全 20 日少 ${((base20.ann - base33.ann) * 100).toFixed(1)}pp）`
+          + `换回撤 ${pct1(base33.mdd)}（改善 ${((base33.mdd - base20.mdd) * 100).toFixed(1)}pp）；`
+          + `但账户层配置排序在去一簇/半样本下只有 42–62% 支持 ⇒ 不可识别，等前向 ${prereg?.required_clusters ?? 3} 簇`
+        : `3+3 的尾部优势在去一簇检验里 42–62%，接近随机 ⇒ 不切换，等前向 ${prereg?.required_clusters ?? 3} 簇`,
+      level: '待验证',
+    },
   ]
 
   return (
@@ -981,6 +1172,10 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
         <b>只有一个策略：JB0。六格等权、固定 20 个交易日、剩余资金买国债。</b>
         它和账户（<code className="text-[11px]">data/etf_watch/account.json</code>）跑同一套规则；
         页面的「档位」只表达期望持有期，仓位由「还剩几格」决定。
+        <span className="mt-1 block text-muted">
+          参数已冻结（2026-12-05）：账户层的配置排序在 8 个簇下去一簇/半样本只有 42–62% 支持，
+          <b className="text-foreground">不可识别</b> —— 继续切回测是在拟合噪声，所以规则不再调，只等预注册实验。
+        </span>
       </Callout>
 
       {plan?.error && (
@@ -1004,7 +1199,9 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
             {
               label: '国债（剩余资金）',
               value: money(plan?.defensive?.value ?? 0),
-              sub: plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
+              sub: pending
+                ? `待核销 ${pending.legs ?? '?'} 条腿 · 读数失真`
+                : plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
             },
           ]}
         />
@@ -1041,8 +1238,8 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
         })}
       </div>
 
-      <SectionHeading no="02" title="六条规则与证据等级" right="已采纳 = 账户在执行；禁止 = 不要加回来" />
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <SectionHeading no="02" title="规则与证据等级" right="已采纳 = 账户在执行；禁止 = 不要加回来" />
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {rules.map(r => (
           <div key={r.rule} className="flex flex-col rounded-card border border-border bg-surface/70 p-3">
             <div className="flex items-center justify-between gap-2">
@@ -1055,7 +1252,17 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
         ))}
       </div>
 
-      <SectionHeading no="03" title="执行卡" right="开仓用早盘，不做日内 T" />
+      <SectionHeading
+        no="03"
+        title="前向预注册：全 20 日 vs 3 核心 + 3 卫星"
+        right={prereg ? `协议 ${prereg.protocol_sha256.slice(0, 8)} · 封签 ${prereg.registered_at}` : '协议未落盘'}
+        lead="这一节回答「这套配置该不该换」，不回答「今天做什么」。规则先写死、样本后进来，收集期不输出收益 —— 否则「边看边改口径」会让两年白等。"
+      />
+      <div className="mt-3">
+        <PreregPanel p={prereg} costBudget={costBudget} />
+      </div>
+
+      <SectionHeading no="04" title="执行卡" right="开仓用早盘，不做日内 T" />
       <Panel className="mt-3" flush>
         <table className="w-full">
           <thead>
@@ -1079,7 +1286,7 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
         </table>
       </Panel>
 
-      <SectionHeading no="04" title="挂单：低吸阶梯" right="maker · 以开盘价向下挂" />
+      <SectionHeading no="05" title="挂单：低吸阶梯" right="maker · 以开盘价向下挂" />
       <Panel className="mt-3" flush>
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -1120,6 +1327,156 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
         </div>
       </Panel>
     </div>
+  )
+}
+
+// ---------- 前向预注册 ----------
+/**
+ * 预注册实验「全 20 日 vs 3 核心 + 3 卫星」。
+ *
+ * 页面在这里只做两件事，都不许省：
+ *   1) 把「判据」写在「结果」旁边 —— MDD 与最差 20 日同日期配对，年化代价 ≤ 1.5pp；
+ *      只写基线数字不写判据，读者会拿年化高低当唯一标准，从而得出「3+3 更差」的反向结论；
+ *   2) 写明「收集期不输出收益」—— 这是这一整套东西唯一防住「边看边改口径」的机制。
+ */
+function PreregPanel({ p, costBudget }: { p?: EtfIntradayPrereg; costBudget: number }) {
+  if (!p) {
+    return (
+      <Panel flush>
+        <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted">
+          还没有预注册协议：先跑 <code className="text-[10px]">analysis/etf_prereg_20_vs_3x3.py</code> 封签，
+          再由盘后任务 <code className="text-[10px]">etf_prereg_forward.py</code> 收账。
+          协议不在，就不要拿回测结论当「已验证」。
+        </div>
+      </Panel>
+    )
+  }
+  const fwd = p.forward
+  const status = fwd?.status ?? p.status
+  const decided = status === 'DECIDED'
+  const progress = fwd?.progress ?? p.forward_progress ?? '--'
+  const [doneRaw, totalRaw] = progress.split('/')
+  const done = Number.parseInt(doneRaw, 10) || 0
+  const total = Number.parseInt(totalRaw, 10) || fwd?.required_clusters || p.required_clusters
+  const all20 = p.baseline?.all20
+  const sat33 = p.baseline?.['3+3']
+  const vd = p.verdict
+  const oos = oosLine(p)
+
+  // 差列：三个指标都是「越大越好」（回撤是负数，越接近 0 越好），所以正 = 改善、负 = 代价。
+  const delta = (a?: number, b?: number, opt?: { digits?: number; scale?: number; unit?: string }) => {
+    if (a == null || b == null) return null
+    const digits = opt?.digits ?? 1
+    const unit = opt?.unit ?? 'pp'
+    const d = (b - a) * (opt?.scale ?? 100)
+    const tone = d > 0 ? 'text-accent' : d < 0 ? 'text-warning' : 'text-muted'
+    return <span className={cn('font-mono tabular-nums', tone)}>{d > 0 ? '+' : ''}{d.toFixed(digits)}{unit}</span>
+  }
+
+  return (
+    <Panel title="实验账本" hint={`asof ${fwd?.asof ?? p.forward_start} · 7 年全样本基线 · 前向 ${status}`}>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-6">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Badge tone={decided ? 'accent' : 'warn'} variant="dot">{decided ? '已裁决' : 'COLLECTING'}</Badge>
+            <span className="text-[10px] leading-4 text-muted">收集期不输出收益 —— 防「边看边改口径」</span>
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="font-mono text-[22px] font-semibold leading-none tabular-nums text-foreground">{progress}</span>
+            <span className="text-[11px] leading-4 text-muted">簇 · 需 {total} 个新簇全部结算到 200 日</span>
+          </div>
+          <div className="mt-2 flex gap-1" aria-hidden>
+            {Array.from({ length: total }, (_, i) => (
+              <span key={i} className={cn('h-2 flex-1 rounded-[1px]', i < done ? 'bg-accent' : 'bg-border')} />
+            ))}
+          </div>
+
+          <dl className="mt-3 space-y-1 text-[10px] leading-4">
+            <div className="flex gap-2">
+              <dt className="w-[52px] shrink-0 text-muted">起始</dt>
+              <dd className="font-mono tabular-nums text-secondary">{fwd?.forward_start ?? p.forward_start}</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="w-[52px] shrink-0 text-muted">最早评估</dt>
+              <dd className="text-secondary">{fwd?.evaluation_after ?? p.evaluation_after}</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="w-[52px] shrink-0 text-muted">暂停线</dt>
+              <dd className="text-secondary">任一配置单簇回撤 &gt; 15% → 暂停等复核</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="w-[52px] shrink-0 text-muted">协议</dt>
+              <dd className="break-all font-mono text-muted">{p.protocol_sha256}</dd>
+            </div>
+          </dl>
+
+          <div className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.65] text-muted">
+            判决条件：3+3 的 <b className="text-foreground">MDD 与最差 20 日</b>（同日期配对）都优于全 20 日，
+            且年化 ≥ 全 20 日 − {costBudget}pp。
+            {vd && (
+              <>
+                {' '}封签时的裁决{' '}
+                <span className="font-mono">
+                  tail {vd.tail_ok ? '✓' : '✗'} · cost {vd.cost_ok ? '✓' : '✗'} · switch {vd.switch ? '✓' : '✗'}
+                </span>
+                {' → '}
+                <b className="text-foreground">{p.decision === 'keep_all20' ? '维持全 20 日' : (p.decision ?? '--')}</b>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <Th align="left">指标</Th>
+                <Th>全 20 日 · 现行</Th>
+                <Th>3 核心 + 3 卫星</Th>
+                <Th>差</Th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <Td align="left">年化</Td>
+                <Td>{pct1(all20?.ann)}</Td>
+                <Td>{pct1(sat33?.ann)}</Td>
+                <Td>{delta(all20?.ann, sat33?.ann)}</Td>
+              </tr>
+              <tr>
+                <Td align="left">最大回撤</Td>
+                <Td>{pct1(all20?.mdd)}</Td>
+                <Td>{pct1(sat33?.mdd)}</Td>
+                <Td>{delta(all20?.mdd, sat33?.mdd)}</Td>
+              </tr>
+              <tr>
+                <Td align="left">最差 20 日</Td>
+                <Td>{pct1(all20?.worst20)}</Td>
+                <Td>{pct1(sat33?.worst20)}</Td>
+                <Td>{delta(all20?.worst20, sat33?.worst20)}</Td>
+              </tr>
+              <tr>
+                <Td align="left">年化 / |MDD|</Td>
+                <Td>{all20?.ratio?.toFixed(3) ?? '--'}</Td>
+                <Td>{sat33?.ratio?.toFixed(3) ?? '--'}</Td>
+                <Td>{delta(all20?.ratio, sat33?.ratio, { digits: 3, scale: 1, unit: '' })}</Td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="mt-2 space-y-1 text-[10px] leading-[1.65] text-muted">
+            <div>
+              全样本基线才 {all20?.years?.toFixed(1) ?? '--'} 年：<b className="text-foreground">差列的正负不是显著性</b>，
+              是「要收益还是要尾部」的代价表。3+3 买到的是尾部，不是收益。
+            </div>
+            {oos && <div>{oos}</div>}
+            <div>
+              两种口径别混：本节每事件 1 载体（预注册口径），账户 live 是每行业拆 2 载体 —— 所以这里的年化
+              不会等于账户实际收益。
+            </div>
+          </div>
+        </div>
+      </div>
+    </Panel>
   )
 }
 
@@ -1280,8 +1637,11 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
         })}
       </div>
       <div className="border-t border-border pt-2 text-[11px] leading-[1.7] text-muted">
-        最好的是「趋势↑ · 周期小」（F2 通过后 +6.7%），不是「趋势↑ · 周期大」（−4.2%）。
+        四个象限里只有「趋势↑ · 周期小」为正（F2 通过后 +6.7%），「趋势↑ · 周期大」是 −4.2%。
+        但这个 +6.7% 是 6 个行业「先各自取中位数、再取中位数」得来的 —— 去掉银行、煤炭、军工里的任意一个就翻负（−1.1%）。
+        它支撑「哪些象限能做」，<b className="text-foreground">不支撑</b>「分散了就更安全」：6 个行业涨跌同源，一次下注而已。
         低波行业的高波是流动性冲击、会修复；高波行业的高波是产业周期，不会在 20 日内修复。
+        <span className="ml-1 text-muted/80">（研究快照，不随行情更新）</span>
       </div>
     </div>
   )
@@ -1310,7 +1670,7 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
         </div>
       </Panel>
 
-      <Panel title="局限" hint="读结论前先看这四条">
+      <Panel title="局限" hint="读结论前先看这六条">
         <ol className="list-inside list-decimal space-y-2 px-1 py-1 text-[12px] leading-relaxed text-muted">
           <li>
             <b className="text-foreground">5min 样本短。</b>2026-08 之前每只每天只有 10–19 根 bar；
@@ -1321,11 +1681,21 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
             持有期与止损只能读方向，不能读显著性。
           </li>
           <li>
+            <b className="text-foreground">账户口径 ≠ 回放口径。</b>7.39% / −18.05% 是按日盯市、含未平仓的
+            7 年回放；账本上的数只在事实账核销后才对得上。回撤正在发生：峰值 2026-08-18，谷底 11-26，
+            跌了 66 个交易日，12-04 仍距峰值 −5.36%。
+          </li>
+          <li>
+            <b className="text-foreground">「不止损更好」是分母错误。</b>按每笔算不止损多赚 27%，按
+            <b className="text-foreground">槽位日</b>算只多 1% —— 账户稀缺的是格位天数，不是单笔期望。
+          </li>
+          <li>
             <b className="text-foreground">研究数字是快照。</b>四象限、载体、持有期来自
             <code className="text-[11px]"> _diag_*.py</code>，不随行情更新；要更新得重跑对应脚本。
           </li>
           <li>
-            <b className="text-foreground">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例更高。
+            <b className="text-foreground">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例更高
+            （200 日档全池测试：中位 −208bp、胜率 37.8%、43.5% 跌下去再没回来）。
           </li>
         </ol>
       </Panel>
@@ -1366,6 +1736,21 @@ export function EtfIntraday() {
   const { data: holdings } = useQuery({
     queryKey: QK.etfIntradayHoldings,
     queryFn: api.etfIntradayHoldings,
+    staleTime: 30 * 60_000,
+    retry: false,
+  })
+  // 账户快照：只为一个字段而读 —— `meta.pending_fills`。它在与不在，决定首屏是
+  // 「今天开几格」还是「格位被 12 条腿锁着」。读失败不影响其余视图（候选与规则仍可读）。
+  const { data: acct } = useQuery({
+    queryKey: QK.etfWatchAccount,
+    queryFn: () => api.etfWatchAccount(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  // 前向预注册：协议 + 基线 + 进度。404 = 还没封签，页面降级为一句提示，不报错。
+  const { data: prereg } = useQuery({
+    queryKey: QK.etfIntradayPrereg,
+    queryFn: () => api.etfIntradayPrereg(),
     staleTime: 30 * 60_000,
     retry: false,
   })
@@ -1431,9 +1816,15 @@ export function EtfIntraday() {
       {data && !isLoading && (
         <>
           {tab === 'today' && (
-            <TodayView d={data} holdings={holdings?.items} onPreview={(s, n) => setPreview({ symbol: s, name: n })} />
+            <TodayView
+              d={data}
+              acct={acct}
+              prereg={prereg}
+              holdings={holdings?.items}
+              onPreview={(s, n) => setPreview({ symbol: s, name: n })}
+            />
           )}
-          {tab === 'rules' && <RulesView d={data} />}
+          {tab === 'rules' && <RulesView d={data} acct={acct} prereg={prereg} />}
           {tab === 'map' && <MapView d={data} />}
           {tab === 'data' && <DataView d={data} />}
         </>

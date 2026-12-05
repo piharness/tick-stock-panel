@@ -4329,6 +4329,7 @@ export const api = {
   etfWatch: () => request<EtfWatchPayload>('/api/etf-watch', { quiet: true }),
   etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
   etfIntradayHoldings: () => request<EtfHoldingsPayload>('/api/etf-intraday/holdings', { quiet: true }),
+  etfIntradayPrereg: () => request<EtfIntradayPrereg>('/api/etf-intraday/prereg', { quiet: true }),
   etfWatchReplay: () => request<EtfWatchReplay>('/api/etf-watch/replay', { quiet: true }),
   /** 已冻结快照的日期列表（时间选择器的选项来源）。 */
   etfWatchDays: () => request<{ days: string[] }>('/api/etf-watch/days', { quiet: true }),
@@ -7542,6 +7543,14 @@ export interface EtfWatchAccount {
     entry?: { mode: string; cap_pct: number; valid_until: string; note: string }
     /** 段首口径（2026-11-28）：只有账户脚本这一份，页面不自己推。 */
     segment?: { definition: string; ledger_is_not?: string }
+    /** 账户被人工清空买入记录的时点。存在 = `state.leg1` 与 `defensive` 已不代表真实仓位。 */
+    cleared_at?: string
+    cleared_note?: string
+    /**
+     * 待回写的事实账：已挂出的腿还没核销（symbol/shares/price 未记）。
+     * 存在 = 账户读数不可全信、`etf_strategy` 会锁住新格；回写后本字段被删除。
+     */
+    pending_fills?: { asof: string; legs: number; industries: string[]; note?: string }
   }
   asof: string
   /**
@@ -8136,4 +8145,62 @@ export interface EtfHoldingsPayload {
   built_at: string
   source: string
   items: Record<string, EtfHoldingItem>
+}
+
+// ===== 前向预注册实验「全 20 日 vs 3 核心 + 3 卫星」=====
+// 协议与进度是两个文件、两个产出脚本；后端合成一份给页面。页面只读，不重算。
+export interface EtfPreregMetrics {
+  /** 年化（小数：0.0739 = 7.39%）。 */
+  ann: number
+  /** 最大回撤（负数）。 */
+  mdd: number
+  /** 最差 20 日滚动收益（负数）。 */
+  worst20: number
+  ratio: number
+  years: number
+}
+
+export interface EtfPreregForward {
+  asof: string
+  built_at?: string
+  status: string
+  protocol_sha256?: string
+  forward_start?: string
+  required_clusters?: number
+  /** 「2027-12-05 或 ≥3 个新簇（取较晚）」这类描述，页面原文展示。 */
+  evaluation_after?: string
+  events?: number
+  settled20?: number
+  settled200?: number
+  excluded?: number
+  closed_clusters?: number
+  /** 「0/3」。 */
+  progress?: string
+  corrupt_lines?: number
+  decision?: string | null
+}
+
+export interface EtfIntradayPrereg {
+  registered_at: string
+  status: string
+  required_clusters: number
+  evaluation_after: string
+  forward_start: string
+  protocol: string
+  /** 协议封签哈希：改一个字对不上，这是「不中途改口径」的唯一证据。 */
+  protocol_sha256: string
+  configs: Record<string, string>
+  /** 年化代价预算（百分点）。 */
+  cost_budget_pct: number
+  /** 全样本基线：all20 / 3+3。页面上的收益数字一律从这来，不写死。 */
+  baseline: Record<string, EtfPreregMetrics>
+  /** OOS 干跑按哪个簇切前后半样本（只作基线，不作证据）。 */
+  oos_split_cluster?: number
+  oos_dry_run?: Record<string, Record<string, EtfPreregMetrics>>
+  verdict?: { tail_ok: boolean; cost_ok: boolean; switch: boolean }
+  decision?: string | null
+  note?: string
+  forward_progress?: string
+  /** 后端合成：进度文件缺席时为 null（协议已封签、尚未开始收账）。 */
+  forward: EtfPreregForward | null
 }

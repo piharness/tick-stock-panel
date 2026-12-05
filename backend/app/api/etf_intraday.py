@@ -8,6 +8,8 @@
 /etf-watch 与 /regime 都踩过）。口径的唯一定义点在 analysis 脚本。
 
 GET /api/etf-intraday → 最新一份读数（含 data_date / daily_last / lag_sessions）
+GET /api/etf-intraday/holdings → ETF 前十大重仓股
+GET /api/etf-intraday/prereg → 前向预注册实验（协议 + 基线 + 进度）
 """
 from __future__ import annotations
 
@@ -69,3 +71,30 @@ def get_holdings(request: Request) -> dict:
     """
     return _load(_root(request) / "etf_intraday" / "holdings.json",
                  "ETF 前十大重仓股", "analysis/etf_holdings.py")
+
+
+@router.get("/prereg")
+def get_prereg(request: Request) -> dict:
+    """前向预注册实验「全 20 日 vs 3 核心 + 3 卫星」。
+
+    为什么单独端点、不去改 `latest.json` 的产出脚本：协议是**封签的**
+    （sha256 先写死，样本进来后才谈结论），它的产出者是独立盘后任务
+    `analysis/etf_prereg_forward.py`，与 `etf_intraday.py` 无关。把它塞进
+    latest.json 会让「协议」与「日读数」共用一次构建，协议就随行情改写了 ——
+    那正是预注册要防的「边看边改口径」。
+
+    两个文件、两种时点：
+      - `etf_watch/prereg_20_vs_3x3.json`：协议、基线、OOS 干跑、预注册裁决（封签时写）；
+      - `etf_watch/prereg_20_vs_3x3_forward.json`：前向进度（盘后任务每次刷新）。
+    协议缺失 = 没有实验（404）；进度缺失 = 还没开始收账，**不是错误**，
+    封签落盘与第一次记账本来就是两个时点。
+    """
+    root = _root(request)
+    proto_path = root / "etf_watch" / "prereg_20_vs_3x3.json"
+    proto = _load(proto_path, "前向预注册协议",
+                  "analysis/etf_prereg_20_vs_3x3.py")
+    out = dict(proto)
+    fwd_path = root / "etf_watch" / "prereg_20_vs_3x3_forward.json"
+    out["forward"] = _load(fwd_path, "前向预注册进度",
+                           "analysis/etf_prereg_forward.py") if fwd_path.exists() else None
+    return out

@@ -127,3 +127,70 @@ def test_two_endpoints_do_not_evict_each_other(tmp_path: Path):
     assert c.get("/api/etf-intraday").status_code == 200
     assert c.get("/api/etf-intraday/holdings").status_code == 200
     assert {k: v[0] for k, v in etf_intraday._cache.items()} == stamps
+
+
+# ---------- 前向预注册（GET /api/etf-intraday/prereg） ----------
+def _prereg_payload() -> dict:
+    return {
+        "registered_at": "2026-12-05 19:28:17",
+        "status": "COLLECTING",
+        "required_clusters": 3,
+        "evaluation_after": "2027-12-05 或 ≥3 个新簇（取较晚）",
+        "forward_start": "2026-12-05",
+        "protocol_sha256": "a193f24708b6",
+        "baseline": {"all20": {"ann": 0.0739, "mdd": -0.1805}},
+    }
+
+
+def _forward_payload() -> dict:
+    return {"asof": "2026-12-04", "status": "COLLECTING", "progress": "0/3",
+            "required_clusters": 3, "evaluation_after": "2027-12-05"}
+
+
+def test_prereg_merges_protocol_and_forward(tmp_path: Path):
+    root = tmp_path / "etf_watch"
+    root.mkdir()
+    (root / "prereg_20_vs_3x3.json").write_text(
+        json.dumps(_prereg_payload(), ensure_ascii=False), encoding="utf-8")
+    (root / "prereg_20_vs_3x3_forward.json").write_text(
+        json.dumps(_forward_payload(), ensure_ascii=False), encoding="utf-8")
+
+    body = _client(tmp_path).get("/api/etf-intraday/prereg").json()
+    # 协议字段原样透传（不补、不改），进度挂在 forward 下
+    for k, v in _prereg_payload().items():
+        assert body[k] == v
+    assert body["forward"]["progress"] == "0/3"
+
+
+def test_prereg_without_forward_is_200_not_404(tmp_path: Path):
+    """封签落盘与第一次收账是两个时点：只有协议时必须 200 + forward=None。
+
+    这里若返回 404，页面会把「实验还没开始收账」显示成「实验不存在」。
+    """
+    root = tmp_path / "etf_watch"
+    root.mkdir()
+    (root / "prereg_20_vs_3x3.json").write_text(
+        json.dumps(_prereg_payload(), ensure_ascii=False), encoding="utf-8")
+
+    r = _client(tmp_path).get("/api/etf-intraday/prereg")
+    assert r.status_code == 200
+    assert r.json()["forward"] is None
+
+
+def test_prereg_missing_protocol_hints_own_script(tmp_path: Path):
+    r = _client(tmp_path).get("/api/etf-intraday/prereg")
+    assert r.status_code == 404
+    detail = r.json()["detail"]
+    assert "etf_prereg_20_vs_3x3.py" in detail  # 指向封签脚本，不是 etf_intraday.py
+
+
+def test_prereg_bad_forward_json_500(tmp_path: Path):
+    root = tmp_path / "etf_watch"
+    root.mkdir()
+    (root / "prereg_20_vs_3x3.json").write_text(
+        json.dumps(_prereg_payload(), ensure_ascii=False), encoding="utf-8")
+    (root / "prereg_20_vs_3x3_forward.json").write_text("{broken", encoding="utf-8")
+
+    r = _client(tmp_path).get("/api/etf-intraday/prereg")
+    assert r.status_code == 500
+    assert "合法 JSON" in r.json()["detail"]
