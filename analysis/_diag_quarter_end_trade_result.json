@@ -1,0 +1,136 @@
+{
+  "tradeability": {
+    "hold_1d_to_T1": {
+      "qend_bp": 149.9,
+      "qend_t": 3.204,
+      "qend_pos": 46,
+      "qend_n": 59,
+      "nonqend_bp": 13.3,
+      "diff_bp": 136.6
+    },
+    "hold_3d_to_T1": {
+      "qend_bp": 96.2,
+      "qend_t": 1.326,
+      "qend_pos": 43,
+      "qend_n": 59,
+      "nonqend_bp": 29.9,
+      "diff_bp": 66.3
+    },
+    "hold_5d_to_T1": {
+      "qend_bp": 89.0,
+      "qend_t": 1.049,
+      "qend_pos": 36,
+      "qend_n": 59,
+      "nonqend_bp": 44.9,
+      "diff_bp": 44.0
+    },
+    "hold_10d_to_T1": {
+      "qend_bp": 58.4,
+      "qend_t": 0.577,
+      "qend_pos": 35,
+      "qend_n": 59,
+      "nonqend_bp": 82.1,
+      "diff_bp": -23.8
+    }
+  },
+  "by_year": {},
+  "by_year_T_ret1": [
+    {
+      "year": 2012,
+      "mean_bp": 85.5,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2013,
+      "mean_bp": 29.3,
+      "n_qend": 4,
+      "n_pos": 2
+    },
+    {
+      "year": 2014,
+      "mean_bp": 53.7,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2015,
+      "mean_bp": 109.4,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2016,
+      "mean_bp": 30.6,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2017,
+      "mean_bp": 51.0,
+      "n_qend": 4,
+      "n_pos": 4
+    },
+    {
+      "year": 2018,
+      "mean_bp": 144.5,
+      "n_qend": 4,
+      "n_pos": 4
+    },
+    {
+      "year": 2019,
+      "mean_bp": 22.2,
+      "n_qend": 4,
+      "n_pos": 2
+    },
+    {
+      "year": 2020,
+      "mean_bp": 68.9,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2021,
+      "mean_bp": 93.9,
+      "n_qend": 4,
+      "n_pos": 4
+    },
+    {
+      "year": 2022,
+      "mean_bp": -0.1,
+      "n_qend": 4,
+      "n_pos": 2
+    },
+    {
+      "year": 2023,
+      "mean_bp": 115.7,
+      "n_qend": 4,
+      "n_pos": 4
+    },
+    {
+      "year": 2024,
+      "mean_bp": 272.1,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2025,
+      "mean_bp": 17.8,
+      "n_qend": 4,
+      "n_pos": 3
+    },
+    {
+      "year": 2026,
+      "mean_bp": -10.0,
+      "n_qend": 3,
+      "n_pos": 1
+    }
+  ],
+  "T_ret1_summary": {
+    "n_qend": 59,
+    "mean_bp": 73.7,
+    "median_bp": 59.4,
+    "n_pos": 44,
+    "t": 3.023
+  }
+}

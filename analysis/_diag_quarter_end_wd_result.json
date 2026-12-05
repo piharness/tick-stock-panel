@@ -1,0 +1,34 @@
+{
+  "qend_T": {
+    "ret1_ew_bp": 73.7,
+    "ret1_ew_t": 3.023,
+    "ret1_vw_bp": 71.5,
+    "ret1_vw_t": 3.376
+  },
+  "nonqend": {
+    "ret1_ew_bp": 6.2,
+    "ret1_ew_t": 2.117,
+    "ret1_vw_bp": NaN,
+    "ret1_vw_t": NaN
+  },
+  "window_dressing": {
+    "cap0": {
+      "qend_T_intraday_bp": 68.7,
+      "nonqend_intraday_bp": 18.6,
+      "qend_T1_overnight_bp": 46.5,
+      "nonqend_overnight_bp": -11.0
+    },
+    "cap1": {
+      "qend_T_intraday_bp": 67.6,
+      "nonqend_intraday_bp": 15.5,
+      "qend_T1_overnight_bp": 45.4,
+      "nonqend_overnight_bp": -11.4
+    },
+    "cap2": {
+      "qend_T_intraday_bp": 66.7,
+      "nonqend_intraday_bp": 13.0,
+      "qend_T1_overnight_bp": 46.9,
+      "nonqend_overnight_bp": -10.0
+    }
+  }
+}

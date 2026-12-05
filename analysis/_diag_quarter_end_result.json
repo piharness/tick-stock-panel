@@ -1,0 +1,70 @@
+{
+  "panel": {
+    "rows": 13007774,
+    "dates": [
+      "2012-01-04",
+      "2026-11-23"
+    ],
+    "symbols": 5582,
+    "n_qend_days": 59
+  },
+  "Q1_calendar": {
+    "qend_T_ret1_bp": 73.7,
+    "qend_T_ret1_t": 3.023,
+    "qend_next_ret1_bp": 73.2,
+    "qend_next_ret1_t": 2.337,
+    "nonqend_ret1_bp": 6.2,
+    "n_qend": 59
+  },
+  "Q2_float_taking": {
+    "qend": {
+      "n_days": 58,
+      "d_ret5_mean": 429.9,
+      "d_ret5_pos": 57,
+      "d_exc5_mean": -67.4,
+      "d_exc5_pos": 22,
+      "d_ret5_t": 12.149,
+      "d_exc5_t": -1.949
+    },
+    "nonqend": {
+      "n_days": 3496,
+      "d_ret5_mean": 438.5,
+      "d_ret5_pos": 3343,
+      "d_exc5_mean": -46.2,
+      "d_exc5_pos": 1475,
+      "d_ret5_t": 83.951,
+      "d_exc5_t": -10.22
+    }
+  },
+  "Q3_dec_vs_quarter": {
+    "dec": {
+      "n_qend": 14,
+      "d_exc5_mean": -167.4,
+      "d_exc5_t": -2.244,
+      "d_ret5_mean": 396.4
+    },
+    "qm": {
+      "n_qend": 44,
+      "d_exc5_mean": -35.6,
+      "d_exc5_t": -0.932,
+      "d_ret5_mean": 440.5
+    }
+  },
+  "Q4_smallcap": {
+    "cap0": {
+      "d_exc5_mean": -89.4,
+      "d_exc5_t": -2.752,
+      "n_qend": 58
+    },
+    "cap1": {
+      "d_exc5_mean": -68.1,
+      "d_exc5_t": -2.045,
+      "n_qend": 58
+    },
+    "cap2": {
+      "d_exc5_mean": -67.4,
+      "d_exc5_t": -1.529,
+      "n_qend": 58
+    }
+  }
+}
