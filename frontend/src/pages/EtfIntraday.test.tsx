@@ -128,6 +128,8 @@ function payload(): EtfIntradayPayload {
 // 两个可缺席的读：默认不在，专门用例里再放进来。
 let mockAccount: EtfWatchAccount | null = null
 let mockPrereg: EtfIntradayPrereg | null = null
+/** 覆盖 payload：默认用构造的 payload()，个别用例改到「已核销满仓」的形状。 */
+let mockPayload: EtfIntradayPayload | null = null
 
 /** 12 条腿待核销的账户快照 —— 2026-12-04 的真实形状（已清空买入记录、现金全转国债）。 */
 function accountWithPending(): EtfWatchAccount {
@@ -208,7 +210,7 @@ function preregPayload(): EtfIntradayPrereg {
 
 vi.mock('@/lib/api', () => ({
   api: {
-    etfIntraday: async () => payload(),
+    etfIntraday: async () => mockPayload ?? payload(),
     etfIntradayHoldings: async () => ({ items: {} }),
     // 账户与前向预注册是「可缺席」的读：不在时页面必须优雅降级（today 仍可读、规则页给提示）。
     etfWatchAccount: async () => {
@@ -233,6 +235,7 @@ beforeEach(() => {
   window.location.hash = ''
   mockAccount = null
   mockPrereg = null
+  mockPayload = null
 })
 
 afterEach(() => {
@@ -351,4 +354,50 @@ it('预注册缺席时规则页给降级提示，而不是留一块空白', asyn
   await render()
   expect(host.textContent).toContain('还没有预注册协议')
   expect(host.textContent).toContain('规则与证据等级')
+})
+
+/** 已核销的账户：12 条腿入账、pump 已删、现金是零头。 */
+function accountSettled(): EtfWatchAccount {
+  const a = accountWithPending()
+  delete a.meta.pending_fills
+  a.meta.settled_at = '2026-12-05T20:22:00'
+  a.state.leg1 = { value: 579395, positions: [] } as never
+  a.state.cash = 13684.86
+  a.state.defensive = { value: 0, weight: 0 }
+  a.state.equity = 593079.86
+  return a
+}
+
+/** 已核销满仓的 payload：frozen 消失、六格真占用、腿 1 估算值置 0（页面不许用它）。 */
+function payloadSettled(): EtfIntradayPayload {
+  const d = payload()
+  const bud = d.strategy!.budget
+  bud.frozen = undefined
+  bud.used_slots = 6
+  bud.free_slots = 0
+  bud.leg1_value = 0
+  return d
+}
+
+it('核销后满仓不再说「可下注」：候选都在账上，六格全在用', async () => {
+  mockPayload = payloadSettled()
+  mockAccount = accountSettled()
+  await render()
+  const text = host.textContent!
+  expect(text).toContain('个候选 · 已在账上')
+  expect(text).toContain('六格全在用')
+  // 已核销 → 账本条必须消失，否则读者会以为还有 12 条腿没回写
+  expect(text).not.toContain('账本待核销')
+})
+
+it('腿 1 市值读账户事实（57.9 万），不读「格数 × 每格」的估算', async () => {
+  mockPayload = payloadSettled()
+  mockAccount = accountSettled()
+  window.location.hash = '#rules'
+  await render()
+  const text = host.textContent!
+  // account.json 的 leg1.value = 579,395；payload 的 bud.leg1_value 被置成 0
+  expect(text).toContain('57.9 万')
+  // 国债 0 但账上还有零钱：不写出来，读者会以为权益 = 腿 1
+  expect(text).toContain('未投')
 })

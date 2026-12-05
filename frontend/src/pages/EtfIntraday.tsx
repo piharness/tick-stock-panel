@@ -307,6 +307,9 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
   const core = d.today.counts['核心'] ?? 0
   const sat = d.today.counts['卫星'] ?? 0
   const free = bud?.free_slots ?? 0
+  const planned = plan?.counts?.planned ?? 0
+  // 满仓且无新单：候选与持仓是同一批行业，「可下注」是错的说法（它们已经在账上）。
+  const allHeld = !pending && free === 0 && planned === 0
   // 待核销的行业按「一格一个行业」占位，与引擎 committed 的口径一致（不按笔数）。
   const occupied = pending ? Math.min(slots, pending.industries.length) : (bud?.used_slots ?? 0)
   const gateTone = gate?.verdict === '空仓' ? 'danger' : gate?.verdict === '降仓观察' ? 'warn' : 'accent'
@@ -356,7 +359,7 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
             <span className="font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
               {core + sat}
             </span>
-            <span className="text-[11px] text-muted">个可下注</span>
+            <span className="text-[11px] text-muted">{allHeld ? '个候选 · 已在账上' : '个可下注'}</span>
             <span className="ml-auto flex items-baseline gap-2 text-[10px] text-muted">
               核心 <b className="font-mono font-medium tabular-nums text-accent">{core}</b>
               卫星 <b className="font-mono font-medium tabular-nums text-secondary">{sat}</b>
@@ -379,6 +382,11 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
           {pending && (
             <p className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-warning">
               市场门给的是「许可」，格位给的是「容量」—— 今天两者相反：许可在，容量不在。
+            </p>
+          )}
+          {allHeld && (
+            <p className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-muted">
+              六格全在用 —— 这 {core + sat} 个候选都在账上，不重配、不追加。
             </p>
           )}
         </div>
@@ -1194,14 +1202,18 @@ function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatch
               label: '已用 / 剩余格',
               value: `${bud.used_slots} / ${bud.free_slots}`,
               tone: bud.frozen && bud.free_slots === 0 ? 'warn' : undefined,
-              sub: bud.frozen ?? `腿 1 市值 ${money(bud.leg1_value)}`,
+              // 腿 1 用账户事实的市值（positions 求和），不用 `bud.leg1_value`：
+              // 后者是「格数 × 每格」，等于把零钱也算成持仓，6 格时直接等于权益。
+              sub: bud.frozen ?? `腿 1 市值 ${money(acct?.state?.leg1?.value ?? bud.leg1_value)}`,
             },
             {
               label: '国债（剩余资金）',
               value: money(plan?.defensive?.value ?? 0),
               sub: pending
                 ? `待核销 ${pending.legs ?? '?'} 条腿 · 读数失真`
-                : plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
+                : (acct?.state?.cash ?? 0) > 1000
+                  ? `另现金 ${money(acct?.state?.cash)} 未投（不足一手的零头）`
+                  : plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
             },
           ]}
         />

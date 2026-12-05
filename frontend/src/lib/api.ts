@@ -7546,6 +7546,9 @@ export interface EtfWatchAccount {
     /** 账户被人工清空买入记录的时点。存在 = `state.leg1` 与 `defensive` 已不代表真实仓位。 */
     cleared_at?: string
     cleared_note?: string
+    /** 待核销的腿被核销入账的时点与口径（谁判的成交、载体怎么选、费用怎么算）。 */
+    settled_at?: string
+    settled_note?: string
     /**
      * 待回写的事实账：已挂出的腿还没核销（symbol/shares/price 未记）。
      * 存在 = 账户读数不可全信、`etf_strategy` 会锁住新格；回写后本字段被删除。
