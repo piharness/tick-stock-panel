@@ -14,6 +14,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from app.services import data_fingerprint
 from app.services import playbook as pb
 
 D1 = date(2026, 11, 2)
@@ -156,14 +157,14 @@ def test_memory_cache_is_invalidated_by_data_change(data_dir: Path):
     import json
 
     raw1, _ = pb.get_playbook_serialized(data_dir, None)
-    pb._FP_CACHE.clear()          # 绕过 20 秒记忆，逼它真的去比指纹
+    data_fingerprint.clear_cache()          # 绕过 20 秒记忆，逼它真的去比指纹
     raw2, _ = pb.get_playbook_serialized(data_dir, None)
     assert raw2 == raw1
 
     d5 = D4 + timedelta(days=1)
     _kline(data_dir, d5, [("C.SZ", 6.5, 6.5)])
     _pool(data_dir, d5, [{"symbol": "C.SZ", "opens": 0, "boards": 2, "limit_type": "换手板"}])
-    pb._FP_CACHE.clear()
+    data_fingerprint.clear_cache()
     raw3, _ = pb.get_playbook_serialized(data_dir, None)
     payload3 = json.loads(raw3)
     assert payload3["as_of"] == d5.isoformat()
@@ -173,7 +174,7 @@ def test_memory_cache_is_invalidated_by_data_change(data_dir: Path):
 def test_build_is_serialized_and_repeatable(data_dir: Path):
     raw1, packed1 = pb.get_playbook_serialized(data_dir, None)
     pb._MEM_CACHE.clear()
-    pb._FP_CACHE.clear()
+    data_fingerprint.clear_cache()
     raw2, packed2 = pb.get_playbook_serialized(data_dir, None)
     assert raw1 == raw2
     assert packed1 == packed2

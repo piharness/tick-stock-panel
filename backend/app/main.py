@@ -646,27 +646,42 @@ async def _application_lifespan(app: FastAPI):
         extension_registry,
     )
 
-    # /playbook 冷启动要扫近一年的涨停池 + 席位 + 日K，容器内首次读盘约 1.4s；
-    # 启动后异步预热一次，用户点进页面时直接命中内存缓存。
-    # 延后 5s 起跑，避免和首屏静态资源、schema 自检抢同一条磁盘队列；
-    # 预热失败只记 warning —— 首次请求会自己退回冷算。
+    # /playbook 与 /bj30 的冷算都要读几百个分区文件（容器内 2–5s）。启动后预热一次，
+    # 之后每 10 分钟在后台校验一次指纹：数据变了就趁没人在看时重建，用户请求永远只付
+    # 一次指纹校验（约 40ms，20 秒内还有记忆）。延后 5s 起跑，避开首屏静态资源与
+    # schema 自检；任何一轮失败只记 warning —— 请求路径自己会退回冷算。
     warm_task = None
     try:
         import asyncio as _asyncio
 
-        async def _warm_playbook() -> None:
-            await _asyncio.sleep(5.0)
+        async def _refresh_reports() -> None:
+            from app.services import bj30 as bj30_service
             from app.services import playbook as playbook_service
 
-            await _asyncio.to_thread(
-                playbook_service.get_playbook_serialized, store.data_dir, None
+            await _asyncio.gather(
+                _asyncio.to_thread(
+                    playbook_service.get_playbook_serialized, store.data_dir, None
+                ),
+                _asyncio.to_thread(bj30_service.get_bj30_serialized, store.data_dir, None),
             )
-            logger.info("playbook cache warmed")
 
-        warm_task = _asyncio.create_task(_warm_playbook())
+        async def _warm_reports() -> None:
+            await _asyncio.sleep(5.0)
+            first = True
+            while True:
+                try:
+                    await _refresh_reports()
+                    if first:
+                        logger.info("playbook/bj30 cache warmed")
+                        first = False
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("report cache refresh failed (ignored): %s", e)
+                await _asyncio.sleep(600.0)
+
+        warm_task = _asyncio.create_task(_warm_reports())
         app.state.playbook_warm_task = warm_task
     except Exception as e:  # noqa: BLE001
-        logger.warning("playbook warmup not scheduled (ignored): %s", e)
+        logger.warning("report warmup not scheduled (ignored): %s", e)
 
     try:
         yield

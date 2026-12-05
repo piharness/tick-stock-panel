@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
+import json
 import os
 import threading
 import time
@@ -30,6 +30,8 @@ from pathlib import Path
 
 import polars as pl
 
+from app.services import data_fingerprint
+
 logger = __import__("logging").getLogger(__name__)
 
 SCHEMA = 1
@@ -37,9 +39,16 @@ WINDOW = 300  # 采样窗口（交易日）
 
 _GZIP_LEVEL = 6
 _CACHE_LOCK = threading.Lock()
-_MEM_CACHE: dict[tuple[str, str | None], tuple[float, dict]] = {}
-_MEM_TTL_S = 1800.0
+_MEM_CACHE: dict[tuple[str, str | None], tuple[float, tuple[bytes, bytes], str]] = {}
+#: 内存条目的抛荒上界（指纹看不见 400 天外的历史回补，到点无条件重建一次）。
+_MEM_MAX_AGE_S = 4 * 3600.0
+#: 磁盘槽位最长复用时间。
+_DISK_TTL_S = 1800.0
 _CACHE_SLOTS = 4
+
+#: 读数只依赖这两处分区；指纹口径见 ``app.services.data_fingerprint``。
+_FP_FLAT = ("limit_up_pool",)
+_FP_PARTITIONED = ("kline_daily_enriched",)
 
 
 def _enriched_days(data_dir: Path) -> list[date_cls]:
@@ -81,10 +90,6 @@ def _bucket(sym: str) -> str:
     return "10cm"
 
 
-def _limit_pct(b: str) -> float:
-    return {"10cm": 0.10, "20cm": 0.20, "30cm": 0.30}[b]
-
-
 def _percentile(a: list[float], p: float) -> float | None:
     if not a:
         return None
@@ -95,55 +100,119 @@ def _percentile(a: list[float], p: float) -> float | None:
     return s[lo] + (s[hi] - s[lo]) * (k - lo)
 
 
+def _pool_bj_samples(data_dir: Path) -> int:
+    """涨停池里的北交所样本数（盲区证据）：整批读一次，不做逐文件循环。"""
+    base = Path(data_dir) / "limit_up_pool"
+    if not base.is_dir():
+        return 0
+    try:
+        with os.scandir(base) as entries:
+            files = [e.path for e in entries if e.name.startswith("date=") and e.name.endswith(".parquet")]
+    except OSError:
+        return 0
+    if not files:
+        return 0
+    df = pl.scan_parquet(files, extra_columns="ignore").select(["symbol"]).collect()
+    return int(df.filter(pl.col("symbol").str.split(".").list.get(1) == "BJ").height)
+
+
+def _window_gains(data_dir: Path, win: list[date_cls]) -> pl.DataFrame:
+    """窗口内「T 日涨停 → T+1 开盘卖」的全部样本。
+
+    原先逐日 ``read_parquet`` 两个整表（17 列 × 5500 行 × 602 次），相邻日的表还各读两遍；
+    这里一次 scan 窗口内全部分区、只投影 5 列，用「下一交易日映射 + self join」取次日开盘，
+    涨停判定与档位划分下推到 polars。行序按 (date, symbol)——日K分区内 symbol 本就是升序，
+    与原先「逐日 + 文件内行序」一致，保证 payload 不变。
+    """
+    if len(win) < 2:
+        return pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "bucket": pl.String,
+                                    "close": pl.Float64, "next_open": pl.Float64})
+    base = Path(data_dir) / "kline_daily_enriched"
+    paths = [str(base / f"date={d.isoformat()}" / "part.parquet") for d in win]
+    paths = [p for p in paths if os.path.exists(p)]
+    if not paths:
+        return pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "bucket": pl.String,
+                                    "close": pl.Float64, "next_open": pl.Float64})
+
+    df = (
+        pl.scan_parquet(paths, hive_partitioning=False)
+        .select(["date", "symbol", "open", "close", "change_pct"])
+        .collect()
+    )
+    nxt = {win[i]: win[i + 1] for i in range(len(win) - 1)}
+    next_day = pl.DataFrame(
+        {"date": list(nxt), "nxt_date": list(nxt.values())},
+        schema={"date": pl.Date, "nxt_date": pl.Date},
+    )
+    df = df.join(next_day, on="date", how="left")
+    nxt_open = df.select(["date", "symbol", "open"]).rename(
+        {"date": "nxt_date", "open": "next_open"}
+    )
+    df = df.join(nxt_open, on=["nxt_date", "symbol"], how="left")
+
+    code = pl.col("symbol").str.split(".").list.get(0)
+    suffix = pl.col("symbol").str.split(".").list.get(1)
+    bucket = (
+        pl.when(suffix == "BJ").then(pl.lit("30cm"))
+        .when(code.str.contains(r"^(300|301|688|689)")).then(pl.lit("20cm"))
+        .otherwise(pl.lit("10cm"))
+    )
+    limit = (
+        pl.when(pl.col("bucket") == "30cm").then(0.30)
+        .when(pl.col("bucket") == "20cm").then(0.20)
+        .otherwise(0.10)
+    )
+    return (
+        df.with_columns(bucket.alias("bucket"))
+        .filter(
+            pl.col("change_pct").is_not_null()
+            & pl.col("close").is_not_null()
+            & (pl.col("close") > 0)
+            & (pl.col("change_pct") >= limit - 0.005)
+            & pl.col("next_open").is_not_null()
+        )
+        .select(["date", "symbol", "bucket", "close", "next_open"])
+        .sort(["date", "symbol"])
+    )
+
+
 def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
     kdays = _enriched_days(data_dir)
     target = _resolve(kdays, as_of)
 
-    # 涨停池北交所样本（盲区证据）
-    pool_bj = 0
-    pool_base = Path(data_dir) / "limit_up_pool"
-    if pool_base.is_dir():
-        try:
-            for e in os.scandir(pool_base):
-                if e.name.startswith("date=") and e.name.endswith(".parquet"):
-                    df = pl.read_parquet(pool_base / e.name)
-                    pool_bj += int(df.filter(pl.col("symbol").str.split(".").list.get(1) == "BJ").height)
-        except OSError:
-            pass
+    pool_bj = _pool_bj_samples(data_dir)
 
     # 三档对照 + 30cm 明细
     win = kdays[-WINDOW - 1:]
     buckets: dict[str, list[float]] = {"10cm": [], "20cm": [], "30cm": []}
     bj_daily: list[dict] = []
     bj_records: list[dict] = []
-    for i, d in enumerate(win):
-        if i + 1 >= len(win):
-            continue
-        cur = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet")
-        nxt_d = win[i + 1]
-        nxt = pl.read_parquet(Path(data_dir) / "kline_daily_enriched" / f"date={nxt_d.isoformat()}" / "part.parquet")
-        no = dict(zip(nxt["symbol"].to_list(), nxt["open"].to_list()))
-        cc = dict(zip(cur["symbol"].to_list(), cur["close"].to_list()))
-        bj_gains: list[float] = []
-        for sym, chg, close in zip(cur["symbol"].to_list(), cur["change_pct"].to_list(), cur["close"].to_list()):
-            if chg is None or close is None or close <= 0:
-                continue
-            b = _bucket(sym)
-            lim = _limit_pct(b)
-            if chg >= lim - 0.005:
-                if sym in no:
-                    g = no[sym] / close - 1
-                    buckets[b].append(g)
-                    if b == "30cm":
-                        bj_gains.append(g)
-                        bj_records.append({"date": d.isoformat(), "symbol": sym, "ret": round(g * 100, 2)})
-        if bj_gains:
-            bj_daily.append({
-                "date": d.isoformat(),
-                "n": len(bj_gains),
-                "ret": round(sum(bj_gains) / len(bj_gains) * 100, 2),
-                "win": round(sum(1 for g in bj_gains if g > 0) / len(bj_gains) * 100, 1),
-            })
+
+    prev_day = None
+    day_gains: list[float] = []
+
+    def flush(day, gains: list[float]) -> None:
+        if day is None or not gains:
+            return
+        bj_daily.append({
+            "date": day.isoformat(),
+            "n": len(gains),
+            "ret": round(sum(gains) / len(gains) * 100, 2),
+            "win": round(sum(1 for g in gains if g > 0) / len(gains) * 100, 1),
+        })
+
+    for rec in _window_gains(data_dir, win).iter_rows(named=True):
+        d = rec["date"]
+        if d != prev_day:
+            flush(prev_day, day_gains)
+            prev_day, day_gains = d, []
+        b = rec["bucket"]
+        g = rec["next_open"] / rec["close"] - 1
+        buckets[b].append(g)
+        if b == "30cm":
+            day_gains.append(g)
+            bj_records.append({"date": d.isoformat(), "symbol": rec["symbol"], "ret": round(g * 100, 2)})
+    flush(prev_day, day_gains)
 
     def bucket_stat(b: str) -> dict:
         a = buckets[b]
@@ -200,34 +269,41 @@ def _cache_base(data_dir: Path) -> Path:
     return base
 
 
+def _compute_fingerprint(data_dir: Path, as_of: date_cls | None) -> str:
+    """指纹口径唯一产地在 ``app.services.data_fingerprint``（目录枚举 + 少量 stat）。"""
+    return data_fingerprint.compute(
+        data_dir,
+        schema=SCHEMA,
+        as_of=as_of,
+        flat=_FP_FLAT,
+        partitioned=_FP_PARTITIONED,
+    )
+
+
 def _fingerprint(data_dir: Path, as_of: date_cls | None) -> str:
-    parts = [str(SCHEMA), as_of.isoformat() if as_of else "latest"]
-    for sub in ["kline_daily_enriched", "limit_up_pool"]:
-        p = Path(data_dir) / sub
-        if not p.is_dir():
-            continue
-        try:
-            mtimes = []
-            for root, _dirs, files in os.walk(p):
-                for f in files:
-                    if f.endswith(".parquet"):
-                        try:
-                            mtimes.append(os.path.getmtime(os.path.join(root, f)))
-                        except OSError:
-                            pass
-            if mtimes:
-                parts.append(f"{sub}:{max(mtimes):.0f}")
-        except OSError:
-            continue
-    return hashlib.blake2b("|".join(parts).encode(), digest_size=10).hexdigest()
+    """带 20 秒记忆的指纹：同一屏内的并发/连击请求只算一次。"""
+    return data_fingerprint.compute_cached(
+        data_dir,
+        schema=SCHEMA,
+        as_of=as_of,
+        flat=_FP_FLAT,
+        partitioned=_FP_PARTITIONED,
+    )
 
 
 def get_bj30_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple[bytes, bytes]:
+    """内存缓存按**数据指纹**失效，不再按时间过期。
+
+    容器里一次冷算要读 301 个日K分区 + 254 个涨停池文件（每次 open 走 RPC），
+    「每 30 分钟过期一次」等于用户每半小时撞一次秒级等待。命中内存先校验指纹
+    （20 秒内记忆，命中即 0ms，否则约 80ms），数据真的变了才重建。
+    """
     key = (str(data_dir), as_of.isoformat() if as_of else None)
     now = time.time()
     with _CACHE_LOCK:
         hit = _MEM_CACHE.get(key)
-        if hit and now - hit[0] < _MEM_TTL_S:
+    if hit is not None and now - hit[0] < _MEM_MAX_AGE_S:
+        if _fingerprint(data_dir, as_of) == hit[2]:
             return hit[1]
 
     base = _cache_base(data_dir)
@@ -236,14 +312,16 @@ def get_bj30_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple[
     cached = None
     if disk_path.exists():
         try:
-            raw = gzip.decompress(disk_path.read_bytes())
-            cached = (raw, disk_path.read_bytes())
+            # 磁盘槽位有年龄上界：廉价指纹掩盖不了的历史覆写，在这里兜底重建。
+            if now - disk_path.stat().st_mtime < _DISK_TTL_S:
+                packed = disk_path.read_bytes()
+                cached = (gzip.decompress(packed), packed)
         except Exception:
             cached = None
 
     if cached is None:
         payload = build(Path(data_dir), as_of)
-        raw = __import__("json").dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         packed = gzip.compress(raw, _GZIP_LEVEL)
         try:
             disk_path.write_bytes(packed)
@@ -258,5 +336,5 @@ def get_bj30_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple[
         cached = (raw, packed)
 
     with _CACHE_LOCK:
-        _MEM_CACHE[key] = (now, cached)
+        _MEM_CACHE[key] = (now, cached, fp)
     return cached

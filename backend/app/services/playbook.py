@@ -23,7 +23,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import os
 import threading
@@ -32,6 +31,8 @@ from datetime import date as date_cls
 from pathlib import Path
 
 import polars as pl
+
+from app.services import data_fingerprint
 
 logger = __import__("logging").getLogger(__name__)
 
@@ -52,14 +53,14 @@ _MEM_CACHE: dict[tuple[str, str | None], tuple[float, tuple[bytes, bytes], str]]
 #: 内存条目的抛荒上界：指纹只看「名字集合 + 最近几个文件」，更早的历史回补看不见，
 #: 到点无条件重建一次。按 4 小时算，每天最多 6 次重建；日常新数据由指纹当场捕获。
 _MEM_MAX_AGE_S = 4 * 3600.0
-_FP_CACHE: dict[tuple[str, str | None], tuple[float, str]] = {}
-_FP_MEM_TTL_S = 20.0
-#: 指纹里对每个子树只 stat 最近这么多条目（名字集合另算，覆盖新增/删除）。
-_FP_PROBE = 6
 #: 磁盘槽位最长复用时间：比它老就无条件重建。
 _DISK_TTL_S = 1800.0
 _DISK_EPOCH = 0
 _CACHE_SLOTS = 4
+
+#: 读数只依赖这三处分区，指纹口径见 ``app.services.data_fingerprint``。
+_FP_FLAT = ("limit_up_pool", "dragon_tiger_seats")
+_FP_PARTITIONED = ("kline_daily_enriched",)
 
 
 # ======================================================================
@@ -537,77 +538,30 @@ def _cache_base(data_dir: Path, as_of: date_cls | None) -> Path:
     return base
 
 
-def _names_digest(names: list[str]) -> str:
-    return hashlib.blake2b("\n".join(names).encode(), digest_size=8).hexdigest()
-
-
 def _compute_fingerprint(data_dir: Path, as_of: date_cls | None) -> str:
-    """指纹 = 各子树「条目名集合 + 最近几个条目 mtime」+ as_of + schema。
+    """指纹 = 三处分区「条目名集合 + 最近几个条目 mtime」+ as_of + schema。
 
-    容器里每次 stat 约 2ms（Windows 绑定挂载走 RPC），整棵树 900 个文件逐个 getmtime
-    要 1.9s —— 首屏的大头不是算法而是这一次次 stat。所以这里只做目录枚举
-    （一次 getdents：5324 个分区 19ms）取名字集合，再 stat 最近 ``_FP_PROBE`` 个条目：
-    新增/删除分区、最新一天的写入都会立刻被看见。更早的历史覆写看不见，由
-    ``_DISK_TTL_S`` 兜底，最长晚 30 分钟生效。
+    口径唯一产地在 ``app.services.data_fingerprint``（容器内每次 stat 约 2ms，
+    全树 walk 一万个文件要 1.3s，比它保护的那份载荷还贵）。
     """
-    parts = [str(SCHEMA), as_of.isoformat() if as_of else "latest"]
-
-    for sub in ["limit_up_pool", "dragon_tiger_seats"]:
-        p = Path(data_dir) / sub
-        if not p.is_dir():
-            continue
-        names: list[str] = []
-        try:
-            with os.scandir(p) as entries:
-                names = sorted(e.name for e in entries if e.name.endswith((".parquet", ".json")))
-        except OSError:
-            names = []
-        if not names:
-            continue
-        parts.append(f"{sub}_n:{_names_digest(names)}")
-        mx = 0.0
-        for nm in names[-_FP_PROBE:]:
-            try:
-                mx = max(mx, (p / nm).stat().st_mtime)
-            except OSError:
-                continue
-        if mx:
-            parts.append(f"{sub}:{mx:.0f}")
-
-    p = Path(data_dir) / "kline_daily_enriched"
-    if p.is_dir():
-        names = []
-        try:
-            with os.scandir(p) as entries:
-                names = sorted(e.name for e in entries if e.name.startswith("date="))
-        except OSError:
-            names = []
-        if names:
-            parts.append("kd_n:" + _names_digest(names))
-            mx = 0.0
-            for nm in names[-_FP_PROBE:]:
-                try:
-                    mx = max(mx, (p / nm / "part.parquet").stat().st_mtime)
-                except OSError:
-                    continue
-            if mx:
-                parts.append(f"kd:{mx:.0f}")
-
-    return hashlib.blake2b("|".join(parts).encode(), digest_size=10).hexdigest()
+    return data_fingerprint.compute(
+        data_dir,
+        schema=SCHEMA,
+        as_of=as_of,
+        flat=_FP_FLAT,
+        partitioned=_FP_PARTITIONED,
+    )
 
 
 def _fingerprint(data_dir: Path, as_of: date_cls | None) -> str:
     """带 20 秒记忆的指纹：同一屏内的并发/连击请求只算一次。"""
-    key = (str(data_dir), as_of.isoformat() if as_of else None)
-    now = time.time()
-    with _CACHE_LOCK:
-        hit = _FP_CACHE.get(key)
-        if hit and now - hit[0] < _FP_MEM_TTL_S:
-            return hit[1]
-    fp = _compute_fingerprint(data_dir, as_of)
-    with _CACHE_LOCK:
-        _FP_CACHE[key] = (now, fp)
-    return fp
+    return data_fingerprint.compute_cached(
+        data_dir,
+        schema=SCHEMA,
+        as_of=as_of,
+        flat=_FP_FLAT,
+        partitioned=_FP_PARTITIONED,
+    )
 
 
 def get_playbook_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple[bytes, bytes]:
