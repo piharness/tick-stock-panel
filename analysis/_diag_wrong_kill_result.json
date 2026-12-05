@@ -1,0 +1,84 @@
+{
+  "panel": {
+    "n_dt": 4793,
+    "n_hit_stocks": 1224,
+    "n_hit_rows": 2532,
+    "n_nohit_rows": 2261,
+    "min_date": "2025-11-29"
+  },
+  "groups": {
+    "fwd5": {
+      "wrong_kill_bp": -146.1,
+      "wrong_kill_n": 2445,
+      "no_logic_bp": -97.3,
+      "no_logic_n": 2241,
+      "diff_bp": -48.9
+    },
+    "fwd20": {
+      "wrong_kill_bp": -423.4,
+      "wrong_kill_n": 2219,
+      "no_logic_bp": -135.7,
+      "no_logic_n": 2113,
+      "diff_bp": -287.8
+    }
+  },
+  "cross_2x2": {
+    "market_calm_has_limit": {
+      "n": 1045,
+      "fwd5_bp": -209.6,
+      "fwd20_bp": -614.6
+    },
+    "market_calm_no_limit": {
+      "n": 841,
+      "fwd5_bp": -242.3,
+      "fwd20_bp": -282.0
+    },
+    "market_crash_has_limit": {
+      "n": 972,
+      "fwd5_bp": -116.6,
+      "fwd20_bp": -92.6
+    },
+    "market_crash_no_limit": {
+      "n": 917,
+      "fwd5_bp": -6.0,
+      "fwd20_bp": -46.2
+    },
+    "market_mild_has_limit": {
+      "n": 515,
+      "fwd5_bp": -69.7,
+      "fwd20_bp": -552.7
+    },
+    "market_mild_no_limit": {
+      "n": 503,
+      "fwd5_bp": -18.4,
+      "fwd20_bp": -35.9
+    },
+    "crash_vs_calm_fwd5": {
+      "crash_bp": -61.8,
+      "crash_n": 1819,
+      "calm_bp": -224.3,
+      "calm_n": 1867,
+      "diff_bp": 162.5
+    },
+    "crash_vs_calm_fwd20": {
+      "crash_bp": -68.5,
+      "crash_n": 1583,
+      "calm_bp": -466.4,
+      "calm_n": 1845,
+      "diff_bp": 397.9
+    }
+  },
+  "by_reason_hit": {},
+  "monthly_diff_crash": {
+    "n_months": 9,
+    "mean_bp": 223.9,
+    "t": 1.421,
+    "n_pos": 6
+  },
+  "monthly_diff_crash_vs_calm": {
+    "n_months": 9,
+    "mean_bp": 156.0,
+    "t": 0.674,
+    "n_pos": 5
+  }
+}
