@@ -1168,3 +1168,73 @@ TTL（那会把 5.3s 摊销成每分钟一次），而是**接着最后一天往
   依 provider 偏好走自定义源、`test_minute_price_volume_strategy` 是 CRLF 字节比较、
   `tests/backtest/test_evidence.py` 是 Windows `Path.resolve()` 归一化）
 - ruff：改动文件 16 → 14 条既有告警，**未新增**（并顺手去掉 2 条 SIM102）
+
+## 18. 2026-12-05：/playbook 首屏 —— 慢的不是算法，是 830 次跨挂载 open
+
+用户只说了一句「/playbook 页面加载速度很慢」。这一节记录量到了什么、改了什么、
+以及为什么「本地快 15 倍」在容器里只兑现成「少读一半文件」。
+
+### 18.1 先量：慢在两处，不是一处
+
+本地拆段（同一份 `data/`）：
+
+| 段 | 优化前 | 优化后 |
+| --- | --- | --- |
+| `playbook.build`（池 254 + 席位 250 + 日K 508 次 `read_parquet`） | 4073 ms | 268 ms |
+| `_fingerprint`（walk `kline_daily_enriched`：5324 分区 / 1.1 万文件逐个 `getmtime`） | 444 ms | 5–10 ms |
+| `get_playbook_serialized`（内存命中） | 0 ms | 0 ms |
+| `get_playbook_serialized`（每 30 分钟 TTL 过期后第一次） | 4517 ms | 6–86 ms |
+
+真正的反模式有两个，都不是「polars 慢」：
+
+1. **逐日读整表**。thermometer 和 quant_seat 各自 `for d in days: pl.read_parquet(...)`，
+   同一个日K分区被两条路径各读一次（508 次），每次读全部 17 列 × 5578 行。
+   1.4M 行的窄表还全部塞进 Python dict 再查几十个 symbol —— 光构造成本 250ms。
+2. **全树 stat 当指纹**。数据目录 1.1 万个文件逐个 `getmtime`；容器里每次 stat 约
+   **2ms**（Windows 绑定挂载走 RPC），一次 1.3s。
+
+### 18.2 改了什么
+
+- `_scan_frames` / `_split_by_file`：一次 `scan_parquet` 读整批分区，按 `include_file_paths`
+  归属日期。**涨停池文件里没有 date 列**（日期只在目录名上），所以不能按列值分组。
+- `_pool_stats`：整批 `group_by(__file)` 一次算完 n / sealed / max_board / first / second / non_yz，
+  替代逐帧 3–4 次 filter/agg（254 帧 × 0.85ms）。计算段从 216ms → 20ms。
+- `_seat_kx`：先对 202K 行整批过滤「开源证券 + buy」再 `unique(date,symbol)`，替代 250 次逐日过滤（313 → 90ms）。
+- `_daily_oc`：只投影 date/symbol/open/close，并用 `semi join` 裁到「真正会查的 (日期, 代码)」
+  （33K 组合），1.4M 行 → 3.3 万行。
+- `_compute_fingerprint`：只做目录枚举（一次 getdents，5324 名 19ms）+ stat 最近 6 个条目。
+- **内存缓存改按指纹失效**（`_MEM_MAX_AGE_S=4h` 只是抛荒上界）。原来 30 分钟过期一次，
+  在容器里等于「每半小时必撞一次 4.7s」。
+
+### 18.3 容器里为什么仍然要 4.7s
+
+容器内实测（`uv run python` 拆段，冷 page cache）：
+
+| 段 | 耗时 | 打开文件数 |
+| --- | --- | --- |
+| `_pool_stats` | 1282 ms | 254 |
+| `_seat_kx` | 1512 ms | 250 |
+| `_daily_oc` | 2230 ms | ~330 |
+| 计算（thermometer + quant_seat） | 34 ms | 0 |
+| 合计 `build` | 4736 ms | 834 |
+| `_compute_fingerprint` | 81 ms | — |
+
+即：**830 次 open/stat × 约 5ms RPC**。本地 NTFS 直读同一套代码 268ms —— 这 17 倍差距是
+挂载方式，不是代码。所以「减半文件数」在容器里只省了一半，真正管用的是「别再重复付」：
+启动后异步预热一次 + 指纹不变就永远命中内存。
+
+### 18.4 验收
+
+- `curl /api/playbook`：预热完成后 **5ms**；绕过 20s 指纹记忆后 **~80ms**；`as_of` 历史参数同量级。
+- 新增 `tests/test_playbook_reading.py`（7 条）：按源文件分组、席位去重取最大买入、
+  日K只取请求组合、四量/1进2/次日溢价/席位溢价手算对账、新分区换指纹、
+  **数据变了内存缓存必须失效**、串行化幂等。
+- 口径零变化：改动前后 `build()` 的载荷逐字节相同（17215 字节）。
+
+### 18.5 诚实的边界
+
+- 容器里**冷算仍要 4.7s**。它现在只在「镜像更新后首次」或「历史分区回补」时发生，
+  由启动预热（延后 5s）和 4 小时抛荒上界各兜一次；日常新数据由「最近 6 个分区 mtime」
+  当场捕获，不重建。
+- 指纹对「400 天以外的历史分区被覆写」不敏感，上界是 `_MEM_MAX_AGE_S=4h`。要更准，
+  得把日K和池/席位物化成单文件窄表（§5 路线图 H2），那是下一步，不是这一步。

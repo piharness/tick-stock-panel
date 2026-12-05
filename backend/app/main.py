@@ -645,9 +645,34 @@ async def _application_lifespan(app: FastAPI):
         current_extension_context(data_dir=store.data_dir, repository=repo),
         extension_registry,
     )
+
+    # /playbook 冷启动要扫近一年的涨停池 + 席位 + 日K，容器内首次读盘约 1.4s；
+    # 启动后异步预热一次，用户点进页面时直接命中内存缓存。
+    # 延后 5s 起跑，避免和首屏静态资源、schema 自检抢同一条磁盘队列；
+    # 预热失败只记 warning —— 首次请求会自己退回冷算。
+    warm_task = None
+    try:
+        import asyncio as _asyncio
+
+        async def _warm_playbook() -> None:
+            await _asyncio.sleep(5.0)
+            from app.services import playbook as playbook_service
+
+            await _asyncio.to_thread(
+                playbook_service.get_playbook_serialized, store.data_dir, None
+            )
+            logger.info("playbook cache warmed")
+
+        warm_task = _asyncio.create_task(_warm_playbook())
+        app.state.playbook_warm_task = warm_task
+    except Exception as e:  # noqa: BLE001
+        logger.warning("playbook warmup not scheduled (ignored): %s", e)
+
     try:
         yield
     finally:
+        if warm_task is not None:
+            warm_task.cancel()
         # 最先做: 把本进程正在跑的任务结转成「重启中断」。晚于下面各项会拖到
         # 容器 stop 超时(SIGKILL), 那几条终态就写不下去 —— 上一个进程正是这样
         # 留下 running 记录, 前端永远 0% 且「停止」无效。
