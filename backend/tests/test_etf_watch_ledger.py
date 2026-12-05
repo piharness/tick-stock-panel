@@ -103,7 +103,7 @@ def test_seg_first_today_is_build_events_slice(monkeypatch):
         "industry": ["军工", "有色", "通信"],
         "dd": [-0.4, -0.4, -0.4],
     })
-    monkeypatch.setattr(X, "scan_history", lambda d, idx: pd.DataFrame())
+    monkeypatch.setattr(X, "scan_history", lambda d, idx, ctx=None: pd.DataFrame())
     monkeypatch.setattr(X, "daily_matrices",
                         lambda m: {"status": None, "dd": None, "symbol": None})
     monkeypatch.setattr(X, "build_events", lambda status, dd: ev)
@@ -128,7 +128,7 @@ def test_seg_first_today_is_build_events_slice(monkeypatch):
         "industry": ["军工", "有色", "通信"],
         "dd": [-0.4, -0.4, -0.4],
     })
-    monkeypatch.setattr(X, "scan_history", lambda d, idx: pd.DataFrame())
+    monkeypatch.setattr(X, "scan_history", lambda d, idx, ctx=None: pd.DataFrame())
     monkeypatch.setattr(X, "daily_matrices",
                         lambda m: {"status": None, "dd": None, "symbol": None})
     monkeypatch.setattr(X, "build_events", lambda status, dd: ev)

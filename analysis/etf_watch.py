@@ -584,15 +584,19 @@ def regime_shadow_verdict(events: list[dict], settles: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------- 主判定
-def seg_first_today(d: pd.DataFrame, idx: pd.DataFrame, asof: pd.Timestamp) -> list[str]:
+def seg_first_today(d: pd.DataFrame, idx: pd.DataFrame, asof: pd.Timestamp,
+                    ctx: ScanContext | None = None) -> list[str]:
     """今天的资格段首行业 = `build_events` 里 date == asof 的行业（60 冷却已内置）。
 
     段首的唯一定义点，与回测 `build_events` 完全同一 —— 消除「历史用资格段首、
     增量用位置段首」的口径裂缝（2026-12-05 量化：位置口径漏掉 24/40 = 60% 的段首，
     有色 dd 03-15 进区间但 04-25 才 CANDIDATE，位置口径把 04-25 漏掉）。
+
+    `ctx` 透传给 `scan_history`：盘后已为单日 `scan` 建好 context，缓存落后要增量扫
+    新天时就复用它，避免 build_context 跑两遍。
     """
     import etf_watch_experiments as X  # noqa: E402  延迟 import，避免 X→etf_watch 循环
-    m = X.scan_history(d, idx)
+    m = X.scan_history(d, idx, ctx=ctx)
     mats = X.daily_matrices(m)
     ev = X.build_events(mats["status"], mats["dd"])
     return ev.loc[ev["date"] == asof, "industry"].tolist()
@@ -775,8 +779,10 @@ def main() -> None:
 
     d, _ = core.load(etf_raw=etf)
     events, settles = read_ledger()
-    seg_first = seg_first_today(d, idx, asof)
-    payload, nav = scan(asof, d, idx, events, seg_first_today=seg_first)
+    # 620 窗口 context 只建一次，段首计算（scan_history 增量扫新天）与单日 scan 共用。
+    ctx = build_context(d, idx)
+    seg_first = seg_first_today(d, idx, asof, ctx=ctx)
+    payload, nav = scan(asof, d, idx, events, ctx=ctx, seg_first_today=seg_first)
     new_settles = settle_events(events + payload["new_events"], settles, nav)
 
     all_events = events + payload["new_events"]

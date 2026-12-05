@@ -74,7 +74,8 @@ def _scan_days(d: pd.DataFrame, idx: pd.DataFrame, ctx, days: list[pd.Timestamp]
     return rows
 
 
-def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> pd.DataFrame:
+def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False,
+                 ctx=None) -> pd.DataFrame:
     """全历史逐日 scan → 长表 (date, industry, status, dd, vol_pct, best_symbol, amt20)。
 
     缓存只按「行情覆盖到哪一天」失效：缓存末日 < 行情末日就**增量推进**，只扫新增的
@@ -82,6 +83,9 @@ def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> p
     asof 及以前（dd/volpct 都是 rolling lookback；停更检查显式 `rets.loc[:asof]`），
     新增行情不会改变任何历史天的 status/dd/vol_pct，所以「上次全量扫出的历史行」与
     「这次增量扫出的新天行」口径一致。全量重扫（约 3 分钟）只在 `--rebuild` 或首建时发生。
+
+    `ctx` 供调用方（etf_watch.main）复用：盘后已经为单日 `scan` 建了 620 窗口 context，
+    增量扫新天就用它，不再重复 build。缓存命中 / 全量重扫路径不受 `ctx` 影响。
 
     2026-11-23 的事故：缓存止于 11-20、行情已到 11-23，账户照旧读缓存，
     却把 asof 写成 11-23 —— 于是同一份快照里，日期是新的、信号是旧的。
@@ -99,7 +103,9 @@ def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> p
                   f"{m.date.min().date()}→{m.date.max().date()}")
             return m
         # 增量推进：只用 620 天窗口（aggregate 比全历史快 ~4 倍），扫缓存末日之后的新交易日。
-        ctx = etf_watch.build_context(d, idx, sessions=etf_watch.TAIL_SESSIONS)
+        # 复用调用方已建的 ctx（盘后单日 scan 用的那个），否则自己 build。
+        if ctx is None:
+            ctx = etf_watch.build_context(d, idx, sessions=etf_watch.TAIL_SESSIONS)
         days = [t for t in ctx.sessions if t in ctx.regime.index and t > cached_max]
         if days and len(days) <= INCR_LAG_BUDGET:
             print(f"[incr] 缓存止于 {cached_max.date()}，行情到 {end.date()}：增量扫 {len(days)} 个新交易日")
