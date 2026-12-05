@@ -266,6 +266,10 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
                            "fill": p.get("fill_how", "close"),
                            "ret": round(b / a - 1, 4) if a and a > 0 else 0.0})
         for e in by_date.get(sessions[i - 1], []) if i > 0 else []:
+            # HOLD 可以大于 60 日冷却：同行业旧仓未平则跳过新事件，绝不覆盖。
+            # 覆盖 pos[industry] 会静默吞掉旧仓 value（2026-12-05：200 日档假 −80%）。
+            if e["industry"] in pos:
+                continue
             sym = _sym_for(e, sym_mat)
             if not sym or sym not in prices:
                 continue
