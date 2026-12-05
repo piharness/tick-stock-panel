@@ -1,0 +1,72 @@
+{
+  "panel": {
+    "dragon_T0": 1485,
+    "first_T0": 11447
+  },
+  "groups": {
+    "K1_fwd5": {
+      "dragon_bp": -179.1,
+      "dragon_n": 1392,
+      "dragon_t": -4.529,
+      "first_bp": -73.5,
+      "first_n": 10828,
+      "diff_bp": -105.6
+    },
+    "K1_fwd20": {
+      "dragon_bp": -385.1,
+      "dragon_n": 1314,
+      "dragon_t": -5.227,
+      "first_bp": -201.8,
+      "first_n": 10329,
+      "diff_bp": -183.3
+    },
+    "K3_fwd5": {
+      "dragon_bp": -129.1,
+      "dragon_n": 1378,
+      "dragon_t": -3.58,
+      "first_bp": -58.8,
+      "first_n": 10783,
+      "diff_bp": -70.4
+    },
+    "K3_fwd20": {
+      "dragon_bp": -332.1,
+      "dragon_n": 1301,
+      "dragon_t": -4.757,
+      "first_bp": -197.2,
+      "first_n": 10221,
+      "diff_bp": -134.9
+    },
+    "K5_fwd5": {
+      "dragon_bp": -119.6,
+      "dragon_n": 1369,
+      "dragon_t": -3.411,
+      "first_bp": -27.5,
+      "first_n": 10658,
+      "diff_bp": -92.1
+    },
+    "K5_fwd20": {
+      "dragon_bp": -297.5,
+      "dragon_n": 1292,
+      "dragon_t": -4.331,
+      "first_bp": -176.6,
+      "first_n": 10092,
+      "diff_bp": -120.9
+    },
+    "K10_fwd5": {
+      "dragon_bp": -112.8,
+      "dragon_n": 1351,
+      "dragon_t": -3.609,
+      "first_bp": -60.3,
+      "first_n": 10555,
+      "diff_bp": -52.5
+    },
+    "K10_fwd20": {
+      "dragon_bp": -251.7,
+      "dragon_n": 1270,
+      "dragon_t": -4.063,
+      "first_bp": -170.4,
+      "first_n": 9909,
+      "diff_bp": -81.3
+    }
+  }
+}
