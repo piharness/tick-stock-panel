@@ -85,3 +85,53 @@ def test_pending_settlement_does_not_call_missing_expiry_data_pending():
 
     assert row["status"] == "UNAVAILABLE"
     assert "净值" in row["reason"]
+
+
+# ---------- 段首口径统一（2026-12-05）：new_events 用资格段首 ----------
+
+def test_seg_first_today_is_build_events_slice(monkeypatch):
+    """实盘段首 = build_events 里 date == asof 的行业，不再用「dd 首次进区间」。
+
+    位置口径会漏掉「dd 先进区间、vol 后达标」的段首（量化：24/40 = 60%），
+    有色 dd 03-15 进区间但 04-25 才 CANDIDATE。这里钉住 seg_first_today 只做
+    build_events 的当天切片，口径交给 build_events 定。
+    """
+    import etf_watch_experiments as X
+
+    ev = pd.DataFrame({
+        "date": pd.to_datetime(["2026-12-04", "2026-12-04", "2026-12-05"]),
+        "industry": ["军工", "有色", "通信"],
+        "dd": [-0.4, -0.4, -0.4],
+    })
+    monkeypatch.setattr(X, "scan_history", lambda d, idx: pd.DataFrame())
+    monkeypatch.setattr(X, "daily_matrices",
+                        lambda m: {"status": None, "dd": None, "symbol": None})
+    monkeypatch.setattr(X, "build_events", lambda status, dd: ev)
+
+    seg = etf_watch.seg_first_today(None, None, pd.Timestamp("2026-12-04"))
+    assert sorted(seg) == ["军工", "有色"]
+
+
+# ---------- 段首口径统一（2026-12-05）：new_events 用资格段首 ----------
+
+def test_seg_first_today_is_build_events_slice(monkeypatch):
+    """实盘段首 = build_events 里 date == asof 的行业，不再用「dd 首次进区间」。
+
+    位置口径会漏掉「dd 先进区间、vol 后达标」的段首（量化：24/40 = 60%），
+    有色 dd 03-15 进区间但 04-25 才 CANDIDATE。这里钉住 seg_first_today 只做
+    build_events 的当天切片，口径交给 build_events 定。
+    """
+    import etf_watch_experiments as X
+
+    ev = pd.DataFrame({
+        "date": pd.to_datetime(["2026-12-04", "2026-12-04", "2026-12-05"]),
+        "industry": ["军工", "有色", "通信"],
+        "dd": [-0.4, -0.4, -0.4],
+    })
+    monkeypatch.setattr(X, "scan_history", lambda d, idx: pd.DataFrame())
+    monkeypatch.setattr(X, "daily_matrices",
+                        lambda m: {"status": None, "dd": None, "symbol": None})
+    monkeypatch.setattr(X, "build_events", lambda status, dd: ev)
+
+    seg = etf_watch.seg_first_today(None, None, pd.Timestamp("2026-12-04"))
+    assert sorted(seg) == ["军工", "有色"]

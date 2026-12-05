@@ -584,12 +584,32 @@ def regime_shadow_verdict(events: list[dict], settles: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------- 主判定
+def seg_first_today(d: pd.DataFrame, idx: pd.DataFrame, asof: pd.Timestamp) -> list[str]:
+    """今天的资格段首行业 = `build_events` 里 date == asof 的行业（60 冷却已内置）。
+
+    段首的唯一定义点，与回测 `build_events` 完全同一 —— 消除「历史用资格段首、
+    增量用位置段首」的口径裂缝（2026-12-05 量化：位置口径漏掉 24/40 = 60% 的段首，
+    有色 dd 03-15 进区间但 04-25 才 CANDIDATE，位置口径把 04-25 漏掉）。
+    """
+    import etf_watch_experiments as X  # noqa: E402  延迟 import，避免 X→etf_watch 循环
+    m = X.scan_history(d, idx)
+    mats = X.daily_matrices(m)
+    ev = X.build_events(mats["status"], mats["dd"])
+    return ev.loc[ev["date"] == asof, "industry"].tolist()
+
+
 def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
-         ledger_events: list[dict], ctx: ScanContext | None = None) -> tuple[dict, pd.DataFrame]:
+         ledger_events: list[dict], ctx: ScanContext | None = None,
+         seg_first_today: list[str] | None = None) -> tuple[dict, pd.DataFrame]:
     """`d` 是已由 core.load 算好特征的 ETF 帧（含 industry 列）。
 
     `ctx` 由 `build_context` 预计算；历史回放逐日复用同一个 context，判定仍走本函数，
     不另写一套简化逻辑。单日调用不传 ctx，行为与旧版一致。
+
+    `seg_first_today` 是「今天的资格段首」行业（由调用方用 `build_events` 算好传入）。
+    段首 = status 首次 CANDIDATE + 60 交易日冷却，与回测 `build_events` 同一定义 ——
+    不再在 scan 里用「dd 首次进区间」自己算（那会漏掉 60% 的段首）。
+    `scan_history` 逐日回放时传 None：它只要 status，不关心 new_events。
     """
     ctx = ctx or build_context(d, idx)
     nav = ctx.nav
@@ -664,28 +684,18 @@ def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
             "reasons": hits,
         })
 
-    # 事件：dd 首次跌进区间（区间外 → 区间内），同行业 60 交易日冷却
-    ddser = ctx.ddser
-    flag = (ddser <= LOW) & (ddser > DEEP)
-    enter = run_starts(flag)
-    prev_events: dict[str, pd.Timestamp] = {}
-    for e in ledger_events:
-        t = pd.Timestamp(e["date"])
-        if t < asof and (e["industry"] not in prev_events or t > prev_events[e["industry"]]):
-            prev_events[e["industry"]] = t
-
+    # 事件：段首 = status 首次 CANDIDATE + 60 交易日冷却（与回测 build_events 同一定义）。
+    # 段首由调用方算好（build_events），这里只把「当天的段首」落成事件记录。
+    # qualified 恒 True：段首的定义就是 CANDIDATE，不再有「位置进了但资格不够」的中间态。
     new_events: list[dict] = []
     seen_ids = {e["id"] for e in ledger_events}
     registered_at = datetime.now(BJT).isoformat(timespec="seconds")
-    for ind in flag.columns:
-        if asof not in enter.index or not bool(enter.at[asof, ind]):
+    for ind in (seg_first_today or []):
+        rec = next((x for x in rows if x["industry"] == ind), None)
+        if rec is None:
             continue
         if f"{asof.date()}|{ind}" in seen_ids:
             continue
-        last = prev_events.get(ind)
-        if last is not None and pos[asof] - pos.get(last, pos[asof]) < COOLDOWN:
-            continue
-        rec = next(x for x in rows if x["industry"] == ind)
         new_events.append({
             "type": "event",
             "id": f"{asof.date()}|{ind}",
@@ -695,7 +705,7 @@ def scan(asof: pd.Timestamp, d: pd.DataFrame, idx: pd.DataFrame,
             "vol_pct": rec["vol_pct"],
             "state": state,
             "signal": bool(rec["r1"] and rec["r2"]),
-            "qualified": bool(rec["status"] == "CANDIDATE"),
+            "qualified": True,
             "r3": rec["r3"], "f6": rec["f6"],
             "best_symbol": rec["best_symbol"],
             "best_name": rec["best_name"],
@@ -765,7 +775,8 @@ def main() -> None:
 
     d, _ = core.load(etf_raw=etf)
     events, settles = read_ledger()
-    payload, nav = scan(asof, d, idx, events)
+    seg_first = seg_first_today(d, idx, asof)
+    payload, nav = scan(asof, d, idx, events, seg_first_today=seg_first)
     new_settles = settle_events(events + payload["new_events"], settles, nav)
 
     all_events = events + payload["new_events"]
