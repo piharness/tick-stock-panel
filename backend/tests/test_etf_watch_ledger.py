@@ -158,8 +158,8 @@ def test_scan_history_incremental_only_scans_new_days(monkeypatch, tmp_path):
     """
     import etf_watch_experiments as X
 
-    days = list(pd.bdate_range("2026-11-20", periods=5))
-    cache_df = pd.DataFrame([_cache_row(d) for d in days[:4]])
+    days = list(pd.bdate_range("2020-01-02", periods=620))  # 满 620 窗口，cached_max 位置 >= 499
+    cache_df = pd.DataFrame([_cache_row(d) for d in days[:-1]])  # 缓存到倒数第二天
     cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
     d = pd.DataFrame({"date": days})
 
@@ -179,9 +179,9 @@ def test_scan_history_incremental_only_scans_new_days(monkeypatch, tmp_path):
     monkeypatch.setattr(X.etf_watch, "TAIL_SESSIONS", 620)
 
     m = X.scan_history(d, None)
-    assert calls == [days[4]], f"只应扫新增的 {days[4]}，实际扫了 {[c.date() for c in calls]}"
-    assert len(m) == 5                       # 4 历史 + 1 新天
-    assert m["date"].max() == days[4]
+    assert calls == [days[-1]], f"只应扫新增的 {days[-1]}，实际扫了 {[c.date() for c in calls]}"
+    assert len(m) == 620                     # 619 历史 + 1 新天
+    assert m["date"].max() == days[-1]
 
 
 def test_scan_history_cache_hit_returns_without_rescan(monkeypatch, tmp_path):
@@ -233,3 +233,87 @@ def test_scan_history_falls_back_to_full_scan_when_lag_too_big(monkeypatch, tmp_
     # 回退全量：scan 被调满全历史 1000 天，而不是只扫落后的 200 天
     assert len(calls) == 1000, f"回退全量应扫 1000 天，实际 {len(calls)}"
     assert len(m) == 1000
+
+
+def test_scan_history_lag_uses_position_not_day_count(monkeypatch, tmp_path):
+    """余量判断看 cached_max 在窗口里的位置，不数 days 数量。
+
+    若指数某天缺数据，`days = [t in regime]` 会过滤掉中间交易日、少算落后天数；
+    旧判断 `len(days) <= 120` 会误判「余量够」而让 rolling(500) 闭合不全。这里
+    cached_max 落在窗口 index 400（< 499），即便 days 数量被 regime 过滤得很小，也必须回退全量。
+    """
+    import etf_watch_experiments as X
+
+    full = list(pd.bdate_range("2020-01-02", periods=620))
+    cached_max = full[400]                        # index 400 < 499：窗口余量不够
+    cache_df = pd.DataFrame([_cache_row(d) for d in full[:401]])
+    cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
+    d = pd.DataFrame({"date": full})
+
+    class SparseCtx:
+        def __init__(self, sessions, regime_days):
+            self.sessions = sessions
+            self.regime = pd.DataFrame(index=pd.DatetimeIndex(regime_days))
+
+    calls: list[pd.Timestamp] = []
+
+    def fake_build_context(d_, idx, sessions=620):
+        if sessions > 1000:
+            return _FakeCtx(full)                              # 全量
+        # 620 窗口，但 regime 只覆盖 cached_max 之前 + 最后 10 天：中间「指数缺数据」
+        return SparseCtx(full[-620:], full[:401] + full[-10:])
+
+    def fake_scan(day, d_, idx, ledger_events, ctx=None, seg_first_today=None):
+        calls.append(day)
+        return ({"market": {"state": "上行·低波"}, "industries": [_cache_row(day)]}, None)
+
+    monkeypatch.setattr(X, "CACHE", tmp_path / "_scan_matrix.parquet")
+    monkeypatch.setattr(X.etf_watch, "build_context", fake_build_context)
+    monkeypatch.setattr(X.etf_watch, "scan", fake_scan)
+    monkeypatch.setattr(X.etf_watch, "TAIL_SESSIONS", 620)
+
+    m = X.scan_history(d, None)
+    assert len(calls) == 620, f"cached_max 位置 < 499 应回退全量扫 620 天，实际 {len(calls)}"
+    assert len(m) == 620
+
+
+def test_scan_history_lag_uses_position_not_day_count(monkeypatch, tmp_path):
+    """余量判断看 cached_max 在窗口里的位置，不数 days 数量。
+
+    若指数某天缺数据，`days = [t in regime]` 会过滤掉中间交易日、少算落后天数；
+    旧判断 `len(days) <= 120` 会误判「余量够」而让 rolling(500) 闭合不全。这里
+    cached_max 落在窗口 index 400（< 499），即便 days 数量被 regime 过滤得很小，也必须回退全量。
+    """
+    import etf_watch_experiments as X
+
+    full = list(pd.bdate_range("2020-01-02", periods=620))
+    cached_max = full[400]                        # index 400 < 499：窗口余量不够
+    cache_df = pd.DataFrame([_cache_row(d) for d in full[:401]])
+    cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
+    d = pd.DataFrame({"date": full})
+
+    class SparseCtx:
+        def __init__(self, sessions, regime_days):
+            self.sessions = sessions
+            self.regime = pd.DataFrame(index=pd.DatetimeIndex(regime_days))
+
+    calls: list[pd.Timestamp] = []
+
+    def fake_build_context(d_, idx, sessions=620):
+        if sessions > 1000:
+            return _FakeCtx(full)                              # 全量
+        # 620 窗口，但 regime 只覆盖 cached_max 之前 + 最后 10 天：中间「指数缺数据」
+        return SparseCtx(full[-620:], full[:401] + full[-10:])
+
+    def fake_scan(day, d_, idx, ledger_events, ctx=None, seg_first_today=None):
+        calls.append(day)
+        return ({"market": {"state": "上行·低波"}, "industries": [_cache_row(day)]}, None)
+
+    monkeypatch.setattr(X, "CACHE", tmp_path / "_scan_matrix.parquet")
+    monkeypatch.setattr(X.etf_watch, "build_context", fake_build_context)
+    monkeypatch.setattr(X.etf_watch, "scan", fake_scan)
+    monkeypatch.setattr(X.etf_watch, "TAIL_SESSIONS", 620)
+
+    m = X.scan_history(d, None)
+    assert len(calls) == 620, f"cached_max 位置 < 499 应回退全量扫 620 天，实际 {len(calls)}"
+    assert len(m) == 620

@@ -91,9 +91,6 @@ def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False,
     却把 asof 写成 11-23 —— 于是同一份快照里，日期是新的、信号是旧的。
     """
     end = pd.Timestamp(d["date"].max())
-    # 620 天截尾窗口够 250 高点 + 500 波动分位；620 - 500 = 120 是「落后仍能增量」的余量：
-    # 落后 ≤ 120 个交易日时，新增天里最老那天的 rolling(500) 仍在窗口内闭合，与全历史逐位一致。
-    INCR_LAG_BUDGET = etf_watch.TAIL_SESSIONS - 500
     if CACHE.exists() and not rebuild:
         m = pd.read_parquet(CACHE)
         m["date"] = pd.to_datetime(m["date"])
@@ -106,20 +103,26 @@ def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False,
         # 复用调用方已建的 ctx（盘后单日 scan 用的那个），否则自己 build。
         if ctx is None:
             ctx = etf_watch.build_context(d, idx, sessions=etf_watch.TAIL_SESSIONS)
-        days = [t for t in ctx.sessions if t in ctx.regime.index and t > cached_max]
-        if days and len(days) <= INCR_LAG_BUDGET:
-            print(f"[incr] 缓存止于 {cached_max.date()}，行情到 {end.date()}：增量扫 {len(days)} 个新交易日")
-            new_rows = _scan_days(d, idx, ctx, days)
-            m = pd.concat([m, pd.DataFrame(new_rows)], ignore_index=True)
-            m.to_parquet(CACHE, index=False)
-            print(f"[done] 增量追加 {len(new_rows)} 行 → 缓存 {len(m)} 行，止于 {m.date.max().date()}")
-            return m
-        if not days:
+        # 余量：最老的新增天 = cached_max 的下一个 session，其 vol_pct 是 rolling(500) rank，
+        # 需要前面 500 个交易日。cached_max 必须不早于窗口第 500 个交易日（0 基 index 499），
+        # 否则 620 窗口的 rolling(500) 闭合不全、volpct 的 rank 分母会少算，退回全量。
+        # 直接看 cached_max 在窗口里的位置，不数 days 数量——数 days 会把「指数缺数据、
+        # 被 regime 过滤掉」的中间交易日漏掉，从而低估落后天数。
+        enough_window = len(ctx.sessions) >= 500 and cached_max >= ctx.sessions[499]
+        if enough_window:
+            days = [t for t in ctx.sessions if t in ctx.regime.index and t > cached_max]
+            if days:
+                print(f"[incr] 缓存止于 {cached_max.date()}，行情到 {end.date()}：增量扫 {len(days)} 个新交易日")
+                new_rows = _scan_days(d, idx, ctx, days)
+                m = pd.concat([m, pd.DataFrame(new_rows)], ignore_index=True)
+                m.to_parquet(CACHE, index=False)
+                print(f"[done] 增量追加 {len(new_rows)} 行 → 缓存 {len(m)} 行，止于 {m.date.max().date()}")
+                return m
             # 防御兜底：缓存末日 < 行情末日，但新增交易日没有一个落在 regime 里。
             print(f"[warn] 缓存止于 {cached_max.date()}，行情到 {end.date()}，但没有可扫的新交易日")
             return m
-        # 落后超过增量窗口余量：620 窗口的 rolling(500) 闭合不全，退回下面的全量重扫。
-        print(f"[stale] 落后 {len(days)} 个交易日 > 增量余量 {INCR_LAG_BUDGET}，退回全量重扫")
+        # 缓存太老（cached_max 早于窗口第 500 个交易日）：rolling(500) 闭合不全，退回全量重扫。
+        print(f"[stale] 缓存止于 {cached_max.date()}，超出 620 窗口余量（rolling 500 会闭合不全），退回全量重扫")
 
     ctx = etf_watch.build_context(d, idx, sessions=10 ** 6)
     days = [t for t in ctx.sessions if t in ctx.regime.index]
