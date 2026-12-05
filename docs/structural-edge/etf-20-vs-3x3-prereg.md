@@ -76,7 +76,7 @@ decision = keep_all20
 **但在前向数据到来之前，这不算裁决**：干跑不是证据，且早期半样本已经证明 3+3 的尾部优势
 依赖状态。真正要读的是「前向 ≥3 簇、同日期配对」的那一组。
 
-## 7. 前向登记
+## 7. 前向登记（已接入 reconciler）
 
 | 项 | 值 |
 |---|---|
@@ -85,9 +85,48 @@ decision = keep_all20
 | 评估时点 | 2027-12-05 或 ≥3 新簇（取较晚） |
 | 状态 | COLLECTING |
 
-**未接**：每日管道还没有把前向簇写进 `prereg_20_vs_3x3.json` 的 `forward_clusters`。
-接入方式与 `regime-shadow-v1` 同构（reconciler 巡检 + 簇结算后追加）。这是下一步工程，
-不是本预注册的结论。
+**接入方式与 `regime-shadow-v1` 同构**：`reconciler` 每交易日盘后巡检一件产出物
+（item id `etf_prereg_forward`，排在 `etf_intraday` 之后，共用 `etf` 写域单飞）。
+
+| 环节 | 判据 / 动作 |
+|---|---|
+| `due` | 收盘定稿 + 行情已齐 + 上游扫描已到 expected —— 登记对象就是扫描刚写进账本的事件 |
+| `verify` | 状态 `asof` 对齐 expected，且**账本 stat 未变**（同日扫描重跑并追加事件时旧状态不算成品） |
+| `produce` | `analysis/etf_prereg_forward.py --record`（幂等，按 event id 去重） |
+| `inputs` | `latest.json` / `ledger.jsonl` / 当日 ETF 分区的 stat |
+
+**两份文件，职责分开**：
+
+- `data/etf_watch/prereg_20_vs_3x3_forward.jsonl` —— 登记本，**append-only**，冻结
+  登记时的 `dd / vol_pct / state / best_symbol / registered_at`。之后即使 `etf_watch`
+  改了算法，也能回答「当时看到的是什么」。
+- `data/etf_watch/prereg_20_vs_3x3_forward.json` —— 派生状态，每次重算；
+  `prereg_20_vs_3x3.json` 里的 `forward_clusters / forward_status / forward_progress`
+  是它的镜像，协议正文与 sha256 不动。
+
+**四条不可协商的规则**：
+
+1. **同日登记**：`registered_at` 必须是 `+08:00` 且日期等于信号日；否则只进 `rejected`，
+   不进样本（这是「前向」与「又一次全样本回测」的唯一分界）。
+2. **簇封闭**：距最后一个事件 >45 日（不会再有事件并进来）**且**簇内每个事件都结算到
+   200 日（3+3 的核心腿）。因此封闭簇里的仓位必然全部平仓。
+3. **收集期不输出收益**：COLLECTING 只报事件数 / 已结算 / 已封闭簇。结算函数本身
+   只回答「到期没有」，不返回 `ret20` —— 不是先算出来再藏起来。
+4. **一次读取**：最早 3 个已封闭簇冻结为样本；裁决写出后不再重算。同时跑
+   `closed_only`（主口径，§2）与 `mark_to_market`（§9.2 要求）；封闭簇下两者必须相等，
+   不等会在状态里显式标 `conventions_agree=false`，不允许二选一。
+
+**停止规则**：任一配置、任一簇单独成账（含未平仓、盯市）的回撤 >15% → `STOPPED`。
+停止是**粘性**的：`--resume "<理由>"` 往登记本追加一条 resume 才继续。会自己解除的
+停止规则不是停止规则。触发记录只写簇号与日期，不写回撤数值 —— 收集期不输出收益。
+
+```bash
+# 每日（reconciler 自动跑；手工补跑同一条命令）
+backend/.venv/Scripts/python.exe analysis/etf_prereg_forward.py --record
+# 只读进度 / 解除停止
+backend/.venv/Scripts/python.exe analysis/etf_prereg_forward.py --status
+backend/.venv/Scripts/python.exe analysis/etf_prereg_forward.py --resume "复核结论：…"
+```
 
 ## 8. 复现
 

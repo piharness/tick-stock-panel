@@ -2478,6 +2478,83 @@ def _etf_intraday_reconciler_item(repo):
     )
 
 
+def _etf_prereg_forward_reconciler_item(repo):
+    """前向预注册（全 20 日 vs 3+3）的每日登记判据。
+
+    `verify` 读状态文件与 `etf_watch` 账本的 **stat**，不看任务记录：
+      - `asof` 必须等于期望交易日；
+      - 账本指纹必须与登记时一致 —— 只验「文件在」不够。扫描若在当天重跑并追加了
+        新事件，状态会停在旧集合，前向样本就静默少一笔，而 `verify` 仍为真。
+        账本指纹变化 ⇒ 按「缺」重产；登记本身幂等（按 event id 去重），重跑不会重复入样。
+
+    `due` 复用 ETF 公共判据：登记的对象就是上游刚写进账本的事件，扫描没到就没有可登记的。
+
+    协议漂移不在这里判：`record()` 自己会 fail-closed 写 `status=ERROR`，并拒绝产出裁决。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    state_path = Path(data_dir) / "etf_watch" / "prereg_20_vs_3x3_forward.json"
+    ledger_path = Path(data_dir) / "etf_watch" / "ledger.jsonl"
+
+    def _state() -> dict | None:
+        try:
+            return json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        state = _state()
+        if not state or state.get("asof") != exp:
+            return False
+        # DECIDED 是一次读取后的冻结产物；ERROR 是协议漂移的终态 —— 两者都不再跟随
+        # 账本，否则会在「重跑只会得到同一个结论」上每 60 秒空转一次。
+        if state.get("status") in ("DECIDED", "ERROR"):
+            return True
+        return (state.get("watch_ledger_stamp") or None) == _stat_stamp(ledger_path)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_prereg_forward.py",
+                args=["--record"],
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_prereg_forward",
+            )
+            if not _verify():
+                raise RuntimeError("前向登记未与当日扫描账本对齐")
+            state = _state() or {}
+            return {"asof": state.get("asof"), "status": state.get("status"),
+                    "progress": state.get("progress")}
+
+        return _run_tracked(
+            _job, "etf_prereg_forward", kind="etf_prereg_forward", source="etf_prereg_forward",
+        )
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        base = Path(data_dir)
+        return {
+            "watch_latest": _stat_stamp(base / "etf_watch" / "latest.json"),
+            "watch_ledger": _stat_stamp(ledger_path),
+            "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),
+        }
+
+    return Item(
+        id="etf_prereg_forward",
+        label="前向预注册",
+        due=lambda: _etf_due(data_dir, need_upstream=True),
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
 def _slate_built_ts(slate: dict) -> float | None:
     """名单的 `built_at` → epoch 秒。解析失败按「不知道」处理（不当成过期）。"""
     raw = slate.get("built_at")
@@ -2914,6 +2991,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _minute_completeness_reconciler_item(repo, capset),
             _etf_watch_reconciler_item(repo),
             _etf_intraday_reconciler_item(repo),
+            _etf_prereg_forward_reconciler_item(repo),
             _shortline_audit_reconciler_item(repo),
             _lab_reconciler_item(repo),
         ],

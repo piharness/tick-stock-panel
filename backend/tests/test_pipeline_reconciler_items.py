@@ -6,7 +6,7 @@
 
 现在每件产出物是一份 `Item`（due/verify/produce/inputs），由单一 60s 收敛循环巡检。
 这一组守三件事：
-1. `_register_reconciler` 注册全部 9 件产出物，顺序满足依赖（涨停池先收敛、行情管道其次）；
+1. `_register_reconciler` 注册全部产出物，顺序满足依赖（涨停池先收敛、行情管道其次）；
 2. 绝对时刻任务（盘前维表/盘后管道 cron/盘口定稿/龙虎榜）仍在、不受阶梯删除影响；
 3. `apply_pipeline_schedule` 改时间只重排管道 cron + 复盘，不再有阶梯要搬。
 """
@@ -38,11 +38,11 @@ def _hm(scheduler, job_id: str) -> str:
 
 # ── 1. 收敛循环覆盖全部产出物 ───────────────────────────────────────
 
-def test_reconciler_registers_all_nine_items_in_dependency_order():
+def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
         "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
-        "etf_watch", "etf_intraday", "shortline_audit", "lab",
+        "etf_watch", "etf_intraday", "etf_prereg_forward", "shortline_audit", "lab",
     ]
     # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
     # 行情管道仍是其余行情下游的最前一项。
@@ -86,8 +86,43 @@ def test_etf_watch_verify_recomputes_expected_session_after_close(monkeypatch, t
     assert item.verify() is False, "收盘后应要求今天的快照，不能拿昨天的 asof 判成品"
 
 
-# ── 2. 绝对时刻任务不受阶梯删除影响 ─────────────────────────────────
+def test_etf_prereg_forward_verify_follows_the_watch_ledger_stamp(monkeypatch, tmp_path):
+    """同日扫描重跑并追加事件时，旧状态不算成品。
 
+    只验「状态文件在」会静默少一笔：前向样本必须包含当天账本里的全部 qualified 事件，
+    否则「前向 ≥3 簇」的样本边界由实现细节决定，而不是协议。账本 stat 变了 ⇒ 重产；
+    登记本身按 event id 去重，重跑不会重复入样。
+    """
+    watch = tmp_path / "etf_watch"
+    watch.mkdir(parents=True)
+    ledger = watch / "ledger.jsonl"
+    ledger.write_text('{"type":"event","id":"2026-12-07|银行"}\n', encoding="utf-8")
+    st = ledger.stat()
+    state = {
+        "asof": "2026-12-07",
+        "status": "COLLECTING",
+        "watch_ledger_stamp": {"mtime": st.st_mtime_ns, "size": st.st_size},
+    }
+    state_path = watch / "prereg_20_vs_3x3_forward.json"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(
+        dp, "_expected_session_and_phase", lambda _data_dir: ("2026-12-07", "postclose"),
+    )
+    item = dp._etf_prereg_forward_reconciler_item(repo)
+    assert item.verify() is True
+
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write('{"type":"event","id":"2026-12-07|煤炭"}\n')
+    assert item.verify() is False, "账本追加了同日事件，旧状态不再覆盖今天的样本"
+
+    state["status"] = "DECIDED"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert item.verify() is True, "裁决是一次读取后的冻结产物，不再跟随账本重算"
+
+
+# ── 2. 绝对时刻任务不受阶梯删除影响 ─────────────────────────────────
 def test_dragon_tiger_stays_on_its_own_absolute_slots():
     """榜单由上游 18:00 后披露，与管道跑在几点无关 —— 保持绝对时点。"""
     s = _sched()

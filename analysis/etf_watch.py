@@ -216,15 +216,18 @@ def industry_etf_snapshot(d: pd.DataFrame, asof: pd.Timestamp) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- 账本
-def read_ledger() -> tuple[list[dict], list[dict]]:
+def read_ledger(path: Path | None = None) -> tuple[list[dict], list[dict]]:
     """读账本；`type=void` 按出现顺序作废**一条**同 id 的事件，不删原行。
 
     为什么不是「按 id 永久拉黑」：重跑同一交易日会用同一个 `date|industry` id 写回正确事件，
     永久拉黑会把修正后的那条也一起吞掉（2026-11-22 踩过）。作废是消耗品，一条换一条。
+
+    `path` 只给测试与前向登记用；默认仍是本模块唯一的账本。
     """
+    ledger = LEDGER if path is None else Path(path)
     raw: list[dict] = []
-    if LEDGER.exists():
-        for line in LEDGER.read_text(encoding="utf-8").splitlines():
+    if ledger.exists():
+        for line in ledger.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line:
                 continue
