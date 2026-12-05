@@ -322,6 +322,12 @@ def industry_layer() -> dict:
     w = json.loads(watch_p.read_text(encoding="utf-8"))
     asof = w.get("meta", {}).get("asof")
 
+    # 当日「候选段首」= etf_watch 新登记且四条全过的行业（qualified），60 日冷却已在
+    # etf_watch 里内置。这是实盘下单的唯一口径：与回测 build_events 的段首对齐，
+    # 不是「今天 verdict=核心/卫星 就下单」——后者会让一个行业在冷却期内被反复买。
+    # 缺 new_events 键（老快照）→ 空集合 → plan 全 skip（fail-closed，宁可漏不可错）。
+    seg_first_today = [e["industry"] for e in w.get("new_events", []) if e.get("qualified")]
+
     rows = []
     for x in w.get("industries", []):
         ind = x["industry"]
@@ -360,6 +366,7 @@ def industry_layer() -> dict:
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["dd"]))
     counts = {k: sum(1 for r in rows if r["verdict"] == k) for k in order}
     return dict(asof=asof, rows=rows, counts=counts, rules=LAYER_RULES,
+                seg_first_today=seg_first_today,
                 quadrants=_quadrant_stats(tc),
                 map=[dict(ind=k, **v) for k, v in sorted(tc.items(), key=lambda kv: -kv[1]["trend_ann"])])
 

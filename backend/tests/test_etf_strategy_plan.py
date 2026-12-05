@@ -81,7 +81,7 @@ def test_split_shares_zero_price_is_safe():
 # ---------- plan 的不变量 ----------
 
 def test_plan_never_exceeds_free_slots():
-    layer = dict(rows=[cand(f"行业{i}", -0.40 - i / 100) for i in range(6)])
+    layer = _mk_layer([cand(f"行业{i}", -0.40 - i / 100) for i in range(6)])
     pool = [carrier_row(f"行业{i}", f"51200{i}", 1.0 + i / 10, 5.0) for i in range(6)]
     # 两个行业 = 两格；同一行业拆成多只载体仍只占一格（见下一条测试）
     held = [dict(industry="老仓A"), dict(industry="老仓B")]
@@ -94,7 +94,7 @@ def test_plan_never_exceeds_free_slots():
 
 def test_plan_counts_slots_by_industry_not_by_leg():
     """一格拆 2 只载体（2026-12-04 的 12 条腿）：2 笔同行业只占 1 格。"""
-    layer = dict(rows=[cand("军工", -0.42), cand("电子", -0.41)])
+    layer = _mk_layer([cand("军工", -0.42), cand("电子", -0.41)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0),
             carrier_row("电子", "588170", 1.2, 8.0)]
     held = [dict(industry="军工", symbol="512710", value=1.0, cost=1.0, held=3, remaining=17),
@@ -106,7 +106,7 @@ def test_plan_counts_slots_by_industry_not_by_leg():
 
 
 def test_plan_skips_held_industry():
-    layer = dict(rows=[cand("军工", -0.42), cand("电子", -0.41)])
+    layer = _mk_layer([cand("军工", -0.42), cand("电子", -0.41)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("电子", "588170", 1.2, 8.0)]
     held = [dict(industry="军工", symbol="512710", value=1.0, cost=1.0, held=3, remaining=17)]
     plan = S.plan(layer, pool, account(600_000, held))
@@ -115,7 +115,7 @@ def test_plan_skips_held_industry():
 
 
 def test_plan_limit_is_close_times_premium():
-    layer = dict(rows=[cand("军工", -0.42)])
+    layer = _mk_layer([cand("军工", -0.42)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0)]
     plan = S.plan(layer, pool, account(600_000))
     legs = plan["orders"][0]["legs"]
@@ -125,7 +125,7 @@ def test_plan_limit_is_close_times_premium():
 
 
 def test_plan_amount_within_one_slot():
-    layer = dict(rows=[cand("军工", -0.42)])
+    layer = _mk_layer([cand("军工", -0.42)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 2.0, 8.0)]
     plan = S.plan(layer, pool, account(600_000))
     slot = plan["budget"]["slot_amount"]
@@ -134,7 +134,7 @@ def test_plan_amount_within_one_slot():
 
 def test_plan_zero_equity_produces_no_order():
     """没有权益时不编造订单：一格不足一手就跳过。"""
-    layer = dict(rows=[cand("军工", -0.42)])
+    layer = _mk_layer([cand("军工", -0.42)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0)]
     plan = S.plan(layer, pool, account(0.0))
     assert plan["orders"] == []
@@ -143,7 +143,7 @@ def test_plan_zero_equity_produces_no_order():
 
 def test_carrier_below_f6_falls_back_to_single_leg():
     """第二只没过 5,000 万就不拆腿：宁可集中，不引进装不下钱的载体。"""
-    layer = dict(rows=[cand("军工", -0.42)])
+    layer = _mk_layer([cand("军工", -0.42)])
     pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("军工", "512660", 1.0, 0.3)]
     plan = S.plan(layer, pool, account(600_000))
     assert len(plan["orders"][0]["legs"]) == 1
@@ -151,7 +151,7 @@ def test_carrier_below_f6_falls_back_to_single_leg():
 
 
 def test_plan_ignores_non_actionable_rows():
-    layer = dict(rows=[cand("传媒", -0.40, verdict="位置不够"), cand("军工", -0.42)])
+    layer = _mk_layer([cand("传媒", -0.40, verdict="位置不够"), cand("军工", -0.42)])
     pool = [carrier_row("传媒", "159869", 1.0, 9.0), carrier_row("军工", "512710", 1.0, 9.0)]
     plan = S.plan(layer, pool, account(600_000))
     assert [o["industry"] for o in plan["orders"]] == ["军工"]
@@ -159,7 +159,7 @@ def test_plan_ignores_non_actionable_rows():
 
 def test_plan_ranks_deeper_first():
     """格位不够时先上位置更深的（唯一的单调关系），不是按传入顺序。"""
-    layer = dict(rows=[cand("浅", -0.36), cand("深", -0.49), cand("中", -0.42)])
+    layer = _mk_layer([cand("浅", -0.36), cand("深", -0.49), cand("中", -0.42)])
     pool = [carrier_row(i, f"{i}1", 1.0, 9.0) for i in ("浅", "深", "中")]
     plan = S.plan(layer, pool, account(600_000, [dict(industry=f"占用{k}") for k in range(5)]))
     assert plan["budget"]["free_slots"] == 1
@@ -170,7 +170,7 @@ def test_plan_positions_passthrough():
     """页面用 positions 判断「已持有」，字段必须原样带出去。"""
     held = [dict(industry="军工", symbol="512710", value=120_000.0, cost=100_000.0,
                  entry="2026-11-23", held=7, remaining=13)]
-    plan = S.plan(dict(rows=[]), [], account(620_777.0, held))
+    plan = S.plan(_mk_layer([]), [], account(620_777.0, held))
     assert plan["positions"][0]["industry"] == "军工"
     assert plan["positions"][0]["held"] == 7
     assert plan["budget"]["used_slots"] == 1
@@ -182,8 +182,16 @@ def test_plan_positions_passthrough():
 # 12-04 重跑时同样的 6 个行业仍是 CANDIDATE，plan 又出了一遍同样的 6 笔。
 # 根因不是账户空，是 plan 只问 positions，不问 intents。
 
+
+
+def _mk_layer(rows, seg_first=None, **kw):
+    """构造 layer；seg_first 缺省 = 所有核心/卫星候选都是段首（多数测试不关心段首）。"""
+    if seg_first is None:
+        seg_first = [r["industry"] for r in rows if r.get("verdict") in ("核心", "卫星")]
+    return dict(rows=rows, seg_first_today=seg_first, **kw)
+
 def _layer(asof: str, inds: list[str]) -> dict:
-    return dict(asof=asof, rows=[cand(i, -0.42) for i in inds])
+    return dict(asof=asof, rows=[cand(i, -0.42) for i in inds], seg_first_today=inds)
 
 
 def _intent(ind: str, first_seen: str, state: str = "open",
@@ -262,3 +270,28 @@ def test_pending_fills_freezes_new_entries():
     assert plan["orders"] == []
     assert plan["budget"]["free_slots"] == 0
     assert "待回写" in plan["skipped"][0]["why"]
+
+
+# ---------- 段首口径（2026-12-05） ----------
+#
+# 实盘下单只认「当日候选段首」（与回测 build_events 对齐、60 日冷却已内置），
+# 不是「今天 verdict=核心/卫星 就下单」。后者让一个行业在冷却期内被反复买，
+# 回测的 7.39% 就对实盘失去预测力。
+
+def test_plan_only_orders_seg_first_industries():
+    """只有当天是段首的行业才下单，其余核心/卫星候选被 skip 为「非段首」。"""
+    layer = dict(rows=[cand("军工", -0.42), cand("电子", -0.41)],
+                 seg_first_today=["军工"])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0), carrier_row("电子", "588170", 1.2, 8.0)]
+    plan = S.plan(layer, pool, account(600_000))
+    assert [o["industry"] for o in plan["orders"]] == ["军工"]
+    assert any("非段首" in s["why"] and s["industry"] == "电子" for s in plan["skipped"])
+
+
+def test_plan_missing_seg_first_is_fail_closed():
+    """layer 没有 seg_first_today（老上游）→ 一律不下单，绝不退回每日候选旧口径。"""
+    layer = dict(rows=[cand("军工", -0.42)])
+    pool = [carrier_row("军工", "512710", 1.0, 9.0)]
+    plan = S.plan(layer, pool, account(600_000))
+    assert plan["orders"] == []
+    assert plan["counts"]["planned"] == 0

@@ -143,6 +143,12 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
              if r.get("verdict") in ("核心", "卫星")]
     cands.sort(key=_rank_key)
 
+    # 段首口径（2026-12-05）：只在「当日候选段首」下单，与回测 `build_events` 对齐。
+    # 段首 = etf_watch 当天新登记且 qualified 的行业（60 日冷却已内置）；layer 缺这个
+    # 字段（老上游）时按空集处理 —— 不下单，绝不退回「每日候选」的老口径，否则回测
+    # 数字对实盘失去预测力。
+    seg_first = set(layer.get("seg_first_today") or [])
+
     orders: list[dict] = []
     skipped: list[dict] = []
     free = bud["free_slots"]
@@ -156,6 +162,9 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
             why = ("已成交待回写事实账（不重出）" if ordered[ind] == "filled"
                    else "已挂单未成交（未成交即放弃，不重出）")
             skipped.append(dict(industry=ind, why=why))
+            continue
+        if ind not in seg_first:
+            skipped.append(dict(industry=ind, why="非段首（同行业 60 日冷却内，不追已修复区间）"))
             continue
         if bud.get("frozen"):
             skipped.append(dict(industry=ind, why=bud["frozen"]))
@@ -206,9 +215,10 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     return dict(
         version="v2",
         identity=dict(
-            # JB0 是预算与持有期的口径；入场不是段首回放，而是当日候选 + 格位。
-            # 两者混写成「JB0」会让 12-04 那 12 条腿被误读成 JB0 入场。
-            policy="JB0 预算（六格等权 + 固定 20 日 + 国债吃余量）；入场按当日候选，非段首回放",
+            # JB0 是预算与持有期的口径；入场按当日段首（与回测 build_events 对齐、
+            # 60 日冷却），不是「每日候选」——后者让一个行业在冷却期内被反复买，
+            # 回测的 7.39% 就对实盘失去预测力（2026-12-05 收口）。
+            policy="JB0 预算（六格等权 + 固定 20 日 + 国债吃余量）；入场按当日段首，非每日候选",
             contract="docs/structural-edge/account-runbook.md §0",
             account_asof=(account or {}).get("asof"),
             intents_asof=(intents or {}).get("asof"),
