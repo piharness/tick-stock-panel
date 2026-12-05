@@ -232,6 +232,7 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
     div_v = 0.0
     eq_rows, exp_rows, div_exp_rows = [], [], []
     trades: list[dict] = []
+    n_filled = 0          # 成交过的仓位总数；收尾必须 = 已平仓 + 未平仓
     idx = {t: i for i, t in enumerate(sessions)}
     by_date: dict[pd.Timestamp, list[dict]] = {}
     for _, r in ev.iterrows():
@@ -325,6 +326,7 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
             pos[k]["value"] = want * (1 - pf.COST) * ratio
             pos[k]["cost"] = want * (1 - pf.COST)      # 成本基数 = 实际投入（扣建仓费）
             cash -= want
+            n_filled += 1
 
         # 红利腿调仓（收盘，目标 = div_tgt[t]，t-1 收盘的信号）
         if use_div:
@@ -353,7 +355,15 @@ def replay_joint(ev: pd.DataFrame, sessions, prices, sym_mat,
     eqs = pd.Series(eq_rows, index=sessions[start_i:start_i + len(eq_rows)])
     exs = pd.Series(exp_rows, index=eqs.index)
     dxs = pd.Series(div_exp_rows, index=eqs.index)
+    # 仓位守恒：每个成交过的仓位，要么在 trades 里（已平仓），要么还在 pos 里（未平仓）。
+    # 少了的那一个 = 被同行业新事件覆盖、权益被静默吞掉（2026-12-05 的 200 日档假 −80%）。
+    if n_filled != len(trades) + len(pos):
+        raise RuntimeError(
+            f"仓位不守恒：filled={n_filled}，已平仓={len(trades)}，未平仓={len(pos)}。"
+            "通常是同行业新事件覆盖了仍持有的旧仓（HOLD > 60 日冷却时）。"
+        )
     out = pf.metrics(eqs, exs)
+    out["n_filled"] = n_filled
     out.update({"policy": "joint", "final_equity": round(float(eqs.iloc[-1]), 0),
                 "leg1_trades": len(trades), "div_rebalances": div_trades,
                 "avg_div_exposure": round(float(dxs.mean()), 3),

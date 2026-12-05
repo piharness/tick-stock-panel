@@ -1,0 +1,162 @@
+{
+ "built_at": "2026-12-05 19:25:13",
+ "source": "analysis/_diag_etf_account_uncertainty.py",
+ "window": [
+  "2019-12-02",
+  "2026-12-04"
+ ],
+ "n_events": 38,
+ "gap_days": 45,
+ "n_splits": 20,
+ "clusters": [
+  {
+   "events": 1,
+   "first": "2021-08-17"
+  },
+  {
+   "events": 9,
+   "first": "2022-02-25"
+  },
+  {
+   "events": 1,
+   "first": "2022-07-19"
+  },
+  {
+   "events": 4,
+   "first": "2022-10-12"
+  },
+  {
+   "events": 8,
+   "first": "2023-12-22"
+  },
+  {
+   "events": 1,
+   "first": "2024-04-17"
+  },
+  {
+   "events": 4,
+   "first": "2026-07-14"
+  },
+  {
+   "events": 10,
+   "first": "2026-10-30"
+  }
+ ],
+ "point": {
+  "all20": {
+   "ann": 0.0739,
+   "mdd": -0.1805,
+   "worst20": -0.1537,
+   "ratio": 0.409
+  },
+  "all200": {
+   "ann": 0.0535,
+   "mdd": -0.2083,
+   "worst20": -0.1162,
+   "ratio": 0.257
+  },
+  "1+5": {
+   "ann": 0.064,
+   "mdd": -0.1606,
+   "worst20": -0.1312,
+   "ratio": 0.399
+  },
+  "3+3": {
+   "ann": 0.051,
+   "mdd": -0.1496,
+   "worst20": -0.0985,
+   "ratio": 0.341
+  },
+  "hs300": {
+   "ann": 0.0401,
+   "mdd": -0.0536,
+   "worst20": -0.0382,
+   "ratio": 0.748
+  }
+ },
+ "jackknife": {
+  "all20": {
+   "ann_min": 0.0527,
+   "ann_max": 0.0775,
+   "ratio_min": 0.292,
+   "ratio_max": 1.004
+  },
+  "all200": {
+   "ann_min": 0.0446,
+   "ann_max": 0.0689,
+   "ratio_min": 0.222,
+   "ratio_max": 0.331
+  },
+  "1+5": {
+   "ann_min": 0.0516,
+   "ann_max": 0.0669,
+   "ratio_min": 0.338,
+   "ratio_max": 0.485
+  },
+  "3+3": {
+   "ann_min": 0.0425,
+   "ann_max": 0.0564,
+   "ratio_min": 0.284,
+   "ratio_max": 0.407
+  },
+  "hs300": {
+   "ann_min": 0.0291,
+   "ann_max": 0.0408,
+   "ratio_min": 0.543,
+   "ratio_max": 0.776
+  }
+ },
+ "split_half": [
+  {
+   "a": "all20",
+   "b": "all200",
+   "p_ratio": 0.825,
+   "d_ratio": 0.2105,
+   "p_mdd": 0.85,
+   "d_mdd": 0.0349,
+   "p_worst20": 0.5,
+   "d_worst20": -0.0052
+  },
+  {
+   "a": "all20",
+   "b": "3+3",
+   "p_ratio": 0.7,
+   "d_ratio": 0.173,
+   "p_mdd": 0.5,
+   "d_mdd": 0.0091,
+   "p_worst20": 0.5,
+   "d_worst20": -0.0259
+  },
+  {
+   "a": "all20",
+   "b": "1+5",
+   "p_ratio": 0.625,
+   "d_ratio": 0.01,
+   "p_mdd": 0.45,
+   "d_mdd": -0.0097,
+   "p_worst20": 0.425,
+   "d_worst20": -0.012
+  },
+  {
+   "a": "1+5",
+   "b": "3+3",
+   "p_ratio": 0.675,
+   "d_ratio": 0.0375,
+   "p_mdd": 0.525,
+   "d_mdd": 0.0036,
+   "p_worst20": 0.475,
+   "d_worst20": -0.0121
+  },
+  {
+   "a": "all20",
+   "b": "hs300",
+   "p_ratio": 0.4,
+   "d_ratio": -0.2465,
+   "p_mdd": 0.1,
+   "d_mdd": -0.076,
+   "p_worst20": 0.025,
+   "d_worst20": -0.0767
+  }
+ ],
+ "note": "去一簇/分裂半样本只改『包含哪些簇』，不改事件日期与价格；衡量的是结论对簇组成的敏感性"
+}
