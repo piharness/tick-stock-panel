@@ -96,7 +96,7 @@ def replay_guard(prev: dict, force: bool) -> str | None:
 
 
 def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
-    """事实账续记：按当日收盘盯市，**不重放**、不改持仓结构。
+    """事实账续记：按当日收盘盯市 + 到期卖出，**不重放**。
 
     为什么需要这个模式（2026-12-05）：
       账户被人工干预过（12-04 清空买入记录、12-05 手工核销 12 条腿）。引擎重放会带回
@@ -105,11 +105,14 @@ def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
       冻结在干预前一天，「读数 593,080 / 曲线 620,777」分家，和「清空只做了一半」
       （positions 空了、leg1.value 没空）是同一类病。
 
-    只做三件事：positions 逐条按当日收盘重估（value = cost × close/entry_price，
-    与引擎同构）、国债按复权净值日收益推进、tail 追加当日点。
-    持仓数量/成本/entry 一律不动 —— 那些只能由成交回写改，不是盯市能改的。
+    三件事（买入回写靠 settle_fills，这里只做持有侧）：
+      1. 持仓逐条按当日收盘重估（value = cost × close/entry_price，与引擎同构）；
+      2. 到期（held ≥ hold）的持仓按收盘卖出、扣 6bp、净额转国债（JB0 剩余资金买国债），
+         从 positions 移除、trades_closed +1 —— 卖出是金额制，不追踪国债份数，
+         新增净额下次按净值比推进会带 <0.05% 的近似误差；
+      3. 国债按复权净值日收益推进 + tail 追加当日点。
 
-    缺当日价的持仓（停牌/退市）保留旧值并标 `price_stale`，不猜价格。
+    缺当日价的持仓（停牌/退市）保留旧值标 `price_stale`，不猜价、不卖。
     """
     out = json.loads(json.dumps(account))          # 深拷贝：失败时不污染入参
     st = out["state"]
@@ -120,31 +123,50 @@ def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
     idx = {d: i for i, d in enumerate(days)}
 
     stale = [s for s in syms if s not in px]
+    sold_info: list[dict] = []
+    proceeds = 0.0
+    kept: list[dict] = []
     for p in positions:
         close = px.get(str(p.get("symbol")))
         if close is None:
             p["price_stale"] = True
+            kept.append(p)
             continue
         p.pop("price_stale", None)
         p["last_price"] = close
         entry_price = float(p.get("entry_price") or 0)
-        if entry_price > 0:
-            p["value"] = round(float(p.get("cost") or 0) * close / entry_price, 2)
-        # 持有期时钟：交易日差，与引擎 pf.HOLD 同一口径（页面不自己数）
-        if p.get("entry") in idx and asof in idx:
-            held = max(0, idx[asof] - idx[p["entry"]])
+        value = (round(float(p.get("cost") or 0) * close / entry_price, 2)
+                 if entry_price > 0 else float(p.get("value") or 0))
+        p["value"] = value
+        held = (max(0, idx[asof] - idx[p["entry"]])
+                if p.get("entry") in idx and asof in idx else 0)
+        hold = int(p.get("hold") or pf.HOLD)
+        if held >= hold:
+            net = round(value * (1 - pf.COST), 2)
+            proceeds += net
+            p["exit"] = asof
             p["held"] = held
-            if p.get("hold") is not None:
-                p["remaining"] = max(0, int(p["hold"]) - held)
+            p["remaining"] = 0
+            p["exit_ret"] = (round(value / float(p.get("cost") or 1) - 1, 4)
+                             if p.get("cost") else None)
+            sold_info.append(dict(industry=p.get("industry"), symbol=p.get("symbol"),
+                                  entry=p.get("entry"), exit=asof, cost=p.get("cost"),
+                                  value=value, proceeds=net))
+        else:
+            p["held"] = held
+            p["remaining"] = hold - held
+            kept.append(p)
 
-    leg1 = round(sum(float(p.get("value") or 0) for p in positions), 2)
-    st["leg1"] = dict(st.get("leg1") or {}, value=leg1)
+    leg1 = round(sum(float(p.get("value") or 0) for p in kept), 2)
+    st["leg1"] = dict(st.get("leg1") or {}, value=leg1, positions=kept)
+    st["trades_closed"] = int(st.get("trades_closed") or 0) + len(sold_info)
 
     tail = [[str(d), v] for d, v in (out.get("equity_tail") or [])]
     defensive = st.get("defensive") or {}
     dv = float(defensive.get("value") or 0)
     if dv > 0 and tail:
         dv = round(dv * _bond_ratio(tail[-1][0], asof), 2)
+    dv = round(dv + proceeds, 2)                    # 卖出净额转国债
     equity = round(float(st.get("cash") or 0) + dv + leg1, 2)
     st["equity"] = round(equity, 0)                # 与引擎一致：权益取整到元
     st["defensive"] = dict(defensive, value=round(dv, 0),
@@ -156,6 +178,8 @@ def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
     out["asof"] = asof
     out["meta"]["settled_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     out["meta"]["settle_asof"] = asof
+    if sold_info:
+        out["meta"]["settle_sold"] = sold_info
     return out, stale
 
 
@@ -359,6 +383,9 @@ def main() -> None:
               f" + 腿1 {float((st['leg1'] or {}).get('value') or 0):,.0f}"
               f"（{len((st['leg1'] or {}).get('positions') or [])} 条）")
         print(f"  equity_tail 末点 → {out['equity_tail'][-1]}")
+        for sold in (out.get("meta") or {}).get("settle_sold") or []:
+            print(f"  到期卖出 {sold['symbol']}（{sold['industry']}）{sold['entry']} 进场 · "
+                  f"市值 {sold['value']:,.0f} · 净额 {sold['proceeds']:,.0f} → 国债")
         if stale:
             print(f"  [warn] {len(stale)} 只没有当日收盘价，保留旧值并标 price_stale：{' '.join(stale)}")
         return

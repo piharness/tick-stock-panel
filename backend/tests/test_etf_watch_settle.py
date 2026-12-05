@@ -96,3 +96,77 @@ def test_settle_marks_bond_by_nav_ratio(monkeypatch):
 
     assert out["state"]["defensive"]["value"] == 100200
     assert out["state"]["equity"] == 100200
+
+
+# ---------- 到期卖出（2026-12-05 补） ----------
+
+def test_settle_sells_expired_position(monkeypatch):
+    """held ≥ hold 时按当日收盘卖出：扣 6bp、净额转国债、持仓移除、trades_closed+1。"""
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 21)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    acct = _acct()
+    acct["state"]["defensive"] = {"value": 0.0, "weight": 0.0}
+    out, stale = A.settle(acct, sessions[-1])
+
+    st = out["state"]
+    assert st["leg1"]["positions"] == []
+    assert st["trades_closed"] == 1
+    value = round(50485.0 * 0.52 / 0.575, 2)
+    assert st["defensive"]["value"] == round(value * (1 - 0.0006), 0)
+    sold = out["meta"]["settle_sold"][0]
+    assert sold["symbol"] == "512710.SH" and sold["exit"] == sessions[-1]
+    # 恒等式仍成立
+    assert abs(st["equity"] - (st["cash"] + st["defensive"]["value"] + st["leg1"]["value"])) < 2
+
+
+def test_settle_does_not_sell_before_hold(monkeypatch):
+    """未到期只盯市不卖，remaining 按交易日递减。"""
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 10)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    out, _ = A.settle(_acct(), sessions[-1])
+    st = out["state"]
+    assert len(st["leg1"]["positions"]) == 1
+    assert st["trades_closed"] == 0
+    assert st["leg1"]["positions"][0]["remaining"] == 11
+    assert "settle_sold" not in out["meta"]
+
+
+# ---------- 到期卖出（2026-12-05 补） ----------
+
+def test_settle_sells_expired_position(monkeypatch):
+    """held ≥ hold 时按当日收盘卖出：扣 6bp、净额转国债、持仓移除、trades_closed+1。"""
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 21)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    acct = _acct()
+    acct["state"]["defensive"] = {"value": 0.0, "weight": 0.0}
+    out, stale = A.settle(acct, sessions[-1])
+
+    st = out["state"]
+    assert st["leg1"]["positions"] == []
+    assert st["trades_closed"] == 1
+    value = round(50485.0 * 0.52 / 0.575, 2)
+    assert st["defensive"]["value"] == round(value * (1 - 0.0006), 0)
+    sold = out["meta"]["settle_sold"][0]
+    assert sold["symbol"] == "512710.SH" and sold["exit"] == sessions[-1]
+    # 恒等式仍成立
+    assert abs(st["equity"] - (st["cash"] + st["defensive"]["value"] + st["leg1"]["value"])) < 2
+
+
+def test_settle_does_not_sell_before_hold(monkeypatch):
+    """未到期只盯市不卖，remaining 按交易日递减。"""
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 10)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    out, _ = A.settle(_acct(), sessions[-1])
+    st = out["state"]
+    assert len(st["leg1"]["positions"]) == 1
+    assert st["trades_closed"] == 0
+    assert st["leg1"]["positions"][0]["remaining"] == 11
+    assert "settle_sold" not in out["meta"]
