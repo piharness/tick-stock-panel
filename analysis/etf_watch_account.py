@@ -45,6 +45,7 @@ ENTRY_CAP = 1.03           # 次日开盘限价 = 信号收盘 ×1.03；改它 =
 ADOPTION = "2026-11-20"      # 启用日前最后一个收盘（账户以全现金存在于该日）
 EQ_TOL = 2.0                 # 恒等式容差：逐项四舍五入到元，最多差 1–2 元
 LEG1_TOL = 1.0               # 腿1 汇总 vs 持仓求和
+SETTLE_TAIL = 6              # --settle 保留的权益点数（引擎重放给 5 个；人工账多留 1）
 
 
 def state_errors(state: dict) -> list[str]:
@@ -92,6 +93,102 @@ def replay_guard(prev: dict, force: bool) -> str | None:
         "  确认要丢弃手工账并重放：加 --force-replay；只想更新事实账：手工改 positions/cash/leg1 三处，"
         "三者的恒等式由 state_errors 校验。"
     )
+
+
+def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
+    """事实账续记：按当日收盘盯市，**不重放**、不改持仓结构。
+
+    为什么需要这个模式（2026-12-05）：
+      账户被人工干预过（12-04 清空买入记录、12-05 手工核销 12 条腿）。引擎重放会带回
+      干预前的持仓 —— 实测重放得 610,486 / 腿1 仅 2 格（机械、有色），与事实账
+      593,080 / 6 格 完全不同；`replay_guard` 因此拒绝重放。但权益曲线不能跟着停更：
+      冻结在干预前一天，「读数 593,080 / 曲线 620,777」分家，和「清空只做了一半」
+      （positions 空了、leg1.value 没空）是同一类病。
+
+    只做三件事：positions 逐条按当日收盘重估（value = cost × close/entry_price，
+    与引擎同构）、国债按复权净值日收益推进、tail 追加当日点。
+    持仓数量/成本/entry 一律不动 —— 那些只能由成交回写改，不是盯市能改的。
+
+    缺当日价的持仓（停牌/退市）保留旧值并标 `price_stale`，不猜价格。
+    """
+    out = json.loads(json.dumps(account))          # 深拷贝：失败时不污染入参
+    st = out["state"]
+    positions = st.get("leg1", {}).get("positions") or []
+    syms = [str(p.get("symbol")) for p in positions]
+    px = _etf_closes(asof, syms)
+    days = _sessions_upto(asof)
+    idx = {d: i for i, d in enumerate(days)}
+
+    stale = [s for s in syms if s not in px]
+    for p in positions:
+        close = px.get(str(p.get("symbol")))
+        if close is None:
+            p["price_stale"] = True
+            continue
+        p.pop("price_stale", None)
+        p["last_price"] = close
+        entry_price = float(p.get("entry_price") or 0)
+        if entry_price > 0:
+            p["value"] = round(float(p.get("cost") or 0) * close / entry_price, 2)
+        # 持有期时钟：交易日差，与引擎 pf.HOLD 同一口径（页面不自己数）
+        if p.get("entry") in idx and asof in idx:
+            held = max(0, idx[asof] - idx[p["entry"]])
+            p["held"] = held
+            if p.get("hold") is not None:
+                p["remaining"] = max(0, int(p["hold"]) - held)
+
+    leg1 = round(sum(float(p.get("value") or 0) for p in positions), 2)
+    st["leg1"] = dict(st.get("leg1") or {}, value=leg1)
+
+    tail = [[str(d), v] for d, v in (out.get("equity_tail") or [])]
+    defensive = st.get("defensive") or {}
+    dv = float(defensive.get("value") or 0)
+    if dv > 0 and tail:
+        dv = round(dv * _bond_ratio(tail[-1][0], asof), 2)
+    equity = round(float(st.get("cash") or 0) + dv + leg1, 2)
+    st["equity"] = round(equity, 0)                # 与引擎一致：权益取整到元
+    st["defensive"] = dict(defensive, value=round(dv, 0),
+                           weight=round(dv / equity, 3) if equity else 0)
+
+    tail = [row for row in tail if row[0] != asof]  # 同日重跑不重复追加
+    tail.append([asof, st["equity"]])
+    out["equity_tail"] = tail[-SETTLE_TAIL:]
+    out["asof"] = asof
+    out["meta"]["settled_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    out["meta"]["settle_asof"] = asof
+    return out, stale
+
+
+def _etf_closes(asof: str, symbols: list[str]) -> dict[str, float]:
+    """当日收盘价。只读一个按日分区 —— 不要为盯市去逐日 read_parquet。"""
+    path = ROOT / "data" / "kline_etf_daily" / f"date={asof}" / "part.parquet"
+    if not path.exists():
+        return {}
+    df = pd.read_parquet(path, columns=["symbol", "close"])
+    df = df[df["symbol"].isin(symbols)]
+    return {str(s): float(c) for s, c in zip(df["symbol"], df["close"])}
+
+
+def _sessions_upto(asof: str) -> list[str]:
+    """交易日序列（etf 日K 的按日分区就是交易日历，不另建一份）。"""
+    root = ROOT / "data" / "kline_etf_daily"
+    if not root.exists():
+        return []
+    days = sorted(d.name[5:] for d in root.iterdir()
+                  if d.is_dir() and d.name.startswith("date="))
+    return [d for d in days if d <= asof]
+
+
+def _bond_ratio(d0: str, d1: str) -> float:
+    """国债复权净值在两个日期之间的比值（盯市用；不含分红时点差的近似）。"""
+    level, _ = LB.bond_total_return()
+    s = level.sort_index()
+    try:
+        v0 = float(s.loc[:pd.Timestamp(d0)].iloc[-1])
+        v1 = float(s.loc[:pd.Timestamp(d1)].iloc[-1])
+    except (IndexError, KeyError):
+        return 1.0
+    return (v1 / v0) if v0 else 1.0
 
 
 def load_world():
@@ -212,6 +309,11 @@ def main() -> None:
                     help="丢弃手工重置标记，从启用日全量重放（会复活重置前持仓，确认后再用）")
     ap.add_argument("--check", action="store_true",
                     help="只校验现有 account.json 的恒等式与腿1 汇总，不重放、不写盘")
+    ap.add_argument("--settle", action="store_true",
+                    help="事实账续记：按当日收盘盯市、补 equity_tail 末点；不重放、不改持仓结构"
+                         "（人工干预过的账户只能用这个模式维护）")
+    ap.add_argument("--asof", type=str, default=None,
+                    help="--settle 的结算日，默认取 etf 日K 的最后一个交易日")
     args = ap.parse_args()
 
     prev: dict = {}
@@ -229,10 +331,36 @@ def main() -> None:
               f"{float(st.get('cash') or 0):,.0f} + 债券 "
               f"{float((st.get('defensive') or {}).get('value') or 0):,.0f} + 腿1 "
               f"{float((st.get('leg1') or {}).get('value') or 0):,.0f}")
-        pf = (prev.get("meta") or {}).get("pending_fills")
-        if pf:
-            print(f"[warn] 事实账待回写（{pf.get('legs', '?')} 条腿）：plan 冻结新开格。"
-                  f"{pf.get('note') or ''}")
+        # 变量名不能用 `pf`：它会遮蔽模块别名 `etf_watch_portfolio as pf`，
+        # 而 Python 的局部作用域规则是函数级的 —— 只要这里绑定过 `pf`，
+        # 整个 main() 里的 `pf.SLOTS` 就变成「局部变量未赋值」，非 --check 跑必崩
+        # （2026-12-05 实测：UnboundLocalError，账户脚本因此停更两天）。
+        pending = (prev.get("meta") or {}).get("pending_fills")
+        if pending:
+            print(f"[warn] 事实账待回写（{pending.get('legs', '?')} 条腿）：plan 冻结新开格。"
+                  f"{pending.get('note') or ''}")
+        return
+    if args.settle:
+        if not prev:
+            raise SystemExit("--settle 需要已有 account.json（续记不建账）")
+        asof = args.asof or (_sessions_upto("9999-12-31") or [""])[-1]
+        if not asof:
+            raise SystemExit("--settle 找不到交易日（etf 日K 分区为空）")
+        if asof not in _sessions_upto(asof):
+            raise SystemExit(f"--settle 的 {asof} 不是 etf 日K 里的交易日")
+        out, stale = settle(prev, asof)
+        errs = state_errors(out["state"])
+        if errs:
+            raise SystemExit("续记后自检失败（不写盘）：\n  - " + "\n  - ".join(errs))
+        OUT.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
+        st = out["state"]
+        print(f"续记 {asof}：权益 {float(st['equity']):,.0f} = 现金 "
+              f"{float(st['cash']):,.0f} + 债券 {float((st['defensive'] or {}).get('value') or 0):,.0f}"
+              f" + 腿1 {float((st['leg1'] or {}).get('value') or 0):,.0f}"
+              f"（{len((st['leg1'] or {}).get('positions') or [])} 条）")
+        print(f"  equity_tail 末点 → {out['equity_tail'][-1]}")
+        if stale:
+            print(f"  [warn] {len(stale)} 只没有当日收盘价，保留旧值并标 price_stale：{' '.join(stale)}")
         return
     blocked = replay_guard(prev, args.force_replay)
     if blocked:
