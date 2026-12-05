@@ -99,16 +99,21 @@ def _rank_key(row: dict) -> tuple:
 
 def plan(layer: dict, pool: list[dict], account: dict, *,
          slots: int = SLOTS, carriers: int = CARRIERS_PER_ORDER,
-         intents: dict | None = None) -> dict:
+         intents: dict | None = None, pending_orders: dict | None = None) -> dict:
     """把当日分层结果 + 载体池 + 账户事实 + 意向表，翻成预算、指令与跳过原因。
 
     `layer` 是 `etf_intraday.industry_layer()` 的返回；`pool` 是 `etf_pool()` 的行；
     `account` 是 `data/etf_watch/account.json`（持仓事实）；`intents` 是
-    `etf_intents.summary()`（下单事实）。四个入参都是只读的。
+    `etf_intents.summary()`（下单事实）；`pending_orders` 是
+    `data/etf_watch/open_orders.json`（挂出待判成交的订单，完整 legs 明细）。
 
     「已持有」与「已下单」是两个状态，必须分开看：positions 只回答前者。
     只看 positions 时，空仓账户会把一条已经挂过、当天未成交的主张每天重出一遍
     （2026-12-04 实测：6 个行业 × 2 条腿，连续两天同一批单）。
+
+    挂单冻结（2026-12-05）：`pending_orders` 非空 = 有挂出未结算的腿，锁住新格。
+    这取代旧的人工 `account.meta.pending_fills` —— 挂单明细由本模块的调用方在
+    下单后自动持久化，不再是靠人肉填 industries 列表。
     """
     state = (account or {}).get("state") or {}
     equity = float(state.get("equity") or 0)
@@ -132,11 +137,11 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
     # 按笔数会把 6 格算成 12 格已用，后续计划永久 0 格。
     # 已成交但事实账还没回写的意向也占格：钱已经花出去了，不能当自由格再分配。
     committed = held | {ind for ind, st in ordered.items() if st == "filled"}
-    pending = ((account or {}).get("meta") or {}).get("pending_fills") or {}
+    pending = pending_orders or {}
     frozen = ""
-    if pending:
-        n = pending.get("legs")
-        frozen = f"事实账待回写{f'（{n} 条腿）' if n else ''}，先不开新格"
+    if pending.get("orders"):
+        n = sum(len(o.get("legs") or []) for o in pending["orders"])
+        frozen = f"{n} 条腿待成交回写（{pending.get('asof')} 挂出），先不开新格"
     bud = budget(equity, len(committed), slots=slots, frozen=frozen or None)
 
     cands = [r for r in (layer.get("rows") or [])

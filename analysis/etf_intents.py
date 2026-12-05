@@ -242,6 +242,41 @@ def _event(it: dict, state: str, by: str, note: str, asof: str) -> None:
     it.setdefault("events", []).append(dict(at=asof, state=state, by=by, note=note))
 
 
+def settle_fills(filled: list[str], invalidated: list[str], *, date: str,
+                 reasons: dict[str, str] | None = None) -> dict:
+    """挂单成交结算：一次把一批意向推进到 filled / invalidated。
+
+    这是真实账户（`account.json`）成交回写的意向侧：与 `_match_fill` 的 paper 成交
+    不是一回事 —— paper 是模拟盘，这里回写的才是运营账户。成交 → filled（不挡重出
+    由 `etf_strategy.plan` 的 `held` 保证），未成交 → invalidated（「未成交即放弃」，
+    否则这条 open 意向会把该行业挡到 60 日自然过期）。
+
+    幂等：只有 `state == "open"` 的才动，已 filled/invalidated 的跳过。
+    """
+    reasons = reasons or {}
+    d = _read()
+    changed = 0
+    for it in d["intents"]:
+        if it.get("state") != "open":
+            continue
+        ind = it.get("industry")
+        if ind in filled:
+            it["state"] = "filled"
+            it["fill"] = dict(date=date, symbol=it.get("symbol"),
+                              note="开盘 ≤ 限价，按开盘成交（settle_fills）")
+            _event(it, "filled", "settle", f"挂单成交（{date}）", date)
+            changed += 1
+        elif ind in invalidated:
+            reason = reasons.get(ind, "未成交即放弃（不追已修复出区间的事件）")
+            it["state"] = "invalidated"
+            it["invalidated"] = dict(date=date, reason=reason)
+            _event(it, "invalidated", "settle", reason, date)
+            changed += 1
+    d["updated_at"] = __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _write(d)
+    return dict(changed=changed, filled=len(filled), invalidated=len(invalidated))
+
+
 # ---------- 状态机 ----------
 
 def _new_intent(row: dict, asof: str) -> dict:

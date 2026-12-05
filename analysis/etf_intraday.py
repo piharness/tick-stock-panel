@@ -618,12 +618,33 @@ def main() -> None:
             account = json.loads(acc_p.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             account = {}
+    # 挂单账本：昨天挂出的单还没判成交 → 冻结新格（钱可能已经出去了，不能重复分配）。
+    # 只读，不在这里判成交、不删单 —— 那归 `etf_watch_settle_fills.py`。
+    pending_orders: dict = {}
+    oo_p = DATA / "etf_watch" / "open_orders.json"
+    if oo_p.exists():
+        try:
+            pending_orders = json.loads(oo_p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pending_orders = {}
+
     try:
-        plan = etf_strategy.plan(layer, pool, account, intents=intents)
+        plan = etf_strategy.plan(layer, pool, account, intents=intents,
+                                 pending_orders=pending_orders)
     except Exception as exc:  # 计划失败不能拖垮整份产出：页面会标「计划不可用」
         print(f"  [warn] strategy plan failed: {exc}", flush=True)
         plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})
     print(f"  可开 {plan.get('budget', {}).get('free_slots')} 格 / 计划 {len(plan.get('orders', []))} 笔", flush=True)
+
+    # 挂单持久化：今天挂出的订单落盘，交给 settle_fills 次日判成交。
+    # 覆盖写是安全的：frozen 时 orders 为空、不会碰昨天的单；能挂新单说明昨天已结算。
+    if plan.get("orders"):
+        oo_p.parent.mkdir(parents=True, exist_ok=True)
+        oo_p.write_text(
+            json.dumps(dict(asof=str(layer.get("asof") or ""), orders=plan["orders"]),
+                       ensure_ascii=False, indent=1),
+            encoding="utf-8")
+        print(f"  挂单 {len(plan['orders'])} 笔 → open_orders.json", flush=True)
 
     # 载体统一：以**实际下单的第一腿**为准，回填到「今天」页的候选行。
     # 否则「今天」显示 best_symbol（etf_watch 扫描口径）、「策略」按成交额前 2 下单，
