@@ -47,27 +47,17 @@ EXIT_TP, EXIT_SL = 0.08, -0.05
 EXIT_DD = -0.20        # 「位置修复」：dd 回到 −20% 以上
 
 
+def _rel(p: Path) -> str:
+    """缓存路径转日志显示：能相对 ROOT 就相对，不能（测试注入 tmp 路径）就原样。"""
+    try:
+        return str(p.relative_to(ROOT))
+    except ValueError:
+        return str(p)
+
+
 # ---------------------------------------------------------------- 逐日扫描
-def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> pd.DataFrame:
-    """全历史逐日 scan → 长表 (date, industry, status, dd, vol_pct, best_symbol, amt20)。
-
-    缓存只按「行情覆盖到哪一天」失效：缓存末日 < 行情末日就重建。
-    2026-11-23 的事故：缓存止于 11-20、行情已到 11-23，账户照旧读缓存，
-    却把 asof 写成 11-23 —— 于是同一份快照里，日期是新的、信号是旧的。
-    """
-    end = pd.Timestamp(d["date"].max())
-    if CACHE.exists() and not rebuild:
-        m = pd.read_parquet(CACHE)
-        m["date"] = pd.to_datetime(m["date"])
-        if m["date"].max() >= end:
-            print(f"[cache] {CACHE.relative_to(ROOT)}  {len(m)} 行 "
-                  f"{m.date.min().date()}→{m.date.max().date()}")
-            return m
-        print(f"[stale] 缓存止于 {m.date.max().date()}，行情已到 {end.date()}：重建逐日扫描（约 3 分钟）")
-
-    ctx = etf_watch.build_context(d, idx, sessions=10 ** 6)
-    days = [t for t in ctx.sessions if t in ctx.regime.index]
-    print(f"逐日扫描 {len(days)} 个交易日（{days[0].date()} → {days[-1].date()}）…")
+def _scan_days(d: pd.DataFrame, idx: pd.DataFrame, ctx, days: list[pd.Timestamp]) -> list[dict]:
+    """对给定交易日列表逐日 scan，返回长表行（不写盘、不读缓存）。"""
     rows: list[dict] = []
     for n, day in enumerate(days, 1):
         payload, _ = etf_watch.scan(day, d, idx, [], ctx=ctx)
@@ -79,12 +69,60 @@ def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> p
                 "best_symbol": x["best_symbol"], "amt20": x["amt20"],
                 "state": state,
             })
-        if n % 300 == 0:
+        if len(days) >= 300 and n % 300 == 0:
             print(f"  {n}/{len(days)}  {day.date()}")
+    return rows
+
+
+def scan_history(d: pd.DataFrame, idx: pd.DataFrame, rebuild: bool = False) -> pd.DataFrame:
+    """全历史逐日 scan → 长表 (date, industry, status, dd, vol_pct, best_symbol, amt20)。
+
+    缓存只按「行情覆盖到哪一天」失效：缓存末日 < 行情末日就**增量推进**，只扫新增的
+    交易日，不再全量重扫。这是精确的、不是近似 —— `scan` 对任意 asof 的判定只回看
+    asof 及以前（dd/volpct 都是 rolling lookback；停更检查显式 `rets.loc[:asof]`），
+    新增行情不会改变任何历史天的 status/dd/vol_pct，所以「上次全量扫出的历史行」与
+    「这次增量扫出的新天行」口径一致。全量重扫（约 3 分钟）只在 `--rebuild` 或首建时发生。
+
+    2026-11-23 的事故：缓存止于 11-20、行情已到 11-23，账户照旧读缓存，
+    却把 asof 写成 11-23 —— 于是同一份快照里，日期是新的、信号是旧的。
+    """
+    end = pd.Timestamp(d["date"].max())
+    # 620 天截尾窗口够 250 高点 + 500 波动分位；620 - 500 = 120 是「落后仍能增量」的余量：
+    # 落后 ≤ 120 个交易日时，新增天里最老那天的 rolling(500) 仍在窗口内闭合，与全历史逐位一致。
+    INCR_LAG_BUDGET = etf_watch.TAIL_SESSIONS - 500
+    if CACHE.exists() and not rebuild:
+        m = pd.read_parquet(CACHE)
+        m["date"] = pd.to_datetime(m["date"])
+        cached_max = m["date"].max()
+        if cached_max >= end:
+            print(f"[cache] {_rel(CACHE)}  {len(m)} 行 "
+                  f"{m.date.min().date()}→{m.date.max().date()}")
+            return m
+        # 增量推进：只用 620 天窗口（aggregate 比全历史快 ~4 倍），扫缓存末日之后的新交易日。
+        ctx = etf_watch.build_context(d, idx, sessions=etf_watch.TAIL_SESSIONS)
+        days = [t for t in ctx.sessions if t in ctx.regime.index and t > cached_max]
+        if days and len(days) <= INCR_LAG_BUDGET:
+            print(f"[incr] 缓存止于 {cached_max.date()}，行情到 {end.date()}：增量扫 {len(days)} 个新交易日")
+            new_rows = _scan_days(d, idx, ctx, days)
+            m = pd.concat([m, pd.DataFrame(new_rows)], ignore_index=True)
+            m.to_parquet(CACHE, index=False)
+            print(f"[done] 增量追加 {len(new_rows)} 行 → 缓存 {len(m)} 行，止于 {m.date.max().date()}")
+            return m
+        if not days:
+            # 防御兜底：缓存末日 < 行情末日，但新增交易日没有一个落在 regime 里。
+            print(f"[warn] 缓存止于 {cached_max.date()}，行情到 {end.date()}，但没有可扫的新交易日")
+            return m
+        # 落后超过增量窗口余量：620 窗口的 rolling(500) 闭合不全，退回下面的全量重扫。
+        print(f"[stale] 落后 {len(days)} 个交易日 > 增量余量 {INCR_LAG_BUDGET}，退回全量重扫")
+
+    ctx = etf_watch.build_context(d, idx, sessions=10 ** 6)
+    days = [t for t in ctx.sessions if t in ctx.regime.index]
+    print(f"逐日扫描 {len(days)} 个交易日（{days[0].date()} → {days[-1].date()}）…")
+    rows = _scan_days(d, idx, ctx, days)
     m = pd.DataFrame(rows)
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     m.to_parquet(CACHE, index=False)
-    print(f"[done] 写入 {CACHE.relative_to(ROOT)}  {len(m)} 行")
+    print(f"[done] 写入 {_rel(CACHE)}  {len(m)} 行")
     return m
 
 

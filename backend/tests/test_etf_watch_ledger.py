@@ -135,3 +135,101 @@ def test_seg_first_today_is_build_events_slice(monkeypatch):
 
     seg = etf_watch.seg_first_today(None, None, pd.Timestamp("2026-12-04"))
     assert sorted(seg) == ["军工", "有色"]
+
+
+# ---------- 扫描缓存增量推进（2026-12-05）：缓存落后不再全量重扫 ----------
+
+class _FakeCtx:
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self.regime = pd.DataFrame(index=pd.DatetimeIndex(sessions))
+
+
+def _cache_row(day, industry="军工"):
+    return {"date": day, "industry": industry, "status": "NEUTRAL", "dd": -0.4,
+            "vol_pct": 0.6, "best_symbol": "512710.SH", "amt20": 10000.0}
+
+
+def test_scan_history_incremental_only_scans_new_days(monkeypatch, tmp_path):
+    """缓存落后时只扫新增交易日，历史行原样保留、只 concat 新天。
+
+    正确性依据：scan 对任意 asof 的判定是 lookback-only 的（dd/volpct 都是 rolling
+    lookback、停更检查显式 rets.loc[:asof]），新增行情不改历史天结果，所以增量 == 全量。
+    """
+    import etf_watch_experiments as X
+
+    days = list(pd.bdate_range("2026-11-20", periods=5))
+    cache_df = pd.DataFrame([_cache_row(d) for d in days[:4]])
+    cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
+    d = pd.DataFrame({"date": days})
+
+    calls: list[pd.Timestamp] = []
+
+    def fake_build_context(d_, idx, sessions=620):
+        return _FakeCtx(days)
+
+    def fake_scan(day, d_, idx, ledger_events, ctx=None, seg_first_today=None):
+        calls.append(day)
+        return ({"market": {"state": "上行·低波"},
+                 "industries": [_cache_row(day, "军工")]}, None)
+
+    monkeypatch.setattr(X, "CACHE", tmp_path / "_scan_matrix.parquet")
+    monkeypatch.setattr(X.etf_watch, "build_context", fake_build_context)
+    monkeypatch.setattr(X.etf_watch, "scan", fake_scan)
+    monkeypatch.setattr(X.etf_watch, "TAIL_SESSIONS", 620)
+
+    m = X.scan_history(d, None)
+    assert calls == [days[4]], f"只应扫新增的 {days[4]}，实际扫了 {[c.date() for c in calls]}"
+    assert len(m) == 5                       # 4 历史 + 1 新天
+    assert m["date"].max() == days[4]
+
+
+def test_scan_history_cache_hit_returns_without_rescan(monkeypatch, tmp_path):
+    """缓存末日 >= 行情末日时直接返回，不再 build_context、不再 scan。"""
+    import etf_watch_experiments as X
+
+    days = list(pd.bdate_range("2026-11-20", periods=4))
+    cache_df = pd.DataFrame([_cache_row(d) for d in days])
+    cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
+    d = pd.DataFrame({"date": days})
+
+    def boom(*a, **k):
+        raise AssertionError("缓存命中不该触发重扫")
+
+    monkeypatch.setattr(X, "CACHE", tmp_path / "_scan_matrix.parquet")
+    monkeypatch.setattr(X.etf_watch, "build_context", boom)
+    monkeypatch.setattr(X.etf_watch, "scan", boom)
+
+    m = X.scan_history(d, None)
+    assert len(m) == 4
+    assert m["date"].max() == days[-1]
+
+
+def test_scan_history_falls_back_to_full_scan_when_lag_too_big(monkeypatch, tmp_path):
+    """落后超过 620-500=120 个交易日时，620 窗口的 rolling(500) 闭合不全，必须回退全量。"""
+    import etf_watch_experiments as X
+
+    full = list(pd.bdate_range("2026-01-05", periods=1000))
+    cached_max = full[799]                    # 落后 200 天（> 120）
+    cache_df = pd.DataFrame([_cache_row(d) for d in full[:800]])
+    cache_df.to_parquet(tmp_path / "_scan_matrix.parquet", index=False)
+    d = pd.DataFrame({"date": full})
+
+    calls: list[pd.Timestamp] = []
+
+    def fake_build_context(d_, idx, sessions=620):
+        return _FakeCtx(full if sessions > 1000 else full[-620:])
+
+    def fake_scan(day, d_, idx, ledger_events, ctx=None, seg_first_today=None):
+        calls.append(day)
+        return ({"market": {"state": "上行·低波"}, "industries": [_cache_row(day)]}, None)
+
+    monkeypatch.setattr(X, "CACHE", tmp_path / "_scan_matrix.parquet")
+    monkeypatch.setattr(X.etf_watch, "build_context", fake_build_context)
+    monkeypatch.setattr(X.etf_watch, "scan", fake_scan)
+    monkeypatch.setattr(X.etf_watch, "TAIL_SESSIONS", 620)
+
+    m = X.scan_history(d, None)
+    # 回退全量：scan 被调满全历史 1000 天，而不是只扫落后的 200 天
+    assert len(calls) == 1000, f"回退全量应扫 1000 天，实际 {len(calls)}"
+    assert len(m) == 1000
