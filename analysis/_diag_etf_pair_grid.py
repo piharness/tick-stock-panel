@@ -39,6 +39,7 @@ OUT_JSON = ROOT / "analysis/_diag_etf_pair_grid_step0.json"
 OUT_JSON1 = ROOT / "analysis/_diag_etf_pair_grid_step1.json"
 OUT_JSON2 = ROOT / "analysis/_diag_etf_pair_grid_step2.json"
 OUT_JSON3 = ROOT / "analysis/_diag_etf_pair_grid_step3.json"
+OUT_JSON4 = ROOT / "analysis/_diag_etf_pair_grid_step4.json"
 PANEL_DIR = ROOT / "data/_diag_pair_grid"
 
 WIN, MINP = 250, 200       # 去趋势窗口：与 dd52/pos250 同口径
@@ -770,6 +771,128 @@ def step3(min_amt: float) -> dict:
     return res
 
 
+# ---------------------------------------------------------------- Step 4 真实 IV
+# Step 3 里 m = IV/RV 是假设；这里换成上交所期权风险指标的实际隐含波动率。
+# 数据：analysis/_fetch_option_iv.py → data/option_iv/chain.parquet
+CHAIN = ROOT / "data/option_iv/chain.parquet"
+UND_MAP = {"510050": "510050.SH", "510300": "510300.SH", "510500": "510500.SH",
+           "588000": "588000.SH", "588080": "588080.SH"}
+
+
+def _fourth_wednesday(y: int, m: int) -> pd.Timestamp:
+    d = pd.Timestamp(year=y, month=m, day=1)
+    wd = (2 - d.dayofweek) % 7          # 第一个周三
+    return d + pd.Timedelta(days=wd + 21)
+
+
+def _iv_at(logm: np.ndarray, iv: np.ndarray, target: float) -> float:
+    """对数货币性上线性插值；超出挂牌范围按最外档钳住（不外推）。"""
+    o = np.argsort(logm)
+    return float(np.interp(target, logm[o], iv[o]))
+
+
+def step4(min_amt: float) -> dict:
+    if not CHAIN.exists():
+        raise SystemExit(f"缺少期权链：{CHAIN}，先跑 analysis/_fetch_option_iv.py")
+    chain = pd.read_parquet(CHAIN)
+    chain["date"] = pd.to_datetime(chain["date"])
+
+    raw = pd.read_parquet(BACKFILL, columns=["symbol", "date", "close"])
+    raw["date"] = pd.to_datetime(raw["date"])
+    raw = raw[raw["symbol"].isin(UND_MAP.values())].sort_values(["symbol", "date"])
+    raw["px"] = raw.groupby("symbol", sort=False)["close"].transform(core._dejump)
+    raw["lret"] = np.log(raw["px"]).groupby(raw["symbol"], sort=False).diff()
+    raw["rv20"] = raw.groupby("symbol", sort=False)["lret"].transform(
+        lambda s: s.rolling(20, min_periods=15).std())
+    px = raw.pivot(index="date", columns="symbol", values="px")
+    rv = raw.pivot(index="date", columns="symbol", values="rv20")
+    cal = np.array(sorted(px.index))
+
+    rows = []
+    for (dt, und), g in chain.groupby(["date", "underlying"], sort=False):
+        sym = UND_MAP.get(und)
+        if sym is None or dt not in px.index:
+            continue
+        s0 = float(px.at[dt, sym])
+        sd = float(rv.at[dt, sym]) if sym in rv.columns else np.nan
+        if not np.isfinite(s0) or s0 <= 0 or not np.isfinite(sd) or sd <= 0:
+            continue
+        # 取最近的到期月，且至少还剩 3 个日历日
+        cand = []
+        for yymm in sorted(g["yymm"].unique()):
+            y, m = 2000 + int(yymm[:2]), int(yymm[2:])
+            ex = _fourth_wednesday(y, m)
+            if ex > dt + pd.Timedelta(days=3):
+                cand.append((ex, yymm))
+        if not cand:
+            continue
+        ex, yymm = cand[0]
+        sub = g[g["yymm"] == yymm]
+        n_td = int(((cal > dt.to_datetime64()) & (cal <= np.datetime64(ex))).sum())
+        if n_td < 3:
+            continue
+        T = n_td / 252.0
+        u = sd * math.sqrt(n_td)              # σ_daily·√T_days，与 Step 3 同一把尺
+
+        iv_c = _iv_at(np.log(sub[sub.cp == "C"]["strike"] / s0).to_numpy(float),
+                      sub[sub.cp == "C"]["iv"].to_numpy(float), 0.0) if (sub.cp == "C").any() else np.nan
+        if not np.isfinite(iv_c) or iv_c <= 0:
+            continue
+
+        def prem(k: float) -> float:
+            lk = k * u
+            up, dn = sub[sub.cp == "C"], sub[sub.cp == "P"]
+            vc = _iv_at(np.log(up["strike"] / s0).to_numpy(float),
+                        up["iv"].to_numpy(float), lk) if len(up) else iv_c
+            vp = _iv_at(np.log(dn["strike"] / s0).to_numpy(float),
+                        dn["iv"].to_numpy(float), -lk) if len(dn) else iv_c
+            return (_bs(s0, s0 * math.exp(lk), T, vc, "c")
+                    + _bs(s0, s0 * math.exp(-lk), T, vp, "p")) / s0
+
+        # 到期标的价：到期日或之前最后一个交易日
+        idx = np.searchsorted(cal, np.datetime64(ex), side="right") - 1
+        ex_px = float(px.iloc[idx][sym]) if idx >= 0 else np.nan
+        if not np.isfinite(ex_px) or ex_px <= 0:
+            continue
+        x = math.log(ex_px / s0)
+        p_s = max(0.0, ex_px / s0 - math.exp(OPT_K * u)) + max(0.0, math.exp(-OPT_K * u) - ex_px / s0)
+        p_w = max(0.0, ex_px / s0 - math.exp(OPT_KW * u)) + max(0.0, math.exp(-OPT_KW * u) - ex_px / s0)
+        cst = 5.0 / 1e4
+        ps, pw = prem(OPT_K), prem(OPT_KW)
+        rows.append({
+            "date": dt, "underlying": und, "yymm": yymm, "n_td": n_td,
+            "rv_ann": sd * math.sqrt(252), "atm_iv": iv_c,
+            "m_implied": iv_c / (sd * math.sqrt(252)),
+            "short": ps - p_s - cst,
+            "condor": (ps - pw) - (p_s - p_w) - cst,
+            "long": (p_s + p_w) - (ps + pw) - cst,
+        })
+
+    o = pd.DataFrame(rows)
+    if len(o) < 50:
+        raise SystemExit(f"有效样本太少：{len(o)}")
+
+    def agg(v: pd.Series) -> dict:
+        return {"mean_bp": round(float(v.mean()) * 1e4, 1),
+                "p5_bp": round(float(np.percentile(v, 5)) * 1e4, 1),
+                "p1_bp": round(float(np.percentile(v, 1)) * 1e4, 1),
+                "win": round(float((v > 0).mean()), 3)}
+
+    return {
+        "meta": {"n_obs": int(len(o)), "from": str(o["date"].min().date()),
+                 "to": str(o["date"].max().date()),
+                 "underlyings": sorted(o["underlying"].unique()),
+                 "note": "真实 IV：上交所期权风险指标 + BS 反解到期赔付，非合成"},
+        "m_implied": {"median": round(float(o["m_implied"].median()), 3),
+                      "p25": round(float(o["m_implied"].quantile(0.25)), 3),
+                      "p75": round(float(o["m_implied"].quantile(0.75)), 3)},
+        "pnl": {"short_strangle": agg(o["short"]), "iron_condor": agg(o["condor"]),
+                "long_straddle": agg(o["long"])},
+        "by_year": {int(y): {k: round(float(v) * 1e4, 0) for k, v in r.items()}
+                    for y, r in o.groupby(o["date"].dt.year)[["short", "condor", "long"]].mean().iterrows()},
+    }
+
+
 # ---------------------------------------------------------------- 主流程
 def step0(min_amt: float) -> dict:
     d = load_panel(min_amt)
@@ -948,9 +1071,24 @@ def render_step3(res: dict) -> None:
         print(f"  {k:<16}{v if v is not None else '无解':>8}   {adj if adj is not None else '—'}")
 
 
+def render_step4(res: dict) -> None:
+    m = res["meta"]
+    print(f"\nC 路（真实 IV）：{m['n_obs']} 个「标的-月」 / {m['from']}..{m['to']} / "
+          f"标的 {', '.join(m['underlyings'])}")
+    mi = res["m_implied"]
+    print(f"实际 IV/跟踪波动：中位 {mi['median']:.2f}（{mi['p25']:.2f}~{mi['p75']:.2f}）"
+          f"   ← Step 3 的 breakeven 是 裸卖 1.48 / 铁鹰 1.32")
+    print(f"\n{'结构':<16}{'均值':>9}{'p5':>9}{'p1':>9}{'胜率':>8}")
+    for k, v in res["pnl"].items():
+        print(f"{k:<16}{v['mean_bp']:>9.0f}{v['p5_bp']:>9.0f}{v['p1_bp']:>9.0f}{v['win']:>8.1%}")
+    print("\n分年（bp/月）")
+    for y, r in res["by_year"].items():
+        print(f"  {y}  裸卖 {r['short']:>6.0f}  铁鹰 {r['condor']:>6.0f}  买 {r['long']:>6.0f}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, default=0, choices=[0, 1, 2, 3])
+    ap.add_argument("--step", type=int, default=0, choices=[0, 1, 2, 3, 4])
     ap.add_argument("--min-amt", type=float, default=0.0,
                     help="amt20 门槛（默认 0 = 全部已分类 ETF；5e7 是 F6 可交易档）")
     args = ap.parse_args()
@@ -968,11 +1106,16 @@ def main() -> None:
         OUT_JSON2.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         render_step2(res)
         print(f"\n→ {OUT_JSON2.relative_to(ROOT)}")
-    else:
+    elif args.step == 3:
         res = step3(args.min_amt)
         OUT_JSON3.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         render_step3(res)
         print(f"\n→ {OUT_JSON3.relative_to(ROOT)}")
+    else:
+        res = step4(args.min_amt)
+        OUT_JSON4.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        render_step4(res)
+        print(f"\n→ {OUT_JSON4.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
