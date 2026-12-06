@@ -1,6 +1,7 @@
 """可转债下修博弈回测：H1 事件研究 / H2 下修预测（主判据）/ H3 面值兜底。
 
 判据见 docs/structural-edge/cb-downrev-prereg.md（冻结）。主判据只有 H2 一格。
+不依赖正股日线；到期日用「上市时间 + 6 年」近似（2018 后主板/创业板/科创板转债均 6 年期）。
 用法：
     backend/.venv/Scripts/python.exe analysis/_cb_downrev.py --h1
     backend/.venv/Scripts/python.exe analysis/_cb_downrev.py --h2
@@ -24,130 +25,125 @@ PANEL = ROOT / "data" / "cb" / "panel.parquet"
 EVENTS = ROOT / "data" / "cb" / "downrev_events.parquet"
 OUT = ROOT / "data" / "cb" / "downrev_result.json"
 
-# 到期日近似：list_date + 6 年（主板/创业板/科创板转债 2018 后均 6 年期；执行后记已注）
 DUR_YEARS = 6.0
 
 
-def load() -> tuple[pd.DataFrame, pd.DataFrame]:
-    uni = pd.read_parquet(UNIVERSE)
+def load() -> pd.DataFrame:
     panel = pd.read_parquet(PANEL)
     panel["date"] = pd.to_datetime(panel["date"])
-    panel = panel.merge(uni[["code", "name", "list_date", "scale", "rating"]], on="code", how="left")
+    if "list_date" not in panel.columns:
+        uni = pd.read_parquet(UNIVERSE)
+        panel = panel.merge(uni[["code", "name", "list_date", "scale", "rating"]], on="code", how="left")
+    panel["list_date"] = pd.to_datetime(panel["list_date"])
     panel = panel.sort_values(["code", "date"]).reset_index(drop=True)
-    return uni, panel
-
-
-def add_market(panel: pd.DataFrame) -> pd.DataFrame:
-    """转债市场等权日收益 + 剩余年限近似。"""
-    panel["ret1"] = panel.groupby("code")["cb_close"].pct_change()
-    mkt = panel.groupby("date")["ret1"].mean().rename("mkt_ret")
-    panel["mkt_ret"] = panel["date"].map(mkt)
-    panel["maturity"] = panel["list_date"] + pd.Timedelta(days=int(DUR_YEARS * 365))
-    panel["remaining_years"] = (panel["maturity"] - panel["date"]).dt.days / 365.0
-    # 正股 20 日波动
-    panel["stock_vol20"] = panel.groupby("code")["stock_close"].transform(
-        lambda s: s.pct_change().rolling(20).std())
     return panel
 
 
+def add_market(panel: pd.DataFrame) -> pd.DataFrame:
+    panel["ret1"] = panel.groupby("code")["cb_close"].pct_change()
+    mkt = panel.groupby("date")["ret1"].mean().rename("mkt_ret").reset_index().sort_values("date")
+    panel["mkt_ret"] = panel["date"].map(dict(zip(mkt["date"], mkt["mkt_ret"])))
+    panel["maturity"] = panel["list_date"] + pd.Timedelta(days=int(DUR_YEARS * 365))
+    panel["remaining_years"] = (panel["maturity"] - panel["date"]).dt.days / 365.0
+    return panel
+
+
+def _mkt_fwd(panel: pd.DataFrame, h: int) -> pd.Series:
+    """未来 h 日市场等权复合收益（日期对齐）。"""
+    mkt = panel.groupby("date")["ret1"].mean().rename("mkt_ret").reset_index().sort_values("date")
+    mkt["mkt_fwd"] = (1.0 + mkt["mkt_ret"]).shift(-1).rolling(h, min_periods=h).apply(
+        lambda x: np.prod(x) - 1.0, raw=True)
+    return panel["date"].map(dict(zip(mkt["date"], mkt["mkt_fwd"])))
+
+
 def fwd_excess(panel: pd.DataFrame, h: int) -> pd.Series:
-    """未来 h 日超额收益（close[t] → close[t+h]，减市场等权同窗）。"""
     fwd = panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-h) / s - 1.0)
-    mkt_fwd = panel.groupby("date")["ret1"].transform(
-        lambda s: s[::-1].rolling(h, min_periods=1).apply(lambda x: (1 + x).prod() - 1, raw=True)[::-1])
-    return fwd - mkt_fwd
+    return fwd - _mkt_fwd(panel, h)
 
 
-def t_stat(x: pd.Series) -> float:
+def fwd_abs(panel: pd.DataFrame, h: int) -> pd.Series:
+    return panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-h) / s - 1.0)
+
+
+def _t(x: pd.Series) -> float:
     x = x.dropna()
     if len(x) < 3:
         return np.nan
     return float(x.mean() / (x.std(ddof=1) / np.sqrt(len(x))))
 
 
+def _stat(x: pd.Series) -> dict:
+    x = x.dropna()
+    return {"n": int(len(x)), "mean_bp": round(float(x.mean()) * 1e4, 1),
+            "med_bp": round(float(x.median()) * 1e4, 1), "t": round(_t(x), 2)}
+
+
 def h1(panel: pd.DataFrame) -> dict:
     ev = pd.read_parquet(EVENTS)
     ev["date"] = pd.to_datetime(ev["date"])
-    ev = ev.merge(panel[["code", "date", "cb_close", "mkt_ret", "ret1"]], on=["code", "date"], how="left")
-    # 对齐每券排序，取事件日前后窗口收益
+    idx = panel.set_index(["code", "date"])["cb_close"]
     res = []
-    for (code, dt), g in panel[panel["code"].isin(ev["code"])].groupby("code"):
-        g = g.reset_index(drop=True)
-        idxs = g.index[g["date"].isin(ev.loc[ev["code"] == code, "date"])]
-        for i in idxs:
-            if i < 20 or i + 20 >= len(g):
-                continue
-            seg = g.iloc[i - 20:i + 21]
-            pre = seg["cb_close"].iloc[19] / seg["cb_close"].iloc[0] - 1
-            jump = seg["cb_close"].iloc[20] / seg["cb_close"].iloc[19] - 1
-            post = seg["cb_close"].iloc[-1] / seg["cb_close"].iloc[20] - 1
-            res.append({"code": code, "date": dt, "pre20": pre, "jump": jump, "post20": post})
+    for code, dt in ev[["code", "date"]].itertuples(index=False):
+        try:
+            i = panel[(panel["code"] == code)].reset_index(drop=True)
+            pos = i.index[i["date"] == dt][0]
+        except Exception:
+            continue
+        if pos < 20 or pos + 20 >= len(i):
+            continue
+        seg = i.iloc[pos - 20:pos + 21]
+        res.append({
+            "code": code, "date": dt,
+            "pre20": seg["cb_close"].iloc[19] / seg["cb_close"].iloc[0] - 1,
+            "jump": seg["cb_close"].iloc[20] / seg["cb_close"].iloc[19] - 1,
+            "post20": seg["cb_close"].iloc[-1] / seg["cb_close"].iloc[20] - 1,
+        })
     r = pd.DataFrame(res)
     if r.empty:
         return {"n": 0}
     return {
         "n": int(len(r)),
-        "pre20_med": round(float(r["pre20"].median()) * 100, 2),
-        "jump_med": round(float(r["jump"].median()) * 100, 2),
-        "post20_med": round(float(r["post20"].median()) * 100, 2),
-        "post20_t": round(t_stat(r["post20"]), 2),
+        "pre20_med_bp": round(float(r["pre20"].median()) * 1e4, 1),
+        "jump_med_bp": round(float(r["jump"].median()) * 1e4, 1),
+        "post20": _stat(r["post20"]),
         "post20_win": round(float((r["post20"] > 0).mean()), 3),
     }
 
 
 def h2(panel: pd.DataFrame) -> dict:
-    panel = add_market(panel)
     # 触发线：conv_value < 85（= 正股价 < 转股价×0.85）过去 30 日中 ≥15 日
-    below = panel["conv_value"] < 85.0
     panel["trig_days"] = panel.groupby("code")["conv_value"].transform(
         lambda s: (s < 85.0).rolling(30, min_periods=15).sum())
     treated = (panel["trig_days"] >= 15) & (panel["cb_close"] < 110.0)
     panel["fwd60"] = fwd_excess(panel, 60)
 
-    # 对照1：市场等权超额（fwd60 本身就是市场调整后的）
-    t = panel[treated]["fwd60"].dropna()
-    naive = {"n": int(len(t)), "mean_bp": round(float(t.mean()) * 1e4, 1), "t": round(t_stat(t), 2)}
+    out = {"naive": _stat(panel[treated]["fwd60"])}
 
-    # 对照2：同日 × 同评级 去均值
     rated = panel[panel["rating"].notna()].copy()
     rated["rated_mean"] = rated.groupby(["date", "rating"])["fwd60"].transform("mean")
     rated["exc_rating"] = rated["fwd60"] - rated["rated_mean"]
-    t2 = rated[treated[rated.index]]["exc_rating"].dropna()
-    coarse = {"n": int(len(t2)), "mean_bp": round(float(t2.mean()) * 1e4, 1), "t": round(t_stat(t2), 2)}
+    out["coarse_rating"] = _stat(rated[treated[rated.index]]["exc_rating"])
 
-    # 时间外样本：设计期 2018-2022 vs 外样本 2023-2026
-    design = panel[(treated) & (panel["date"] < "2023-01-01")]["fwd60"].dropna()
-    oos = panel[(treated) & (panel["date"] >= "2023-01-01")]["fwd60"].dropna()
-    out = {
-        "h2_naive": naive,
-        "h2_coarse_rating": coarse,
-        "design": {"n": int(len(design)), "mean_bp": round(float(design.mean()) * 1e4, 1) if len(design) else None,
-                    "t": round(t_stat(design), 2) if len(design) else None},
-        "oos": {"n": int(len(oos)), "mean_bp": round(float(oos.mean()) * 1e4, 1) if len(oos) else None,
-                 "t": round(t_stat(oos), 2) if len(oos) else None},
-    }
-    # 安慰剂：trig_days 5-9 中间档
-    placebo = panel[(panel["trig_days"].between(5, 9)) & (panel["cb_close"] < 110.0)]["fwd60"].dropna()
-    out["placebo_5_9"] = {"n": int(len(placebo)),
-                          "mean_bp": round(float(placebo.mean()) * 1e4, 1) if len(placebo) else None}
+    design = panel[treated & (panel["date"] < "2023-01-01")]["fwd60"]
+    oos = panel[treated & (panel["date"] >= "2023-01-01")]["fwd60"]
+    out["design_2018_2022"] = _stat(design)
+    out["oos_2023_2026"] = _stat(oos)
+
+    placebo = panel[(panel["trig_days"].between(5, 9)) & (panel["cb_close"] < 110.0)]["fwd60"]
+    out["placebo_5_9"] = _stat(placebo)
     return out
 
 
 def h3(panel: pd.DataFrame) -> dict:
-    panel = add_market(panel)
+    panel["fwd_abs120"] = fwd_abs(panel, 120)
     panel["fwd120"] = fwd_excess(panel, 120)
-    panel["fwd_abs120"] = panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-120) / s - 1.0)
     treated = (panel["cb_close"] < 105.0) & (panel["remaining_years"] < 2.0) & (panel["remaining_years"] > 0)
     t = panel[treated]
-    abs_r = t["fwd_abs120"].dropna()
-    ex_r = t["fwd120"].dropna()
     return {
-        "n": int(len(t)),
-        "abs120_med_bp": round(float(abs_r.median()) * 1e4, 1) if len(abs_r) else None,
-        "abs120_mean_bp": round(float(abs_r.mean()) * 1e4, 1) if len(abs_r) else None,
-        "abs120_p25_bp": round(float(abs_r.quantile(0.25)) * 1e4, 1) if len(abs_r) else None,
-        "excess120_mean_bp": round(float(ex_r.mean()) * 1e4, 1) if len(ex_r) else None,
-        "excess120_t": round(t_stat(ex_r), 2) if len(ex_r) else None,
+        "n_treated": int(len(t)),
+        "abs120": _stat(t["fwd_abs120"]),
+        "abs120_p25_bp": round(float(t["fwd_abs120"].quantile(0.25)) * 1e4, 1),
+        "excess120": _stat(t["fwd120"]),
     }
 
 
@@ -158,8 +154,7 @@ def main() -> None:
     ap.add_argument("--h3", action="store_true")
     args = ap.parse_args()
 
-    uni, panel = load()
-    panel = add_market(panel)
+    panel = add_market(load())
     result = {}
     if args.h1:
         result["h1"] = h1(panel)

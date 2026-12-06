@@ -46,7 +46,8 @@ def main() -> None:
     uni = pd.read_parquet(UNIVERSE)
     panel = load_conv()
     panel["date"] = pd.to_datetime(panel["date"])
-    panel = panel.dropna(subset=["conv_value", "close"]).sort_values(["code", "date"]).reset_index(drop=True)
+    panel = panel.rename(columns={"close": "cb_close"})
+    panel = panel.dropna(subset=["conv_value", "cb_close"]).sort_values(["code", "date"]).reset_index(drop=True)
     panel = panel.merge(uni[["code", "name", "list_date", "scale", "rating"]], on="code", how="left")
 
     panel["conv_value_ret"] = panel.groupby("code")["conv_value"].pct_change()
@@ -55,7 +56,7 @@ def main() -> None:
     # 下修事件：转股价值跳升 + 溢价率骤降
     is_dr = (panel["conv_value_ret"] > CV_TH) & (panel["prem_drop"] < -PREM_DROP)
     ev = panel[is_dr].copy()
-    ev = ev[["code", "name", "date", "conv_value_ret", "prem_drop", "conv_value", "close"]].reset_index(drop=True)
+    ev = ev[["code", "name", "date", "conv_value_ret", "prem_drop", "conv_value", "cb_close"]].reset_index(drop=True)
 
     n_codes = panel["code"].nunique()
     print(f"下修事件 {len(ev)} 个 / 覆盖 {n_codes} 只 / {panel['date'].min().date()}..{panel['date'].max().date()}")
@@ -71,7 +72,7 @@ def main() -> None:
         print(f"→ {OUT_EVENTS.relative_to(ROOT)}")
 
     print("\n下修事件（按时间倒序抽查 12 个）:")
-    print(ev.tail(12)[["name", "date", "conv_value_ret", "prem_drop", "close"]].to_string(index=False))
+    print(ev.tail(12)[["name", "date", "conv_value_ret", "prem_drop", "cb_close"]].to_string(index=False))
 
 
 if __name__ == "__main__":
