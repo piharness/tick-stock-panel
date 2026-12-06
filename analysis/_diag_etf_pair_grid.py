@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -37,6 +38,7 @@ BACKFILL = ROOT / "data/backfill_20261204/etf_daily_full.parquet"
 OUT_JSON = ROOT / "analysis/_diag_etf_pair_grid_step0.json"
 OUT_JSON1 = ROOT / "analysis/_diag_etf_pair_grid_step1.json"
 OUT_JSON2 = ROOT / "analysis/_diag_etf_pair_grid_step2.json"
+OUT_JSON3 = ROOT / "analysis/_diag_etf_pair_grid_step3.json"
 PANEL_DIR = ROOT / "data/_diag_pair_grid"
 
 WIN, MINP = 250, 200       # 去趋势窗口：与 dd52/pos250 同口径
@@ -598,6 +600,176 @@ def step2(min_amt: float) -> dict:
                      "cost_rt_bp": COST_RT_BP}, "arms": arms}
 
 
+# ---------------------------------------------------------------- Step 3 C 路：期权
+# 本仓**没有期权数据**（无 parquet、无 akshare/tushare、无定价库）。
+# 所以这不是回测，是**结构比较**：期权价用 Black-Scholes 合成，唯一外部假设是
+#     m = IV / RV   （方差风险溢价；m=1 表示期权按已实现波动公平定价）
+# 全部结论都以「若 m = x」为前提，breakeven m 由真实路径的**实际赔付**反解。
+#
+# 关键简化：赔付与 m 无关，只有权利金随 m 变。
+# 因此把权利金表成 (k, m·σ√T) 的一维函数查表，扫 m 不需要重跑路径。
+OPT_T = 21                 # 月度，21 个交易日
+OPT_K = 1.0                # 短腿：±1σ
+OPT_KW = 2.0               # 长翼：±2σ（铁鹰）
+OPT_NORMALS = {"1.0": 0.3173, "1.5": 0.1336, "2.0": 0.0455, "3.0": 0.0027}
+# 场内 ETF 期权目前只有这几只标的
+OPT_UNDERLYINGS = {"510050.SH", "510300.SH", "159919.SZ", "510500.SH", "159915.SZ", "588000.SH"}
+
+
+def _nd(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _bs(S: float, K: float, T: float, sig: float, kind: str) -> float:
+    if sig <= 0 or T <= 0:
+        return max(0.0, (S - K) if kind == "c" else (K - S))
+    v = sig * math.sqrt(T)
+    d1 = (math.log(S / K) + 0.5 * v * v) / v
+    d2 = d1 - v
+    if kind == "c":
+        return S * _nd(d1) - K * _nd(d2)
+    return K * _nd(-d2) - S * _nd(-d1)
+
+
+_U_GRID = np.linspace(0.002, 0.60, 600)
+
+
+def _prem_table(k: float) -> np.ndarray:
+    """跨式/宽跨的权利金 / S，作为 u = σ√T 的函数。K = S·e^{±k·u}。"""
+    out = np.empty_like(_U_GRID)
+    for i, u in enumerate(_U_GRID):
+        out[i] = _bs(1.0, math.exp(k * u), 1.0, u, "c") + _bs(1.0, math.exp(-k * u), 1.0, u, "p")
+    return out
+
+
+def _load_option_underlyings() -> pd.DataFrame:
+    """期权标的绕过行业分类（510050 之类没有行业关键词，会被 classify 丢掉）。"""
+    raw = pd.read_parquet(BACKFILL)
+    raw = raw[raw["symbol"].isin(OPT_UNDERLYINGS)].copy()
+    raw["date"] = pd.to_datetime(raw["date"])
+    raw = raw.sort_values(["symbol", "date"])
+    raw["px"] = raw.groupby("symbol", sort=False)["close"].transform(core._dejump)
+    raw["ret"] = raw.groupby("symbol", sort=False)["px"].pct_change()
+    return raw
+
+
+def _month_obs(g: pd.DataFrame, step: int = OPT_T) -> pd.DataFrame:
+    """每 step 个交易日取一个观察：σ 用之前的 20 日，赔付用之后的 step 日。"""
+    g = g.dropna(subset=["px", "ret"]).reset_index(drop=True)
+    n = len(g)
+    rows = []
+    i = 20
+    while i + step < n:
+        sig = float(g["ret"].iloc[i - 20:i].std())
+        s0 = float(g["px"].iloc[i])
+        s1 = float(g["px"].iloc[i + step])
+        if sig > 0 and s0 > 0 and s1 > 0:
+            fwd = float(g["ret"].iloc[i:i + step].std())
+            rows.append((g["date"].iloc[i], g["symbol"].iloc[0], sig, s0, s1,
+                         fwd / sig if fwd > 0 else np.nan))
+        i += step
+    return pd.DataFrame(rows, columns=["date", "symbol", "sig", "s0", "s1", "vr"]).astype(
+        {"sig": float, "s0": float, "s1": float, "vr": float})
+
+
+def _option_arms(obs: pd.DataFrame, cost_bp: float = 5.0) -> dict:
+    x = np.log(obs["s1"].to_numpy() / obs["s0"].to_numpy())
+    # sig 是**日**波动，T 是交易日数 ⇒ σ√T 必须用 σ_daily·√T。
+    # 写成 √(T/252) 会把尺度压小 4 倍，|z|>1 的比例冲到 94.9%（正常 31.7%）——已踩。
+    sd = obs["sig"].to_numpy() * math.sqrt(OPT_T)
+    u_short = OPT_K * sd
+    u_wing = OPT_KW * sd
+    # 赔付（与 m 无关）
+    pay_s = np.maximum(0.0, np.exp(x) - np.exp(u_short)) + np.maximum(0.0, np.exp(-u_short) - np.exp(x))
+    pay_w = np.maximum(0.0, np.exp(x) - np.exp(u_wing)) + np.maximum(0.0, np.exp(-u_wing) - np.exp(x))
+    cost = cost_bp / 1e4
+
+    g_short, g_wing = _prem_table(OPT_K), _prem_table(OPT_KW)
+
+    def prem(m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        ps = np.interp(m * u_short, _U_GRID, g_short)
+        pw = np.interp(m * u_wing, _U_GRID, g_wing)
+        return ps, pw, ps + pw
+
+    def pnl(m: float) -> dict:
+        ps, pw, pst = prem(m)
+        return {
+            "short_strangle": ps - pay_s - cost,
+            "iron_condor": (ps - pw) - (pay_s - pay_w) - cost,
+            "long_straddle": pay_s + pay_w - pst - cost,   # 买宽跨（凸性）
+        }
+
+    def stats(v: np.ndarray) -> dict:
+        return {"mean_bp": round(float(v.mean()) * 1e4, 1),
+                "p5_bp": round(float(np.percentile(v, 5)) * 1e4, 1),
+                "p1_bp": round(float(np.percentile(v, 1)) * 1e4, 1),
+                "win": round(float((v > 0).mean()), 3)}
+
+    def breakeven(key: str) -> float | None:
+        lo, hi = 0.30, 4.0
+        f = lambda m: float(pnl(m)[key].mean())
+        if f(lo) * f(hi) > 0:
+            return None
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            if f(lo) * f(mid) <= 0:
+                hi = mid
+            else:
+                lo = mid
+        return round(0.5 * (lo + hi), 3)
+
+    # 实测尾部 vs 正态
+    z = x / sd
+    tails = {}
+    for k, pn in OPT_NORMALS.items():
+        kf = float(k)
+        tails[k] = {"frac": round(float((np.abs(z) > kf).mean()), 4), "normal": pn,
+                    "left": round(float((z < -kf).mean()), 4),
+                    "right": round(float((z > kf).mean()), 4)}
+
+    curve = {}
+    for m in (0.90, 1.00, 1.05, 1.10, 1.15, 1.20, 1.30):
+        curve[f"{m:.2f}"] = {kk: stats(vv) for kk, vv in pnl(m).items()}
+
+    return {
+        "n_obs": int(len(obs)),
+        "year_from": str(obs["date"].min().date()), "year_to": str(obs["date"].max().date()),
+        "sigma_median_pct": round(float(obs["sig"].median()) * 100, 2),
+        "fwd_over_trail": round(float(obs["vr"].median()), 3),
+        "tail": tails,
+        "curve_by_m": curve,
+        "breakeven_m": {k: breakeven(k) for k in ("short_strangle", "iron_condor", "long_straddle")},
+        "breakeven_in_iv_terms": {
+            k: (round(v / float(obs["vr"].median()), 3)
+                if (v := breakeven(k)) is not None and obs["vr"].median() > 0 else None)
+            for k in ("short_strangle", "iron_condor", "long_straddle")},
+        "mean_payoff_bp": {"short_strangle": round(float(pay_s.mean()) * 1e4, 1),
+                           "iron_condor": round(float((pay_s - pay_w).mean()) * 1e4, 1)},
+    }
+
+
+def _obs_for(panel: pd.DataFrame) -> pd.DataFrame:
+    o = pd.concat([_month_obs(g) for _, g in panel.groupby("symbol", sort=False)],
+                  ignore_index=True)
+    return o.astype({"sig": float, "s0": float, "s1": float, "vr": float}).dropna()
+
+
+def step3(min_amt: float) -> dict:
+    d = load_panel(min_amt)
+    # 两个样本分开：期权标的=可交易；全 ETF=统计功效（尾部频率用得上，不可交易）
+    opt_raw = _load_option_underlyings()
+    obs_opt = _obs_for(opt_raw)
+    obs_all = _obs_for(d)
+    if len(obs_all) < 500:
+        raise SystemExit("全 ETF 面板样本不足")
+    res = {"meta": {"T": OPT_T, "k_short": OPT_K, "k_wing": OPT_KW, "cost_bp": 5.0,
+                    "note": "非回测；期权价由 BS 合成，m=IV/RV 是唯一外部假设",
+                    "underlyings": sorted(opt_raw["symbol"].unique().tolist())},
+           "optionable": _option_arms(obs_opt, 5.0) if len(obs_opt) >= 100 else None,
+           "all_etf": _option_arms(obs_all, 5.0)}
+    return res
+
+
 # ---------------------------------------------------------------- 主流程
 def step0(min_amt: float) -> dict:
     d = load_panel(min_amt)
@@ -746,9 +918,39 @@ def render_step2(res: dict) -> None:
               f"差 {base['excess_bp_per_ep'] - perm['excess_bp_per_ep']:+.1f}bp")
 
 
+def render_step3(res: dict) -> None:
+    a = res.get("optionable") or res["all_etf"]
+    m = res["meta"]
+    print(f"\nC 路：月度（{m['T']} 日）短跨 ±{m['k_short']}σ、铁鹰长翼 ±{m['k_wing']}σ、成本 {m['cost_bp']}bp")
+    print(f"样本 {a['n_obs']} 个「标的-月」 / {a['year_from']}..{a['year_to']} / "
+          f"σ 中位 {a['sigma_median_pct']:.2f}%")
+    print(f"标的：{', '.join(m['underlyings'][:8])}")
+    print("※ 不是回测：期权价由 BS 合成，m = IV/RV 是唯一外部假设")
+
+    print("\n实测尾部（|收益| / σ√T 超过 k 的比例）vs 正态")
+    print(f"{'k':>5}{'实测':>9}{'正态':>9}{'左尾':>9}{'右尾':>9}")
+    for k, t in a["tail"].items():
+        print(f"{k:>5}{t['frac']:>9.3f}{t['normal']:>9.3f}{t['left']:>9.3f}{t['right']:>9.3f}")
+
+    print("\n按 IV/RV 溢价 m 扫描（均值 / p5 / p1，bp）")
+    print(f"{'m':>5}{'裸卖宽跨':>14}{'铁鹰':>14}{'买宽跨':>14}")
+    for mm, c in a["curve_by_m"].items():
+        row = f"{mm:>5}"
+        for kk in ("short_strangle", "iron_condor", "long_straddle"):
+            row += f"{c[kk]['mean_bp']:>7.0f}/{c[kk]['p5_bp']:>4.0f}"
+        print(row)
+
+    print(f"\n未来波动 / 跟踪波动（21日）中位 = {a['fwd_over_trail']:.3f}"
+          f"  ← IV 定价用的是前者，所以下面的 m 要除以它才是「真实溢价」")
+    print("breakeven：m 相对跟踪波动 / 折算成 IV 口径")
+    for k, v in a["breakeven_m"].items():
+        adj = a["breakeven_in_iv_terms"].get(k)
+        print(f"  {k:<16}{v if v is not None else '无解':>8}   {adj if adj is not None else '—'}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, default=0, choices=[0, 1, 2])
+    ap.add_argument("--step", type=int, default=0, choices=[0, 1, 2, 3])
     ap.add_argument("--min-amt", type=float, default=0.0,
                     help="amt20 门槛（默认 0 = 全部已分类 ETF；5e7 是 F6 可交易档）")
     args = ap.parse_args()
@@ -761,11 +963,16 @@ def main() -> None:
         OUT_JSON1.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         render_step1(res)
         print(f"\n→ {OUT_JSON1.relative_to(ROOT)}")
-    else:
+    elif args.step == 2:
         res = step2(args.min_amt)
         OUT_JSON2.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         render_step2(res)
         print(f"\n→ {OUT_JSON2.relative_to(ROOT)}")
+    else:
+        res = step3(args.min_amt)
+        OUT_JSON3.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        render_step3(res)
+        print(f"\n→ {OUT_JSON3.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
