@@ -48,6 +48,8 @@ def main() -> None:
     panel["date"] = pd.to_datetime(panel["date"])
     panel = panel.rename(columns={"close": "cb_close"})
     panel = panel.dropna(subset=["conv_value", "cb_close"]).sort_values(["code", "date"]).reset_index(drop=True)
+    # 退债（404xxx）在老三板的价格占位值是 0.001，会让 forward return 除法爆炸，剔除垃圾行
+    panel = panel[panel["cb_close"] >= 1.0].reset_index(drop=True)
     panel = panel.merge(uni[["code", "name", "list_date", "scale", "rating"]], on="code", how="left")
 
     panel["conv_value_ret"] = panel.groupby("code")["conv_value"].pct_change()

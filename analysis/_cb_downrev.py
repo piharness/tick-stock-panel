@@ -58,11 +58,13 @@ def _mkt_fwd(panel: pd.DataFrame, h: int) -> pd.Series:
 
 def fwd_excess(panel: pd.DataFrame, h: int) -> pd.Series:
     fwd = panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-h) / s - 1.0)
+    fwd = fwd.clip(-0.99, 5.0)  # 截尾保险：-99% ~ +500%
     return fwd - _mkt_fwd(panel, h)
 
 
 def fwd_abs(panel: pd.DataFrame, h: int) -> pd.Series:
-    return panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-h) / s - 1.0)
+    fwd = panel.groupby("code")["cb_close"].transform(lambda s: s.shift(-h) / s - 1.0)
+    return fwd.clip(-0.99, 5.0)
 
 
 def _t(x: pd.Series) -> float:
