@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>高抛低吸能不能做成产品 —— 交付说明</title>
+<style>
+  :root{
+    --ink:#1a1a1a; --sub:#5b6470; --muted:#8a929c; --line:#e6e8ec;
+    --bg:#ffffff; --wash:#f6f7f9; --accent:#2563eb; --warn:#b45309; --ok:#0f7a5a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--wash);color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;}
+  .page{max-width:820px;margin:32px auto;background:var(--bg);padding:56px 64px 64px;
+    border-radius:10px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 12px 32px rgba(0,0,0,.06);}
+  .kicker{font-size:12px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;margin:0 0 10px}
+  h1{font-size:30px;line-height:1.35;margin:0 0 14px;letter-spacing:-.01em}
+  h2{font-size:19px;margin:40px 0 12px;padding-top:22px;border-top:1px solid var(--line)}
+  h3{font-size:15px;margin:22px 0 8px;color:var(--sub)}
+  p{margin:0 0 14px}
+  .lead{font-size:17px;color:var(--sub)}
+  .lede{background:var(--wash);border-left:3px solid var(--accent);padding:16px 20px;border-radius:0 6px 6px 0;margin:22px 0 8px}
+  .lede p{margin:0;font-size:17px}
+  ul,ol{margin:0 0 14px;padding-left:22px}
+  li{margin:0 0 8px}
+  table{width:100%;border-collapse:collapse;margin:14px 0 18px;font-size:14px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500;font-size:12.5px;letter-spacing:.02em}
+  td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:4px;background:var(--wash);color:var(--sub)}
+  .tag.bad{background:#fdf2e9;color:var(--warn)}
+  .tag.good{background:#eaf6f1;color:var(--ok)}
+  .note{font-size:13.5px;color:var(--muted);margin:6px 0 0}
+  .box{border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:16px 0}
+  .box h3{margin-top:0}
+  .quote{font-size:17px;color:var(--ink);border-left:3px solid var(--line);padding-left:16px;margin:18px 0}
+  footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+  code{background:var(--wash);padding:1px 5px;border-radius:3px;font-size:13.5px}
+  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 16px;font-size:14px;margin:10px 0}
+  .kv div:nth-child(odd){color:var(--muted)}
+  @media print{
+    body{background:#fff}
+    .page{box-shadow:none;margin:0;padding:24px 8mm;max-width:none;border-radius:0}
+    h2{page-break-after:avoid}
+    table{page-break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <p class="kicker">交付说明 · 2026-12-06</p>
+  <h1>高抛低吸能不能做成产品</h1>
+  <p class="lead">结论先说：<b>问题不在“手法”，在这个生意本身不赚钱。</b>我们验证了四条可能的路，全部落在 0 附近；顺带把“现在期权贵不贵”做成了页面上的一个读数。</p>
+
+  <div class="lede">
+    <p>一句话版本：<b>网格交易 = 卖保险。</b>市场给这份保险定的价，和事故的真实概率几乎一样。所以长期下来正好打平，扣掉手续费就是亏。</p>
+  </div>
+
+  <h2>一、用户问的是什么，我们答的是什么</h2>
+  <p>用户问：<b>什么样的走势最适合高抛低吸？</b></p>
+  <p>“高抛低吸”这个词听起来是找形态——箱体、V 形、缩量回调。但我们把数据翻完之后，答案不在形上：</p>
+  <p class="quote">决定赚不赚的，不是“什么时候买、什么时候卖”，而是<b>你卖出去的这份东西，有没有被市场低估</b>。</p>
+  <p>高抛低吸在结构上是一笔“卖出波动率”的生意：你收下一点点差价，承担一次大行情的风险。所以真正的问题是——<b>这份风险，市场给的价够不够</b>。</p>
+
+  <h2>二、四条路，四条都在 0 附近</h2>
+  <p>我们分别试了“换形态”“换参照”“换参数”“换工具”四种思路，每一种都独立跑了一遍，不是同一个结论的四种说法。</p>
+
+  <table>
+    <thead>
+      <tr><th style="width:22%">思路</th><th style="width:42%">做法</th><th>结果</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>找形态</b><br><span class="tag">传统做法</span></td>
+        <td>均线上下波动、首阴反包、缩量回调、箱体上下沿……</td>
+        <td>160 个形态组合，没有一格赚钱。形态能预测“波动有多大”，但预测不了“往哪走”。</td>
+      </tr>
+      <tr>
+        <td><b>找参照</b><br><span class="tag">内部叫配对格</span></td>
+        <td>不和自己的历史比，和同行业的其它 ETF 比：相对便宜就加，相对贵就减</td>
+        <td>思路对，但只剩下<b>每年 0.12%</b>。更关键的是：<b>“相对便宜”之后还会继续变便宜</b>——这就是“越买越套”的实测版本。</td>
+      </tr>
+      <tr>
+        <td><b>调参数</b><br><span class="tag">内部叫波动定格</span></td>
+        <td>格子和箱体都不再写死 2%、±10%，而是按当时的波动率自动缩放</td>
+        <td>“被击穿”的比例从 <b>96.5% 降到 5.2%</b>——非常有效。但收益只从 −7.4% 变成 <b>+0.03%</b>。<br><b>说明亏的不是击穿，是手续费。</b></td>
+      </tr>
+      <tr>
+        <td><b>换工具</b><br><span class="tag">期权</span></td>
+        <td>直接用期权做“卖保险”和“买保险”，用真实的市场价格算</td>
+        <td>卖 ≈ 打平、加保护 ≈ 打平、买保险 <b>每月亏 0.4%</b>。<br>（而且卖的这点利润几乎全来自 2024 一年，其余 11 年 ≈ 0）</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p><b>最有力的一条证据：</b>“网格交易”和“期权卖方”是两个完全独立的系统、两套完全不同的数据，它们给出了同一个答案——<b>0</b>。这个 0 不是没找到方法，是这东西本来就不赚。</p>
+
+  <h2>三、那为什么很多人觉得自己做对了</h2>
+  <p>三个原因，都能解释，也都能在产品文案里避开：</p>
+  <ol>
+    <li><b>“成本做成负数”是涨出来的。</b>股票的累计涨幅和做 T 的累计收益正相关——涨得越多，做 T 亏得越少。但五个涨幅档位全部为负。</li>
+    <li><b>“卖飞”和“吃主升浪”是同一件事的两面。</b>上涨超过 3% 的日子里，先卖后买的平均亏 215bp。你不可能又要日内高抛，又要拿住主升浪。</li>
+    <li><b>幸存者偏差。</b>清盘、合并的 ETF 在数据里是缺失的，所以“被套到底”的样本天然看不到。</li>
+  </ol>
+
+  <h2>四、我们顺手做出来的东西</h2>
+  <p>研究过程中抓到了上交所期权的真实隐含波动率（5 个宽基 ETF，2015 年至今，共 162 个交易日快照），在 <code>/etf-intraday</code> 页面加了一块<b>「波动定价」</b>面板。它<b>不是买卖信号</b>，是读数。</p>
+
+  <div class="box">
+    <h3>面板上有四个数，要两两一起看</h3>
+    <div class="kv">
+      <div>ATM IV</div><div>期权现在的定价（隐含波动率），年化百分比</div>
+      <div>历史分位</div><div>这个 IV 在它自己历史上排第几高。<b>回答“贵不贵”</b></div>
+      <div>RV20</div><div>最近 20 个交易日真实发生的波动。<b>回答“盖不盖得住”</b></div>
+      <div>IV ÷ RV</div><div>两者之比。<b>小于 1 = 期权比真实波动便宜</b></div>
+      <div>同位置之后</div><div>历史上出现类似价格时，后面 20 天波动怎么走</div>
+    </div>
+    <p class="note">注意：<b>分位和比值经常打架</b>。2026-12-04 就是——中证 500 的 IV 分位 92%（相对自己历史很贵），但 IV÷RV 只有 0.76（相对真实波动很便宜）。只显示一个，用户一定会理解错。</p>
+  </div>
+
+  <h3>当前读数（2026-12-04）</h3>
+  <table>
+    <thead><tr><th>标的</th><th>ATM IV</th><th>历史分位</th><th>真实波动</th><th>IV ÷ RV</th><th>怎么读</th></tr></thead>
+    <tbody>
+      <tr><td>中证 500</td><td class="num">32.2%</td><td class="num">92%</td><td class="num">42.3%</td><td class="num">0.76</td><td>波动跑到定价前面</td></tr>
+      <tr><td>科创 50</td><td class="num">53.2%</td><td class="num">83%</td><td class="num">70.5%</td><td class="num">0.76</td><td>波动跑到定价前面</td></tr>
+      <tr><td>沪深 300</td><td class="num">17.8%</td><td class="num">60%</td><td class="num">21.0%</td><td class="num">0.85</td><td>接近常态</td></tr>
+      <tr><td>上证 50</td><td class="num">10.3%</td><td class="num">2%</td><td class="num">15.6%</td><td class="num">0.66</td><td>期权处于历史极低位</td></tr>
+    </tbody>
+  </table>
+
+  <h2>五、三个不要误读的地方</h2>
+  <div class="box">
+    <p><b>1. “IV 低于 RV”不等于期权定价错了。</b><br>
+    高波动状态里，市场给的中位数就是 <b>0.87</b>——因为大家都知道波动会回落（历史上 79% 的概率回落到 0.73 倍）。所以 IV 低于刚刚发生的波动，是<b>理智定价</b>，不是错价。我们一开始也误判成“落后于波动”，后来用真实数据纠正了。</p>
+    <p><b>2. 0 不是“还没找到方法”。</b><br>
+    两个独立系统互证同一个 0，这是结论，不是失败。继续在同一堆参数里找下去，大概率找到的是噪音。</p>
+    <p><b>3. 分位的样本很薄。</b><br>
+    科创 50 只有 43 个月度快照，一个样本就是 2.3 个百分点——“83%”和“91%”在这种样本量下几乎同义。所以面板上把样本量 n 直接写出来。</p>
+  </div>
+
+  <h2>六、建议产品怎么用</h2>
+  <ul>
+    <li><b>不要做“高抛低吸”类功能或话术。</b>数据不支持，做了就是给用户一个负期望的工具。</li>
+    <li><b>「波动定价」面板定位为“读数”，不做信号。</b>不出现“建议买入/卖出”，只给分位、比值、历史路径。</li>
+    <li><b>如果要做期权相关内容，方向是“说明”而不是“推荐”。</b>比如解释为什么卖期权长期打平、为什么高波时 IV 会低于 RV。</li>
+    <li><b>三个已知缺口可以写进页面说明：</b>数据是月度快照 + 最近 20 天，不是逐日；5 个标的彼此相关，同一天不是五次独立确认；清盘 ETF 缺失，尾部风险被低估。</li>
+  </ul>
+
+  <h2>七、技术侧备查</h2>
+  <div class="kv">
+    <div>研究文档</div><div><code>docs/structural-edge/etf-pair-grid-step0.md</code>（四步完整过程与判据）</div>
+    <div>复现</div><div><code>analysis/_diag_etf_pair_grid.py --step 0..4</code></div>
+    <div>期权数据</div><div><code>analysis/_fetch_option_iv.py --daily 20</code> → <code>data/option_iv/chain.parquet</code></div>
+    <div>页面产出</div><div><code>analysis/etf_opt_vol.py</code> → <code>data/etf_intraday/vol.json</code></div>
+    <div>接口</div><div><code>GET /api/etf-intraday/vol</code>（只读，不重算）</div>
+    <div>测试</div><div><code>backend/tests/test_etf_intraday_api.py</code>（12 passed）</div>
+  </div>
+
+  <footer>
+    本文件由研究结论整理，数字均可由上述脚本复现。文中“bp”= 万分之一，100bp = 1%。<br>
+    所有结论基于 2015-02 至 2026-12 的公开数据；不构成投资建议。
+  </footer>
+</div>
+</body>
+</html>
