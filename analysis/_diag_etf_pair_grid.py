@@ -36,6 +36,7 @@ import _diag_industry_etf_asym as core  # noqa: E402  （口径唯一产地，�
 BACKFILL = ROOT / "data/backfill_20261204/etf_daily_full.parquet"
 OUT_JSON = ROOT / "analysis/_diag_etf_pair_grid_step0.json"
 OUT_JSON1 = ROOT / "analysis/_diag_etf_pair_grid_step1.json"
+OUT_JSON2 = ROOT / "analysis/_diag_etf_pair_grid_step2.json"
 PANEL_DIR = ROOT / "data/_diag_pair_grid"
 
 WIN, MINP = 250, 200       # 去趋势窗口：与 dd52/pos250 同口径
@@ -388,6 +389,215 @@ def step1(min_amt: float) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- Step 2 波动定格
+# A 路：格宽 Δ = k·σ，而不是固定 2%。
+# 硬约束（从 Step 0/1 学到的）：**Δ 在 episode 开始时冻结**。
+# 若每天按当日 σ 重算档位，σ 一缩小档位就压到现价上方，价格不动也会成交——
+# 那是重锚漂移的另一个版本（Step 0 的 67bp 教训）。
+LADDER = 5          # 上下各 5 档，共 11 条价位；每档 1/10 资金，起点半仓
+TRANCHE = 0.1
+EP_MAX = 250        # episode 最长 250 交易日，到期强制平仓重开
+
+
+def _grid_episode(px, sig, mode: str, k: float, cost_bp: float,
+                  band_mult: float | None = None,
+                  ep_max: int = EP_MAX) -> tuple[np.ndarray, list[dict]]:
+    """单只 ETF 的连续网格：episode 内档位静态，越界或到期即结束并重开。
+
+    仓位是「档位阶梯」：价格跌破下一档 ⇒ 加一格；涨回下一档 ⇒ 减一格。
+    起点半仓，档数 L 与格宽 d 的关系决定箱体宽度 L·d。
+
+    `band_mult` 不为空时，箱体宽度按**episode 自身波动尺度**定：
+        L·d = band_mult · σ · √ep_max
+    这是 A 路真正的着力点——±10% 这种圆整数字，对 σ=1.5% 的 ETF 只有 1.1 个
+    horizon-σ，必然 93% 击穿（已实测）。
+    """
+    n = len(px)
+    val = np.full(n, 1.0)
+    cash, shares = 1.0, 0.0
+    eps: list[dict] = []
+    i = 0
+    cur_j = 0
+    base = np.nan
+    d = np.nan
+    L = LADDER
+    tr = TRANCHE
+    ep_start = 0
+    ep_v0 = 1.0
+    open_ep = False
+
+    while i < n:
+        p = px[i]
+        if not np.isfinite(p) or p <= 0:
+            val[i] = cash + shares * (p if np.isfinite(p) else 0.0)
+            i += 1
+            continue
+
+        if not open_ep:
+            s = sig[i]
+            if not np.isfinite(s) or s <= 0:
+                val[i] = cash + shares * p
+                i += 1
+                continue
+            base = p
+            d = k * s if mode == "vol" else k
+            if not np.isfinite(d) or d <= 0.0005:
+                val[i] = cash + shares * p
+                i += 1
+                continue
+            if band_mult is None:
+                L, tr = LADDER, TRANCHE
+            else:
+                L = int(max(3, min(40, round(band_mult * s * np.sqrt(ep_max) / d))))
+                tr = 0.5 / L
+            cur_j = 0
+            # 换 episode 时**保住净值**：把当前权益重新配成半仓，不能重置回 1.0
+            # （重置会直接丢掉复利，把累计收益变成 episode 数的函数——已踩）
+            v_now = cash + shares * p
+            shares, cash = 0.5 * v_now / base, 0.5 * v_now
+            ep_start = i
+            ep_v0 = v_now
+            open_ep = True
+            val[i] = cash + shares * p
+            i += 1
+            continue
+
+        # 只用收盘价判档位，**不用 hi/lo**：一根 bar 内的先高后低还是先低后高无法确定，
+        # 同时用两个极值会让「加了几档又卖了几档」和 cur_j 对不上，仓位与现金直接漂移
+        # （已踩：净值跑成负数）。代价是把日内往返全让掉，属于保守口径。
+        j_new = cur_j
+        while j_new > -L and p <= base * np.exp((j_new - 1) * d):
+            j_new -= 1
+        while j_new < L and p >= base * np.exp((j_new + 1) * d):
+            j_new += 1
+
+        for j in range(cur_j - 1, j_new - 1, -1):        # 向下逐档买入
+            price = base * np.exp(j * d)
+            shares += tr / price
+            cash -= tr
+            cash -= cost_bp / 2e4 * tr
+        for j in range(cur_j + 1, j_new + 1):            # 向上逐档卖出
+            price = base * np.exp(j * d)
+            shares -= tr / price
+            cash += tr
+            cash -= cost_bp / 2e4 * tr
+        cur_j = j_new
+
+        val[i] = cash + shares * p
+
+        breach = cur_j <= -L or cur_j >= L
+        timeout = (i - ep_start) >= ep_max
+        if breach or timeout:
+            # 超额必须**按 episode 内归一**：val 是跨 episode 累计的净值，static 是当期重定基的，
+            # 直接相减会把历史盈亏带进来（已踩：单笔超额跑到 −39%）。
+            static = 0.5 * (p / base) + 0.5      # 同期「半仓死拿」，起点 = 1.0
+            grid_r = float(val[i] / ep_v0)       # 本期网格净值，起点 = 1.0
+            eps.append({
+                "base_i": ep_start, "end_i": i, "days": i - ep_start,
+                "breach": bool(breach), "breach_dir": int(np.sign(cur_j)) if breach else 0,
+                "grid_val": round(grid_r, 6), "static_val": round(float(static), 6),
+                "excess": float(grid_r - static), "base": float(base), "d": float(d),
+                "L": int(L),
+            })
+            open_ep = False
+        i += 1
+
+    if open_ep:
+        p = px[n - 1]
+        static = 0.5 * (p / base) + 0.5
+        grid_r = float((cash + shares * p) / ep_v0)
+        eps.append({"base_i": ep_start, "end_i": n - 1, "days": n - 1 - ep_start,
+                    "breach": False, "breach_dir": 0, "grid_val": round(grid_r, 6),
+                    "static_val": round(float(static), 6), "excess": float(grid_r - static),
+                    "base": float(base), "d": float(d), "L": int(L)})
+    return val, eps
+
+
+def run_grid(x: pd.DataFrame, mode: str, k: float, label: str, cost_bp: float = COST_RT_BP,
+             permute: bool = False, seed: int = 11, band_mult: float | None = None) -> dict:
+    rng = np.random.default_rng(seed)
+    vals, eps_all = {}, []
+    for _, g in x.groupby("symbol", sort=False):
+        g = g.dropna(subset=["close_adj", "vol20"])
+        if len(g) < MINP + 30:
+            continue
+        px = g["close_adj"].to_numpy(float)
+        sig = g["vol20"].to_numpy(float)
+        if permute:
+            ok = np.isfinite(sig)
+            perm = sig.copy()
+            perm[ok] = rng.permutation(sig[ok])
+            sig = perm
+        val, eps = _grid_episode(px, sig, mode, k, cost_bp, band_mult)
+        vals[g["symbol"].iloc[0]] = (g["date"].to_numpy(), val)
+        vp = x[x["symbol"] == g["symbol"].iloc[0]]["volpct"].to_numpy(float)
+        for e in eps:
+            e["volpct"] = float(vp[e["base_i"]]) if e["base_i"] < len(vp) else np.nan
+            e["symbol"] = g["symbol"].iloc[0]
+        eps_all.extend(eps)
+
+    n_sym = int(x["symbol"].nunique())
+    frames = [pd.DataFrame({"date": dt, "symbol": sym, "val": v})
+              for sym, (dt, v) in vals.items()]
+    raw = pd.concat(frames, ignore_index=True)
+    # 未上市/无数据的日子按「现金 1.0」处理，再取横截面等权。
+    # 不能用 sum/当日只数：2015 年只有 40 只票，会被放大到与 700 只同等权重（已踩两次）。
+    piv = raw.pivot_table(index="date", columns="symbol", values="val")
+    d = piv.fillna(1.0).mean(axis=1).sort_index()
+    ret = d.pct_change().fillna(0.0)
+    eq = d
+    ann = float(eq.iloc[-1] ** (252 / max(len(eq), 1)) - 1) if eq.iloc[-1] > 0 else float("nan")
+    vol = float(ret.std() * np.sqrt(252))
+    mdd = float((eq / eq.cummax() - 1).min())
+
+    ep = pd.DataFrame(eps_all)
+    slope, slope_t = (None, None)
+    if len(ep) > 100 and ep["volpct"].notna().sum() > 100:
+        e2 = ep.dropna(subset=["volpct"]).copy()
+        e2["xp"] = e2["volpct"] - e2["volpct"].mean()
+        b = float((e2["xp"] * e2["excess"]).sum() / (e2["xp"] ** 2).sum())
+        resid = e2["excess"] - e2["xp"] * b
+        se = float(np.sqrt((resid ** 2).sum() / (len(e2) - 2) / (e2["xp"] ** 2).sum()))
+        slope, slope_t = b * 1e4, b / se
+
+    return {
+        "label": label,
+        "n_episodes": int(len(ep)),
+        "breach_rate": round(float(ep["breach"].mean()), 3) if len(ep) else None,
+        "mean_days": round(float(ep["days"].mean()), 1) if len(ep) else None,
+        "mean_delta_pct": round(float(ep["d"].mean()) * 100, 2) if len(ep) else None,
+        "cum": round(float(eq.iloc[-1] - 1), 4),
+        "ann": round(ann, 4),
+        "ann_vol": round(vol, 4),
+        "mdd": round(mdd, 4),
+        "excess_sum": round(float(ep["excess"].sum()) / n_sym, 4) if len(ep) else None,
+        "excess_bp_per_ep": round(float(ep["excess"].mean()) * 1e4, 1) if len(ep) else None,
+        "vol_slope_bp": round(slope, 1) if slope is not None else None,
+        "vol_slope_t": round(slope_t, 2) if slope_t is not None else None,
+    }
+
+
+def step2(min_amt: float) -> dict:
+    d = load_panel(min_amt)
+    x = add_series(d, include_self=False)
+    x = detrend(x)
+    x["volpct"] = x.groupby("date")["vol20"].rank(pct=True)
+    med_sig = float(x.loc[x["vol20"] > 0, "vol20"].median())
+    k2 = 0.02 / med_sig          # 使 V 臂的中位格宽 = 2%，与 F 臂同一把尺
+    arms = {
+        "F_fix": run_grid(x, "fix", 0.020, "固定 Δ2% / 箱体±10%"),
+        "V_d": run_grid(x, "vol", k2, "只定格宽（Δ=kσ，箱体±5Δ）"),
+        "V_band": run_grid(x, "fix", 0.020, "只定箱体（箱体=2σ√T，Δ2%）", band_mult=2.0),
+        "V_both": run_grid(x, "vol", k2, "格宽+箱体都定（Δ=kσ，箱体=2σ√T）", band_mult=2.0),
+        "V_both_k15": run_grid(x, "vol", k2 * 1.5, "双定 k×1.5", band_mult=2.0),
+        "V_both_b3": run_grid(x, "vol", k2, "双定 箱体=3σ√T", band_mult=3.0),
+        "V_perm": run_grid(x, "vol", k2, "双定 置换σ（零信号）", band_mult=2.0, permute=True),
+    }
+    return {"meta": {"min_amt20": min_amt, "ladder": LADDER, "ep_max": EP_MAX,
+                     "median_sigma20": round(med_sig, 5), "k_for_2pct": round(k2, 3),
+                     "cost_rt_bp": COST_RT_BP}, "arms": arms}
+
+
 # ---------------------------------------------------------------- 主流程
 def step0(min_amt: float) -> dict:
     d = load_panel(min_amt)
@@ -505,9 +715,40 @@ def render_step1(res: dict) -> None:
         print(f"{r['label']:<22}" + "".join(f"{r['by_year'].get(y, 0):>7.0f}" for y in years))
 
 
+def render_step2(res: dict) -> None:
+    m = res["meta"]
+    print(f"\nA 路波动定格：档位 ±{m['ladder']} 档 × 1/10 资金，episode 上限 {m['ep_max']} 日，"
+          f"Δ 在 episode 起点冻结")
+    print(f"中位 σ20 = {m['median_sigma20']*100:.2f}%  →  k = {m['k_for_2pct']:.2f} 使中位格宽 = 2%")
+    print(f"{'臂':<24}{'episode':>8}{'均日':>6}{'均格宽':>8}{'击穿率':>8}{'累计':>9}"
+          f"{'年化':>8}{'MDD':>8}{'超额/ep':>10}{'波动斜率':>10}{'t':>7}")
+    for r in res["arms"].values():
+        st = r["vol_slope_bp"] if r["vol_slope_bp"] is not None else float("nan")
+        tt = r["vol_slope_t"] if r["vol_slope_t"] is not None else float("nan")
+        print(f"{r['label']:<24}{r['n_episodes']:>8}{r['mean_days']:>6.0f}"
+              f"{r['mean_delta_pct']:>7.2f}%{r['breach_rate']:>8.1%}{r['cum']*100:>8.1f}%"
+              f"{r['ann']*100:>7.2f}%{r['mdd']*100:>7.1f}%{r['excess_bp_per_ep']:>10.1f}"
+              f"{st:>10.1f}{tt:>7.2f}")
+    fx = [res["arms"][k] for k in ("F_1.5", "F_2.0", "F_3.0") if k in res["arms"]]
+    vv = [res["arms"][k] for k in ("V_k075", "V_k", "V_k15") if k in res["arms"]]
+    if fx and vv:
+        print("\n参数稳健性（同一族内换参数，读数摆幅）")
+        for key, name in (("breach_rate", "击穿率"), ("excess_bp_per_ep", "超额/笔"),
+                          ("ann", "年化")):
+            f_rng = max(r[key] for r in fx) - min(r[key] for r in fx)
+            v_rng = max(r[key] for r in vv) - min(r[key] for r in vv)
+            print(f"  {name:<8} 固定格摆幅 {f_rng:>9.4f}   波动定格摆幅 {v_rng:>9.4f}")
+    perm = res["arms"].get("V_perm")
+    base = res["arms"].get("V_k")
+    if perm and base:
+        print(f"\n零信号对照：V_k 超额 {base['excess_bp_per_ep']}bp/ep，"
+              f"置换σ {perm['excess_bp_per_ep']}bp/ep，"
+              f"差 {base['excess_bp_per_ep'] - perm['excess_bp_per_ep']:+.1f}bp")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, default=0, choices=[0, 1])
+    ap.add_argument("--step", type=int, default=0, choices=[0, 1, 2])
     ap.add_argument("--min-amt", type=float, default=0.0,
                     help="amt20 门槛（默认 0 = 全部已分类 ETF；5e7 是 F6 可交易档）")
     args = ap.parse_args()
@@ -515,11 +756,16 @@ def main() -> None:
         res = step0(args.min_amt)
         render(res)
         print(f"\n→ {OUT_JSON.relative_to(ROOT)}")
-    else:
+    elif args.step == 1:
         res = step1(args.min_amt)
         OUT_JSON1.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         render_step1(res)
         print(f"\n→ {OUT_JSON1.relative_to(ROOT)}")
+    else:
+        res = step2(args.min_amt)
+        OUT_JSON2.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        render_step2(res)
+        print(f"\n→ {OUT_JSON2.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
