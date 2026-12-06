@@ -4330,6 +4330,7 @@ export const api = {
   etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
   etfIntradayHoldings: () => request<EtfHoldingsPayload>('/api/etf-intraday/holdings', { quiet: true }),
   etfIntradayPrereg: () => request<EtfIntradayPrereg>('/api/etf-intraday/prereg', { quiet: true }),
+  etfIntradayVol: () => request<EtfIvVol>('/api/etf-intraday/vol', { quiet: true }),
   etfWatchReplay: () => request<EtfWatchReplay>('/api/etf-watch/replay', { quiet: true }),
   /** 已冻结快照的日期列表（时间选择器的选项来源）。 */
   etfWatchDays: () => request<{ days: string[] }>('/api/etf-watch/days', { quiet: true }),
@@ -8081,6 +8082,28 @@ export interface EtfMarketGate {
   states: EtfMarketGateState[]
   /** 下行·低波影子门的前向确认进度；缺席表示账本尚未由新脚本重建。 */
   forward?: EtfRegimeShadow | null
+}
+
+export interface EtfIvVolRow {
+  underlying: string
+  name: string
+  /** ATM 隐含波动率（小数，0.288 = 28.8%）。 */
+  atm_iv: number
+  /** 该 IV 在同一标的历史快照里的经验分位（0~1）。 */
+  iv_pct: number
+  /** 20 日跟踪波动，年化；缺失为 null。 */
+  rv20: number | null
+  /** IV / RV20；<1 表示期权比真实波动便宜。 */
+  ratio: number | null
+  front_expiry: string
+  n_hist: number
+}
+
+export interface EtfIvVol {
+  as_of: string
+  rows: EtfIvVolRow[]
+  hist_note: string
+  limits: string[]
 }
 
 export interface EtfIntradayPayload {

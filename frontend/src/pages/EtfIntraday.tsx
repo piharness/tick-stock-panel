@@ -40,6 +40,7 @@ import {
   type EtfIntradayPayload,
   type EtfIntradayPrereg,
   type EtfIntradayTodayRow,
+  type EtfIvVol,
   type EtfMarketGate,
   type EtfMarketGateState,
   type EtfStrategyOrder,
@@ -866,10 +867,78 @@ function CandidateCard({
 }
 
 // ---------- 视图 1：今天 ----------
-function TodayView({ d, acct, prereg, holdings, onPreview }: {
+/**
+ * 波动定价：ATM 隐含波动率的历史分位，以及它相对 20 日跟踪波动的比价。
+ *
+ * 两列必须并排：它们回答的是两个不同的问题，而且**经常互相打架**。
+ * 分位高只说明「IV 相对它自己的历史贵」，不代表盖得住眼前的波动；
+ * 2026-12 就是个例子——500/科创的分位 84~88%，但 IV÷RV 只有 0.68~0.72。
+ * 只说半句会让人以为「该卖了」。
+ */
+function VolPanel({ v }: { v?: EtfIvVol }) {
+  if (!v || !v.rows?.length) return null
+  return (
+    <Panel title="波动定价" hint={`asof ${v.as_of} · ATM 隐含波动率 vs 20 日跟踪波动`}>
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2.5 px-1 pb-1 text-[10px] leading-none text-muted">
+          <span className="w-[104px] shrink-0">标的</span>
+          <span className="w-12 shrink-0 text-right">ATM IV</span>
+          <span className="w-20 shrink-0">历史分位</span>
+          <span className="w-12 shrink-0 text-right">RV20</span>
+          <span className="w-12 shrink-0 text-right">IV÷RV</span>
+          <span className="w-10 shrink-0" />
+        </div>
+        {v.rows.map(r => {
+          const pct = Math.max(0, Math.min(1, r.iv_pct))
+          const tone = pct >= 0.66 ? 'warn' : pct <= 0.34 ? 'accent' : undefined
+          const word = pct >= 0.66 ? '高位' : pct <= 0.34 ? '低位' : '中位'
+          const cheap = r.ratio != null && r.ratio < 1
+          return (
+            <div key={r.underlying} className="flex items-center gap-2.5 px-1 py-[3px]">
+              <span className="w-[104px] shrink-0 truncate text-[11px] text-foreground" title={r.underlying}>
+                {r.name}
+              </span>
+              <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-foreground">
+                {(r.atm_iv * 100).toFixed(1)}%
+              </span>
+              <span className="flex w-20 shrink-0 items-center gap-1.5" title={`${(pct * 100).toFixed(0)}% · ${r.n_hist} 个历史快照`}>
+                <span className="relative h-1.5 w-11 shrink-0 overflow-hidden rounded-[1px] bg-muted/25">
+                  <span
+                    className={cn('absolute inset-y-0 left-0',
+                      pct >= 0.66 ? 'bg-warning/70' : pct <= 0.34 ? 'bg-accent/70' : 'bg-secondary')}
+                    style={{ width: `${pct * 100}%` }}
+                  />
+                </span>
+                <span className="font-mono text-[10px] tabular-nums text-muted">{(pct * 100).toFixed(0)}</span>
+              </span>
+              <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-secondary">
+                {r.rv20 != null ? `${(r.rv20 * 100).toFixed(1)}%` : '--'}
+              </span>
+              <span className={cn('w-12 shrink-0 text-right font-mono text-[11px] tabular-nums',
+                cheap ? 'text-accent' : 'text-secondary')}>
+                {r.ratio != null ? r.ratio.toFixed(2) : '--'}
+              </span>
+              <span className="w-10 shrink-0">
+                <Badge tone={tone} variant="dot">{word}</Badge>
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <div className="mt-2 border-t border-border pt-2 text-[10px] leading-[1.6] text-muted">
+        {v.hist_note}　<b className="text-secondary">分位</b>答「相对自己的历史贵不贵」，
+        <b className="text-secondary">IV÷RV</b>答「期权盖不盖得住眼前的真实波动」，两者会打架，不要合并读。
+        这一栏是读数不是信号：三个结构（裸卖/铁鹰/买宽跨）的回测期望都在 ±0 附近。
+      </div>
+    </Panel>
+  )
+}
+
+function TodayView({ d, acct, prereg, vol, holdings, onPreview }: {
   d: EtfIntradayPayload
   acct?: EtfWatchAccount
   prereg?: EtfIntradayPrereg
+  vol?: EtfIvVol
   holdings: Record<string, { codes: string[]; names: string[] }> | undefined
   onPreview: (symbol: string, name?: string) => void
 }) {
@@ -913,6 +982,8 @@ function TodayView({ d, acct, prereg, holdings, onPreview }: {
       )}
 
       <MarketGate g={d.market_gate} prereg={prereg} />
+
+      <VolPanel v={vol} />
 
       <SectionHeading
         no="01"
@@ -1766,6 +1837,13 @@ export function EtfIntraday() {
     staleTime: 30 * 60_000,
     retry: false,
   })
+  // 期权定价位置。404 = 还没跑 `analysis/etf_opt_vol.py`，页面整块不出现，不报错。
+  const { data: vol } = useQuery({
+    queryKey: QK.etfIntradayVol,
+    queryFn: () => api.etfIntradayVol(),
+    staleTime: 30 * 60_000,
+    retry: false,
+  })
   const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
   const today = useMemo(() => data?.today, [data])
 
@@ -1832,6 +1910,7 @@ export function EtfIntraday() {
               d={data}
               acct={acct}
               prereg={prereg}
+              vol={vol}
               holdings={holdings?.items}
               onPreview={(s, n) => setPreview({ symbol: s, name: n })}
             />

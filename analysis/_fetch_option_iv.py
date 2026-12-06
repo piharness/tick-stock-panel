@@ -54,7 +54,10 @@ def entry_dates() -> list[str]:
     cal = pd.Series(sorted(d["date"].unique()))
     cal = cal[cal >= pd.Timestamp("2015-02-09")]
     g = cal.groupby([cal.dt.year, cal.dt.month]).first()
-    return [t.strftime("%Y%m%d") for t in g]
+    out = [t.strftime("%Y%m%d") for t in g]
+    # 再补一个「最后一个交易日」，让页面上的读数是「当前」而不是「本月第一个交易日」
+    last = cal.iloc[-1].strftime("%Y%m%d")
+    return out if last in out else out + [last]
 
 
 def parse(df: pd.DataFrame, dt: str) -> pd.DataFrame:

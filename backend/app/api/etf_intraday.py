@@ -10,6 +10,7 @@
 GET /api/etf-intraday → 最新一份读数（含 data_date / daily_last / lag_sessions）
 GET /api/etf-intraday/holdings → ETF 前十大重仓股
 GET /api/etf-intraday/prereg → 前向预注册实验（协议 + 基线 + 进度）
+GET /api/etf-intraday/vol → 期权定价位置（ATM IV 分位 + 20 日跟踪波动）
 """
 from __future__ import annotations
 
@@ -71,6 +72,18 @@ def get_holdings(request: Request) -> dict:
     """
     return _load(_root(request) / "etf_intraday" / "holdings.json",
                  "ETF 前十大重仓股", "analysis/etf_holdings.py")
+
+
+@router.get("/vol")
+def get_vol(request: Request) -> dict:
+    """期权定价位置：ATM 隐含波动率的历史分位，与它相对 20 日跟踪波动的比价。
+
+    产出者是 `analysis/etf_opt_vol.py`（读 `data/option_iv/chain.parquet` 算好落盘）。
+    为什么不在 API 里算：IV 的插值口径与分位窗口是**判断的一部分**，
+    放在后端算会出现「页面一个分位、脚本另一个分位」（本仓母题 #1）。
+    """
+    return _load(_root(request) / "etf_intraday" / "vol.json",
+                 "波动定价读数", "analysis/etf_opt_vol.py")
 
 
 @router.get("/prereg")

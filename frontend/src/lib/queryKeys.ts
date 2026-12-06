@@ -37,6 +37,7 @@ export const QK = {
   etfIntraday:   ['etf-intraday'] as const,
   etfIntradayHoldings: ['etf-intraday-holdings'] as const,
   etfIntradayPrereg: ['etf-intraday-prereg'] as const,
+  etfIntradayVol: ['etf-intraday-vol'] as const,
   /** 运营账户快照（`etf_watch/account.json`）：决策台用它判断账本是否已核销。 */
   etfWatchAccount: ['etf-watch-account'] as const,
   overviewMarket: (asOf?: string) => ['overview-market', asOf ?? 'latest'] as const,
