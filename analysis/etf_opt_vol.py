@@ -103,6 +103,18 @@ def atm_table(chain: pd.DataFrame, px: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def month_first_dates(px: pd.DataFrame) -> set:
+    """每月首个交易日 —— 分位与路径统计的固定基准。
+
+    逐日增量一开，若把日频快照也放进分位，分位就从「按月」变成「按天加权」，
+    而且新增的日频点全挤在高波期 —— 分位会随抓取量悄悄漂移（本仓最忌讳的
+    「数字随重跑变成假话」）。所以**分位永远只用月度点**，当前点单独取最新交易日。
+    """
+    cal = pd.Series(sorted(px["date"].unique()))
+    g = cal.groupby([cal.dt.year, cal.dt.month]).first()
+    return set(g.to_list())
+
+
 def main() -> None:
     if not CHAIN.exists():
         raise SystemExit(f"缺少期权链 {CHAIN}：先跑 analysis/_fetch_option_iv.py")
@@ -122,7 +134,10 @@ def main() -> None:
     px["rv_pct"] = px.groupby("symbol", sort=False)["rv20"].transform(
         lambda s: s.rolling(500, min_periods=120).rank(pct=True))
 
-    # 高波状态的池化证据：只靠 RV 序列，不需要 IV —— 用来补「自身快照太少」的标的
+    first_days = month_first_dates(px)
+
+    # 高波状态的池化证据：只靠 RV 序列，不需要 IV —— 用来补「自身快照太少」的标的。
+    # 与分位同一条规则：**只用月度点**，否则日频点会随抓取频率漂移这组读数（已踩）。
     hv_rows = []
     for sym2, g2 in px.groupby("symbol", sort=False):
         g2 = g2.reset_index(drop=True)
@@ -130,7 +145,7 @@ def main() -> None:
             r2 = g2.iloc[i]
             if not (np.isfinite(r2["rv20"]) and np.isfinite(r2["rv_fwd"]) and np.isfinite(r2["rv_pct"])):
                 continue
-            if r2["rv_pct"] < 0.85:
+            if r2["rv_pct"] < 0.85 or r2["date"] not in first_days:
                 continue
             hv_rows.append({"sym": sym2, "ratio": float(r2["rv_fwd"] / r2["rv20"])})
     hv = pd.DataFrame(hv_rows)
@@ -139,12 +154,19 @@ def main() -> None:
     as_of = atm["date"].max()
     rows = []
     for und, (sym, name) in V_UNITS.items():
-        h = atm[atm["underlying"] == und].sort_values("date")
-        if h.empty:
+        h_all = atm[atm["underlying"] == und].sort_values("date")
+        if h_all.empty:
             continue
-        cur = h[h["date"] == as_of]
-        if cur.empty:
-            continue
+        cur = h_all[h_all["date"] == as_of]
+        if cur.empty:                      # 该标的当日无快照，退回它自己最近一个月度点
+            h_monthly = h_all[h_all["date"].isin(first_days)]
+            if h_monthly.empty:
+                continue
+            cur = h_monthly.tail(1)
+            as_of_und = cur["date"].iloc[0]
+        else:
+            as_of_und = as_of
+        h = h_all[h_all["date"].isin(first_days)]
         iv = float(cur["atm_iv"].iloc[0])
         hist = h["atm_iv"].to_numpy(float)
         pct = float((hist <= iv).mean())
@@ -196,6 +218,7 @@ def main() -> None:
     # 同类高波状态下，市场给的 IV÷RV（状态匹配参照，跨标的）
     sm = atm.copy()
     sm["sym"] = sm["underlying"].map(lambda u: V_UNITS[u][0])
+    sm = sm[sm["date"].isin(first_days)]
     sm = sm.join(px.set_index(["symbol", "date"])[["rv20", "rv_pct"]], on=["sym", "date"]).dropna()
     sm["ratio"] = sm["atm_iv"] / sm["rv20"]
     hi = sm[sm["rv_pct"] >= 0.85]
@@ -209,8 +232,9 @@ def main() -> None:
         "as_of": str(as_of.date()),
         "rows": rows,
         "state_ref": state_ref,
-        "hist_note": (f"分位基于同一算法的月度快照，各标的历史长度不同"
-                      f"（最少 {min(r['n_hist'] for r in rows)} 点 · 全库 {int(atm['date'].nunique())} 个快照日）"),
+        "hist_note": (f"分位只用「每月首个交易日」的快照（口径固定，不随逐日增量漂移）；"
+                      f"各标的历史长度不同（最少 {min(r['n_hist'] for r in rows)} 点 · "
+                      f"全库 {int(atm['date'].nunique())} 个抓取日）"),
         "proxy_note": ("自身快照不足时，用其它标的的高波状态样本（RV 分位≥85%、非重叠）"
                        "估「之后波动会降到几倍」；这是 RV 的路径，不含 IV 定价。"),
         "state_note": ("state_ref = 同类高波状态下市场普遍给的 IV÷RV。"

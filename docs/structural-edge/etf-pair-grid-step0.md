@@ -236,6 +236,20 @@ Step 3 假设的"卖方要 1.48 才打平"与现实差得远，因为真实偏�
 但 Step 4 实测卖宽跨只有 **+15bp/月**。差额是**凸性税**：宽跨的赔付对大幅波动是二次的，
 波动率差拿不满。**「IV 便宜」和「卖期权赚钱」之间隔着一整个 payoff 形状。**
 
+### 8.5 逐日增量与口径固定
+
+抓取器支持 `--daily N`：只补最近 N 个交易日，已缓存自动跳过，然后从缓存重建 `chain.parquet`。
+
+**但口径必须拆开**，否则数字会随抓取频率漂移：
+
+| 用途 | 用什么点 | 原因 |
+|---|---|---|
+| 分位 / 路径 / 状态参照 | **每月首个交易日** | 日频点会随抓取量增加，且全挤在高波期，分位会从「按月」变成「按天加权」 |
+| 当前读数 | 最新交易日 | 这才是「现在」 |
+
+这条踩过两次：`state_ref` 从 n=81 漂到 137（日频灌进高波样本），池化代理同样受影响。
+现在三处统一只取月度点，日频**只**服务当前那一行。
+
 ### 8.2 边界
 
 - 357 个「标的-月」，5 个标的，实际只有 4 个可用（588080 上市晚）。
@@ -251,5 +265,6 @@ backend/.venv/Scripts/python.exe analysis/_diag_etf_pair_grid.py --step 1
 backend/.venv/Scripts/python.exe analysis/_diag_etf_pair_grid.py --step 2
 backend/.venv/Scripts/python.exe analysis/_diag_etf_pair_grid.py --step 3   # 合成价，结构比较
 backend/.venv/Scripts/python.exe analysis/_fetch_option_iv.py                # 抓真实 IV（约 80s）
+backend/.venv/Scripts/python.exe analysis/_fetch_option_iv.py --daily 20     # 逐日增量：只补最近 20 个交易日
 backend/.venv/Scripts/python.exe analysis/_diag_etf_pair_grid.py --step 4    # 真实 IV 回测
 ```

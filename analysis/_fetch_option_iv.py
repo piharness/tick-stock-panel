@@ -30,6 +30,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = Path("D:/DSH/_vendor_ak")          # akshare 装在仓库外，避免污染项目环境
 BACKFILL = ROOT / "data/backfill_20261204/etf_daily_full.parquet"
+PART_DIR = ROOT / "data/kline_etf_daily"
 OUT_DIR = ROOT / "data/option_iv"
 RAW_DIR = OUT_DIR / "raw"
 CHAIN = OUT_DIR / "chain.parquet"
@@ -47,17 +48,32 @@ def _ensure_ak():
 OPT_START = "20150209"      # 上交所 ETF 期权首日；之前抓也白抓（akshare 内部会 KeyError）
 
 
-def entry_dates() -> list[str]:
-    """每月第一个交易日（以 ETF 日线里有成交的日期为准），只在期权上市之后。"""
+def calendar() -> pd.Series:
+    """交易日历：backfill + 比它新的日分区（分区名就是交易日）。"""
     d = pd.read_parquet(BACKFILL, columns=["date"])
     d["date"] = pd.to_datetime(d["date"])
-    cal = pd.Series(sorted(d["date"].unique()))
-    cal = cal[cal >= pd.Timestamp("2015-02-09")]
+    days = set(d["date"].unique())
+    if PART_DIR.exists():
+        for p in PART_DIR.glob("date=*"):
+            try:
+                days.add(pd.Timestamp(p.name[5:]))
+            except ValueError:
+                continue
+    cal = pd.Series(sorted(days))
+    return cal[cal >= pd.Timestamp("2015-02-09")]
+
+
+def monthly_dates() -> list[str]:
+    """每月第一个交易日 —— **分位与路径统计的唯一基准**（口径固定，不随增量漂移）。"""
+    cal = calendar()
     g = cal.groupby([cal.dt.year, cal.dt.month]).first()
-    out = [t.strftime("%Y%m%d") for t in g]
-    # 再补一个「最后一个交易日」，让页面上的读数是「当前」而不是「本月第一个交易日」
-    last = cal.iloc[-1].strftime("%Y%m%d")
-    return out if last in out else out + [last]
+    return [t.strftime("%Y%m%d") for t in g]
+
+
+def recent_dates(n: int) -> list[str]:
+    """最近 n 个交易日 —— 只用来补「当前」，不进分位。"""
+    cal = calendar()
+    return [t.strftime("%Y%m%d") for t in cal.iloc[-n:]]
 
 
 def parse(df: pd.DataFrame, dt: str) -> pd.DataFrame:
@@ -99,6 +115,8 @@ def fetch(dates: list[str], sleep: float) -> None:
         time.sleep(sleep)
     print(f"\n抓取完成：新增 {ok} / 跳过 {skip} / 失败 {bad}")
 
+
+def rebuild() -> None:
     parts = sorted(RAW_DIR.glob("date=*.parquet"))
     if not parts:
         raise SystemExit("没有任何缓存分区")
@@ -115,12 +133,23 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--take", type=int, default=0, help="只抓前 N 个日期（调试用）")
     ap.add_argument("--sleep", type=float, default=0.6)
+    ap.add_argument("--daily", type=int, default=0,
+                    help="逐日增量：只补最近 N 个交易日（已缓存自动跳过）")
+    ap.add_argument("--rebuild-only", action="store_true", help="只用缓存重建 chain.parquet")
     args = ap.parse_args()
-    dates = entry_dates()
+
+    if args.rebuild_only:
+        dates = []
+    elif args.daily:
+        dates = recent_dates(args.daily)
+    else:
+        dates = monthly_dates()
     if args.take:
         dates = dates[: args.take]
-    print(f"日期数 {len(dates)}：{dates[0]} .. {dates[-1]}")
-    fetch(dates, args.sleep)
+    if dates:
+        print(f"日期数 {len(dates)}：{dates[0]} .. {dates[-1]}")
+        fetch(dates, args.sleep)
+    rebuild()          # 无论抓没抓，都从缓存重建面板 —— 否则抓到了也不生效
 
 
 if __name__ == "__main__":
