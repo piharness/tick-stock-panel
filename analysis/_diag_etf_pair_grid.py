@@ -35,6 +35,7 @@ import _diag_industry_etf_asym as core  # noqa: E402  （口径唯一产地，�
 
 BACKFILL = ROOT / "data/backfill_20261204/etf_daily_full.parquet"
 OUT_JSON = ROOT / "analysis/_diag_etf_pair_grid_step0.json"
+OUT_JSON1 = ROOT / "analysis/_diag_etf_pair_grid_step1.json"
 PANEL_DIR = ROOT / "data/_diag_pair_grid"
 
 WIN, MINP = 250, 200       # 去趋势窗口：与 dd52/pos250 同口径
@@ -140,25 +141,27 @@ def ar1(x: pd.DataFrame, col: str) -> dict:
     }
 
 
-def event_reversion(x: pd.DataFrame, col: str, raw_col: str, scale_col: str,
-                    thr: float = THR) -> dict:
+def event_reversion(x: pd.DataFrame, col: str, detr_col: str, scale_col: str,
+                    truth_col: str, thr: float = THR) -> dict:
     """|col| > thr 的首日入场，看 h 日后的回归。
 
-    两个单位都报，**以 bp 为准**：
-      rev_bp    —— 原始对数比的回归，单位 bp（可直接和成本比）
-      rev_sigma —— 除以**事件当日**的 sd（固定分母）。若除以 h 日后的 sd，
-                   波动率自身的均值回归会造出假的 σ 回归（已踩，绝对价格会假报 +0.20σ）
-    两种样本：
-      raw   —— 每个穿越段首日都算，按交易日聚合出 t（重叠窗口按 n/h 折算）
-      clean —— 同票两次事件至少间隔 h 日
+    **`truth_col` 才是判据，`detr_col` 只作对照。**
+    上一版把 `zd = z − rolling_median` 的变化当回归，多算了 67bp：中位数锚在 20 日里向价格
+    靠拢，价格一动不动也能让 zd 回到 0。踩过一次，写死在这里：**事件可以用滞后的锚来定义，
+    收益必须用原始价格量。**
+
+      rev_bp       —— truth_col 的原始变化（bp），判据与量级都用这个
+      rev_bp_detr  —— detr_col 的变化，只用来暴露锚漂移有多大
+      rev_sigma    —— truth 变化 / **事件当日** sd（分母不能取 h 日后的 sd）
     """
     rows = []
     for sym, g in x.groupby("symbol"):
-        g = g.dropna(subset=[col, raw_col, scale_col])
+        g = g.dropna(subset=[col, truth_col, detr_col, scale_col])
         s = g[col].to_numpy(float)
         if len(s) < MINP + max(HORIZONS) + 1:
             continue
-        zr = g[raw_col].to_numpy(float)
+        tr = g[truth_col].to_numpy(float)
+        de = g[detr_col].to_numpy(float)
         sc = g[scale_col].to_numpy(float)
         dates = g["date"].to_numpy()
         npeer = g["n_peer"].to_numpy()
@@ -170,10 +173,11 @@ def event_reversion(x: pd.DataFrame, col: str, raw_col: str, scale_col: str,
                 for h in HORIZONS:
                     if i + h >= len(s):
                         continue
-                    dz = sign * (zr[i + h] - zr[i])
-                    rows.append((dates[i], sym, int(sign), h, dz * 1e4,
-                                 dz / sc[i], int(npeer[i]), float(s[i + h])))
-    ev = pd.DataFrame(rows, columns=["date", "symbol", "sign", "h", "rev_bp",
+                    d_tr = sign * (tr[i + h] - tr[i])
+                    d_de = sign * (de[i + h] - de[i])
+                    rows.append((dates[i], sym, int(sign), h, d_tr * 1e4, d_de * 1e4,
+                                 d_tr / sc[i], int(npeer[i]), float(s[i + h])))
+    ev = pd.DataFrame(rows, columns=["date", "symbol", "sign", "h", "rev_bp", "rev_bp_detr",
                                      "rev_sigma", "n_peer", "s_after"])
     out: dict = {"n_events": int(len(ev))}
     for h in HORIZONS:
@@ -196,6 +200,7 @@ def event_reversion(x: pd.DataFrame, col: str, raw_col: str, scale_col: str,
             if len(kd) > 2 and kd.std(ddof=1) > 0 else float("nan")
         out[f"h{h}"] = {
             "rev_bp": round(float(e["rev_bp"].mean()), 1),
+            "rev_bp_detr": round(float(e["rev_bp_detr"].mean()), 1),
             "rev_bp_median": round(float(e["rev_bp"].median()), 1),
             "rev_sigma": round(float(e["rev_sigma"].mean()), 4),
             "t_approx": round(t, 2),
@@ -242,6 +247,147 @@ def by_peer_bucket(x: pd.DataFrame, col: str, raw_col: str, scale_col: str, h: i
     return out
 
 
+# ---------------------------------------------------------------- Step 1 引擎
+# 设计依据 Step 0（docs/structural-edge/etf-pair-grid-step0.md）：
+#   均匀格被否决（半衰期 80 日，交易周期内不穿越）⇒ 只做尾部触发
+#   两侧不对称（高抛 +82bp / 低吸 +45bp）⇒ 高抛侧权重不打折
+#   持续率 46% ⇒ 20 日时间盒强制到期，不做止损
+THR2 = 2.5                 # 第二档：|z| ≥ 2.5σ 再加一格
+HOLD = 20                  # 时间盒（交易日）
+COST_RT_BP = 6.0           # 单腿往返（ETF：双边佣金 + 滑点，core.stats 默认同量级）
+COST_RT_BP_2LEG = 12.0     # 双腿往返
+
+
+def _entries(zn: np.ndarray, thr1: float = THR, thr2: float = THR2) -> list[tuple[int, float]]:
+    """穿越段首（fresh crossing）才入场：回来再出去一次才算新事件。
+
+    这是本仓已有的「段首唯一」纪律（`etf_watch.seg_first_today`），不是新发明。
+    """
+    out: list[tuple[int, float]] = []
+    for i in range(1, len(zn)):
+        a, b = zn[i - 1], zn[i]
+        if np.isnan(a) or np.isnan(b):
+            continue
+        if a > -thr1 and b <= -thr1:
+            out.append((i, +0.5))
+        if a > -thr2 and b <= -thr2:
+            out.append((i, +0.5))
+        if a < thr1 and b >= thr1:
+            out.append((i, -0.5))
+        if a < thr2 and b >= thr2:
+            out.append((i, -0.5))
+    return out
+
+
+def _run(zn: np.ndarray, r: np.ndarray, be: np.ndarray, entries: list[tuple[int, float]],
+         cost_bp: float, hold: int, two_leg: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    n = len(zn)
+    w = np.zeros(n)
+    cost = np.zeros(n)
+    for i, wt in entries:
+        end = min(i + hold, n - 1)
+        w[i:end] += wt
+        cost[i] += cost_bp / 1e4 * abs(wt)      # 往返成本一次记账，不分进出两笔
+    pnl = np.zeros(n)
+    # 信号 T 日收盘 → T+1 收盘建仓 → 从 T+1→T+2 起计收益（比开盘成交保守一天）
+    if two_leg:
+        pnl[2:] = w[:-2] * (r[2:] - be[2:])
+    else:
+        pnl[2:] = w[:-2] * r[2:]
+    return w, cost, pnl - cost
+
+
+def run_arm(x: pd.DataFrame, sig: str, two_leg: bool, cost_bp: float,
+            label: str, random_ctrl: bool = False, seed: int = 7,
+            side: str = "both") -> dict:
+    """side: both / high（只做相对偏贵后的减仓）/ low（只做相对便宜后的加仓）。"""
+    rng = np.random.default_rng(seed)
+    frames, tranches = [], []
+    n_sym = int(x["symbol"].nunique())
+    for _, g in x.groupby("symbol", sort=False):
+        g = g.dropna(subset=[sig, "ret", "exret"])
+        if len(g) < MINP + HOLD + 5:
+            continue
+        zn = g[sig].to_numpy(float)
+        r = g["ret"].to_numpy(float)
+        be = g["exret"].to_numpy(float)
+        dates = g["date"].to_numpy()
+        real = _entries(zn)
+        if side == "high":
+            real = [t for t in real if t[1] < 0]
+        elif side == "low":
+            real = [t for t in real if t[1] > 0]
+        if random_ctrl:
+            k = len(real)
+            hi = len(zn) - HOLD - 3
+            if k == 0 or hi <= MINP:
+                continue
+            idx = rng.integers(MINP, hi, size=k)
+            sgn = -0.5 if side == "high" else (0.5 if side == "low" else None)
+            entries = [(int(i), float(sgn) if sgn else float(rng.choice([-0.5, 0.5]))) for i in idx]
+        else:
+            entries = real
+        if not entries:
+            continue
+        w, cost, net = _run(zn, r, be, entries, cost_bp, HOLD, two_leg)
+        frames.append(pd.DataFrame({"date": dates, "pnl": net, "w": w}))
+        for i, wt in entries:
+            e = min(i + HOLD, len(zn) - 1)
+            tranches.append((wt, bool(abs(zn[e]) >= THR) if not np.isnan(zn[e]) else None))
+
+    raw = pd.concat(frames, ignore_index=True)
+    # 每只 ETF 固定占机动仓 1/N（N = 全宇宙只数）。用 sum/N 而不是当日可得只数取均值：
+    # 后者会让 2015 年那 40 只票在时间序列里被放大到和 700 只同等权重（已踩）。
+    d = raw.groupby("date")[["pnl", "w"]].sum() / n_sym
+    eq = d["pnl"].cumsum()
+    ann = float(d["pnl"].mean() * 252)
+    vol = float(d["pnl"].std() * np.sqrt(252))
+    expo = float(raw["w"].abs().sum())
+    net_total = float(raw["pnl"].sum())
+    yr = d.groupby(d.index.year)["pnl"].sum()
+    return {
+        "label": label,
+        "n_tranches": len(tranches),
+        "n_symbols": len(frames),
+        "mean_abs_w": round(float(np.mean([abs(t[0]) for t in tranches])), 3) if tranches else None,
+        "persist_rate": round(float(np.mean([t[1] for t in tranches if t[1] is not None])), 3)
+        if tranches else None,
+        "cum_net": round(float(eq.iloc[-1]), 4),
+        "ann_net": round(ann, 4),
+        "ann_vol": round(vol, 4),
+        "sharpe": round(ann / vol, 2) if vol > 0 else None,
+        "mdd": round(float((eq - eq.cummax()).min()), 4),
+        "exposure_days": round(expo, 1),
+        "net_bp_per_expo_day": round(net_total / expo * 1e4, 1) if expo > 0 else None,
+        "by_year": {int(y): round(float(v) * 1e4, 0) for y, v in yr.items()},
+        "pos_years": f"{int((yr > 0).sum())}/{len(yr)}",
+    }
+
+
+def step1(min_amt: float) -> dict:
+    d = load_panel(min_amt)
+    loo = detrend(add_series(d, include_self=False))
+    inc = detrend(add_series(d, include_self=True))
+
+    arms = {
+        "A_abs_tail_1leg": run_arm(loo, "lpn", False, COST_RT_BP, "绝对尾部 单腿（两侧）"),
+        "B1_rel_tail_1leg": run_arm(loo, "zn", False, COST_RT_BP, "相对尾部 单腿（两侧）"),
+        "B2_rel_tail_2leg": run_arm(loo, "zn", True, COST_RT_BP_2LEG, "相对尾部 双腿（两侧）"),
+        "B1_high_1leg": run_arm(loo, "zn", False, COST_RT_BP, "相对高抛 单腿（只减仓）", side="high"),
+        "B2_high_2leg": run_arm(loo, "zn", True, COST_RT_BP_2LEG, "相对高抛 双腿", side="high"),
+        "B1_low_1leg": run_arm(loo, "zn", False, COST_RT_BP, "相对低吸 单腿（只加仓）", side="low"),
+        "B2_low_2leg": run_arm(loo, "zn", True, COST_RT_BP_2LEG, "相对低吸 双腿", side="low"),
+        "C_random_high_2leg": run_arm(loo, "zn", True, COST_RT_BP_2LEG, "随机减仓 双腿（零信号）",
+                                      random_ctrl=True, side="high"),
+        "D_incl_self_2leg": run_arm(inc, "zn", True, COST_RT_BP_2LEG, "相对高抛 含自身（负控）", side="high"),
+        "B2_high_cost20": run_arm(loo, "zn", True, 20.0, "相对高抛 双腿 成本20bp", side="high"),
+    }
+    out = {"meta": {"min_amt20": min_amt, "hold": HOLD, "thr1": THR, "thr2": THR2,
+                    "cost_1leg_bp": COST_RT_BP, "cost_2leg_bp": COST_RT_BP_2LEG},
+           "arms": arms}
+    return out
+
+
 # ---------------------------------------------------------------- 主流程
 def step0(min_amt: float) -> dict:
     d = load_panel(min_amt)
@@ -267,16 +413,16 @@ def step0(min_amt: float) -> dict:
     inc = detrend(add_series(d, include_self=True))
 
     res["P1_ar1"] = {
-        "relative_loo": ar1(loo, "zd"),
-        "relative_incl_self": ar1(inc, "zd"),
-        "absolute_price": ar1(loo, "lpd"),
+        "relative_loo": ar1(loo, "z"),
+        "relative_detrended": ar1(loo, "zd"),
+        "absolute_price": ar1(loo, "lp"),
     }
     res["P2_events"] = {
-        "relative_loo": event_reversion(loo, "zn", "zd", "zsd"),
-        "absolute_price": event_reversion(loo, "lpn", "lpd", "lpsd"),
-        "relative_incl_self": event_reversion(inc, "zn", "zd", "zsd"),
+        "relative_loo": event_reversion(loo, "zn", "zd", "zsd", truth_col="z"),
+        "absolute_price": event_reversion(loo, "lpn", "lpd", "lpsd", truth_col="lp"),
+        "relative_incl_self": event_reversion(inc, "zn", "zd", "zsd", truth_col="z"),
     }
-    res["peer_buckets"] = by_peer_bucket(loo, "zn", "zd", "zsd", h=20)
+    res["peer_buckets"] = by_peer_bucket(loo, "zn", "z", "zsd", h=20)
     res["meta"]["z_sd_bp_median"] = round(float(loo["zsd"].median()) * 1e4, 1)
     res["meta"]["lp_sd_bp_median"] = round(float(loo["lpsd"].median()) * 1e4, 1)
 
@@ -303,29 +449,29 @@ def render(res: dict) -> None:
           f"{m['date_min']}..{m['date_max']}")
 
     print("\nP1  AR(1) 与半衰期（符号内去均值，ρ = 1 + φ）")
-    print(f"{'序列':<22}{'rho':>9}{'HL(pooled)':>12}{'rho(median)':>13}{'HL(median)':>12}")
-    names = {"relative_loo": "相对位移 留一法", "relative_incl_self": "相对位移 含自身",
+    print(f"{'序列':<24}{'rho':>9}{'HL(pooled)':>12}{'rho(median)':>13}{'HL(median)':>12}")
+    names = {"relative_loo": "相对位移 原始 z", "relative_detrended": "相对位移 去趋势 zd",
              "absolute_price": "绝对价格（对照）"}
     for k, label in names.items():
         r = res["P1_ar1"][k]
-        print(f"{label:<22}{r['rho_pooled']:>9.4f}{r['half_life_pooled']:>12.1f}"
+        print(f"{label:<24}{r['rho_pooled']:>9.4f}{r['half_life_pooled']:>12.1f}"
               f"{r['rho_median']:>13.4f}{r['half_life_median']:>12.1f}")
 
     print(f"\n波动尺度：1σ(z) = {res['meta']['z_sd_bp_median']}bp，"
           f"1σ(绝对价) = {res['meta']['lp_sd_bp_median']}bp")
 
-    print("\nP2  |z|>1.5 之后的条件回归（正 = 回归）")
-    print(f"{'序列':<22}{'h':>3}{'rev(bp)':>10}{'rev(σ)':>9}{'t*':>8}{'t_clean':>9}{'n':>8}"
+    print("\nP2  |z|>1.5 之后的条件回归（判据用原始口径；detr 列只用来暴露锚漂移）")
+    print(f"{'序列':<20}{'h':>3}{'rev(bp)':>10}{'rev_detr':>10}{'t*':>8}{'t_clean':>9}{'n':>8}"
           f"{'低吸侧':>9}{'高抛侧':>9}{'持续率':>8}")
-    for k, label in (("relative_loo", "相对位移 留一法"), ("relative_incl_self", "相对位移 含自身"),
-                     ("absolute_price", "绝对价格（对照）")):
+    for k, label in (("relative_loo", "相对位移"), ("absolute_price", "绝对价格（对照）"),
+                     ("relative_incl_self", "相对位移含自身")):
         for h in HORIZONS:
             r = res["P2_events"][k].get(f"h{h}")
             if not r:
                 continue
             tc = r["t_clean"] if r["t_clean"] is not None else float("nan")
-            print(f"{label if h == HORIZONS[0] else '':<22}{h:>3}{r['rev_bp']:>10.1f}"
-                  f"{r['rev_sigma']:>9.3f}{r['t_approx']:>8.2f}{tc:>9.2f}{r['n_events']:>8}"
+            print(f"{label if h == HORIZONS[0] else '':<20}{h:>3}{r['rev_bp']:>10.1f}"
+                  f"{r['rev_bp_detr']:>10.1f}{r['t_approx']:>8.2f}{tc:>9.2f}{r['n_events']:>8}"
                   f"{r['rev_bp_low']:>9.1f}{r['rev_bp_high']:>9.1f}{r['persist_rate']:>8.1%}")
 
     print("\nP3  含自身 / 留一（h=20 回归 bp 比）:", res["P3_ratio_incl_over_loo"])
@@ -340,15 +486,40 @@ def render(res: dict) -> None:
     print(f"  正年 {pos}/{len(yr)}")
 
 
+def render_step1(res: dict) -> None:
+    m = res["meta"]
+    print(f"\n五臂：时间盒 {m['hold']} 日 / 触发 ±{m['thr1']}σ 与 ±{m['thr2']}σ（段首唯一）"
+          f" / 成本 单腿 {m['cost_1leg_bp']}bp、双腿 {m['cost_2leg_bp']}bp")
+    print(f"{'臂':<26}{'事件':>7}{'累计':>9}{'年化':>8}{'Sharpe':>8}{'MDD':>9}"
+          f"{'暴露日':>10}{'bp/暴露日':>11}{'持续率':>8}{'正年':>7}")
+    for k, r in res["arms"].items():
+        print(f"{r['label']:<26}{r['n_tranches']:>7}{r['cum_net']*100:>8.1f}%{r['ann_net']*100:>7.2f}%"
+              f"{r['sharpe'] if r['sharpe'] is not None else float('nan'):>8.2f}"
+              f"{r['mdd']*100:>8.1f}%{r['exposure_days']:>10.0f}"
+              f"{r['net_bp_per_expo_day'] if r['net_bp_per_expo_day'] is not None else float('nan'):>11.1f}"
+              f"{r['persist_rate'] if r['persist_rate'] is not None else float('nan'):>8.1%}{r['pos_years']:>7}")
+    print("\n分年（各臂年净收益，bp，单位是机动仓权重）")
+    years = sorted({y for r in res["arms"].values() for y in r["by_year"]})
+    print("  臂".ljust(26) + "".join(f"{y:>7}" for y in years))
+    for r in res["arms"].values():
+        print(f"{r['label']:<22}" + "".join(f"{r['by_year'].get(y, 0):>7.0f}" for y in years))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, default=0, choices=[0])
+    ap.add_argument("--step", type=int, default=0, choices=[0, 1])
     ap.add_argument("--min-amt", type=float, default=0.0,
                     help="amt20 门槛（默认 0 = 全部已分类 ETF；5e7 是 F6 可交易档）")
     args = ap.parse_args()
-    res = step0(args.min_amt)
-    render(res)
-    print(f"\n→ {OUT_JSON.relative_to(ROOT)}")
+    if args.step == 0:
+        res = step0(args.min_amt)
+        render(res)
+        print(f"\n→ {OUT_JSON.relative_to(ROOT)}")
+    else:
+        res = step1(args.min_amt)
+        OUT_JSON1.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        render_step1(res)
+        print(f"\n→ {OUT_JSON1.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
