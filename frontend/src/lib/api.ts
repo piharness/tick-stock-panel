@@ -8106,11 +8106,15 @@ export interface EtfIvVolRow {
     iv_wins: number
     episodes: string[]
   } | null
+  /** 自身快照不足时的池化代理：其它标的高波状态下「之后 RV 降到几倍」。 */
+  proxy: { kind: string; n: number; rv_ratio_med: number; fell: number } | null
 }
 
 export interface EtfIvVol {
   as_of: string
   rows: EtfIvVolRow[]
+  /** 同类高波状态下市场普遍给的 IV÷RV（判断「便宜」的参照）。 */
+  state_ref: { n: number; median: number; p25: number; p75: number } | null
   hist_note: string
   limits: string[]
 }

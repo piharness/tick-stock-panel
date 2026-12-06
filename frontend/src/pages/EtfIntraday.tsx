@@ -926,7 +926,10 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
                   ? `同位置 n=${r.path.n} · 之后 IV÷RV 中位 ${r.path.fwd_ratio_med.toFixed(2)}`
                     + ` · 当时 IV 赢 ${Math.round(r.path.iv_wins * 100)}%`
                     + (r.path.episodes.length ? ` · ${r.path.episodes.slice(-3).join(' / ')}` : '')
-                  : '同位置样本不足 —— 该标的历史快照太少，不给结论'}
+                  : r.proxy
+                    ? `自身快照不足 · 同类高波池化 n=${r.proxy.n}：之后 RV 降到 ${r.proxy.rv_ratio_med.toFixed(2)} 倍`
+                      + ` · ${Math.round(r.proxy.fell * 100)}% 回落`
+                    : '同位置样本不足，池化样本也不够 —— 不给结论'}
               </span>
             </div>
           )
@@ -935,6 +938,13 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
       <div className="mt-2 border-t border-border pt-2 text-[10px] leading-[1.6] text-muted">
         {v.hist_note}　<b className="text-secondary">分位</b>答「相对自己的历史贵不贵」，
         <b className="text-secondary">IV÷RV</b>答「期权盖不盖得住眼前的真实波动」，两者会打架，不要合并读。
+        {v.state_ref && (
+          <>
+            {' '}同类高波状态下市场普遍只给 <b className="text-secondary">IV÷RV {v.state_ref.median.toFixed(2)}</b>
+            （{v.state_ref.p25.toFixed(2)}~{v.state_ref.p75.toFixed(2)}，n={v.state_ref.n}）——
+            高波时 IV 低于 RV 是常态，不是错价。
+          </>
+        )}
         这一栏是读数不是信号：三个结构（裸卖/铁鹰/买宽跨）的回测期望都在 ±0 附近。
       </div>
     </Panel>

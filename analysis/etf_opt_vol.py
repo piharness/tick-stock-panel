@@ -119,6 +119,21 @@ def main() -> None:
         lambda s: s.rolling(20, min_periods=15).std()) * np.sqrt(252)
     # 未来 20 个交易日的实现波动：用来回答「这个位置之后，波动往哪走」
     px["rv_fwd"] = px.groupby("symbol", sort=False)["rv20"].shift(-20)
+    px["rv_pct"] = px.groupby("symbol", sort=False)["rv20"].transform(
+        lambda s: s.rolling(500, min_periods=120).rank(pct=True))
+
+    # 高波状态的池化证据：只靠 RV 序列，不需要 IV —— 用来补「自身快照太少」的标的
+    hv_rows = []
+    for sym2, g2 in px.groupby("symbol", sort=False):
+        g2 = g2.reset_index(drop=True)
+        for i in range(0, len(g2), 20):          # 非重叠
+            r2 = g2.iloc[i]
+            if not (np.isfinite(r2["rv20"]) and np.isfinite(r2["rv_fwd"]) and np.isfinite(r2["rv_pct"])):
+                continue
+            if r2["rv_pct"] < 0.85:
+                continue
+            hv_rows.append({"sym": sym2, "ratio": float(r2["rv_fwd"] / r2["rv20"])})
+    hv = pd.DataFrame(hv_rows)
     last_px = px.groupby("symbol").tail(1).set_index("symbol")
 
     as_of = atm["date"].max()
@@ -158,6 +173,14 @@ def main() -> None:
                     "episodes": sorted({d.strftime("%Y-%m") for d in pool["date"]})[-5:],
                 }
 
+        proxy = None
+        if path is None and len(hv):
+            o = hv[hv["sym"] != sym]
+            if len(o) >= 20:
+                proxy = {"kind": "high_vol_pooled", "n": int(len(o)),
+                         "rv_ratio_med": round(float(o["ratio"].median()), 3),
+                         "fell": round(float((o["ratio"] < 1).mean()), 3)}
+
         rows.append({
             "underlying": sym, "name": name,
             "atm_iv": round(iv, 4),
@@ -167,14 +190,31 @@ def main() -> None:
             "front_expiry": str(cur["expiry"].iloc[0]),
             "n_hist": int(len(h)),
             "path": path,
+            "proxy": proxy,
         })
+
+    # 同类高波状态下，市场给的 IV÷RV（状态匹配参照，跨标的）
+    sm = atm.copy()
+    sm["sym"] = sm["underlying"].map(lambda u: V_UNITS[u][0])
+    sm = sm.join(px.set_index(["symbol", "date"])[["rv20", "rv_pct"]], on=["sym", "date"]).dropna()
+    sm["ratio"] = sm["atm_iv"] / sm["rv20"]
+    hi = sm[sm["rv_pct"] >= 0.85]
+    state_ref = ({"n": int(len(hi)),
+                  "median": round(float(hi["ratio"].median()), 3),
+                  "p25": round(float(hi["ratio"].quantile(0.25)), 3),
+                  "p75": round(float(hi["ratio"].quantile(0.75)), 3)} if len(hi) >= 20 else None)
 
     rows.sort(key=lambda x: -(x["iv_pct"] or 0))
     payload = {
         "as_of": str(as_of.date()),
         "rows": rows,
+        "state_ref": state_ref,
         "hist_note": (f"分位基于同一算法的月度快照，各标的历史长度不同"
                       f"（最少 {min(r['n_hist'] for r in rows)} 点 · 全库 {int(atm['date'].nunique())} 个快照日）"),
+        "proxy_note": ("自身快照不足时，用其它标的的高波状态样本（RV 分位≥85%、非重叠）"
+                       "估「之后波动会降到几倍」；这是 RV 的路径，不含 IV 定价。"),
+        "state_note": ("state_ref = 同类高波状态下市场普遍给的 IV÷RV。"
+                       "高波时 IV 低于 RV 是常态，不是错价——判断便宜要看它相对这个参照的位置。"),
         "path_note": ("波动路径 = 该标的自己的快照里，IV÷RV 与本日相差 ≤0.10 的那些，"
                       "看它们之后 20 个交易日的实现波动；不足 4 个则放宽到「不高于本日」"),
         "limits": [
@@ -190,11 +230,18 @@ def main() -> None:
     print(f"as_of {payload['as_of']}  {len(rows)} 个标的")
     for r in rows:
         p = r["path"]
-        tail = (f"  n={p['n']:>3} 之后IV/RV {p['fwd_ratio_med']:>4.2f}  "
-                f"胜 {p['iv_wins']*100:3.0f}%") if p else "  路径样本不足"
+        if p:
+            tail = f"  n={p['n']:>3} 之后IV/RV {p['fwd_ratio_med']:>4.2f} 胜 {p['iv_wins']*100:3.0f}%"
+        elif proxy:
+            tail = f"  池化 n={proxy['n']:>3} 之后RV×{proxy['rv_ratio_med']:>4.2f} 回落 {proxy['fell']*100:3.0f}%"
+        else:
+            tail = "  样本不足"
         print(f"  {r['name']:<12} IV {r['atm_iv']*100:5.1f}%  分位 {r['iv_pct']*100:4.0f}%  "
               f"RV20 {('%.1f%%' % (r['rv20']*100)) if r['rv20'] else '--':>6}  "
               f"IV/RV {r['ratio'] if r['ratio'] else '--':>5}{tail}")
+    if state_ref:
+        print(f"\n同类高波状态下市场给的 IV÷RV：中位 {state_ref['median']:.2f}"
+              f"（{state_ref['p25']:.2f}~{state_ref['p75']:.2f}，n={state_ref['n']}）")
     print(f"→ {OUT.relative_to(ROOT)}")
 
 

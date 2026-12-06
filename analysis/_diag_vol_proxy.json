@@ -1,0 +1,35 @@
+{
+  "proxy": "588000",
+  "name": "科创50ETF",
+  "as_of": "2026-12-04",
+  "now": {
+    "rv20": 0.7046,
+    "rv_pct": 0.956,
+    "rv_hist_from": "2020-12-07"
+  },
+  "self_highvol": {
+    "n": 18,
+    "rv_median": 0.407,
+    "fwd_median": 0.3,
+    "ratio_median": 0.63,
+    "fell": 0.833,
+    "p25": 0.548,
+    "p75": 0.883
+  },
+  "pooled_highvol": {
+    "n": 125,
+    "rv_median": 0.351,
+    "fwd_median": 0.261,
+    "ratio_median": 0.732,
+    "fell": 0.792,
+    "p25": 0.593,
+    "p75": 0.929
+  },
+  "state_matched_iv": {
+    "n": 69,
+    "ratio_p25": 0.744,
+    "ratio_median": 0.871,
+    "ratio_p75": 1.073
+  },
+  "note": "高波状态 = 自身 RV 分位 ≥ 85%；非重叠采样每 20 个交易日一个观测；分位为滚动 500 日经验分位，不看未来"
+}
