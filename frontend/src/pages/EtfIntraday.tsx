@@ -894,7 +894,7 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
           const word = pct >= 0.66 ? '高位' : pct <= 0.34 ? '低位' : '中位'
           const cheap = r.ratio != null && r.ratio < 1
           return (
-            <div key={r.underlying} className="flex items-center gap-2.5 px-1 py-[3px]">
+            <div key={r.underlying} className="flex flex-wrap items-center gap-2.5 px-1 py-[3px]">
               <span className="w-[104px] shrink-0 truncate text-[11px] text-foreground" title={r.underlying}>
                 {r.name}
               </span>
@@ -920,6 +920,13 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
               </span>
               <span className="w-10 shrink-0">
                 <Badge tone={tone} variant="dot">{word}</Badge>
+              </span>
+              <span className="w-full pl-[104px] text-[10px] leading-snug text-muted">
+                {r.path
+                  ? `同位置 n=${r.path.n} · 之后 IV÷RV 中位 ${r.path.fwd_ratio_med.toFixed(2)}`
+                    + ` · 当时 IV 赢 ${Math.round(r.path.iv_wins * 100)}%`
+                    + (r.path.episodes.length ? ` · ${r.path.episodes.slice(-3).join(' / ')}` : '')
+                  : '同位置样本不足 —— 该标的历史快照太少，不给结论'}
               </span>
             </div>
           )

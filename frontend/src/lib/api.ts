@@ -8097,6 +8097,15 @@ export interface EtfIvVolRow {
   ratio: number | null
   front_expiry: string
   n_hist: number
+  /** 同位置之后的波动路径：该标的自己历史上的同类快照（比值相差 ≤0.10）。 */
+  path: {
+    n: number
+    /** 之后 20 个交易日的 IV÷RV 中位；>1 表示当时的卖方最终收得回。 */
+    fwd_ratio_med: number
+    /** 未来 RV 低于当时 IV 的比例。 */
+    iv_wins: number
+    episodes: string[]
+  } | null
 }
 
 export interface EtfIvVol {

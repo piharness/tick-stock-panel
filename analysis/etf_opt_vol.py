@@ -32,7 +32,7 @@ BACKFILL = ROOT / "data/backfill_20261204/etf_daily_full.parquet"
 PART_DIR = ROOT / "data/kline_etf_daily"
 OUT = ROOT / "data/etf_intraday/vol.json"
 
-UNITS = {
+V_UNITS = {
     "510050": ("510050.SH", "上证50ETF"),
     "510300": ("510300.SH", "沪深300ETF"),
     "510500": ("510500.SH", "中证500ETF"),
@@ -49,7 +49,7 @@ def _fourth_wednesday(y: int, m: int) -> pd.Timestamp:
 
 def load_px() -> pd.DataFrame:
     """五只标的的连续价（份额折算已摊平）。backfill + 比它新的日分区。"""
-    syms = [v[0] for v in UNITS.values()]
+    syms = [v[0] for v in V_UNITS.values()]
     base = pd.read_parquet(BACKFILL, columns=["symbol", "date", "close"])
     base["date"] = pd.to_datetime(base["date"])
     base = base[base["symbol"].isin(syms)]
@@ -74,7 +74,7 @@ def atm_table(chain: pd.DataFrame, px: pd.DataFrame) -> pd.DataFrame:
     wide = px.pivot(index="date", columns="symbol", values="px")
     rows = []
     for (dt, und), g in chain.groupby(["date", "underlying"], sort=False):
-        sym = UNITS.get(und, (None, None))[0]
+        sym = V_UNITS.get(und, (None, None))[0]
         if sym is None or dt not in wide.index:
             continue
         s0 = float(wide.at[dt, sym]) if sym in wide.columns else np.nan
@@ -115,15 +115,16 @@ def main() -> None:
 
     px = px.sort_values(["symbol", "date"])
     px["lret"] = np.log(px["px"]).groupby(px["symbol"], sort=False).diff()
-    rv = px.groupby("symbol", sort=False)["lret"].transform(
-        lambda s: s.rolling(20, min_periods=15).std())
-    px["rv20"] = rv * np.sqrt(252)
+    px["rv20"] = px.groupby("symbol", sort=False)["lret"].transform(
+        lambda s: s.rolling(20, min_periods=15).std()) * np.sqrt(252)
+    # 未来 20 个交易日的实现波动：用来回答「这个位置之后，波动往哪走」
+    px["rv_fwd"] = px.groupby("symbol", sort=False)["rv20"].shift(-20)
     last_px = px.groupby("symbol").tail(1).set_index("symbol")
 
     as_of = atm["date"].max()
     rows = []
-    for und, (sym, name) in UNITS.items():
-        h = atm[atm["underlying"] == und]
+    for und, (sym, name) in V_UNITS.items():
+        h = atm[atm["underlying"] == und].sort_values("date")
         if h.empty:
             continue
         cur = h[h["date"] == as_of]
@@ -133,14 +134,39 @@ def main() -> None:
         hist = h["atm_iv"].to_numpy(float)
         pct = float((hist <= iv).mean())
         r = float(last_px.at[sym, "rv20"]) if sym in last_px.index else np.nan
+        ratio = iv / r if np.isfinite(r) and r > 0 else np.nan
+
+        # —— 同位置之后的波动路径：只用该标的自己的快照，样本不足就留空，不拿全库凑数
+        s = px[px["symbol"] == sym].set_index("date")
+        hh = h.copy()
+        hh["rv"] = hh["date"].map(s["rv20"])
+        hh["rv_fwd"] = hh["date"].map(s["rv_fwd"])
+        hh["ratio"] = hh["atm_iv"] / hh["rv"]
+        hh = hh.dropna(subset=["ratio", "rv_fwd"])
+        path = None
+        if np.isfinite(ratio) and len(hh):
+            pool = hh[(hh["ratio"] - ratio).abs() <= 0.10]
+            if len(pool) < 4:
+                pool = hh[hh["ratio"] <= ratio + 0.10]
+            if len(pool) >= 4:
+                # 只报无量纲量：绝对水平（之后 RV 是多少）与逐快照差（IV − 未来 RV）
+                # 是两种footing，并排放会互相打架（上证50 就出现过 +121bp 却「之后 RV 24%」）。
+                path = {
+                    "n": int(len(pool)),
+                    "fwd_ratio_med": round(float((pool["atm_iv"] / pool["rv_fwd"]).median()), 3),
+                    "iv_wins": round(float((pool["rv_fwd"] < pool["atm_iv"]).mean()), 3),
+                    "episodes": sorted({d.strftime("%Y-%m") for d in pool["date"]})[-5:],
+                }
+
         rows.append({
             "underlying": sym, "name": name,
             "atm_iv": round(iv, 4),
             "iv_pct": round(pct, 3),
             "rv20": None if not np.isfinite(r) else round(r, 4),
-            "ratio": round(iv / r, 3) if np.isfinite(r) and r > 0 else None,
+            "ratio": round(ratio, 3) if np.isfinite(ratio) else None,
             "front_expiry": str(cur["expiry"].iloc[0]),
             "n_hist": int(len(h)),
+            "path": path,
         })
 
     rows.sort(key=lambda x: -(x["iv_pct"] or 0))
@@ -149,9 +175,12 @@ def main() -> None:
         "rows": rows,
         "hist_note": (f"分位基于同一算法的月度快照，各标的历史长度不同"
                       f"（最少 {min(r['n_hist'] for r in rows)} 点 · 全库 {int(atm['date'].nunique())} 个快照日）"),
+        "path_note": ("波动路径 = 该标的自己的快照里，IV÷RV 与本日相差 ≤0.10 的那些，"
+                      "看它们之后 20 个交易日的实现波动；不足 4 个则放宽到「不高于本日」"),
         "limits": [
             "分位是「相对自己的历史」，不是跨标的可比：5 个标的各算各的。",
             "RV20 是跟踪波动，不是前瞻波动；两者在震荡切换期会背离。",
+            "波动路径的 n 是「快照数」，不是独立事件数：同一个月五只标的会一起出现。",
             "这不是信号：C 路回测里三个结构（裸卖/铁鹰/买宽跨）的期望都在 ±0 附近。",
             "快照是月末 + 最新交易日，不是逐日连续序列。",
         ],
@@ -160,9 +189,12 @@ def main() -> None:
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"as_of {payload['as_of']}  {len(rows)} 个标的")
     for r in rows:
+        p = r["path"]
+        tail = (f"  n={p['n']:>3} 之后IV/RV {p['fwd_ratio_med']:>4.2f}  "
+                f"胜 {p['iv_wins']*100:3.0f}%") if p else "  路径样本不足"
         print(f"  {r['name']:<12} IV {r['atm_iv']*100:5.1f}%  分位 {r['iv_pct']*100:4.0f}%  "
               f"RV20 {('%.1f%%' % (r['rv20']*100)) if r['rv20'] else '--':>6}  "
-              f"IV/RV {r['ratio'] if r['ratio'] else '--':>5}")
+              f"IV/RV {r['ratio'] if r['ratio'] else '--':>5}{tail}")
     print(f"→ {OUT.relative_to(ROOT)}")
 
 
