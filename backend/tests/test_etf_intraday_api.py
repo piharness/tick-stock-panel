@@ -194,3 +194,49 @@ def test_prereg_bad_forward_json_500(tmp_path: Path):
     r = _client(tmp_path).get("/api/etf-intraday/prereg")
     assert r.status_code == 500
     assert "合法 JSON" in r.json()["detail"]
+
+
+def test_vol_missing_gives_actionable_404(tmp_path: Path):
+    """新增的 /vol 与其余只读端点同一纪律：缺件是 404 + 可执行的下一步，不是 500。"""
+    r = _client(tmp_path).get("/api/etf-intraday/vol")
+    assert r.status_code == 404
+    assert "analysis/etf_opt_vol.py" in r.json()["detail"]
+
+
+def test_vol_passthrough_keeps_null_path(tmp_path: Path):
+    """有产出物就原样透传：`path: null`（自身快照不足）不能被补成空对象，
+    否则页面分不出「没样本」和「样本是 0」。"""
+    d = tmp_path / "etf_intraday"
+    d.mkdir(parents=True)
+    body = {"as_of": "2026-12-04", "state_ref": None, "hist_note": "", "limits": [],
+            "rows": [{"underlying": "588000.SH", "name": "科创50ETF", "atm_iv": 0.532,
+                      "iv_pct": 0.83, "rv20": 0.705, "ratio": 0.755, "front_expiry": "2026-12-23",
+                      "n_hist": 42, "path": None, "proxy": None}]}
+    (d / "vol.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+    r = _client(tmp_path).get("/api/etf-intraday/vol")
+    assert r.status_code == 200
+    assert r.json() == body
+    assert r.json()["rows"][0]["path"] is None
+
+
+def test_vol_missing_gives_actionable_404(tmp_path: Path):
+    """新增的 /vol 与其余只读端点同一纪律：缺件是 404 + 可执行的下一步，不是 500。"""
+    r = _client(tmp_path).get("/api/etf-intraday/vol")
+    assert r.status_code == 404
+    assert "analysis/etf_opt_vol.py" in r.json()["detail"]
+
+
+def test_vol_passthrough_keeps_null_path(tmp_path: Path):
+    """有产出物就原样透传：`path: null`（自身快照不足）不能被补成空对象，
+    否则页面分不出「没样本」和「样本是 0」。"""
+    d = tmp_path / "etf_intraday"
+    d.mkdir(parents=True)
+    body = {"as_of": "2026-12-04", "state_ref": None, "hist_note": "", "limits": [],
+            "rows": [{"underlying": "588000.SH", "name": "科创50ETF", "atm_iv": 0.532,
+                      "iv_pct": 0.83, "rv20": 0.705, "ratio": 0.755, "front_expiry": "2026-12-23",
+                      "n_hist": 42, "path": None, "proxy": None}]}
+    (d / "vol.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+    r = _client(tmp_path).get("/api/etf-intraday/vol")
+    assert r.status_code == 200
+    assert r.json() == body
+    assert r.json()["rows"][0]["path"] is None
