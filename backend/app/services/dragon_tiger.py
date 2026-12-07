@@ -319,6 +319,12 @@ def pull_latest(data_dir: Path, expect: date_cls | None = None) -> dict:
     expect 默认取今天。返回里的 is_expected_day 才是完成判据:
     服务端尚未发布目标日时会返回上一交易日, state 仍是 ok, 只看 state 会得到
     「每天都绿、但每天都没写今天」的假成功。
+
+    **必须显式传目标日**: 省略 date 时服务端给的「最近已发布交易日」实测滞后一个
+    交易日 (2026-12-07 20:44 省略 date 仍是 12-04, 显式传 12-07 能取到当日 81 只)。
+    沿用默认值的代价是每天都不写今天、且每天留一条「未发布」告警 —— 那是错把上游
+    的默认值当成「今天已发布的判据」。显式失败 (未发布 / 非交易日 code=1002 /
+    未来日 code=1003) 才回退到默认值, 保住上一交易日的补写。
     """
     provider = _provider()
     if provider is None:
@@ -326,11 +332,21 @@ def pull_latest(data_dir: Path, expect: date_cls | None = None) -> dict:
 
     from app.plugins.fuyao.client import FuyaoError
 
+    expected = expect if expect is not None else cn_today()
+    explicit = expected.isoformat()
+
+    def _pull(iso: str | None) -> dict:
+        return {bt: _boards_of(provider, bt, iso) for bt in _BOARDS}
+
     try:
-        raw = {bt: _boards_of(provider, bt, None) for bt in _BOARDS}
+        raw = _pull(explicit)
     except FuyaoError as e:
-        logger.warning("龙虎榜增量拉取失败: %s", e)
-        return {"state": "no_data", "message": str(e)}
+        logger.warning("龙虎榜 %s 显式拉取失败, 回退服务端最近已发布日: %s", explicit, e)
+        try:
+            raw = _pull(None)
+        except FuyaoError as e2:
+            logger.warning("龙虎榜增量拉取失败: %s", e2)
+            return {"state": "no_data", "message": str(e2)}
 
     iso = raw["all"].get("trade_date")
     try:
@@ -338,7 +354,7 @@ def pull_latest(data_dir: Path, expect: date_cls | None = None) -> dict:
     except ValueError:
         return {"state": "no_data", "message": f"trade_date 不可解析: {iso!r}"}
 
-    payload = {"state": "ok", "requested_date": None, "trade_date": iso, **raw}
+    payload = {"state": "ok", "requested_date": explicit, "trade_date": iso, **raw}
     try:
         _store_cache(_cache_path(data_dir, actual), payload)
     except OSError as e:
@@ -346,7 +362,9 @@ def pull_latest(data_dir: Path, expect: date_cls | None = None) -> dict:
         logger.warning("龙虎榜缓存写入失败 %s: %s", actual, e)
         return {"state": "store_failed", "trade_date": iso, "message": str(e)}
 
-    expected = expect if expect is not None else cn_today()
+    if actual == expected:
+        _backfill_prev_gap(data_dir, actual, _pull)
+
     return {
         "state": "ok",
         "trade_date": iso,
@@ -355,6 +373,42 @@ def pull_latest(data_dir: Path, expect: date_cls | None = None) -> dict:
         "stocks": len((raw.get("all") or {}).get("stock_items") or []),
         "seats": len((raw.get("hot_money") or {}).get("hot_money_items") or []),
     }
+
+
+def _backfill_prev_gap(data_dir: Path, actual: date_cls, pull) -> None:
+    """目标日入库后, 顺手补上一交易日的空缺。
+
+    旧实现每天都靠「省略 date 拿 D-1」把上一天顺手写一遍, 所以漏日会被下一次运行
+    悄悄填上; 改成显式取目标日后这条副作用没了 —— 某天两次尝试都赶上「未发布」,
+    那天就再没人写。fuyao 只回溯一年, 漏掉即永久缺失, 因此显式补一次。
+
+    只在 prev 真的缺缓存时才发请求 (常态下一个 stat 就返回); 服务端把日期挪了
+    (非交易日 / 未发布) 就不写, 免得污染日期语义。
+    """
+    from app.plugins.fuyao.client import FuyaoError
+
+    prev = _prev_trading_day(data_dir, actual)
+    if prev is None or has_cache(data_dir, prev):
+        return
+    try:
+        raw = pull(prev.isoformat())
+    except FuyaoError as e:
+        logger.warning("龙虎榜补 %s 失败: %s", prev, e)
+        return
+    returned = str(raw["all"].get("trade_date"))
+    if returned != prev.isoformat():
+        logger.warning("龙虎榜补 %s 时服务端返回 %s, 丢弃", prev, returned)
+        return
+    try:
+        _store_cache(_cache_path(data_dir, prev), {
+            "state": "ok",
+            "requested_date": prev.isoformat(),
+            "trade_date": returned,
+            **raw,
+        })
+        logger.info("龙虎榜补回漏日 %s", prev)
+    except OSError as e:
+        logger.warning("龙虎榜补 %s 写盘失败: %s", prev, e)
 
 
 def build_recap_context(data_dir: Path) -> str:

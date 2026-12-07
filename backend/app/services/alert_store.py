@@ -263,6 +263,53 @@ def count(data_dir: Path) -> int:
         return 0
 
 
+def delete_matching(data_dir: Path, **criteria) -> int:
+    """删除字段全部等于 criteria 的记录, 返回删除条数。
+
+    用途是「缺口已自愈 ⇒ 撤销当时的告警」: alerts.jsonl 是事件流, 追加之后没有任何
+    机制会再碰它, 于是一条「今天没入库」的告警会在监控中心挂满 MAX_DAYS 天 —— 第二天
+    数据补上了, 页面还在说未入库。可自愈的缺口 (pull_miss 这类) 必须在自愈时收回。
+
+    比 delete_one 多的只是条件: 事件流没有主键, 而调用方知道的是 (source, type) 这层
+    语义键, 不是 ts。**不匹配的键不参与比较** (只按给出的字段过滤)。
+    """
+    if not criteria:
+        raise ValueError("delete_matching 需要至少一个条件, 否则等同 clear")
+    with _lock:
+        p = _path(data_dir)
+        if not p.exists():
+            return 0
+        kept: list[dict] = []
+        removed = 0
+        try:
+            with p.open("r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        continue
+                    if all(ev.get(k) == v for k, v in criteria.items()):
+                        removed += 1
+                        continue
+                    kept.append(ev)
+        except Exception as e:
+            logger.warning("alert_store delete_matching read failed: %s", e)
+            return 0
+        if not removed:
+            return 0
+        try:
+            with p.open("w", encoding="utf-8") as f:
+                for ev in kept:
+                    f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.warning("alert_store delete_matching write failed: %s", e)
+            return 0
+        return removed
+
+
 def _prune_locked(p: Path) -> None:
     """(调用方需持锁) 保留近 MAX_DAYS 天 + 上限 MAX_RECORDS 条。"""
     import time

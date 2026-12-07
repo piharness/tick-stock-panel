@@ -1901,6 +1901,10 @@ def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
     只看 state 会得到「每天绿、每天没写今天」的假成功。所以「没拿到今天」的所有
     形态（未发布 / 上游失败 / 写盘失败）都升级成告警；source_unavailable
     （fuyao 未配置，无 SLA）已在调用方先分流，不进这里。
+
+    同一缺口只留**一条**: 19:10 主跑与 20:40 重试是同一件事的两次尝试，append-only
+    的事件流会因此留两条，而缺口一旦补上又没人收回，于是监控中心里永远挂着几天前的
+    「未入库」。缺口是状态不是事件 —— 先删旧的再写，重试那次也不再离屏推送。
     """
     state = res.get("state")
     if state == "ok":
@@ -1912,11 +1916,15 @@ def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
     try:
         from app.services import alert_store
 
+        repeated = alert_store.delete_matching(
+            data_dir, source="dragon_tiger", type="pull_miss",
+        ) > 0
         alert_store.append(data_dir, {
             "source": "dragon_tiger",
             "type": "pull_miss",
             "severity": "warning",
-            "notify": True,  # 维护类缺口要离屏可见 (alert_store._maybe_dispatch 的唯一入口)
+            # 同一缺口已推过一次就不再打扰 (alert_store._maybe_dispatch 的唯一入口)
+            "notify": not repeated,
             "ts": int(time.time() * 1000),
             "message": (
                 f"龙虎榜 {today} 未入库（{reason}）。补采："
@@ -1926,6 +1934,20 @@ def _escalate_dragon_tiger_miss(data_dir, today, res) -> None:
         })
     except Exception as e:  # noqa: BLE001 — 留痕失败不得反噬调度主循环
         logger.warning("dragon_tiger 告警留痕失败: %s", e)
+
+
+def _clear_dragon_tiger_miss(data_dir) -> None:
+    """入库成功后收回「未入库」告警 —— 缺口已自愈，监控中心不该还挂着。"""
+    try:
+        from app.services import alert_store
+
+        n = alert_store.delete_matching(
+            data_dir, source="dragon_tiger", type="pull_miss",
+        )
+        if n:
+            logger.info("dragon_tiger 已入库, 收回 %d 条未入库告警", n)
+    except Exception as e:  # noqa: BLE001 — 收回失败不影响入库结果
+        logger.warning("dragon_tiger 告警收回失败: %s", e)
 
 
 def _run_dragon_tiger_pull(repo) -> None:
@@ -1956,6 +1978,7 @@ def _run_dragon_tiger_pull(repo) -> None:
         if state == "ok" and res.get("is_expected_day"):
             logger.info("dragon_tiger %s 入库: %s 只 / %s 席位",
                         today, res.get("stocks"), res.get("seats"))
+            _clear_dragon_tiger_miss(data_dir)
         elif state == "source_unavailable":
             logger.info("dragon_tiger 跳过: fuyao 未配置")
         else:

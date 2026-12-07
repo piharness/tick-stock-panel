@@ -38,19 +38,31 @@ def data_dir(tmp_path: Path) -> Path:
 
 
 class _FakeProvider:
-    """serve: 服务端「最近已发布交易日」; fail=True 时三榜全抛。"""
+    """serve: 服务端「最新已发布交易日」; 请求晚于它 ⇒ 未发布 (FuyaoError)。
 
-    def __init__(self, serve: str = "2026-08-28", fail: bool = False):
+    真实接口的行为是「显式传未来日 / 未发布日报 code=1002」, 而省略 date 时返回
+    最近已发布日 —— 两个分支都要能被测到, 所以这里按日期判而不是固定返回。
+    fail=True 时一律抛错; fail_explicit 指定某日必失败 (模拟非交易日)。
+    """
+
+    def __init__(self, serve: str = "2026-08-28", fail: bool = False,
+                 fail_explicit: str | None = None):
         self.serve = serve
         self.fail = fail
+        self.fail_explicit = fail_explicit
         self.calls: list[tuple] = []
 
     def dragon_tiger(self, board_type: str, date: str | None) -> dict:
         self.calls.append((board_type, date))
         if self.fail:
             raise FuyaoError("code=3002: 未就绪")
+        if self.fail_explicit is not None and date == self.fail_explicit:
+            raise FuyaoError("code=1002: date must be an A-share trading day")
+        trade_date = date or self.serve
+        if trade_date > self.serve:
+            raise FuyaoError("code=1002: date must be an A-share trading day")
         return {
-            "trade_date": self.serve,
+            "trade_date": trade_date,
             "count": 1,
             "stock_count": 1,
             "stock_items": [
@@ -83,15 +95,58 @@ def test_pull_latest_writes_today_cache(data_dir, monkeypatch):
     assert res["state"] == "ok"
     assert res["is_expected_day"] is True
     assert res["stocks"] == 1 and res["seats"] == 1
-    # 无显式日期 (交给服务端取最近已发布日), 且**当日缓存已存在**
-    assert provider.calls == [("all", None), ("org", None), ("hot_money", None)]
+    # **必须显式带目标日**: 省略 date 时服务端返回的「最近已发布日」实测滞后一个交易日
+    # (2026-12-07 20:44 省略 date 仍是 12-04, 显式 12-07 能取到当日 81 只),
+    # 靠默认值做增量 ⇒ 每天写不到今天、每天一条「未发布」告警。
+    assert provider.calls[:3] == [("all", "2026-08-28"), ("org", "2026-08-28"),
+                                 ("hot_money", "2026-08-28")]
+    # 紧随其后是「补上一交易日空缺」(fixture 里 08-27 未缓存), 也是显式日期
+    assert provider.calls[3:] == [("all", "2026-08-27"), ("org", "2026-08-27"),
+                                  ("hot_money", "2026-08-27")]
     assert _cache(data_dir, "2026-08-28").exists()
     assert dt.has_cache(data_dir, TODAY)
 
     payload = json.loads(_cache(data_dir, "2026-08-28").read_text(encoding="utf-8"))
     assert payload["state"] == "ok"
     assert payload["trade_date"] == "2026-08-28"
+    assert payload["requested_date"] == "2026-08-28"
     assert payload["all"]["stock_items"][0]["thscode"] == "600519.SH"
+
+
+def test_pull_latest_falls_back_to_recent_published_day(data_dir, monkeypatch):
+    """目标日未发布 (code=1002) ⇒ 回退一次取最近已发布日, 不能直接判 no_data。
+
+    回退分支是漏日的唯一自愈路径: 未发布那天至少把 D-1 补进缓存, 否则那一天
+    过了 fuyao 一年窗口就永久缺失。
+    """
+    provider = _use_provider(
+        monkeypatch, _FakeProvider(serve="2026-08-27", fail_explicit="2026-08-28"))
+    res = dt.pull_latest(data_dir, TODAY)
+
+    assert res["state"] == "ok"
+    assert res["trade_date"] == "2026-08-27"
+    assert res["is_expected_day"] is False
+    # 三榜顺序拉, 第一榜失败即中断 → 只有一次显式尝试, 之后整轮回退到「服务端自取」
+    assert provider.calls[0] == ("all", "2026-08-28")
+    assert provider.calls[1:] == [("all", None), ("org", None), ("hot_money", None)]
+    assert _cache(data_dir, "2026-08-27").exists()
+    assert not _cache(data_dir, "2026-08-28").exists()
+
+
+def test_pull_latest_backfills_prev_day_gap(data_dir, monkeypatch):
+    """目标日入库后补上一交易日的空缺。
+
+    旧实现每天靠「省略 date 拿 D-1」顺手把上一天写一遍, 改显式后这条副作用没了;
+    某天两次尝试都赶上未发布, 那天就再没人写。这里把它钉成显式补一次。
+    """
+    _use_provider(monkeypatch, _FakeProvider(serve="2026-08-28"))
+    assert not _cache(data_dir, "2026-08-27").exists()
+
+    res = dt.pull_latest(data_dir, TODAY)
+
+    assert res["is_expected_day"] is True
+    assert _cache(data_dir, "2026-08-28").exists()
+    assert _cache(data_dir, "2026-08-27").exists()
 
 
 def test_online_path_still_does_not_cache_today(data_dir, monkeypatch):
@@ -261,6 +316,52 @@ def test_job_no_alert_when_source_unavailable(data_dir, trading, monkeypatch):
     dp._run_dragon_tiger_pull(_Repo(data_dir))
 
     assert captured == []
+
+
+# ---- 告警生命周期: 缺口是「状态」不是「事件」 ----
+
+def _dragon_alerts(data_dir) -> list[dict]:
+    from app.services import alert_store
+
+    return [e for e in alert_store.list_recent(data_dir)
+            if e.get("source") == "dragon_tiger"]
+
+
+def test_job_keeps_single_alert_for_same_gap(data_dir, trading, monkeypatch):
+    """19:10 主跑与 20:40 重试是同一缺口的两次尝试, 只能留一条。
+
+    修前 alerts.jsonl 每天两行、挂满 7 天: 数据第二天补上了, 页面还在说未入库。
+    """
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    _use_provider(monkeypatch, _FakeProvider(serve="2026-08-27"))
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    rows = _dragon_alerts(data_dir)
+    assert len(rows) == 1
+    assert rows[0]["type"] == "pull_miss"
+    # 缺口已推过一次, 重试那次不再离屏打扰
+    assert rows[0]["notify"] is False
+
+
+def test_job_clears_miss_alert_after_success(data_dir, trading, monkeypatch):
+    """缺口自愈后必须收回告警 —— 否则监控中心永远挂着几天前的「未入库」。"""
+    from app.services import alert_store
+
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    alert_store.append(data_dir, {
+        "source": "dragon_tiger", "type": "pull_miss", "ts": 1,
+        "severity": "warning", "message": "旧缺口",
+    })
+    _use_provider(monkeypatch, _FakeProvider(serve="2026-08-28"))
+
+    dp._run_dragon_tiger_pull(_Repo(data_dir))
+
+    assert _dragon_alerts(data_dir) == []
+    # 别的来源不得被一并抹掉
+    assert [e for e in alert_store.list_recent(data_dir)
+            if e.get("source") == "paper"] == []
 
 
 # ---- 注册 ----
