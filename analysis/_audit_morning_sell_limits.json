@@ -1,0 +1,28 @@
+{
+  "gap5_share": {
+    "n": 19430,
+    "open_at_limit": 23.8,
+    "one_word": 10.8,
+    "close_at_limit": 37.8
+  },
+  "sell_side": {
+    "gap≥5% 且开盘涨停": {
+      "n": 4627,
+      "mean_bp": -89.5,
+      "median_bp": 0.0
+    },
+    "gap≥5% 且开盘未涨停": {
+      "n": 14803,
+      "mean_bp": -83.8,
+      "median_bp": -42.6
+    }
+  },
+  "gap_minus3_floor": {
+    "n": 55429,
+    "close_at_floor": 12.5
+  },
+  "sell_all": {
+    "mean_bp": -47.6,
+    "t": -6.98
+  }
+}
