@@ -1,0 +1,414 @@
+{
+  "sample": {
+    "stock_days": 2638994,
+    "days": 492,
+    "symbols": 5579,
+    "start": "2024-11-06",
+    "end": "2026-11-16",
+    "fb_zero_share": 0.0481,
+    "base_up": 0.4895,
+    "base_rest_up": 0.4797
+  },
+  "hit": {
+    "hit_day": {
+      "pct": 65.3,
+      "t": 155.14,
+      "n_days": 492
+    },
+    "hit_rest": {
+      "pct": 48.71,
+      "t": 108.05,
+      "n_days": 492
+    },
+    "up_if_fbup": {
+      "pct": 64.69,
+      "t": 66.77,
+      "n_days": 492
+    },
+    "dn_if_fbdn": {
+      "pct": 63.79,
+      "t": 66.84,
+      "n_days": 492
+    },
+    "rest_up_if_fbup": {
+      "pct": 47.26,
+      "t": 49.27,
+      "n_days": 492
+    },
+    "rest_dn_if_fbdn": {
+      "pct": 48.88,
+      "t": 43.84,
+      "n_days": 492
+    },
+    "reversal_if_fbup": {
+      "pct": 33.42,
+      "t": 34.75,
+      "n_days": 492
+    },
+    "reversal_if_fbdn": {
+      "pct": 34.28,
+      "t": 36.93,
+      "n_days": 492
+    }
+  },
+  "by_magnitude": [
+    {
+      "|fb|": "0~0.1%",
+      "n": 111397,
+      "hit_day": 51.19,
+      "hit_rest": 49.42,
+      "hit_rest_t": 286.42
+    },
+    {
+      "|fb|": "0.1~0.2%",
+      "n": 215511,
+      "hit_day": 52.96,
+      "hit_rest": 48.82,
+      "hit_rest_t": 238.98
+    },
+    {
+      "|fb|": "0.2~0.5%",
+      "n": 621815,
+      "hit_day": 57.66,
+      "hit_rest": 48.68,
+      "hit_rest_t": 143.33
+    },
+    {
+      "|fb|": "0.5~1%",
+      "n": 706195,
+      "hit_day": 65.14,
+      "hit_rest": 48.82,
+      "hit_rest_t": 92.78
+    },
+    {
+      "|fb|": "1~2%",
+      "n": 568889,
+      "hit_day": 73.12,
+      "hit_rest": 48.97,
+      "hit_rest_t": 82.54
+    },
+    {
+      "|fb|": ">2%",
+      "n": 288161,
+      "hit_day": 82.39,
+      "hit_rest": 47.86,
+      "hit_rest_t": 96.99
+    }
+  ],
+  "by_bucket": [
+    {
+      "fb 档": "≤−3%",
+      "n": 46520,
+      "day_bp": -407.6,
+      "day_t": -47.94,
+      "rest_bp": 19.3,
+      "rest_t": 2.21
+    },
+    {
+      "fb 档": "−3~−2%",
+      "n": 82709,
+      "day_bp": -222.6,
+      "day_t": -28.48,
+      "rest_bp": 17.5,
+      "rest_t": 2.18
+    },
+    {
+      "fb 档": "−2~−1%",
+      "n": 298950,
+      "day_bp": -125.6,
+      "day_t": -18.32,
+      "rest_bp": 12.8,
+      "rest_t": 1.85
+    },
+    {
+      "fb 档": "−1~−0.5%",
+      "n": 376454,
+      "day_bp": -61.7,
+      "day_t": -10.18,
+      "rest_bp": 10.8,
+      "rest_t": 1.77
+    },
+    {
+      "fb 档": "−0.5~0",
+      "n": 617764,
+      "day_bp": -12.1,
+      "day_t": -2.29,
+      "rest_bp": 9.3,
+      "rest_t": 1.77
+    },
+    {
+      "fb 档": "0~0.5%",
+      "n": 457985,
+      "day_bp": 34.6,
+      "day_t": 6.6,
+      "rest_bp": 8.1,
+      "rest_t": 1.55
+    },
+    {
+      "fb 档": "0.5~1%",
+      "n": 329741,
+      "day_bp": 78.7,
+      "day_t": 14.35,
+      "rest_bp": 6.3,
+      "rest_t": 1.16
+    },
+    {
+      "fb 档": "1~2%",
+      "n": 269939,
+      "day_bp": 146.6,
+      "day_t": 24.58,
+      "rest_bp": 6.9,
+      "rest_t": 1.17
+    },
+    {
+      "fb 档": "2~3%",
+      "n": 85300,
+      "day_bp": 247.0,
+      "day_t": 37.42,
+      "rest_bp": 5.1,
+      "rest_t": 0.79
+    },
+    {
+      "fb 档": "≥3%",
+      "n": 73632,
+      "day_bp": 469.4,
+      "day_t": 70.02,
+      "rest_bp": -7.3,
+      "rest_t": -1.15
+    }
+  ],
+  "by_year": [
+    {
+      "year": "2024",
+      "n": 200930,
+      "days": 40,
+      "hit_day": 65.94,
+      "hit_rest": 51.17,
+      "hit_rest_t": 23.75,
+      "rest_after_up_bp": 1.3,
+      "rest_after_dn_bp": -18.0
+    },
+    {
+      "year": "2025",
+      "n": 1229913,
+      "days": 243,
+      "hit_day": 65.43,
+      "hit_rest": 48.15,
+      "hit_rest_t": 80.83,
+      "rest_after_up_bp": 15.4,
+      "rest_after_dn_bp": 21.2
+    },
+    {
+      "year": "2026",
+      "n": 1081125,
+      "days": 209,
+      "hit_day": 65.01,
+      "hit_rest": 48.89,
+      "hit_rest_t": 70.92,
+      "rest_after_up_bp": -2.1,
+      "rest_after_dn_bp": 4.9
+    }
+  ],
+  "i30": {
+    "hit_day": 74.22,
+    "t": 176.7,
+    "n": 2440071
+  },
+  "gap_control": [
+    {
+      "gap": "高开",
+      "fb": "fb↑",
+      "n": 408513,
+      "day_bp": 125.9,
+      "rest_bp": -0.8,
+      "rest_t": -0.15
+    },
+    {
+      "gap": "高开",
+      "fb": "fb↓",
+      "n": 559665,
+      "day_bp": -94.9,
+      "rest_bp": 9.0,
+      "rest_t": 1.49
+    },
+    {
+      "gap": "低开",
+      "fb": "fb↑",
+      "n": 651724,
+      "day_bp": 115.1,
+      "rest_bp": 9.2,
+      "rest_t": 1.67
+    },
+    {
+      "gap": "低开",
+      "fb": "fb↓",
+      "n": 559530,
+      "day_bp": -76.9,
+      "rest_bp": 15.5,
+      "rest_t": 2.4
+    }
+  ],
+  "by_level": [
+    {
+      "level": "core",
+      "n": 260835,
+      "hit_day": 67.07,
+      "hit_rest": 52.18,
+      "rest_after_up_bp": 67.0,
+      "rest_after_dn_bp": 46.7
+    },
+    {
+      "level": "active",
+      "n": 1037280,
+      "hit_day": 65.89,
+      "hit_rest": 49.86,
+      "rest_after_up_bp": 20.0,
+      "rest_after_dn_bp": 17.2
+    },
+    {
+      "level": "background",
+      "n": 1156511,
+      "hit_day": 64.38,
+      "hit_rest": 47.14,
+      "rest_after_up_bp": -20.2,
+      "rest_after_dn_bp": -0.3
+    },
+    {
+      "level": "silent",
+      "n": 57342,
+      "hit_day": 64.72,
+      "hit_rest": 43.86,
+      "rest_after_up_bp": -25.6,
+      "rest_after_dn_bp": 1.1
+    }
+  ],
+  "corr": {
+    "pooled_spearman_fb_i1": 0.4287,
+    "pooled_spearman_fb_rest": -0.0079
+  },
+  "permutation_null": {
+    "real_hit_pct": 65.3,
+    "null_hit_pct": 67.66,
+    "null_sd_pct": 7.925,
+    "days": 492
+  },
+  "spread_by_level": [
+    {
+      "level": "core",
+      "days": 492,
+      "spread_bp": 12.4,
+      "t": 2.87
+    },
+    {
+      "level": "active",
+      "days": 492,
+      "spread_bp": 0.5,
+      "t": 0.17
+    },
+    {
+      "level": "background",
+      "days": 492,
+      "spread_bp": -22.6,
+      "t": -14.08
+    },
+    {
+      "level": "silent",
+      "days": 492,
+      "spread_bp": -26.6,
+      "t": -20.77
+    }
+  ],
+  "spread_by_liquidity": [
+    {
+      "liq": "A1",
+      "days": 492,
+      "spread_bp": -27.7,
+      "t": -19.14
+    },
+    {
+      "liq": "A2",
+      "days": 492,
+      "spread_bp": -21.4,
+      "t": -11.69
+    },
+    {
+      "liq": "A3",
+      "days": 492,
+      "spread_bp": -12.2,
+      "t": -5.44
+    },
+    {
+      "liq": "A4",
+      "days": 492,
+      "spread_bp": 0.3,
+      "t": 0.1
+    },
+    {
+      "liq": "A5",
+      "days": 492,
+      "spread_bp": 11.3,
+      "t": 2.95
+    }
+  ],
+  "robust_ex_limit": {
+    "n": 2597720,
+    "by_liquidity": [
+      {
+        "liq": "A1",
+        "days": 492,
+        "spread_bp": -29.4,
+        "t": -18.6
+      },
+      {
+        "liq": "A2",
+        "days": 492,
+        "spread_bp": -24.6,
+        "t": -12.55
+      },
+      {
+        "liq": "A3",
+        "days": 492,
+        "spread_bp": -20.0,
+        "t": -8.87
+      },
+      {
+        "liq": "A4",
+        "days": 492,
+        "spread_bp": -17.6,
+        "t": -6.51
+      },
+      {
+        "liq": "A5",
+        "days": 492,
+        "spread_bp": -26.8,
+        "t": -8.0
+      }
+    ],
+    "by_level": [
+      {
+        "level": "active",
+        "days": 492,
+        "spread_bp": -18.9,
+        "t": -7.09
+      },
+      {
+        "level": "background",
+        "days": 492,
+        "spread_bp": -25.3,
+        "t": -14.45
+      },
+      {
+        "level": "silent",
+        "days": 492,
+        "spread_bp": -26.8,
+        "t": -21.25
+      },
+      {
+        "level": "core",
+        "days": 492,
+        "spread_bp": -31.6,
+        "t": -8.47
+      }
+    ]
+  }
+}
