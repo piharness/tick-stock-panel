@@ -1754,8 +1754,10 @@ def _run_pipeline_impl(data_dir: Path | None = None,
             )
 
             t_new = _t.perf_counter()
-            logger.info("增量计算: %d 个新日期, %d 行, 耗时 %.2fs",
-                        len(new_date_dirs), enriched_new.height, t_new - t0)
+            # 计「新日期」而不是「新分区目录」：一个月分区可能装 4~5 个缺日
+            # （整月重算时实测 4 天却打印「1 个新日期」，读数与落盘行数对不上）。
+            logger.info("增量计算: %d 个新日期 (%d 个分区), %d 行, 耗时 %.2fs",
+                        len(new_date_set), len(new_date_dirs), enriched_new.height, t_new - t0)
 
             if not enriched_new.is_empty():
                 for date_df in enriched_new.partition_by("date"):
