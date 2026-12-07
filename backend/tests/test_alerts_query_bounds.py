@@ -67,3 +67,22 @@ def test_valid_params_still_return_all_records(tmp_path):
         resp = client.get("/api/alerts", params=params)
         assert resp.status_code == 200, resp.text
         assert len(resp.json()["alerts"]) == min(3, params["limit"])
+
+
+def test_total_excludes_records_outside_retention(tmp_path):
+    """total 必须与列表同口径。
+
+    曾经 count 数的是文件全部行数：过期的 record 列表不返回、角标却仍显示,
+    /monitor 于是出现「共 60 条」而列表空 —— 读者会当成「清不掉的历史告警」。
+    """
+    now_ms = int(time.time() * 1000)
+    stale_ms = now_ms - (alert_store.MAX_DAYS + 1) * 86400 * 1000
+    alert_store.append_many(tmp_path, [
+        {"ts": stale_ms, "source": "paper", "type": "fill"},
+        {"ts": now_ms, "source": "monitor", "type": "price"},
+    ])
+
+    body = _client(tmp_path).get("/api/alerts").json()
+
+    assert len(body["alerts"]) == 1
+    assert body["total"] == 1

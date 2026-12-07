@@ -46,6 +46,11 @@ class _Provider:
 @pytest.fixture(autouse=True)
 def _clear(monkeypatch):
     dt._ONLINE_CACHE.clear()
+    # 「今天」必须钉在这些测试用的日期上。否则 2026-11-24 是历史日 ⇒
+    # `get_dragon_tiger` 走磁盘缓存优先分支，内存 TTL 既不会被命中也不会过期，
+    # `test_expired_entry_is_refetched` 永远红、`..._within_ttl` 则是假绿
+    # （它通过的原因是第二次读到了第一次落盘的文件，与 TTL 无关）。
+    monkeypatch.setattr(dt, "cn_today", lambda: date(2026, 11, 24))
     yield
     dt._ONLINE_CACHE.clear()
 

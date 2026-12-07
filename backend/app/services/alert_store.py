@@ -252,13 +252,29 @@ def delete_one(data_dir: Path, ts: int) -> bool:
 
 
 def count(data_dir: Path) -> int:
-    """返回当前记录总数。持锁读, 防与整文件重写并发。"""
+    """返回**可查询范围内**（近 MAX_DAYS 天）的记录数, 持锁读, 防与整文件重写并发。
+
+    与 list_recent 同一 cutoff。只数文件行数会把「已过期、列表不再返回」的记录也
+    算进去 —— `/monitor` 于是显示「角标 60 / 列表 0 条」, 读者以为还有东西没清掉。
+    """
     p = _path(data_dir)
     if not p.exists():
         return 0
+    cutoff = (time.time() - MAX_DAYS * 86400) * 1000
     try:
         with _lock, p.open("r", encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
+            n = 0
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if ev.get("ts", 0) >= cutoff:
+                    n += 1
+            return n
     except Exception:
         return 0
 
