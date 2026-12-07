@@ -1,14 +1,16 @@
-"""月分区布局下的向后增量：同一 (symbol, date) 不得被算两遍。
+"""月分区布局下的向后增量：同一 (symbol, date) 不得被算两遍，前缀必须是原始价。
 
-2026-12-02 起的生产事故：`kline_daily` 迁移成月分区后，向后增量读的
-`raw_new` 是**整个月分区**（含已落盘的旧日期），而 `_load_recent_history`
-也含这些日期；concat 后同一 (symbol, date) 两行，`rolling_mean` 与
-`cum_sum().over("symbol")` 都在重复帧上算 —— ma20 全市场偏差中位 1.8%、
-四连板被读成 1。
+两个 2026-12 的生产事故叠在同一条增量路径上：
 
-本测试构造同样的重叠（整月 daily 分区 + 已落盘的历史 enriched），断言新日期
-的 ma20 / 连板数与全量重算逐值一致。历史前缀用 monkeypatch 注入，避免依赖
-`_load_recent_history` 的 90 天 cutoff 让测试随时间失效。
+1. `raw_new` 读的是**整个月分区**（含已落盘旧日期），历史前缀也含这些日期；
+   concat 后同一 (symbol, date) 两行，rolling / cum_sum 在重复帧上算 ——
+   ma20 全市场偏差中位 1.78%、四连板被读成 1。
+2. 历史前缀取自 enriched（close 已是前复权价），`compute_enriched` 又按
+   adj_factor 复权一次 ⇒ 窗口内除权事件的因子被二次应用。002653 在 12-02
+   除权，-1.04% 被读成 -0.16%；窗口内有除权的 57~83 只 ma20 相对误差 >0.5%。
+
+本测试用「月分区 + 重叠前缀 + 边界日除权」构造两条，断言新日期与全量重算
+（原始日K + 因子）逐值一致。`end` 显式传入，不依赖墙钟日期。
 """
 from __future__ import annotations
 
@@ -21,8 +23,7 @@ from polars.testing import assert_frame_equal
 from app.indicators import pipeline
 from app.services import preferences
 
-_BASE_COLS = ["symbol", "date", "open", "high", "low", "close",
-              "volume", "amount", "raw_close", "raw_high", "raw_low"]
+_BASE_COLS = ["symbol", "date", "open", "high", "low", "close", "volume", "amount"]
 
 
 def _build_rows(symbols: list[str], days: int) -> pl.DataFrame:
@@ -69,15 +70,27 @@ def monthly(tmp_path, monkeypatch):
     inst_out.parent.mkdir(parents=True)
     instruments.write_parquet(inst_out)
 
-    return raw, instruments, days
+    # 边界日（第一个新日期）除权：前缀若取自 enriched，会被二次复权。
+    factors = pl.DataFrame({
+        "symbol": ["600000.SH"],
+        "trade_date": [date(2026, 8, 29)],
+        "ex_factor": [1.10],
+    })
+    fac_out = tmp_path / "adj_factor" / "all.parquet"
+    fac_out.parent.mkdir(parents=True)
+    factors.write_parquet(fac_out)
+
+    return raw, instruments, factors, days
 
 
 def test_monthly_incremental_matches_full_rebuild(monthly, tmp_path, monkeypatch):
-    raw, instruments, days = monthly
-    expected = pipeline.compute_enriched(raw, instruments=instruments)
+    raw, instruments, factors, days = monthly
+    expected = pipeline.compute_enriched(
+        raw, factors=factors, instruments=instruments,
+    )
     expected = pipeline._select_storage_cols(expected).sort(["symbol", "date"])
 
-    # 已落盘：前 days-2 天（历史前缀），新日期是最后 2 天
+    # 已落盘：前 days-2 天（历史前缀，已是前复权价），新日期是最后 2 天
     boundary = sorted(raw["date"].unique())[-2]
     hist = expected.filter(pl.col("date") < boundary)
     for frame in hist.partition_by("date"):
@@ -85,10 +98,6 @@ def test_monthly_incremental_matches_full_rebuild(monthly, tmp_path, monkeypatch
         out = tmp_path / "kline_daily_enriched" / f"date={ds}" / "part.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.write_parquet(out)
-
-    # 生产里这 28 天会被 `_load_recent_history` 全部读回，与整月 raw_new 重叠。
-    prefix = hist.select(_BASE_COLS)
-    monkeypatch.setattr(pipeline, "_load_recent_history", lambda *a, **k: prefix)
 
     written = pipeline.run_pipeline(tmp_path, new_dates_only=True)
     assert written > 0
@@ -100,3 +109,38 @@ def test_monthly_incremental_matches_full_rebuild(monthly, tmp_path, monkeypatch
     # 每个 (symbol, date) 只能有一行
     assert actual.select(["symbol", "date"]).n_unique() == actual.height
     assert_frame_equal(actual, expected, check_exact=True)
+
+
+def test_prefix_must_be_raw_not_enriched(monthly, tmp_path, monkeypatch):
+    """负控：把前缀换回 enriched（前复权价），边界日除权会被算两遍。"""
+    raw, instruments, factors, days = monthly
+    expected = pipeline._select_storage_cols(
+        pipeline.compute_enriched(raw, factors=factors, instruments=instruments)
+    ).sort(["symbol", "date"])
+
+    boundary = sorted(raw["date"].unique())[-2]
+    hist = expected.filter(pl.col("date") < boundary)
+    for frame in hist.partition_by("date"):
+        ds = frame["date"][0].isoformat()
+        out = tmp_path / "kline_daily_enriched" / f"date={ds}" / "part.parquet"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        frame.write_parquet(out)
+
+    # 旧行为：前缀来自 enriched（复权价）
+    prefix = hist.select(_BASE_COLS)
+    monkeypatch.setattr(pipeline, "_load_recent_history", lambda *a, **k: prefix)
+
+    pipeline.run_pipeline(tmp_path, new_dates_only=True)
+    actual = pl.read_parquet(str(tmp_path / "kline_daily_enriched/**/*.parquet")).sort(
+        ["symbol", "date"]
+    )
+
+    # 二次复权的直接证据：边界日（08-29）涨跌幅被除以两次 ex_factor。
+    got = actual.filter(
+        (pl.col("symbol") == "600000.SH") & (pl.col("date") == boundary)
+    )
+    exp = expected.filter(
+        (pl.col("symbol") == "600000.SH") & (pl.col("date") == boundary)
+    )
+    assert got.height == 1 and exp.height == 1
+    assert got["change_pct"][0] != pytest.approx(exp["change_pct"][0], abs=1e-6)

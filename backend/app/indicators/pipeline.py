@@ -1720,10 +1720,14 @@ def _run_pipeline_impl(data_dir: Path | None = None,
             _new_dates = [date.fromisoformat(s) for s in new_date_set]
             raw_new = raw_new.filter(pl.col("date").is_in(_new_dates))
 
-            # 增量模式: 只算新日期, 但指标需要历史窗口
-            # 读已有 enriched 最近 60 天作为历史前缀
+            # 增量模式: 只算新日期, 但指标需要历史窗口。
+            # 前缀取**原始日K**（不是 enriched）：后者已前复权，再喂给
+            # compute_enriched 会把窗口内除权因子算两遍。
             sym_list = raw_new["symbol"].unique().to_list()
-            hist_df = _load_recent_history(enriched_base, sym_list, days=60)
+            hist_end = max(_new_dates) - _timedelta(days=1)
+            hist_df = _load_recent_history(
+                enriched_base, sym_list, days=60, end=hist_end,
+            )
 
             # 历史前缀同样排除新日期（实时路径可能提前建过当日残缺分区）：
             # 同一天只能由 raw_new 提供，前缀只负责「新日期之前」的窗口。
@@ -2013,38 +2017,45 @@ def _load_factors(factor_path: Path) -> pl.DataFrame:
         return pl.DataFrame()
 
 
-def _load_recent_history(enriched_base: Path, symbols: list[str], days: int) -> pl.DataFrame:
-    """从已有 enriched parquet 加载最近 N 天的历史数据(用于增量模式的指标计算窗口)。
+def _load_recent_history(
+    enriched_base: Path, symbols: list[str], days: int, *, end: date | None = None,
+) -> pl.DataFrame:
+    """从**原始日K**加载最近 N 天的历史数据(用于增量模式的指标计算窗口)。
 
-    只读基础行情列, 作为指标计算的历史前缀。
+    前缀必须是原始价。`compute_enriched` 会按 adj_factor 重新复权；若前缀取自
+    enriched（其 close 已是前复权价），窗口内除权事件的因子会被**二次应用** ——
+    2026-12-02 实测 002653 当日除权，12-01 的复权价被再除一次，-1.04% 读成
+    -0.16%；窗口内有除权事件的 57~83 只个股 ma20 相对误差 >0.5%。
+    与 `recompute_daily_symbols` 同口径：「不用已有 enriched 作原始价格前缀」。
+
+    `end` 缺省取今天；增量调用传「最新新日期的前一日」，让回补历史缺口时的
+    暖机窗口贴着数据，而不是贴着墙钟。
     """
-    from datetime import date, timedelta
-    cutoff = date.today() - timedelta(days=days + 30)  # 多读 30 天余量
+    data_dir = Path(enriched_base).parent
+    end = end or date.today()
+    start = end - _timedelta(days=days + 30)  # 多读 30 天余量
 
     cast_options = pl.ScanCastOptions(integer_cast="allow-float")
     try:
-        # 只枚举 cutoff 之后的分区：全表 glob 会让 polars 逐个打开全部 5313 个
+        # 只枚举区间内的分区：全表 glob 会让 polars 逐个打开全部 5313 个
         # 文件读 footer（容器内 16.8s），而增量窗口只覆盖几十个分区。
-        # 上界用 date.max：原实现只过滤 `date >= cutoff`，不设上界。
         from app.services.daily_panel import enriched_files
 
-        files = enriched_files(enriched_base.parent, cutoff, date.max, enriched_base.name)
+        files = enriched_files(data_dir, start, end, "kline_daily")
         if not files:
             return pl.DataFrame()
         lf = (
-            scan_enriched_parquet(
-                [str(f) for f in files],
-                cast_options=cast_options,
-            )
+            scan_daily_parquet([str(f) for f in files], cast_options=cast_options)
             .filter(
                 (pl.col("symbol").is_in(symbols))
-                & (pl.col("date") >= cutoff)
+                & (pl.col("date") >= start)
+                & (pl.col("date") <= end)
             )
             .sort(["symbol", "date"])
         )
         hist_cols = [c for c in ["symbol", "date", "open", "high", "low", "close",
-                                 "volume", "amount", "raw_close", "raw_high", "raw_low"]
-                    if c in lf.schema]
+                                 "volume", "amount"]
+                    if c in lf.collect_schema().names()]
         return lf.select(hist_cols).collect()
     except Exception as e:  # noqa: BLE001
         logger.warning("历史数据加载失败: %s", e)
