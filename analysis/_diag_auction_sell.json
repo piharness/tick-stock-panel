@@ -1,0 +1,303 @@
+{
+  "sample": {
+    "n": 2714760,
+    "days": 507
+  },
+  "by_gap": [
+    {
+      "gap": "≤-5%",
+      "n": 18758,
+      "sell_open_t0": {
+        "mean_bp": -147.1,
+        "median_bp": -138.7,
+        "win": 30.0,
+        "pos_days": 30.0,
+        "worst_bp": -1229.8,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": -70.3,
+        "median_bp": -61.5,
+        "win": 38.1,
+        "pos_days": 38.1,
+        "worst_bp": -876.4,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": 22.2,
+        "median_bp": 25.8,
+        "win": 53.3,
+        "pos_days": 53.3,
+        "worst_bp": -1164.9,
+        "n": 505
+      }
+    },
+    {
+      "gap": "-5~-3%",
+      "n": 40133,
+      "sell_open_t0": {
+        "mean_bp": -87.6,
+        "median_bp": -92.9,
+        "win": 36.0,
+        "pos_days": 36.0,
+        "worst_bp": -879.5,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": -50.5,
+        "median_bp": -53.3,
+        "win": 39.7,
+        "pos_days": 39.7,
+        "worst_bp": -919.9,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": -16.8,
+        "median_bp": -10.2,
+        "win": 48.9,
+        "pos_days": 48.9,
+        "worst_bp": -1077.6,
+        "n": 505
+      }
+    },
+    {
+      "gap": "-3~-1%",
+      "n": 282029,
+      "sell_open_t0": {
+        "mean_bp": -51.7,
+        "median_bp": -60.1,
+        "win": 35.8,
+        "pos_days": 35.8,
+        "worst_bp": -725.0,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": -29.6,
+        "median_bp": -42.5,
+        "win": 37.9,
+        "pos_days": 37.9,
+        "worst_bp": -782.7,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": -31.2,
+        "median_bp": -44.9,
+        "win": 42.8,
+        "pos_days": 42.8,
+        "worst_bp": -1153.4,
+        "n": 505
+      }
+    },
+    {
+      "gap": "-1~0",
+      "n": 1306795,
+      "sell_open_t0": {
+        "mean_bp": -25.7,
+        "median_bp": -40.9,
+        "win": 36.7,
+        "pos_days": 36.7,
+        "worst_bp": -625.7,
+        "n": 507
+      },
+      "sell_35_t0": {
+        "mean_bp": -20.4,
+        "median_bp": -33.4,
+        "win": 36.7,
+        "pos_days": 36.7,
+        "worst_bp": -615.6,
+        "n": 507
+      },
+      "sell_open_out": {
+        "mean_bp": -23.5,
+        "median_bp": -42.8,
+        "win": 40.7,
+        "pos_days": 40.7,
+        "worst_bp": -925.4,
+        "n": 506
+      }
+    },
+    {
+      "gap": "0~1%",
+      "n": 784458,
+      "sell_open_t0": {
+        "mean_bp": -15.2,
+        "median_bp": -26.8,
+        "win": 39.4,
+        "pos_days": 39.4,
+        "worst_bp": -735.1,
+        "n": 507
+      },
+      "sell_35_t0": {
+        "mean_bp": -23.1,
+        "median_bp": -36.8,
+        "win": 35.9,
+        "pos_days": 35.9,
+        "worst_bp": -717.0,
+        "n": 507
+      },
+      "sell_open_out": {
+        "mean_bp": -14.6,
+        "median_bp": -29.4,
+        "win": 42.7,
+        "pos_days": 42.7,
+        "worst_bp": -1148.8,
+        "n": 506
+      }
+    },
+    {
+      "gap": "1~2%",
+      "n": 177159,
+      "sell_open_t0": {
+        "mean_bp": 3.0,
+        "median_bp": -9.9,
+        "win": 47.0,
+        "pos_days": 47.0,
+        "worst_bp": -859.4,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": -18.9,
+        "median_bp": -28.7,
+        "win": 40.7,
+        "pos_days": 40.7,
+        "worst_bp": -874.4,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": 6.3,
+        "median_bp": -4.9,
+        "win": 49.1,
+        "pos_days": 49.1,
+        "worst_bp": -1421.8,
+        "n": 505
+      }
+    },
+    {
+      "gap": "2~3%",
+      "n": 53079,
+      "sell_open_t0": {
+        "mean_bp": -2.3,
+        "median_bp": -14.0,
+        "win": 46.4,
+        "pos_days": 46.4,
+        "worst_bp": -759.9,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": -7.3,
+        "median_bp": -5.0,
+        "win": 48.2,
+        "pos_days": 48.2,
+        "worst_bp": -772.7,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": 6.1,
+        "median_bp": -13.5,
+        "win": 48.3,
+        "pos_days": 48.3,
+        "worst_bp": -1340.3,
+        "n": 505
+      }
+    },
+    {
+      "gap": "3~5%",
+      "n": 31499,
+      "sell_open_t0": {
+        "mean_bp": 8.4,
+        "median_bp": -1.0,
+        "win": 49.4,
+        "pos_days": 49.4,
+        "worst_bp": -559.0,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": 19.0,
+        "median_bp": 23.1,
+        "win": 56.5,
+        "pos_days": 56.5,
+        "worst_bp": -753.8,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": 5.0,
+        "median_bp": -3.8,
+        "win": 49.1,
+        "pos_days": 49.1,
+        "worst_bp": -1367.5,
+        "n": 505
+      }
+    },
+    {
+      "gap": "≥5%",
+      "n": 20850,
+      "sell_open_t0": {
+        "mean_bp": 94.0,
+        "median_bp": 81.6,
+        "win": 67.4,
+        "pos_days": 67.4,
+        "worst_bp": -395.0,
+        "n": 506
+      },
+      "sell_35_t0": {
+        "mean_bp": 63.0,
+        "median_bp": 59.1,
+        "win": 66.6,
+        "pos_days": 66.6,
+        "worst_bp": -503.3,
+        "n": 506
+      },
+      "sell_open_out": {
+        "mean_bp": -6.0,
+        "median_bp": -18.8,
+        "win": 47.9,
+        "pos_days": 47.9,
+        "worst_bp": -1046.7,
+        "n": 505
+      }
+    }
+  ],
+  "all": {
+    "卖竞价→尾盘买回": {
+      "mean_bp": -23.0,
+      "median_bp": -38.9,
+      "win": 37.9,
+      "pos_days": 37.9,
+      "worst_bp": -708.2,
+      "n": 507
+    },
+    "卖09:35→尾盘买回": {
+      "mean_bp": -20.1,
+      "median_bp": -33.4,
+      "win": 38.3,
+      "pos_days": 38.3,
+      "worst_bp": -747.5,
+      "n": 507
+    },
+    "卖竞价→不买回": {
+      "mean_bp": -20.5,
+      "median_bp": -35.8,
+      "win": 42.5,
+      "pos_days": 42.5,
+      "worst_bp": -1108.3,
+      "n": 506
+    }
+  },
+  "by_year": {
+    "≤-5%": [
+      "2024:-157bp(n=40)",
+      "2025:-148bp(n=243)",
+      "2026:-144bp(n=223)"
+    ],
+    "≥5%": [
+      "2024:+154bp(n=40)",
+      "2025:+83bp(n=243)",
+      "2026:+95bp(n=223)"
+    ],
+    "3~5%": [
+      "2024:+61bp(n=40)",
+      "2025:-10bp(n=243)",
+      "2026:+18bp(n=223)"
+    ]
+  }
+}
