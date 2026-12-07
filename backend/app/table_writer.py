@@ -30,7 +30,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -54,7 +54,7 @@ def commit(
 
 def record(out: Path, frame: pl.DataFrame | None) -> None:
     """只提交目录 (调用方已经自己把字节写完了)。重复调用是无害的空操作。"""
-    if frame is None or frame.is_empty() or "date" not in frame.columns:
+    if frame is None or frame.is_empty():
         return
     part = out.parent
     table_dir = part.parent
@@ -65,7 +65,7 @@ def record(out: Path, frame: pl.DataFrame | None) -> None:
     try:
         days = _days_of(frame)
     except Exception:  # noqa: BLE001
-        logger.warning("目录提交: %s 读取 date 列失败", out, exc_info=True)
+        logger.warning("目录提交: %s 读取时间列失败", out, exc_info=True)
         return
     if not days:
         return
@@ -79,10 +79,26 @@ def record(out: Path, frame: pl.DataFrame | None) -> None:
 
 
 def _days_of(frame: pl.DataFrame) -> set[date]:
-    values = frame["date"].unique().to_list()
+    """帧覆盖的交易日。日K族用 `date`；分钟族 canonical 用 `datetime`（无 date 列）。
+
+    只认 `date` 时，分钟分区永远不会提交覆盖 —— 2026-12-01 起
+    `_catalog/minute.head.json` 冻结在 12-01，而磁盘已到 12-07：
+    `/api/data/status` 把覆盖 116 天显示成 112 天。分钟族单分区 1.3M 行，
+    `dt.date()+unique` 是向量化操作（实测 12ms），与写盘成本同级。
+    """
+    if "date" in frame.columns:
+        values = frame["date"].unique().to_list()
+    elif "datetime" in frame.columns:
+        values = frame["datetime"].drop_nulls().dt.date().unique().to_list()
+    else:
+        return set()
     days: set[date] = set()
     for value in values:
-        if isinstance(value, date):
+        # datetime 是 date 的子类，必须先判：否则 datetime 会被直接塞进 set[date]，
+        # 与同一天的 date 不相等，分区会被记成两个「日」。
+        if isinstance(value, datetime):
+            days.add(value.date())
+        elif isinstance(value, date):
             days.add(value)
         elif value is not None:
             try:

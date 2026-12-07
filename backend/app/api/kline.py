@@ -1724,6 +1724,19 @@ async def clear_minute(request: Request):
         # 仅删 kline_minute 目录, 绝不触碰其他目录
         shutil.rmtree(minute_dir, ignore_errors=True)
 
+    # 目录必须留着: 表目录只能提交「看得见的分区」。整个目录消失时
+    # `catalog.rebuild` 会直接跳过这张表，磁盘上的旧 head（112 天）就永久留下，
+    # 数据页继续显示「分钟 K 有 112 天」而实际一天都没有。放在 if 外: 目录本来
+    # 就不存在时也要把 head 归零（重复清空是幂等的）。
+    minute_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        from app import catalog
+
+        catalog.invalidate("minute")
+        catalog.rebuild(repo.store.data_dir, ["minute"])
+    except Exception as e:  # noqa: BLE001 — 目录失修不该让清空失败
+        logger.warning("clear_minute: 重建 minute 表目录失败: %s", e)
+
     # 刷新视图 (重建空视图)
     from app.jobs.daily_pipeline import _refresh_single_view
     _refresh_single_view(repo, "kline_minute")

@@ -243,3 +243,67 @@ def test_read_days_rejects_torn_parts_generation(tmp_path, repo):
     parts.write_text(json.dumps(payload), encoding="utf-8")
 
     assert catalog.read_days(tmp_path, "daily") is None
+
+
+def test_minute_frame_commits_coverage_from_datetime(tmp_path):
+    """分钟族 canonical 是 `datetime`（无 date 列），覆盖也必须提交。
+
+    2026-12-07 实测：`minute.head.json` 停在 12-01（112 天），磁盘已有 116 个分区
+    到 12-07；`/api/data/status` 因此把「止 12-07」显示成「止 12-01」。
+    根因是 `table_writer.record` 只认 `date` 列，分钟帧直接早退，调用方
+    以为「字节从统一原语落地就必然提交」。
+    """
+    catalog.invalidate()
+    day = dt.date(2026, 12, 7)
+    out = tmp_path / "kline_minute" / f"date={day}" / "part.parquet"
+    out.parent.mkdir(parents=True)
+    frame = pl.DataFrame({
+        "symbol": ["600000.SH", "600000.SH"],
+        "datetime": [dt.datetime(2026, 12, 7, 9, 30), dt.datetime(2026, 12, 7, 9, 31)],
+        "close": [1.0, 1.1],
+    })
+    frame.write_parquet(out)
+
+    table_writer.record(out, frame)
+
+    head = catalog.read_head(tmp_path, "minute")
+    assert head is not None, "分钟帧必须提交覆盖（否则目录永远停在旧日期）"
+    assert head.partitions == 1
+    assert head.days == 1
+    assert head.first == day and head.last == day
+
+    # 同一天重复提交是无害空操作
+    table_writer.record(out, frame)
+    assert catalog.read_head(tmp_path, "minute").generation == head.generation
+
+
+def test_minute_frame_commits_coverage_from_datetime(tmp_path):
+    """分钟族 canonical 是 `datetime`（无 date 列），覆盖也必须提交。
+
+    2026-12-07 实测：`minute.head.json` 停在 12-01（112 天），磁盘已有 116 个分区
+    到 12-07；`/api/data/status` 因此把「止 12-07」显示成「止 12-01」。
+    根因是 `table_writer.record` 只认 `date` 列，分钟帧直接早退，调用方
+    以为「字节从统一原语落地就必然提交」。
+    """
+    catalog.invalidate()
+    day = dt.date(2026, 12, 7)
+    out = tmp_path / "kline_minute" / f"date={day}" / "part.parquet"
+    out.parent.mkdir(parents=True)
+    frame = pl.DataFrame({
+        "symbol": ["600000.SH", "600000.SH"],
+        "datetime": [dt.datetime(2026, 12, 7, 9, 30), dt.datetime(2026, 12, 7, 9, 31)],
+        "close": [1.0, 1.1],
+    })
+    frame.write_parquet(out)
+
+    table_writer.record(out, frame)
+
+    head = catalog.read_head(tmp_path, "minute")
+    assert head is not None, "分钟帧必须提交覆盖（否则目录永远停在旧日期）"
+    assert head.partitions == 1
+    assert head.days == 1
+    assert head.first == day and head.last == day
+
+    # 同一天重复提交是无害空操作
+    table_writer.record(out, frame)
+    assert catalog.read_head(tmp_path, "minute").generation == head.generation
