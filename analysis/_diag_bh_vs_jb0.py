@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _diag_industry_etf_asym as core  # noqa: E402
 import etf_watch  # noqa: E402
+import etf_watch_leg2_bond as LB  # noqa: E402
 
 OUT = Path(__file__).resolve().parent / "_diag_bh_vs_jb0_result.json"
 JB0_SRC = Path(__file__).resolve().parent / "_diag_etf_rerun_variants_result.json"
@@ -172,7 +173,10 @@ def main() -> None:
     cal = sorted(pd.DatetimeIndex(d_raw["date"].unique()))
     sessions = [t for t in cal if START <= t <= pd.Timestamp(d_raw["date"].max())]
 
-    bond = d_raw.loc[d_raw["symbol"] == BOND].set_index("date")["close_adj"].sort_index()
+    # 现金腿口径：511010 的总收益必须用「净值 + 逐笔分红还原」（唯一产地 leg2_bond）。
+    # 用 ETF 市价 pct_change 会漏掉 7 次现金分红，把 2.93%/年 算成 2.52%/年（已踩）。
+    bond = LB.bond_total_return()[0]
+    bond = bond.reindex(sorted(set(bond.index) | set(sessions))).ffill().reindex(sessions).ffill()
 
     ind_all = slots(d_raw, "industry", sessions[0])
     broad_all = slots(d_raw, "broad", sessions[0])
