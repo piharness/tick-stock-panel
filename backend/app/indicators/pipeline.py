@@ -1711,17 +1711,28 @@ def _run_pipeline_impl(data_dir: Path | None = None,
                 raw_new = pl.concat([raw_new, scan_daily_parquet(nd / "*.parquet", cast_options=_cast)], how="diagonal_relaxed")
             raw_new = raw_new.sort(["symbol", "date"]).collect(streaming=True)
 
+            # 月分区陷阱: `raw_new` 读到的是**整个分区**（`date=2026-12` 含 12 月
+            # 全部已落盘交易日），不是只有 `new_date_set`; 而 `_load_recent_history`
+            # 又把这些旧日期作为历史前缀读回来。两边直接 concat 会让同一
+            # (symbol, date) 出现两行，之后 rolling_* 与 cum_sum().over("symbol")
+            # 都在重复帧上算 —— 实测 2026-12-02 起 ma20 全市场偏差中位 1.8%、
+            # 四连板被读成 1。日期归属必须先切开：本次只算新日期，旧日期留给前缀。
+            _new_dates = [date.fromisoformat(s) for s in new_date_set]
+            raw_new = raw_new.filter(pl.col("date").is_in(_new_dates))
+
             # 增量模式: 只算新日期, 但指标需要历史窗口
             # 读已有 enriched 最近 60 天作为历史前缀
             sym_list = raw_new["symbol"].unique().to_list()
             hist_df = _load_recent_history(enriched_base, sym_list, days=60)
 
-            # 合并历史 + 新数据
+            # 历史前缀同样排除新日期（实时路径可能提前建过当日残缺分区）：
+            # 同一天只能由 raw_new 提供，前缀只负责「新日期之前」的窗口。
             if not hist_df.is_empty():
                 # 只取基础行情列做历史前缀
                 hist_cols = [c for c in ["symbol", "date", "open", "high", "low", "close",
                                          "volume", "amount", "raw_close", "raw_high", "raw_low"]
                              if c in hist_df.columns]
+                hist_df = hist_df.filter(~pl.col("date").is_in(_new_dates))
                 raw_full = pl.concat([hist_df.select(hist_cols), raw_new], how="diagonal_relaxed")
             else:
                 raw_full = raw_new
