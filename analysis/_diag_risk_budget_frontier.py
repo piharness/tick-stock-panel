@@ -34,13 +34,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _diag_bh_vs_jb0 as BH  # noqa: E402
 import _diag_rc001_cash_leg as RC  # noqa: E402
+import etf_watch_dividend as DV  # noqa: E402
 import etf_watch_leg2_bond as LB  # noqa: E402
 
 OUT = Path(__file__).resolve().parent / "_diag_risk_budget_frontier_result.json"
 START = pd.Timestamp("2019-12-02")
-END = pd.Timestamp("2026-11-20")
+END = pd.Timestamp("2026-12-04")
 COST = 0.0006
 STEP = 0.1
+
+
+
+def dividend_series(idx: pd.DatetimeIndex) -> tuple[pd.Series, dict]:
+    """中证红利全收益：官方 H00922 到 11-20，之后用 515180 逐笔还原（与官方 −2bp，见 leg2-dividend.md）。
+
+    官方全收益指数在 11-20 断更，而组合要算到 12-04 —— 用载体自己的总收益续上，
+    不能用价格指数（000922）当全收益，那会漏掉股息（−5.7pct/年）。
+    """
+    raw = pd.read_parquet(ROOT / "data" / "etf_watch" / "_index_tr" / "H00922.parquet")
+    off = raw.set_index(pd.to_datetime(raw["date"]))["close"].sort_index()
+    last = off.index[-1]
+    f = DV.fetch("515180")
+    nav, ac = f["nav"], f["ac"]
+    nav_s = nav / nav.iloc[0]
+    dv = DV.dividends_from_ac(nav_s, ac)
+    tr = DV.tr_from_nav_div(nav_s, dv)
+    tr = tr.reindex(sorted(set(tr.index) | set(idx))).ffill()
+    # 用重叠段校准（倍数），让两段在 11-20 无缝相接
+    overlap = off.index.intersection(tr.index)
+    k = float((off.loc[overlap] / tr.loc[overlap]).median())
+    tail = tr[tr.index > last] * k * float(off.iloc[-1] / (tr.loc[last] * k))
+    out = pd.concat([off, tail]).sort_index()
+    out = out.reindex(idx).ffill()
+    # 重叠段残差（bp，年化）：官方 vs 载体
+    yrs = (overlap[-1] - overlap[0]).days / 365.25
+    diff = float(((tr.loc[overlap[-1]] / tr.loc[overlap[0]]) / (off.iloc[-1] / off.loc[overlap[0]])) ** (1 / yrs) - 1)
+    return out, dict(official_end=str(last.date()), carrier="515180",
+                     carrier_end=str(tr.index[-1].date()),
+                     overlap_ann_diff_bp=round(diff * 1e4, 1),
+                     bridge_factor=round(k, 6))
 
 
 def series() -> pd.DataFrame:
@@ -57,8 +89,7 @@ def series() -> pd.DataFrame:
 
     ind, _ = BH.nav(BH.slots(d_raw, "industry", sessions[0]), d_raw, sessions, bond)
     brd, _ = BH.nav(BH.slots(d_raw, "broad", sessions[0]), d_raw, sessions, bond)
-    div_raw = pd.read_parquet(ROOT / "data" / "etf_watch" / "_index_tr" / "H00922.parquet")
-    div = div_raw.set_index(pd.to_datetime(div_raw["date"]))["close"].reindex(idx).ffill()
+    div, splice = dividend_series(idx)
 
     out = pd.DataFrame({"红利": div, "行业等权": ind, "宽基等权": brd,
                         "国债": bond, "逆回购": (1 + rc_r).cumprod() * 1000}, index=idx)
