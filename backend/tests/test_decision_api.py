@@ -429,3 +429,36 @@ def test_corrupt_card_maps_to_409_on_ledger_endpoints(client: TestClient, tmp_pa
             else client.post(url)
         assert r.status_code == 409, f"{url} 应 409，实际 {r.status_code}"
         assert "dc-2099-01-01-ffffffff.json" in r.json()["detail"], url
+
+
+def test_overview_gates_use_configured_account(client: TestClient, tmp_path: Path,
+                                               monkeypatch) -> None:
+    """K1/K2 必须评估生产配置的账户，不是不存在的 "default"。
+
+    2026-12-07 实测：页首 K1 显示「未开通纸面账户」、K2「无持仓」，同一张卡的
+    gates 却是「回撤 7.71% / 19 个持仓」——overview 走了 evaluate 的默认账户。
+    本测试断言 overview 用的是 preferences 里配置的 account_id。
+    """
+    from app.api import decision as decision_api
+    from app.strategy import paper
+
+    paper.create_account(tmp_path, 1_000_000.0, account_id="acc_probe")
+    monkeypatch.setattr(
+        decision_api.preferences,
+        "get_decision_auto_config",
+        lambda: {"account_id": "acc_probe"},
+    )
+
+    body = client.get("/api/decision/overview").json()
+    k1 = next(c for c in body["gates"]["checks"] if c["id"] == "K1_LOSS")
+
+    assert k1["evidence"].get("account_id") == "acc_probe"
+    assert "未开通纸面账户" not in k1["detail"]
+
+    # 完整口径：overview 的 gates 必须逐字等于「以 acc_probe 评估」的结果。
+    from app.decision import gates as gates_mod
+
+    expected = gates_mod.evaluate(
+        tmp_path, as_of=body["as_of"], account_id="acc_probe"
+    ).to_dict()
+    assert body["gates"] == expected

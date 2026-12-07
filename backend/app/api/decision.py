@@ -121,7 +121,15 @@ def _card_summary(card: dict[str, Any]) -> dict[str, Any]:
 @router.get("/overview")
 def overview(request: Request, as_of: str | None = Query(default=None)) -> dict[str, Any]:
     data_dir = _data_dir(request)
-    gate = gates_mod.evaluate(data_dir, as_of=as_of)
+    # K1/K2 必须评估**生产决策真正在用的那个账户**。此前这里走 gates.evaluate 的
+    # 默认 "default"，而默认账户通常不存在 ⇒ K1「未开通纸面账户」、K2「无持仓」
+    # 永远是 PASS；同一张卡的 gates 却按 acc_* 算出「回撤 7.71% / 19 个持仓」。
+    # 两个口径在同一页打架，且页面这个更显眼 —— 回撤越过 15% 仍会显示 GO。
+    gate = gates_mod.evaluate(
+        data_dir,
+        as_of=as_of,
+        account_id=preferences.get_decision_auto_config()["account_id"],
+    )
     try:
         cards = ledger.load_cards(data_dir)
         pending = settle_mod.outstanding(data_dir)

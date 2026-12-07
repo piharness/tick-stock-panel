@@ -694,3 +694,35 @@ def test_limit_pct_star_689():
     # 科创板 689 号段 (存托凭证, 如 689009.SH 九号公司) 为 ±20%,
     # 与 price_limits.board_limit_pct 一致
     assert paper.limit_pct("689009.SH", "stock") == 0.20
+
+
+def test_list_account_ids_ignores_backup_copies(tmp_path):
+    """备份目录里的 account.json 不是第二个账户。
+
+    生产实测：`acc_mw2bc7suc.bak-20261113/` 被当成账户，`/api/paper/compare`
+    返回两行相同账户，页面「对比账户 2」、合计资产翻倍。
+    """
+    import shutil
+
+    paper.create_account(tmp_path, 100_000.0, account_id="acc_x")
+    base = paper.accounts_base(tmp_path)
+    shutil.copytree(base / "acc_x", base / "acc_x.bak-20260101")
+
+    assert paper.list_account_ids(tmp_path) == ["acc_x"]
+    assert len(paper.list_accounts(tmp_path)) == 1
+
+
+def test_list_account_ids_ignores_backup_copies(tmp_path):
+    """备份目录里的 account.json 不是第二个账户。
+
+    生产实测：`acc_mw2bc7suc.bak-20261113/` 被当成账户，`/api/paper/compare`
+    返回两行相同账户，页面「对比账户 2」、合计资产翻倍。
+    """
+    import shutil
+
+    paper.create_account(tmp_path, 100_000.0, account_id="acc_x")
+    base = paper.accounts_base(tmp_path)
+    shutil.copytree(base / "acc_x", base / "acc_x.bak-20260101")
+
+    assert paper.list_account_ids(tmp_path) == ["acc_x"]
+    assert len(paper.list_accounts(tmp_path)) == 1

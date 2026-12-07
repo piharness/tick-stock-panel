@@ -201,7 +201,14 @@ def save_account(data_dir: Path, acc: dict, account_id: str = DEFAULT_ACCOUNT_ID
 
 
 def list_account_ids(data_dir: Path) -> list[str]:
-    """全部账户 id (按创建时间; 供钩子/结算遍历)。"""
+    """全部账户 id (按创建时间; 供钩子/结算遍历)。
+
+    目录名必须等于 account.json 里的 id —— 这是 `_root()` / `get_account()`
+    的寻址方式。备份目录（`acc_x.bak-20261113/`）里也有一份 account.json，
+    id 仍是 `acc_x`，但它不是账户本体：此前无条件收下会让 `/api/paper/compare`
+    返回两行相同账户（页面「对比账户 2」、合计资产翻倍），结算循环也会对同一
+    账户跑两遍。id 与目录名不一致的一律视为副本，跳过。
+    """
     base = accounts_base(data_dir)
     if not base.exists():
         return []
@@ -209,9 +216,12 @@ def list_account_ids(data_dir: Path) -> list[str]:
     for p in base.glob("*/account.json"):
         try:
             acc = json.loads(p.read_text(encoding="utf-8"))
-            out.append((acc.get("created_at", ""), acc.get("id", p.parent.name)))
         except Exception:
             continue
+        aid = str(acc.get("id") or p.parent.name)
+        if p.parent.name != aid:
+            continue  # 备份/副本目录, 不是账户本体
+        out.append((acc.get("created_at", ""), aid))
     return [aid for _, aid in sorted(out)]
 
 
