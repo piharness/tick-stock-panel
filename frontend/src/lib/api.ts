@@ -1118,6 +1118,69 @@ export interface AiReviewReport {
   created_at: string
 }
 
+// ===== AI 问盘 (/ai-qa) =====
+
+/** 按昨日涨跌幅分组的一组：昨日表现 → 今日结果。 */
+export interface AiQaGroup {
+  label: string
+  n: number
+  median_pct: number
+  /** 今日涨停/准涨停家数（>9.5%，含双创 20cm 口径） */
+  strong: number
+  down: number
+}
+
+/** 旁证一：昨日涨跌分组的今日反应。 */
+export interface AiQaReactionCtx {
+  prev_day: string
+  /** 今日涨幅与昨日涨幅的秩相关；负=跌深反抽，正=强者恒强 */
+  spearman: number | null
+  groups: AiQaGroup[]
+  total: number
+}
+
+/** 单条历史类比的读数。 */
+export interface AiQaAnalogStat {
+  n: number
+  mean: number
+  median: number
+  win: number
+}
+
+/** 旁证二：历史同类形态的条件前瞻分布（键为条件名）。 */
+export interface AiQaAnalogCtx {
+  n_history?: number
+  [condition: string]: AiQaAnalogStat | number | undefined
+}
+
+export interface AiQaContext {
+  reaction?: AiQaReactionCtx
+  analog?: AiQaAnalogCtx
+  has_reaction?: boolean
+  has_analog?: boolean
+}
+
+export interface AiQaRecord {
+  id: string
+  as_of: string
+  question: string
+  content: string
+  summary?: string
+  model?: string
+  created_at: string
+  context?: AiQaContext
+}
+
+/** 事后验证：这条判断后来被验证了吗。 */
+export interface AiQaOutcome {
+  available: boolean
+  reason?: string
+  as_of?: string
+  t1?: { date: string; median_pct: number } | null
+  t3?: { date: string; cum_median_pct: number; days: number } | null
+  t5?: { date: string; cum_median_pct: number; days: number } | null
+}
+
 // ===== 龙虎榜 (fuyao 专有, 复盘页) =====
 export interface DragonTigerStockItem {
   /** 后端已归一 (缺失时由 ticker 推导); 旧缓存/异常数据源可能为 null, 消费方需兜底 */
@@ -6264,6 +6327,76 @@ export const api = {
       try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
     }
   },
+
+  /** AI 问盘 — 流式 NDJSON。协议与 reviewStream 一致，多带 context（旁证快照）。 */
+  async *aiQaAskStream(question: string, asOf?: string): AsyncGenerator<{
+    type: 'meta' | 'delta' | 'error' | 'done' | 'ping'
+    as_of?: string
+    model?: string
+    summary?: string
+    context?: AiQaContext
+    content?: string
+    message?: string
+  }> {
+    const res = await fetch('/api/ai-qa/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, as_of: asOf ?? null }),
+    })
+    if (!res.ok) {
+      let detail = ''
+      try { const j = JSON.parse(await res.text()); detail = j.detail ?? j.message ?? '' } catch { /* ignore */ }
+      const msg = detail || `${res.status} ${res.statusText}`
+      toast(msg, 'error')
+      throw new Error(msg)
+    }
+    if (!res.body) throw new Error('响应无 body')
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const s = line.trim()
+        if (!s) continue
+        try { yield JSON.parse(s) } catch { /* ignore */ }
+      }
+    }
+    if (buf.trim()) {
+      try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
+    }
+  },
+
+  aiQaRecords: () => request<{ records: AiQaRecord[] }>('/api/ai-qa/records', { quiet: true }),
+
+  aiQaSaveRecord: (r: {
+    as_of: string; question: string; content: string
+    summary?: string; model?: string; context?: AiQaContext
+  }) =>
+    request<{ ok: boolean; record: AiQaRecord }>('/api/ai-qa/records', {
+      method: 'POST', body: JSON.stringify(r),
+    }),
+
+  aiQaDeleteRecord: (recordId: string) =>
+    request<{ ok: boolean }>(`/api/ai-qa/records/${encodeURIComponent(recordId)}`, { method: 'DELETE' }),
+
+  /**
+   * 时间控件收口：最近有 regime 数据的交易日（倒序）+ 行情最新日。
+   * latest_market 盘中就有（今天），dates 盘后才有（可用于事后验证）。
+   */
+  aiQaDates: (limit = 90) =>
+    request<{ dates: string[]; latest_market?: string | null }>(
+      `/api/ai-qa/dates?limit=${limit}`, { quiet: true },
+    ),
+
+  /** 事后验证：该日之后的次日 / 后 3 日 / 后 5 日全市场中位涨幅累计。 */
+  aiQaOutcome: (date: string) =>
+    request<AiQaOutcome>(`/api/ai-qa/outcome?date=${encodeURIComponent(date)}`, { quiet: true }),
 
   /** AI 概念轮动分析 — 流式 NDJSON。 */
   async *rotationAnalyzeStream(days: number, focus?: string, kind?: 'concept' | 'industry', level?: number): AsyncGenerator<{

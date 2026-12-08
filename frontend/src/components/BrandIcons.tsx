@@ -298,3 +298,13 @@ export const IconEtf = make(
     <path d="M6 15.5L9.5 11L12.5 13L15 8.5L18.5 10.5" strokeWidth="1.9" />
   </>,
 )
+
+/** 问盘 — 对话气泡里的一根 K 线（问出去，回来的是一条带价格的判断） */
+export const IconAsk = make(
+  <>
+    <path d="M3 4.5H21V16H10.5L6 20V16H3Z" />
+    <line x1="7.5" y1="8.2" x2="7.5" y2="12.4" strokeWidth="1.5" strokeOpacity="0.75" />
+    <rect x="6.1" y="9.2" width="2.8" height="2.4" fill="currentColor" stroke="none" />
+    <line x1="12" y1="10.5" x2="17.5" y2="10.5" strokeWidth="1.5" strokeOpacity="0.6" />
+  </>,
+)

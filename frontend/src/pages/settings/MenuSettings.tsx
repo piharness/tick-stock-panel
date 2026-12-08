@@ -72,6 +72,7 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/decisions':      { kind: 'core', reason: '决策账本 — 制卡/结算/校准的权威记录' },
   '/chip':           { kind: 'core', reason: '筹码久期 — 独立研究线的理论稿：期限结构/久期/七条未测预测' },
   '/etf-intraday':   { kind: 'core', reason: '行业 ETF 决策台 — 候选分层/执行时点/持有形状/行业地图' },
+  '/ai-qa':          { kind: 'core', reason: '问盘 — 一句话提问接当日数据与历史类比，按日留档并可事后验证' },
 }
 
 const ARCH_CLASS: Record<string, { kind: ArchKind; reason: string }> = {

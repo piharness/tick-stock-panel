@@ -1,0 +1,484 @@
+"""AI 问盘 —— 把「今天市场走向有什么猫腻」这类具体问题，接到当日数据上下文后流式回答。
+
+与 `/review`（AI 大盘复盘）的分工是刻意的：
+
+    /review   固定提问（"复盘今天"），模板化长文，面向每天留档；
+    /ai-qa    用户提问，只回答这一个问题，面向"我想知道这一件事"。
+
+两者共用同一份总览装配（`build_market_overview`），但本页额外带两块
+**AI 自己不会去算的旁证**，这也是这页存在的理由：
+
+1. `_grouped_reaction_block`：按「昨日涨跌幅」分组的今日中位涨幅。
+   一天的全市场普涨，既可能是新资金进场（昨日涨的今天继续涨），
+   也可能是跌深反抽（昨日跌得越狠今天涨得越猛）。这两个假设在
+   「指数涨了多少」上完全同形，只有分组后才分得开。没有这块，
+   AI 只能对着一天的涨幅写形容词。
+2. `_regime_analog_block`：`regime_history` 的条件前瞻分布。
+   回答"这个形态历史上后来怎么了"，而不是让模型凭印象说"通常会有延续"。
+
+口径纪律（与 regime 页一致，不要在页面重算）：
+
+- `regime_history.up_ratio` 是**涨跌家数比**（up/down），换成上涨占比要 `r/(1+r)`；
+- 前瞻收益用**全市场中位涨幅**而不是指数涨幅 —— 指数会被权重股扭曲，
+  而"大多数股票后来怎么了"才是这页要回答的问题；
+- 分组相关性用 spearman（秩相关），因为涨幅分布有厚尾，pearson 会被少数
+  极端值主导。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator
+from datetime import date
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# 分组边界：与页面表格的行一一对应，改这里就改页面
+_REACTION_BUCKETS: tuple[tuple[float, float, str], ...] = (
+    (-1.01, -0.05, "昨跌 >5%"),
+    (-0.05, -0.02, "昨跌 2~5%"),
+    (-0.02, 0.0, "昨跌 0~2%"),
+    (0.0, 0.02, "昨涨 0~2%"),
+    (0.02, 0.08, "昨涨 2~8%"),
+    (0.08, 1.01, "昨涨 >8%"),
+)
+
+_SYSTEM_PROMPT = """你是一名 A 股盘面解剖者。用户会就「某一交易日的市场」提出一个具体问题，
+你会同时收到当天的盘面数据、以及两块由系统算好的旁证（昨日涨跌分组、历史类比统计）。
+你的任务是回答那一个问题，不是把数据复述一遍。
+
+## 输出要求
+
+1. **第一句就是结论**，不要铺垫、不要"综上所述"式结尾。若问题是"有什么猫腻"，
+   第一句必须点名猫腻是什么（例如「涨的是昨天跌的，不是新钱」）。
+2. **每个判断都要挂数字**。说"普涨"没用，说"上涨 5150 家 / 下跌 385 家、中位 +3.06%"有用。
+3. **区分三类陈述**，不要混着写：
+   - 事实（数据里直接有的）
+   - 推断（从数据推出来的，要说明依据）
+   - 未知（数据不足以判断的，明说"这块看不到"，不要编）
+4. **历史类比只能引用给你的统计**，不要凭印象说"历史上通常…"。引用时带上样本量 n 与胜率。
+5. 结构性信号优先于总量信号：连板高度、首板占比、炸板率、高位股是否阵亡，
+   比"指数涨了多少"信息量高得多。若数据里出现「宽度极好但高度崩塌」这类背离，必须点出来。
+6. **不输出任何交易指令**：不写仓位建议、不写买/卖、不写目标价、不写止损位。
+   可以写"这个结构在历史上容易在 3~5 日内回吐"，但不要写"所以应该减仓"。
+7. 篇幅 400~900 字，3~6 段。用户是在盘间/复盘时读，密度比完整重要。
+8. 用简体中文。需要列点时用「-」开头，不要用表格（前端按 Markdown 渲染，表格在窄栏里会挤）。
+"""
+
+
+# ================================================================
+# 旁证一：昨日涨跌幅分组的今日反应
+# ================================================================
+
+def _enriched_part(data_dir: Path, day: str) -> str | None:
+    """返回某日 enriched 分区文件的路径（不存在返回 None，不抛错）。"""
+    p = data_dir / "kline_daily_enriched" / f"date={day}" / "part.parquet"
+    return str(p) if p.exists() else None
+
+
+def _prev_trading_day(data_dir: Path, as_of: str) -> str | None:
+    """在 enriched 分区目录里找 as_of 之前最近的一个日期。
+
+    直接枚举目录而不是读日历表：这个函数的唯一职责是"上一份有数据的切片在哪"，
+    用交易日历反而会在"当天数据还没落盘"时给出一个没有文件的日期。
+    """
+    base = data_dir / "kline_daily_enriched"
+    if not base.exists():
+        return None
+    days = sorted(
+        d.name[5:] for d in base.iterdir()
+        if d.is_dir() and d.name.startswith("date=") and d.name[5:] < as_of
+    )
+    return days[-1] if days else None
+
+
+def _grouped_reaction_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
+    """按昨日涨跌幅分组，算今日中位涨幅 / 涨停数 / 上涨数。
+
+    返回 (给 LLM 的文本块, 给前端的结构化摘要)。任一侧数据缺失则整块跳过 ——
+    缺一块旁证比给一块错的旁证安全。
+    """
+    cur_file = _enriched_part(data_dir, as_of)
+    prev_day = _prev_trading_day(data_dir, as_of)
+    prev_file = _enriched_part(data_dir, prev_day) if prev_day else None
+    if not cur_file or not prev_file:
+        return "", {}
+
+    try:
+        import duckdb
+
+        con = duckdb.connect()
+        rows = con.execute(
+            """
+            with prev as (select symbol, change_pct p from read_parquet(?) where change_pct is not null),
+                 cur  as (select symbol, change_pct c from read_parquet(?) where change_pct is not null)
+            select case
+                     when p <= -0.05 then 0 when p <= -0.02 then 1 when p < 0 then 2
+                     when p <  0.02 then 3 when p < 0.08 then 4 else 5 end as grp,
+                   count(*) as n,
+                   median(c) as med,
+                   avg(c) as mean_c,
+                   sum(case when c > 0.095 then 1 else 0 end) as strong,
+                   sum(case when c < 0 then 1 else 0 end) as dn
+            from prev join cur using(symbol)
+            group by 1 order by 1
+            """,
+            [prev_file, cur_file],
+        ).fetchall()
+
+        # spearman：涨幅分布厚尾，pearson 会被少数极端值主导
+        sp = con.execute(
+            """
+            with prev as (select symbol, change_pct p from read_parquet(?) where change_pct is not null),
+                 cur  as (select symbol, change_pct c from read_parquet(?) where change_pct is not null),
+                 j as (select p, c from prev join cur using(symbol))
+            select corr(rank_p, rank_c) from (
+              select p, c, rank() over (order by p) as rank_p, rank() over (order by c) as rank_c from j
+            )
+            """
+            , [prev_file, cur_file],
+        ).fetchone()
+        spearman = float(sp[0]) if sp and sp[0] is not None else None
+        con.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ai_qa: grouped reaction failed for %s: %s", as_of, e)
+        return "", {}
+
+    if not rows:
+        return "", {}
+
+    total = sum(r[1] for r in rows)
+    lines = [
+        f"上一交易日: {prev_day}。下表按**昨日涨跌幅**把全市场 {total} 只分组，"
+        f"看各组的今日中位涨幅（同一口径，可直接横向比较）：",
+        "",
+        "| 昨日表现 | 家数 | 今日中位 | 今日涨停 | 今日下跌 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    groups = []
+    for grp, n, med, mean_c, strong, dn in rows:
+        lo, hi, label = _REACTION_BUCKETS[int(grp)]
+        lines.append(
+            f"| {label} | {n} | {med * 100:+.2f}% | {strong} | {dn} |"
+        )
+        groups.append({
+            "label": label, "n": int(n), "median_pct": float(med),
+            "strong": int(strong), "down": int(dn),
+        })
+
+    if spearman is not None:
+        lines.append("")
+        lines.append(
+            f"今日涨幅与昨日涨幅的 spearman 秩相关 = {spearman:+.3f}"
+            f"（前者为正说明「强者恒强」，为负说明「跌深反抽」）。"
+        )
+
+    return "\n".join(lines), {
+        "prev_day": prev_day,
+        "spearman": spearman,
+        "groups": groups,
+        "total": total,
+    }
+
+
+# ================================================================
+# 旁证二：regime_history 的条件前瞻分布
+# ================================================================
+
+def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
+    """用 regime_history 算「今天这种形态，历史上后 1/3/5 日多数怎么走」。
+
+    前瞻收益用全市场**中位涨幅**累计，不用指数 —— 指数由权重股决定，
+    而这里要回答的是"大多数股票后来怎么了"。
+    """
+    try:
+        import polars as pl
+
+        from app.services.regime_builder import load_regime_history
+
+        hist = load_regime_history(data_dir)
+        if hist is None or hist.is_empty():
+            return "", {}
+
+        df = hist.select(["date", "limit_up", "up_ratio", "median_pct", "max_consecutive"]).sort("date")
+        # up_ratio 是涨跌家数比 ⇒ 上涨占比
+        df = df.with_columns([
+            (pl.col("up_ratio") / (1 + pl.col("up_ratio"))).alias("up_pct"),
+        ])
+        df = df.with_columns(pl.col("up_pct").shift(1).alias("prev_up"))
+        for k in (1, 2, 3, 4, 5):
+            df = df.with_columns(pl.col("median_pct").shift(-k).alias(f"m{k}"))
+        df = df.with_columns([
+            (pl.col("m1") + pl.col("m2") + pl.col("m3")).alias("cum3"),
+            (pl.col("m1") + pl.col("m2") + pl.col("m3") + pl.col("m4") + pl.col("m5")).alias("cum5"),
+        ])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ai_qa: regime analog failed for %s: %s", as_of, e)
+        return "", {}
+
+    def _stat(frame: pl.DataFrame, col: str) -> dict | None:
+        s = frame[col].drop_nulls()
+        if s.len() == 0:
+            return None
+        return {
+            "n": int(s.len()),
+            "mean": float(s.mean()),
+            "median": float(s.median()),
+            "win": float((s > 0).mean()),
+        }
+
+    blocks: list[str] = []
+    summary: dict = {"n_history": int(df.height)}
+
+    # 条件 A：前日弱势 → 今日普涨
+    a = df.filter(
+        (pl.col("prev_up") <= 0.35) & (pl.col("up_pct") >= 0.90)
+    )
+    # 条件 B：涨停多但最高板低（无高度普涨）
+    b = df.filter(
+        (pl.col("limit_up") >= 70) & (pl.col("max_consecutive") <= 3)
+    )
+    # 条件 C：两者交集
+    c = df.filter(
+        (pl.col("prev_up") <= 0.35) & (pl.col("up_pct") >= 0.90)
+        & (pl.col("limit_up") >= 70) & (pl.col("max_consecutive") <= 3)
+    )
+
+    lines = [
+        "下面是 regime_history 的**条件前瞻分布**（2005 年至今），"
+        "前瞻收益 = 之后若干交易日全市场中位涨幅的累计，不是指数涨幅：",
+    ]
+    for name, frame, note in (
+        ("A 前日弱势 + 当日普涨", a, "前日上涨占比 ≤35%，当日 ≥90%"),
+        ("B 涨停≥70 且最高连板≤3", b, "无高度普涨，不看前一日"),
+        ("C A 与 B 同时成立", c, "最接近「今日」这一形态"),
+    ):
+        if frame.height < 5:
+            lines.append(f"- {name}（{note}）：样本仅 {frame.height} 个，不足以下结论，请勿引用。")
+            continue
+        parts = [f"- {name}（{note}，n={frame.height}）"]
+        for col, label in (("m1", "次日"), ("cum3", "后 3 日累计"), ("cum5", "后 5 日累计")):
+            st = _stat(frame, col) if col in frame.columns else None
+            if not st:
+                continue
+            parts.append(
+                f"  {label}: 中位 {st['median'] * 100:+.2f}%、均值 {st['mean'] * 100:+.2f}%、"
+                f"为正的比例 {st['win'] * 100:.0f}%"
+            )
+        lines.append("\n".join(parts))
+        summary[name] = {
+            "n": int(frame.height),
+            **{col: _stat(frame, col) for col in ("m1", "cum3", "cum5") if col in frame.columns},
+        }
+
+    return "\n".join(lines), summary
+
+
+# ================================================================
+# 用户消息
+# ================================================================
+
+def build_user_prompt(
+    overview: dict,
+    question: str,
+    reaction_block: str,
+    analog_block: str,
+    as_of_label: str,
+) -> str:
+    """拼用户消息：当日盘面 + 两块旁证 + 用户问题。
+
+    盘面部分直接复用 market_recap 的格式化函数 —— 同一份数据在两页必须读成同样的话，
+    否则用户会以为是两个系统的两个数字。
+    """
+    from app.services.market_recap import (
+        _build_breadth_block, _build_emotion_block, _build_indices_block, _build_sector_block,
+    )
+
+    parts: list[str] = [
+        f"日期: {as_of_label}",
+        "",
+        "## 主要指数",
+        _build_indices_block(overview),
+        "",
+        "## 盘面数据",
+        _build_breadth_block(overview),
+        "",
+        "## 市场情绪",
+        _build_emotion_block(overview),
+        "",
+        "## 概念板块排名",
+        _build_sector_block(overview.get("concept_rank"), "概念"),
+        "",
+        "## 行业板块排名",
+        _build_sector_block(overview.get("industry_rank"), "行业"),
+    ]
+    if reaction_block:
+        parts.extend(["", "## 旁证一：昨日涨跌幅 → 今日表现", reaction_block])
+    if analog_block:
+        parts.extend(["", "## 旁证二：历史同类形态的前瞻分布", analog_block])
+    parts.extend([
+        "",
+        "## 用户的问题",
+        question.strip(),
+    ])
+    return "\n".join(parts)
+
+
+# ================================================================
+# 流式主入口
+# ================================================================
+
+async def qa_stream(
+    repo,
+    quote_service=None,
+    depth_service=None,
+    as_of: date | None = None,
+    question: str = "",
+) -> AsyncIterator[str]:
+    """流式回答：yield 每个 NDJSON 事件。
+
+    事件协议与 /market-recap/analyze 一致（前端可以复用同一套解析）：
+      {"type":"meta","as_of","model","summary","context"}
+      {"type":"delta","content":"..."}
+      {"type":"error","message":"..."}
+      {"type":"done"}
+    """
+    from app.services.market_overview_builder import build_market_overview
+
+    question = (question or "").strip()
+    if not question:
+        yield json.dumps({"type": "error", "message": "请先写下要问的问题"}, ensure_ascii=False)
+        return
+
+    try:
+        overview = await asyncio.to_thread(
+            build_market_overview, repo, quote_service, depth_service, as_of,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.exception("ai_qa: overview failed: %s", e)
+        yield json.dumps({"type": "error", "message": f"市场数据装配失败: {e}"}, ensure_ascii=False)
+        return
+
+    as_of_str = overview.get("as_of")
+    if not as_of_str:
+        yield json.dumps({
+            "type": "error",
+            "message": "暂无市场数据，请先在「数据」页同步日 K 与指数",
+        }, ensure_ascii=False)
+        return
+
+    data_dir = Path(repo.store.data_dir)
+
+    # 两块旁证都是磁盘扫描：在协程里必须走线程，否则会阻塞事件循环
+    #（这块数据在挂载盘上，单次 stat 就有 2ms 量级，见 docs/system-optimization.md）
+    reaction_block, reaction_ctx = await asyncio.to_thread(
+        _grouped_reaction_block, data_dir, as_of_str,
+    )
+    analog_block, analog_ctx = await asyncio.to_thread(
+        _regime_analog_block, data_dir, as_of_str,
+    )
+
+    try:
+        from app.services.ai_provider import current_ai_model, stream_ai_text
+
+        model = current_ai_model() or "—"
+    except Exception:  # noqa: BLE001
+        model = "—"
+
+    yield json.dumps({
+        "type": "meta",
+        "as_of": as_of_str,
+        "model": model,
+        "summary": _summary(overview),
+        "context": {
+            "reaction": reaction_ctx,
+            "analog": analog_ctx,
+            "has_reaction": bool(reaction_block),
+            "has_analog": bool(analog_block),
+        },
+    }, ensure_ascii=False)
+
+    try:
+        from app.services.ai_provider import stream_ai_text
+
+        user_prompt = build_user_prompt(overview, question, reaction_block, analog_block, as_of_str)
+        got = False
+        async for delta in stream_ai_text(
+            [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.4,
+            max_tokens=None,
+            prefer_final_answer=True,
+        ):
+            got = True
+            yield json.dumps({"type": "delta", "content": delta}, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("ai_qa: llm failed for %s: %s", as_of_str, e)
+        yield json.dumps({"type": "error", "message": f"AI 回答失败: {e}"}, ensure_ascii=False)
+        return
+
+    if not got:
+        yield json.dumps({"type": "error", "message": "AI 未返回正文（输出被截断），请重试"}, ensure_ascii=False)
+        return
+    yield json.dumps({"type": "done"}, ensure_ascii=False)
+
+
+def _summary(overview: dict) -> str:
+    """一句话摘要 —— 历史列表里每条只占一行，所以只放最有辨识度的三个数。"""
+    b = overview.get("breadth") or {}
+    lim = overview.get("limit") or {}
+    indices = overview.get("indices") or []
+    idx = "、".join(
+        f"{(i.get('name') or '')[:2]}{(i.get('change_pct') or 0):+.2f}%" for i in indices[:3]
+    ) or "指数缺失"
+    return (
+        f"{idx} | 涨{b.get('up', 0)}/跌{b.get('down', 0)} "
+        f"| 涨停{lim.get('limit_up', 0)}/最高{lim.get('max_boards', 0)}板"
+    )
+
+
+# ================================================================
+# 事后验证：这条回答后来被验证了吗
+# ================================================================
+
+def forward_outcome(data_dir: Path, as_of: str) -> dict:
+    """给某日之后的实际走势（次日 / 后 3 日累计的全市场中位涨幅）。
+
+    这是「回看」页面的核心增值：一条判断只有在 T+1 之后才有对错。
+    数据不足时返回 available=False，不要用零填 —— 那会被读成"平盘"。
+    """
+    try:
+        from app.services.regime_builder import load_regime_history
+
+        hist = load_regime_history(data_dir)
+        if hist is None or hist.is_empty():
+            return {"available": False, "reason": "regime_history 不可用"}
+        df = hist.select(["date", "median_pct"]).sort("date")
+        dates = [str(d) for d in df["date"].to_list()]
+        if as_of not in dates:
+            return {"available": False, "reason": "该日不在 regime_history 中"}
+        i = dates.index(as_of)
+        out: dict = {"available": True, "as_of": as_of}
+        nxt = df["median_pct"].to_list()
+        if i + 1 < len(nxt):
+            out["t1"] = {"date": dates[i + 1], "median_pct": float(nxt[i + 1])}
+        else:
+            out["t1"] = None
+        for k, key in ((3, "t3"), (5, "t5")):
+            if i + k < len(nxt):
+                seg = nxt[i + 1: i + k + 1]
+                out[key] = {
+                    "date": dates[i + k],
+                    "cum_median_pct": float(sum(seg)),
+                    "days": k,
+                }
+            else:
+                out[key] = None
+        return out
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ai_qa: forward outcome failed for %s: %s", as_of, e)
+        return {"available": False, "reason": str(e)}

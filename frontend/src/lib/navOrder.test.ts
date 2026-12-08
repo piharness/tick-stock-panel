@@ -24,10 +24,12 @@ import {
 // 2026-11-22 明确决策: 两页合并为「投资手册」, 路径 /handbook, 沿用 /structural-edge 的位置;
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
 //   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /case-lab 之后。
+// 2026-12-08 明确决策: /ai-qa（问盘）追加在 /etf-intraday 之后 —— 它是「随口问一句」的入口，
+//   不挤进每日固定动线（策略 → 因子 → 数据 → 决策），所以排在最后而不是中间。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday 后共 22 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(22)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(22)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(23)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(23)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -41,6 +43,7 @@ describe('navOrder: 迁移前默认排序基准', () => {
     // 2026-12-03: /handbook 与 /library 归档，同日删除 /common-sense、/battle、/case-lab；/chip 前移，同日删除 /narrative。
     expect(DEFAULT_NAV_PATHS[20]).toBe('/chip')
     expect(DEFAULT_NAV_PATHS[21]).toBe('/etf-intraday')
+    expect(DEFAULT_NAV_PATHS[22]).toBe('/ai-qa')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {

@@ -15,6 +15,9 @@ export const CORE_NAV_PATHS = [
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
   '/etf-intraday',
+  // 2026-12-08 新增 /ai-qa（问盘）：一个问题、一天数据、一条判断 + 按日留档。
+  // 放在决策台之后 —— 它是「今天这盘怎么看」的入口，用完成交执行后才需要。
+  '/ai-qa',
 ] as const
 
 export type CoreNavPath = (typeof CORE_NAV_PATHS)[number]
@@ -39,6 +42,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/decisions': '决策账本',
   '/chip': '筹码久期',
   '/etf-intraday': 'ETF 决策台',
+  '/ai-qa': '问盘',
 }
 
 /**
@@ -71,6 +75,9 @@ export const DEFAULT_NAV_PATHS = [
   // 升级为「理论稿（未验证）」，仍放在理论沉淀之后作为收尾。
   '/chip',
   '/etf-intraday',
+  // 2026-12-08 新增 /ai-qa（问盘）：排在最末 —— 它是「随口问一句」的入口，
+  // 不应该挤在每日固定动线（策略 → 因子 → 数据 → 决策）中间。
+  '/ai-qa',
 ] as const
 
 const INDEX = new Map<string, number>(DEFAULT_NAV_PATHS.map((p, i) => [p, i]))

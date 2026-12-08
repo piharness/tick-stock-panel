@@ -183,6 +183,11 @@ export const QK = {
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,
 
+  // AI 问盘 —— 记录与事后验证（日级留档, 不进 SSE 刷新）
+  aiQaRecords:          ['ai-qa-records'] as const,
+  aiQaDates:            ['ai-qa-dates'] as const,
+  aiQaOutcome:          (date: string) => ['ai-qa-outcome', date] as const,
+
   // 概念涨幅轮动矩阵
   rpsRotation:          (days: number) => ['rps-rotation', days] as const,
 

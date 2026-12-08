@@ -31,6 +31,7 @@ const Decision = lazy(() => import('./pages/Decision').then(m => ({ default: m.D
 // 筹码久期是独立研究线（理论稿，未验证），不并进「事件低吸」图书馆：两者的对象与读者都不同。
 const ChipTheory = lazy(() => import('./pages/chip/ChipTheory').then(m => ({ default: m.ChipTheory })))
 const EtfIntraday = lazy(() => import('./pages/EtfIntraday').then(m => ({ default: m.EtfIntraday })))
+const AiQa = lazy(() => import('./pages/AiQa').then(m => ({ default: m.AiQa })))
 const Dev = lazy(() => import('./pages/Dev').then(m => ({ default: m.Dev })))
 // Onboarding 只在首次使用时进入, Auth 只在登录页用到 — 均改按需加载
 const Onboarding = lazy(() => import('./pages/Onboarding').then(m => ({ default: m.Onboarding })))
@@ -52,6 +53,7 @@ const CORE_ROUTE_PATHS = new Set([
   '/decisions',
   '/chip',
   '/etf-intraday',
+  '/ai-qa',
   // 旧路径仍在用（书签/文档），保留在冲突清单里；它们只做重定向。
   '/long-strategy',
   '/structural-edge',
@@ -173,6 +175,7 @@ export const router = createBrowserRouter([
     { path: 'library', element: <Navigate to="/etf-intraday#data" replace /> },
     { path: 'chip', element: <ChipTheory /> },
     { path: 'etf-intraday', element: <EtfIntraday /> },
+    { path: 'ai-qa', element: <AiQa /> },
     { path: 'long-strategy', element: <LegacyHandbookRedirect /> },
     { path: 'structural-edge', element: <LegacyHandbookRedirect /> },
     { path: 'position-art', element: <LegacyHandbookRedirect /> },
