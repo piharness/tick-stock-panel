@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services import ai_qa_records
-from app.services.ai_qa import forward_outcome, qa_stream
+from app.services.ai_qa import forward_outcome, qa_stream, update_stream as qa_update_stream
 from app.services.ndjson_heartbeat import with_heartbeat
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,24 @@ class SaveRecordRequest(BaseModel):
     content: str
     summary: str = ""
     model: str = ""
+    context: dict | None = None
+    # 生成时所处时段：早盘 / 午后 / 收盘后。接续更新靠它判断「这一段是否已经更新过」。
+    session: str = ""
+    # 生成时的结构化读数：收盘接续要用它逐项对照，只有 summary 会退化成"指数涨了多少"。
+    snapshot: dict | None = None
+
+
+class UpdateRequest(BaseModel):
+    """请求为某条记录生成接续更新。正文与快照由后端从记录里读，不信任前端回传。"""
+    record_id: str
+
+
+class AppendUpdateRequest(BaseModel):
+    """把一段接续写入记录。"""
+    session: str
+    content: str
+    model: str = ""
+    snapshot: dict | None = None
     context: dict | None = None
 
 
@@ -98,6 +116,70 @@ async def ask(request: Request, req: AskRequest):
     )
 
 
+@router.post("/update")
+async def update(request: Request, req: UpdateRequest):
+    """收盘接续 —— NDJSON 流式返回。
+
+    与 `/ask` 的区别：不新生成一份回答，而是拿记录里**早盘那段原文 + 当时的读数**
+    与现在的盘面对照，输出「哪条成立 / 哪条被证伪 / 哪条今天验不了 + 明天盯什么」。
+
+    协议同 /ask，meta 多带 session / kind / snapshot。
+    """
+    repo = request.app.state.repo
+    quote_service = getattr(request.app.state, "quote_service", None)
+    depth_service = getattr(request.app.state, "depth_service", None)
+
+    record = ai_qa_records.get_record(req.record_id)
+    if not record:
+        raise HTTPException(404, "记录不存在")
+    if not (record.get("content") or "").strip():
+        raise HTTPException(400, "这条记录没有正文，无法接续")
+
+    as_of = _parse_date(record.get("as_of"))
+    morning_context = record.get("context") or {}
+
+    async def stream_gen():
+        async for chunk in with_heartbeat(
+            qa_update_stream(
+                repo, quote_service, depth_service,
+                as_of=as_of,
+                question=record.get("question") or "",
+                morning_content=record.get("content") or "",
+                morning_snapshot=record.get("snapshot") or {},
+                morning_reaction=morning_context.get("reaction"),
+            ),
+        ):
+            yield chunk + "\n"
+
+    return StreamingResponse(
+        stream_gen(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/records/{record_id}/updates")
+def append_update(record_id: str, req: AppendUpdateRequest):
+    """把一段接续追加进记录（不覆盖早盘原文）。"""
+    if not (req.content or "").strip():
+        raise HTTPException(400, "接续正文为空")
+
+    from app.market_time import cn_now
+
+    update = {
+        "at": cn_now().replace(tzinfo=None).isoformat(timespec="seconds"),
+        "session": req.session or "close",
+        "content": req.content,
+        "model": req.model,
+        "snapshot": req.snapshot or {},
+        "context": req.context or {},
+    }
+    record = ai_qa_records.append_update(record_id, update)
+    if not record:
+        raise HTTPException(404, "记录不存在")
+    return {"ok": True, "record": record}
+
+
 # ================================================================
 # 记录 CRUD
 # ================================================================
@@ -119,6 +201,9 @@ def save_record(req: SaveRecordRequest):
             "summary": req.summary,
             "model": req.model,
             "context": req.context or {},
+            "session": req.session or "morning",
+            "snapshot": req.snapshot or {},
+            "updates": [],
         })
     except Exception as e:  # noqa: BLE001
         logger.exception("ai_qa: save record failed: %s", e)

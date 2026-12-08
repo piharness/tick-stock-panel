@@ -124,3 +124,131 @@ def test_delete_record_and_missing_id_is_404(client):
     assert client.delete(f"/api/ai-qa/records/{rid}").json() == {"ok": True}
     assert client.get("/api/ai-qa/records").json()["records"] == []
     assert client.delete(f"/api/ai-qa/records/{rid}").status_code == 404
+
+
+# ---------------------------------------------------------------- 接续更新
+def test_update_unknown_record_is_404(client):
+    resp = client.post("/api/ai-qa/update", json={"record_id": "aiq_missing"})
+    assert resp.status_code == 404
+
+
+def test_update_rejects_record_without_content(client):
+    """没有正文的记录无法对照，应在进入流之前拒绝。"""
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "",
+    }).json()
+    resp = client.post("/api/ai-qa/update", json={"record_id": saved["record"]["id"]})
+    assert resp.status_code == 400
+
+
+def test_append_update_keeps_morning_content_intact(client):
+    """接续只能追加：早盘原文一个字都不能变，否则「早上说了什么」无从对照。"""
+    morning = "早盘判断：这是跌深反抽，不是新钱进场；高度崩塌。"
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "今天有什么猫腻", "content": morning,
+        "session": "morning", "snapshot": {"limit": {"max_boards": 3}},
+    }).json()
+    rid = saved["record"]["id"]
+
+    resp = client.post(f"/api/ai-qa/records/{rid}/updates", json={
+        "session": "close",
+        "content": "收盘接续：最高板 3→4，高度那条被部分证伪。",
+        "snapshot": {"limit": {"max_boards": 4}},
+    })
+    assert resp.status_code == 200
+    rec = resp.json()["record"]
+
+    assert rec["content"] == morning, "早盘原文被改写了"
+    assert len(rec["updates"]) == 1
+    assert rec["updates"][0]["session"] == "close"
+    assert rec["updates"][0]["snapshot"]["limit"]["max_boards"] == 4
+    # 早盘快照也要留着 —— 对照的两端都得在
+    assert rec["snapshot"]["limit"]["max_boards"] == 3
+
+
+def test_append_update_twice_appends_both(client):
+    """盘中接过一次、收盘再接一次，两段都要在（去重由前端按 session 做）。"""
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "早盘", "session": "morning",
+    }).json()
+    rid = saved["record"]["id"]
+    for sess in ("afternoon", "close"):
+        client.post(f"/api/ai-qa/records/{rid}/updates", json={
+            "session": sess, "content": f"{sess} 接续",
+        })
+    rec = client.get("/api/ai-qa/records").json()["records"][0]
+    assert [u["session"] for u in rec["updates"]] == ["afternoon", "close"]
+
+
+def test_append_update_empty_content_is_400(client):
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "早盘",
+    }).json()
+    resp = client.post(f"/api/ai-qa/records/{saved['record']['id']}/updates", json={
+        "session": "close", "content": "   ",
+    })
+    assert resp.status_code == 400
+
+
+# ---------------------------------------------------------------- 接续更新
+def test_update_unknown_record_is_404(client):
+    resp = client.post("/api/ai-qa/update", json={"record_id": "aiq_missing"})
+    assert resp.status_code == 404
+
+
+def test_update_rejects_record_without_content(client):
+    """没有正文的记录无法对照，应在进入流之前拒绝。"""
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "",
+    }).json()
+    resp = client.post("/api/ai-qa/update", json={"record_id": saved["record"]["id"]})
+    assert resp.status_code == 400
+
+
+def test_append_update_keeps_morning_content_intact(client):
+    """接续只能追加：早盘原文一个字都不能变，否则「早上说了什么」无从对照。"""
+    morning = "早盘判断：这是跌深反抽，不是新钱进场；高度崩塌。"
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "今天有什么猫腻", "content": morning,
+        "session": "morning", "snapshot": {"limit": {"max_boards": 3}},
+    }).json()
+    rid = saved["record"]["id"]
+
+    resp = client.post(f"/api/ai-qa/records/{rid}/updates", json={
+        "session": "close",
+        "content": "收盘接续：最高板 3→4，高度那条被部分证伪。",
+        "snapshot": {"limit": {"max_boards": 4}},
+    })
+    assert resp.status_code == 200
+    rec = resp.json()["record"]
+
+    assert rec["content"] == morning, "早盘原文被改写了"
+    assert len(rec["updates"]) == 1
+    assert rec["updates"][0]["session"] == "close"
+    assert rec["updates"][0]["snapshot"]["limit"]["max_boards"] == 4
+    # 早盘快照也要留着 —— 对照的两端都得在
+    assert rec["snapshot"]["limit"]["max_boards"] == 3
+
+
+def test_append_update_twice_appends_both(client):
+    """盘中接过一次、收盘再接一次，两段都要在（去重由前端按 session 做）。"""
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "早盘", "session": "morning",
+    }).json()
+    rid = saved["record"]["id"]
+    for sess in ("afternoon", "close"):
+        client.post(f"/api/ai-qa/records/{rid}/updates", json={
+            "session": sess, "content": f"{sess} 接续",
+        })
+    rec = client.get("/api/ai-qa/records").json()["records"][0]
+    assert [u["session"] for u in rec["updates"]] == ["afternoon", "close"]
+
+
+def test_append_update_empty_content_is_400(client):
+    saved = client.post("/api/ai-qa/records", json={
+        "as_of": "2026-12-08", "question": "q", "content": "早盘",
+    }).json()
+    resp = client.post(f"/api/ai-qa/records/{saved['record']['id']}/updates", json={
+        "session": "close", "content": "   ",
+    })
+    assert resp.status_code == 400

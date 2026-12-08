@@ -24,13 +24,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Copy, Loader2, Play, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Copy, Loader2, Play, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import {
   api,
   type AiQaAnalogStat,
   type AiQaContext,
   type AiQaOutcome,
   type AiQaRecord,
+  type AiQaSnapshot,
+  type AiQaUpdate,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
@@ -61,10 +63,78 @@ type Phase = 'idle' | 'loading' | 'streaming' | 'done' | 'error'
 /** 与后端 MAX_QUESTION_CHARS 同值：前端先挡，避免用户写完 3000 字才被告知太长。 */
 const MAX_QUESTION = 2000
 
+/**
+ * 时段分界与后端 `ai_qa.current_session()` 完全一致（9:30 / 13:00 / 15:00）。
+ *
+ * 它同时承担两个职责：按钮文案（「按收盘后更新」）与可用性判定
+ * （现在这一段必须晚于记录那一段，否则昨天那条也能被"更新"）。
+ */
+const SESSION_RANK: Record<string, number> = { off: 0, morning: 1, afternoon: 2, close: 3 }
+const SESSION_LABEL: Record<string, string> = {
+  off: '盘前', morning: '早盘', afternoon: '午后', close: '收盘后',
+}
+
+function sessionFromHourMinute(hm: number): string {
+  if (hm < 9 * 60 + 30) return 'off'
+  if (hm < 13 * 60) return 'morning'
+  if (hm < 15 * 60) return 'afternoon'
+  return 'close'
+}
+
+function sessionNow(): string {
+  const d = new Date()
+  return sessionFromHourMinute(d.getHours() * 60 + d.getMinutes())
+}
+
+/** `session` 是后加字段：老记录没有它，从 created_at 的时分推断。 */
+function sessionOfRecord(r: { session?: string; created_at?: string }): string {
+  if (r.session && r.session in SESSION_RANK) return r.session
+  const t = (r.created_at ?? '').slice(11, 16)
+  const m = /^(\d{2}):(\d{2})$/.exec(t)
+  if (!m) return 'morning'
+  return sessionFromHourMinute(Number(m[1]) * 60 + Number(m[2]))
+}
+
+/**
+ * 什么时候允许「接续更新」。三条缺一不可，缺哪条都会出错：
+ *
+ *   1) 记录必须属于**最新交易日** —— 否则昨天那条会被今天的盘面改写，
+ *      「早盘判断 vs 收盘事实」就变成了「早盘判断 vs 另一天」；
+ *   2) 现在所处的时段必须**晚于**记录的时段 —— 同段内没有新信息可对照，
+ *      只会把同一批数字重说一遍；
+ *   3) 当前时段还没有接过续 —— 否则连点两次会追加两段几乎相同的内容。
+ *
+ * 抽成纯函数是为了能直接测：它依赖"现在几点"，而渲染测试里控制时钟会连带
+ * 影响 React Query 的定时器。
+ */
+export function canAppendUpdate(args: {
+  recordAsOf?: string
+  latestMarket?: string
+  recSession: string
+  nowSession: string
+  updates?: Array<{ session?: string }>
+}): boolean {
+  const { recordAsOf, latestMarket, recSession, nowSession, updates } = args
+  if (!recordAsOf || !latestMarket) return false
+  if (recordAsOf !== latestMarket) return false
+  if ((SESSION_RANK[nowSession] ?? 0) <= (SESSION_RANK[recSession] ?? 0)) return false
+  return !(updates ?? []).some(u => u.session === nowSession)
+}
+
 interface AnswerMeta {
   as_of?: string
   model?: string
   summary?: string
+  context?: AiQaContext
+  session?: string
+  snapshot?: AiQaSnapshot
+}
+
+/** 一次接续更新流回来的 meta。 */
+interface UpdateMeta {
+  session?: string
+  model?: string
+  snapshot?: AiQaSnapshot
   context?: AiQaContext
 }
 
@@ -92,6 +162,13 @@ export function AiQa() {
   const [meta, setMeta] = useState<AnswerMeta>({})
   const [error, setError] = useState('')
   const [viewing, setViewing] = useState<AiQaRecord | null>(null)
+  // 刚生成那条落档后的记录。没有它，就无法对「屏幕上这段回答」发起接续更新
+  //（保存接口的返回值此前被丢掉了，页面只知道正文，不知道 id）。
+  const [liveRecord, setLiveRecord] = useState<AiQaRecord | null>(null)
+  const [updPhase, setUpdPhase] = useState<Phase>('idle')
+  const [updContent, setUpdContent] = useState('')
+  const [updError, setUpdError] = useState('')
+  const [updMeta, setUpdMeta] = useState<UpdateMeta>({})
 
   const qc = useQueryClient()
   const streamRef = useRef(0)     // 每次提问自增；旧流发现序号变了就停手
@@ -151,6 +228,10 @@ export function AiQa() {
     const seq = ++streamRef.current
     savedRef.current = false
     setViewing(null)
+    setLiveRecord(null)
+    setUpdPhase('idle')
+    setUpdContent('')
+    setUpdError('')
     setPhase('loading')
     setContent('')
     setMeta({})
@@ -167,6 +248,8 @@ export function AiQa() {
             model: chunk.model,
             summary: chunk.summary,
             context: chunk.context,
+            session: (chunk as { session?: string }).session,
+            snapshot: (chunk as { snapshot?: AiQaSnapshot }).snapshot,
           })
           setPhase('streaming')
         } else if (chunk.type === 'delta') {
@@ -202,7 +285,11 @@ export function AiQa() {
       summary: meta.summary ?? '',
       model: meta.model ?? '',
       context: meta.context,
-    }).then(() => {
+      session: meta.session,
+      snapshot: meta.snapshot,
+    }).then((res) => {
+      // 留住这条记录的 id：收盘接续要按 id 追加，页面光有正文办不到
+      setLiveRecord(res.record)
       qc.invalidateQueries({ queryKey: QK.aiQaRecords })
     }).catch(() => {
       // 落档失败不覆盖回答：正文已经在屏幕上，提示一句就够
@@ -216,6 +303,11 @@ export function AiQa() {
     // phase=done + content + meta.as_of 全齐，把同一条再存一遍 —— 历史里
     // 就多出一条一模一样的副本（2026-12-08 修）。
     savedRef.current = true
+    setLiveRecord(null)
+    setUpdPhase('idle')
+    setUpdContent('')
+    setUpdError('')
+    setUpdMeta({})
     setViewing(r)
     setQuestion(r.question)
     setContent(r.content)
@@ -234,6 +326,7 @@ export function AiQa() {
         setContent('')
         setPhase('idle')
       }
+      setLiveRecord(prev => (prev?.id === r.id ? null : prev))
       qc.invalidateQueries({ queryKey: QK.aiQaRecords })
     } catch {
       toast('删除失败', 'error')
@@ -248,6 +341,96 @@ export function AiQa() {
       toast('复制失败', 'error')
     }
   }, [content])
+
+  // 当前展示的是哪条记录：回看优先，否则是刚生成并已落档的那条。
+  // 接续更新只能对「有 id 的记录」发起，所以两条路径都要能拿到 record。
+  const displayRecord = viewing ?? liveRecord
+  const nowSession = sessionNow()
+  const updRunning = updPhase === 'loading' || updPhase === 'streaming'
+
+  /**
+   * 什么时候可以「按最新盘面接续」：
+   *   1) 记录必须是**最新交易日**的 —— 昨天那条不该被今天的数据改写；
+   *   2) 现在所处的时段必须**晚于**记录的时段（早盘写的，午后才能接续）；
+   *   3) 当前时段还没有接过续（同一段不重复接，避免连点生成两段）。
+   * 三条缺一不可；后端另有 as_of 校验做第二道闸。
+   */
+  const canUpdate = useMemo(() => canAppendUpdate({
+    recordAsOf: displayRecord?.as_of,
+    latestMarket: latestDate,
+    recSession: displayRecord ? sessionOfRecord(displayRecord) : 'close',
+    nowSession,
+    updates: displayRecord?.updates,
+  }), [displayRecord, latestDate, nowSession])
+
+  const runUpdate = useCallback(async () => {
+    const rec = viewing ?? liveRecord
+    if (!rec || updRunning) return
+    setUpdPhase('loading')
+    setUpdContent('')
+    setUpdError('')
+    setUpdMeta({})
+
+    let acc = ''
+    let session = ''
+    let model = ''
+    let snapshot: AiQaSnapshot | undefined
+    let context: AiQaContext | undefined
+
+    try {
+      for await (const chunk of api.aiQaUpdateStream(rec.id)) {
+        if (chunk.type === 'meta') {
+          session = chunk.session ?? ''
+          model = chunk.model ?? ''
+          snapshot = chunk.snapshot
+          context = chunk.context
+          setUpdMeta({ session, model, snapshot, context })
+          setUpdPhase('streaming')
+        } else if (chunk.type === 'delta') {
+          acc += chunk.content ?? ''
+          setUpdPhase('streaming')
+          setUpdContent(acc)
+        } else if (chunk.type === 'error') {
+          setUpdPhase('error')
+          setUpdError(chunk.message ?? '接续失败')
+          return
+        } else if (chunk.type === 'done') {
+          setUpdPhase('done')
+        }
+      }
+    } catch (e) {
+      setUpdPhase('error')
+      setUpdError(e instanceof Error ? e.message : String(e))
+      return
+    }
+
+    if (!acc.trim()) {
+      setUpdPhase('error')
+      setUpdError('接续没有返回正文，请重试')
+      return
+    }
+
+    try {
+      const saved = await api.aiQaAppendUpdate(rec.id, {
+        session: session || nowSession,
+        content: acc,
+        model,
+        snapshot,
+        context,
+      })
+      // 落库成功后改用记录里的版本渲染，清掉临时流内容（否则同一段会出现两次）
+      setLiveRecord(prev => (prev?.id === rec.id ? saved.record : prev))
+      setViewing(prev => (prev && prev.id === rec.id ? saved.record : prev))
+      setUpdContent('')
+      setUpdPhase('idle')
+      qc.invalidateQueries({ queryKey: QK.aiQaRecords })
+      toast('已接上收盘更新', 'success')
+    } catch {
+      // 正文已经在屏幕上：不丢内容，只提示这次没存住
+      setUpdPhase('error')
+      setUpdError('接续已生成，但写入记录失败（不影响本次阅读）')
+    }
+  }, [viewing, liveRecord, updRunning, nowSession, qc])
 
   const isRunning = phase === 'loading' || phase === 'streaming'
   const ctx = meta.context ?? {}
@@ -375,6 +558,15 @@ export function AiQa() {
                     </div>
                   </RailBlock>
 
+                  {displayRecord?.snapshot ? (
+                    <RailBlock label="早盘 → 现在">
+                      <SnapshotCompare
+                        base={displayRecord.snapshot}
+                        latest={(displayRecord.updates ?? []).at(-1)?.snapshot}
+                      />
+                    </RailBlock>
+                  ) : null}
+
                   <RailBlock label="旁证 · 昨日涨跌分组">
                     {ctx.has_reaction && ctx.reaction?.spearman != null ? (
                       <div className="flex flex-col gap-1.5">
@@ -427,11 +619,30 @@ export function AiQa() {
                 <div className="flex min-w-0 items-center gap-2">
                   <Dot tone={isRunning ? 'warn' : phase === 'done' ? 'accent' : 'neutral'} />
                   <span className="truncate text-[11px] text-secondary">
-                    {viewing ? `留档 ${viewing.created_at.replace('T', ' ').slice(0, 16)}` : isRunning ? '生成中…' : '已留档'}
+                    {displayRecord
+                      ? `留档 ${displayRecord.created_at.replace('T', ' ').slice(0, 16)}`
+                      : isRunning ? '生成中…' : '已留档'}
                   </span>
                   {viewing ? <Badge tone="neutral">回看</Badge> : null}
+                  {(displayRecord?.updates?.length ?? 0) > 0 ? (
+                    <Badge tone="warn" mono>接续 {displayRecord!.updates!.length} 次</Badge>
+                  ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  {/* 接续更新：只在「今天 + 时段更晚 + 这一段还没接过」时出现。
+                      它不覆盖上文，只是在后面追加一段对照。 */}
+                  {canUpdate ? (
+                    <Button
+                      icon={updRunning ? Loader2 : RefreshCw}
+                      variant="solid"
+                      size="sm"
+                      onClick={runUpdate}
+                      disabled={updRunning}
+                      title={`对照早盘判断，按${SESSION_LABEL[nowSession]}的盘面接续`}
+                    >
+                      {updRunning ? '接续中' : `按${SESSION_LABEL[nowSession] ?? ''}更新`}
+                    </Button>
+                  ) : null}
                   {content ? <Button icon={Copy} size="sm" onClick={copy}>复制</Button> : null}
                   {viewing ? (
                     <Button icon={ArrowUpRight} size="sm" onClick={() => { setViewing(null); setContent(''); setPhase('idle') }}>
@@ -442,12 +653,24 @@ export function AiQa() {
               </div>
 
               <div className="border-t border-border pt-5">
-                {viewing ? (
-                  <div className="mb-4 text-[13px] text-secondary">
+                {(displayRecord ?? viewing) ? (
+                  <div className="mb-3 text-[13px] text-secondary">
                     <span className="text-muted">问：</span>
-                    {viewing.question}
+                    {(displayRecord ?? viewing)!.question}
                   </div>
                 ) : null}
+
+                {/* 早盘那一段：原文永不覆盖，接续只能追加在它后面 */}
+                {displayRecord ? (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <Badge tone="neutral">{SESSION_LABEL[sessionOfRecord(displayRecord)] ?? '早盘'}</Badge>
+                    <span className="font-mono text-[10px] tabular-nums text-muted">
+                      {displayRecord.created_at.slice(11, 16)}
+                    </span>
+                    <span className="text-[11px] text-muted">原始判断</span>
+                  </div>
+                ) : null}
+
                 {content ? (
                   <MarkdownRenderer content={content} />
                 ) : (
@@ -457,6 +680,34 @@ export function AiQa() {
                   </div>
                 )}
                 {isRunning && content ? <span className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-accent align-middle" /> : null}
+
+                {(displayRecord?.updates ?? []).map(u => (
+                  <UpdateBlock key={`${u.at}-${u.session}`} update={u} />
+                ))}
+
+                {updRunning || updPhase === 'error' ? (
+                  <div className="mt-8 border-t border-border pt-5">
+                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <Badge tone={updPhase === 'error' ? 'danger' : 'accent'}>
+                        {SESSION_LABEL[updMeta.session || nowSession] ?? '接续'}
+                      </Badge>
+                      <span className="text-[11px] text-muted">
+                        {updPhase === 'error' ? '接续失败' : '正在逐条对照早盘判断…'}
+                      </span>
+                    </div>
+                    {updContent ? (
+                      <MarkdownRenderer content={updContent} />
+                    ) : updPhase !== 'error' ? (
+                      <div className="flex items-center gap-2 text-[13px] text-muted">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        读取收盘盘面与早盘读数…
+                      </div>
+                    ) : null}
+                    {updError ? (
+                      <div className="mt-3 text-[12px] leading-[1.7] text-danger">{updError}</div>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </ReaderLayout>
           ) : null}
@@ -499,6 +750,60 @@ function EmptyState({
           </Button>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * 一段接续。视觉上必须与早盘那段分得开 —— 否则读者会以为是同一份回答的续写，
+ * 而不是「隔了几个小时、盘面已经变了之后的复核」。
+ */
+function UpdateBlock({ update }: { update: AiQaUpdate }) {
+  return (
+    <div className="mt-8 border-t border-border pt-5">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Badge tone="warn">{SESSION_LABEL[update.session] ?? update.session}</Badge>
+        <span className="font-mono text-[10px] tabular-nums text-muted">{update.at.slice(11, 16)}</span>
+        <span className="text-[11px] text-muted">接续 · 对照上文的判断</span>
+      </div>
+      <MarkdownRenderer content={update.content} />
+    </div>
+  )
+}
+
+/**
+ * 早盘读数 → 现在读数。
+ *
+ * 只列能一眼看出「结构有没有变」的项，不做涨跌染色：涨停家数变多不是「涨」，
+ * 红绿在这页只属于价格（见 docs/ui-design-language.md）。
+ */
+function SnapshotCompare({ base, latest }: { base: AiQaSnapshot; latest?: AiQaSnapshot }) {
+  const rows: Array<[string, number | null | undefined, number | null | undefined, 'int' | 'pct']> = [
+    ['上涨家数', base.breadth?.up, latest?.breadth?.up, 'int'],
+    ['中位涨幅', base.breadth?.median_pct, latest?.breadth?.median_pct, 'pct'],
+    ['涨停', base.limit?.limit_up, latest?.limit?.limit_up, 'int'],
+    ['最高连板', base.limit?.max_boards, latest?.limit?.max_boards, 'int'],
+    ['炸板', base.limit?.broken, latest?.limit?.broken, 'int'],
+  ]
+  const fmt = (v: number | null | undefined, kind: 'int' | 'pct') => {
+    if (v == null) return '—'
+    return kind === 'pct' ? `${v > 0 ? '+' : ''}${(v * 100).toFixed(2)}%` : String(Math.round(v))
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      {rows.map(([label, a, b, kind]) => (
+        <div key={label} className="flex items-baseline justify-between gap-2">
+          <span className="truncate">{label}</span>
+          <span className="font-mono tabular-nums text-foreground">
+            {fmt(a, kind)}
+            {latest ? <span className="text-muted"> → </span> : null}
+            {latest ? fmt(b, kind) : null}
+          </span>
+        </div>
+      ))}
+      <div className="mt-0.5 text-muted">
+        {latest ? '左为上文生成时，右为这次接续时' : '上文生成时的读数；接续后会显示变化'}
+      </div>
     </div>
   )
 }

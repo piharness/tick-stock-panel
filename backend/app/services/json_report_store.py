@@ -20,6 +20,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 from app.market_time import cn_now
 
@@ -111,6 +112,22 @@ class JsonReportStore:
                 self._save_all(reports)
                 return True
         return False
+
+    def mutate_report(self, report_id: str, mutator: Callable[[dict], None]) -> dict | None:
+        """在实例锁内就地改写一条报告（mutator 直接改传入的 dict）。
+
+        为什么不是 `update_report(id, patch)`：需要追加的场景（问盘的收盘接续）
+        是「读-改-写」三步，拆成 patch 会让两个并发请求各读到同一份旧值，
+        后写的把先写的覆盖掉。mutator 在锁内执行，追加就不会丢。
+        """
+        with self._lock:
+            reports = self.list_reports()
+            for r in reports:
+                if r.get("id") == report_id:
+                    mutator(r)
+                    self._save_all(reports)
+                    return r
+        return None
 
     def clear_reports(self) -> int:
         """清空全部报告。返回删除数量。"""

@@ -1160,6 +1160,26 @@ export interface AiQaContext {
   has_analog?: boolean
 }
 
+/** 生成那一刻的结构化读数：接续更新靠它逐项对照，只有 summary 会退化成「指数涨了多少」。 */
+export interface AiQaSnapshot {
+  as_of?: string
+  indices?: Array<{ name?: string; last?: number | null; pct?: number | null }>
+  breadth?: Record<string, number | null | undefined>
+  limit?: Record<string, number | null | undefined>
+  amount_yi?: number
+  emotion?: { score?: number; label?: string }
+}
+
+/** 一次接续更新（不覆盖早盘原文，追加在后面）。 */
+export interface AiQaUpdate {
+  at: string
+  session: string
+  content: string
+  model?: string
+  snapshot?: AiQaSnapshot
+  context?: AiQaContext
+}
+
 export interface AiQaRecord {
   id: string
   as_of: string
@@ -1169,6 +1189,10 @@ export interface AiQaRecord {
   model?: string
   created_at: string
   context?: AiQaContext
+  /** 生成时段：off / morning / afternoon / close */
+  session?: string
+  snapshot?: AiQaSnapshot
+  updates?: AiQaUpdate[]
 }
 
 /** 事后验证：这条判断后来被验证了吗。 */
@@ -6377,6 +6401,7 @@ export const api = {
   aiQaSaveRecord: (r: {
     as_of: string; question: string; content: string
     summary?: string; model?: string; context?: AiQaContext
+    session?: string; snapshot?: AiQaSnapshot
   }) =>
     request<{ ok: boolean; record: AiQaRecord }>('/api/ai-qa/records', {
       method: 'POST', body: JSON.stringify(r),
@@ -6389,6 +6414,62 @@ export const api = {
    * 时间控件收口：最近有 regime 数据的交易日（倒序）+ 行情最新日。
    * latest_market 盘中就有（今天），dates 盘后才有（可用于事后验证）。
    */
+  /** 收盘接续 — 流式 NDJSON。协议同 /ask，meta 多带 session / kind / snapshot。 */
+  async *aiQaUpdateStream(recordId: string): AsyncGenerator<{
+    type: 'meta' | 'delta' | 'error' | 'done' | 'ping'
+    as_of?: string
+    model?: string
+    session?: string
+    kind?: string
+    summary?: string
+    snapshot?: AiQaSnapshot
+    context?: AiQaContext
+    content?: string
+    message?: string
+  }> {
+    const res = await fetch('/api/ai-qa/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ record_id: recordId }),
+    })
+    if (!res.ok) {
+      let detail = ''
+      try { const j = JSON.parse(await res.text()); detail = j.detail ?? j.message ?? '' } catch { /* ignore */ }
+      const msg = detail || `${res.status} ${res.statusText}`
+      toast(msg, 'error')
+      throw new Error(msg)
+    }
+    if (!res.body) throw new Error('响应无 body')
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const t = line.trim()
+        if (!t) continue
+        try { yield JSON.parse(t) } catch { /* ignore */ }
+      }
+    }
+    if (buf.trim()) {
+      try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
+    }
+  },
+
+  /** 把一段接续追加进记录（后端读-改-写在实例锁内完成，不覆盖早盘原文）。 */
+  aiQaAppendUpdate: (recordId: string, u: {
+    session: string; content: string; model?: string
+    snapshot?: AiQaSnapshot; context?: AiQaContext
+  }) =>
+    request<{ ok: boolean; record: AiQaRecord }>(
+      `/api/ai-qa/records/${encodeURIComponent(recordId)}/updates`,
+      { method: 'POST', body: JSON.stringify(u) },
+    ),
+
   aiQaDates: (limit = 90) =>
     request<{ dates: string[]; latest_market?: string | null }>(
       `/api/ai-qa/dates?limit=${limit}`, { quiet: true },

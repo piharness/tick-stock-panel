@@ -11,9 +11,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type AiQaRecord } from '@/lib/api'
-import { AiQa } from './AiQa'
+import { AiQa, canAppendUpdate } from './AiQa'
 
 function record(over: Partial<AiQaRecord> = {}): AiQaRecord {
   return {
@@ -129,4 +129,81 @@ it('同一问题问过多次时，历史里标出次数', async () => {
   act(() => { historyTab!.click() })
   await settle()
   expect(host.textContent).toContain('问过 2 次')
+})
+
+
+// ================================================================
+// 接续更新（收盘复盘）
+// ================================================================
+
+describe('canAppendUpdate: 什么时候允许接续', () => {
+  const base = {
+    recordAsOf: '2026-12-08',
+    latestMarket: '2026-12-08',
+    recSession: 'morning',
+    nowSession: 'close',
+    updates: [] as Array<{ session?: string }>,
+  }
+
+  it('早盘写的记录，收盘后可以接续', () => {
+    expect(canAppendUpdate(base)).toBe(true)
+  })
+
+  it('同一时段内不给接续（没有新信息，只会把数字重说一遍）', () => {
+    expect(canAppendUpdate({ ...base, recSession: 'close', nowSession: 'close' })).toBe(false)
+    expect(canAppendUpdate({ ...base, recSession: 'morning', nowSession: 'morning' })).toBe(false)
+  })
+
+  it('不是最新交易日的记录不给改（昨天那条不能被今天的数据改写）', () => {
+    expect(canAppendUpdate({ ...base, recordAsOf: '2026-12-07' })).toBe(false)
+  })
+
+  it('该时段已经接过续，不再重复追加', () => {
+    expect(canAppendUpdate({ ...base, updates: [{ session: 'close' }] })).toBe(false)
+    // 但换一个更晚的时段仍然可以（盘中接续过，收盘还能再接一次）
+    expect(canAppendUpdate({
+      ...base, recSession: 'morning', nowSession: 'close', updates: [{ session: 'afternoon' }],
+    })).toBe(true)
+  })
+
+  it('缺日期时保守拒绝', () => {
+    expect(canAppendUpdate({ ...base, latestMarket: undefined })).toBe(false)
+    expect(canAppendUpdate({ ...base, recordAsOf: undefined })).toBe(false)
+  })
+})
+
+describe('接续内容不覆盖早盘原文', () => {
+  it('早盘正文与收盘接续同时出现，各自带时段标记', async () => {
+    render([
+      record({
+        content: '早盘判断：这是跌深反抽，高度崩塌。',
+        updates: [{
+          at: '2026-12-08T17:45:00',
+          session: 'close',
+          content: '收盘接续：最高板从 3 到 4，高度那条被部分证伪。',
+          snapshot: { limit: { limit_up: 110, max_boards: 4 } },
+        }],
+      }),
+    ])
+    await settle()
+
+    const historyTab = [...host.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('历史'))
+    act(() => { historyTab!.click() })
+    await settle()
+
+    const item = [...host.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('今天股市的走向有什么猫腻'))
+    act(() => { item!.click() })
+    await settle()
+
+    const text = host.textContent ?? ''
+    // 两段都在 —— 这就是「不能简单覆盖」的断言
+    expect(text).toContain('这是跌深反抽，高度崩塌')
+    expect(text).toContain('最高板从 3 到 4，高度那条被部分证伪')
+    // 各自可辨认：早盘段标「原始判断」，接续段标「接续」
+    expect(text).toContain('原始判断')
+    expect(text).toContain('接续')
+    expect(text).toContain('接续 1 次')
+  })
 })

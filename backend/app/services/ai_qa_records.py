@@ -47,3 +47,31 @@ def save_record(record: dict) -> dict:
 def delete_record(record_id: str) -> bool:
     """删除指定记录。返回是否删除成功。"""
     return _store.delete_report(record_id)
+
+
+# ================================================================
+# 接续更新：同一条记录追加一段，而不是替换
+# ================================================================
+
+def get_record(record_id: str) -> dict | None:
+    """按 id 取一条记录。找不到返回 None。"""
+    return next((r for r in _store.list_reports() if r.get("id") == record_id), None)
+
+
+def append_update(record_id: str, update: dict) -> dict | None:
+    """给记录追加一段接续更新，返回更新后的记录；记录不存在返回 None。
+
+    追加而不是覆盖，是这一页的硬约束：早盘那段判断必须原文保留，
+    否则「早上说了什么」就无从对照，收盘更新会退化成一份新的回答。
+
+    同一时刻重复点击可能追加两段 —— 由调用方按 `session` 去重（前端按钮在
+    该 session 已有更新时禁用）。这里不做去重：盘中多次更新是合法用法。
+    """
+    def _mutate(rec: dict) -> None:
+        updates = rec.get("updates")
+        if not isinstance(updates, list):
+            updates = []
+        updates.append(update)
+        rec["updates"] = updates
+
+    return _store.mutate_report(record_id, _mutate)

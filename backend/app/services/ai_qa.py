@@ -404,7 +404,12 @@ async def qa_stream(
         "type": "meta",
         "as_of": as_of_str,
         "model": model,
+        "session": current_session(),
+        "kind": "ask",
         "summary": _summary(overview),
+        # 结构化快照随记录一起落档：收盘接续要靠它逐项对照，
+        # 只留一句 summary 的话，对照只能落在"指数涨了多少"这一层。
+        "snapshot": build_snapshot(overview),
         "context": {
             "reaction": reaction_ctx,
             "analog": analog_ctx,
@@ -452,6 +457,304 @@ def _summary(overview: dict) -> str:
         f"{idx} | 涨{b.get('up', 0)}/跌{b.get('down', 0)} "
         f"| 涨停{lim.get('limit_up', 0)}/最高{lim.get('max_boards', 0)}板"
     )
+
+
+# ================================================================
+# 时段判定：决定「这一次回答属于哪一段」，也是接续更新的触发条件
+# ================================================================
+
+def current_session() -> str:
+    """当前处于交易的哪一段：off / morning / afternoon / close。
+
+    只用四档，不做「午休」这种第五档：11:30-13:00 仍然属于早盘那一段 ——
+    这段时间点生成回答的人，看到的是同一个上午的盘面。
+    """
+    from app.market_time import cn_now
+
+    t = cn_now()
+    hm = t.hour * 60 + t.minute
+    if hm < 9 * 60 + 30:
+        return "off"
+    if hm < 13 * 60:
+        return "morning"
+    if hm < 15 * 60:
+        return "afternoon"
+    return "close"
+
+
+_SESSION_LABEL = {
+    "off": "盘前",
+    "morning": "早盘",
+    "afternoon": "午后",
+    "close": "收盘后",
+}
+
+
+# ================================================================
+# 结构化快照：让「早上看到的」可以被逐项对照
+# ================================================================
+
+def build_snapshot(overview: dict) -> dict:
+    """把总览压成一份可比对的结构化读数。
+
+    存进记录后，收盘更新时它就不再是"模型记忆里的数字"，而是能逐项对照的基线。
+    没有它，接续只能写成"整体符合预期"——一句无法被证伪的话。
+    """
+    b = overview.get("breadth") or {}
+    lim = overview.get("limit") or {}
+    amt = overview.get("amount") or {}
+    emo = overview.get("emotion") or {}
+    return {
+        "as_of": overview.get("as_of"),
+        "indices": [
+            {
+                "name": i.get("name"),
+                "last": i.get("last_price"),
+                "pct": i.get("change_pct"),
+            }
+            for i in (overview.get("indices") or [])
+        ],
+        "breadth": {k: b.get(k) for k in
+                    ("up", "down", "flat", "up_pct", "median_pct", "strong_up", "strong_down")},
+        "limit": {k: lim.get(k) for k in
+                  ("limit_up", "broken", "limit_down", "max_boards", "seal_rate")},
+        "amount_yi": round(((amt.get("total") or 0) / 1e8), 1),
+        "emotion": {"score": emo.get("score"), "label": emo.get("label")},
+    }
+
+
+def _fmt_snapshot_block(snap: dict, label: str) -> str:
+    """把快照渲染成给模型看的一段。缺字段就写「—」，不要省略行 ——
+    少一行会让模型把"没给"读成"没变化"。
+    """
+    if not snap:
+        return f"### {label}\n(当时的结构化读数未留存，只能依据上面的原文与摘要)"
+    idx = "、".join(
+        f"{i.get('name') or ''} {i.get('last'):.2f}（{(i.get('pct') or 0) * 100:+.2f}%）"
+        if i.get("last") is not None else f"{i.get('name') or ''} —"
+        for i in (snap.get("indices") or [])
+    ) or "—"
+    b = snap.get("breadth") or {}
+    lim = snap.get("limit") or {}
+    emo = snap.get("emotion") or {}
+
+    def _pct(v):
+        return f"{v * 100:+.2f}%" if isinstance(v, (int, float)) else "—"
+
+    return "\n".join([
+        f"### {label}",
+        f"- 指数: {idx}",
+        f"- 涨跌家数: 涨 {b.get('up', '—')} / 跌 {b.get('down', '—')} / 平 {b.get('flat', '—')}"
+        f"（上涨占比 {_pct((b.get('up_pct') or 0) / 100) if b.get('up_pct') is not None else '—'}）",
+        f"- 中位涨幅: {_pct(b.get('median_pct'))}",
+        f"- 涨停/炸板/跌停: {lim.get('limit_up', '—')} / {lim.get('broken', '—')} / {lim.get('limit_down', '—')}"
+        f"（封板率 {lim.get('seal_rate', '—')}%，最高连板 {lim.get('max_boards', '—')}）",
+        f"- 成交额: {snap.get('amount_yi', '—')} 亿",
+        f"- 情绪: {emo.get('score', '—')}（{emo.get('label') or '—'}）",
+    ])
+
+
+# ================================================================
+# 收盘接续：对照早盘判断，而不是重写一遍
+# ================================================================
+
+_UPDATE_SYSTEM_PROMPT = """你在做「接续」，不是重写回答。
+
+同一个交易日的早些时候，用户问了一个问题，你已经答过。现在盘面变了，你要写的是
+**把当时的判断与现在的读数逐条对照**，说明哪条成立、哪条被证伪、哪条今天还验不了，
+然后给出对下一个交易日的观察点。
+
+## 硬性要求
+
+1. **先对照，再结论。** 对照必须写成「我当时说 X（引用原话或数字）→ 现在是 Y」。
+   禁止用「整体符合预期」「市场走势验证了判断」这类没有对照的总结句开头。
+2. **点名被证伪的那条。** 如果早盘的判断被推翻，第一句就说被推翻了什么。
+   不要用「市场是复杂的」「存在一定偏差」稀释。判断错的代价读者要自己承担，
+   你没有资格替他模糊。
+3. **三种结局必须分开写**，不要混成一团：
+   - 已证实（盘面走到了你说的方向）
+   - 已证伪（走到反面，或被数据否掉）
+   - 今天验不了（例如"后 3 日偏弱"要等 3 个交易日；这类要明说，不要硬凑）
+4. **接续只写「下一个交易日盯什么」**，具体到可观察的量：某个板块能否打出更高板、
+   量能能否维持、某个位置是否失守、跌停家数是否扩大。不写仓位、不写买卖、
+   不写目标价、不写止损位。
+5. **不要重述早盘的盘面描述**，也不要重新介绍今天发生了什么。读者刚读完上一段。
+6. 300~600 字。小标题用「## 」，列表用「-」，不要用表格。
+
+## 容易犯的错
+
+- 把「收盘比早盘涨得更多」当成「判断被证实」——如果早盘说的是结构问题（高度、量能、
+  资金性质），指数继续涨并不构成证伪或证实，要对结构本身说话。
+- 忽略「最高连板」「首板占比」「炸板率」这些结构指标，只谈指数涨跌幅。
+- 把新出现的信息当成早盘就该知道的，反过来责怪当时的判断。
+"""
+
+
+def build_update_prompt(
+    question: str,
+    morning_content: str,
+    morning_snapshot: dict,
+    now_snapshot: dict,
+    now_session: str,
+    reaction_block: str,
+    analog_block: str,
+    morning_reaction: dict | None = None,
+) -> str:
+    """收盘接续的用户消息。
+
+    刻意把「早上的原文」完整放进去：接续要引用原话来对照，摘要会抹掉措辞，
+    而措辞里往往藏着当时的限定条件（"暂时""如果明天不能…"）。
+    """
+    parts: list[str] = [
+        "## 早上用户的问题",
+        question.strip(),
+        "",
+        "## 你早上的回答（原文，不要重写，只做对照）",
+        morning_content.strip(),
+        "",
+        _fmt_snapshot_block(morning_snapshot, "早上你依据的读数"),
+        "",
+        _fmt_snapshot_block(now_snapshot, f"现在的读数（{_SESSION_LABEL.get(now_session, now_session)}）"),
+    ]
+
+    # 早盘那次的分组秩相关 vs 现在重算的：这是"结构有没有变"最直接的对照
+    if morning_reaction and morning_reaction.get("spearman") is not None:
+        parts.extend([
+            "",
+            f"补充：你早上看到的分组秩相关是 {morning_reaction['spearman']:+.3f}"
+            "（负=涨的是昨天跌的）。今天收盘重算的读数见下，可以直接比。",
+        ])
+
+    if reaction_block:
+        parts.extend(["", "## 现在重算的分组旁证（收盘口径）", reaction_block])
+    if analog_block:
+        parts.extend(["", "## 历史同类形态的前瞻分布（口径未变）", analog_block])
+
+    parts.extend([
+        "",
+        "现在请写接续：先逐条对照，再给下一个交易日的观察点。",
+    ])
+    return "\n".join(parts)
+
+async def update_stream(
+    repo,
+    quote_service=None,
+    depth_service=None,
+    as_of: date | None = None,
+    question: str = "",
+    morning_content: str = "",
+    morning_snapshot: dict | None = None,
+    morning_reaction: dict | None = None,
+) -> AsyncIterator[str]:
+    """收盘接续：把早盘的判断与现在的读数逐条对照后流式输出。
+
+    数据装配与 qa_stream 完全同源（同一个 build_market_overview）—— 两段话如果落在
+    两个口径上，"对照"本身就失去意义。
+
+    **不传 as_of 给 build_market_overview**：显式传日期会让它走数据库而不是实时
+    /收盘快照（见 market_overview_builder 的 explicit_as_of 分支），收盘后拿到的
+    会是当天早些时候的切片。这里只在装配后校验「记录日 == 当前最新日」，
+    不一致就拒绝 —— 昨天那条不该被今天的数据"更新"。
+    """
+    from app.services.market_overview_builder import build_market_overview
+
+    if not (morning_content or "").strip():
+        yield json.dumps({"type": "error", "message": "这条记录没有正文，无法接续"}, ensure_ascii=False)
+        return
+
+    try:
+        overview = await asyncio.to_thread(
+            build_market_overview, repo, quote_service, depth_service, None,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.exception("ai_qa: update overview failed: %s", e)
+        yield json.dumps({"type": "error", "message": f"市场数据装配失败: {e}"}, ensure_ascii=False)
+        return
+
+    now_as_of = overview.get("as_of")
+    if not now_as_of:
+        yield json.dumps({"type": "error", "message": "暂无市场数据"}, ensure_ascii=False)
+        return
+
+    if as_of and as_of.isoformat() != now_as_of:
+        yield json.dumps({
+            "type": "error",
+            "message": f"只能更新最新交易日的回答：这条记录属于 {as_of.isoformat()}，当前数据日是 {now_as_of}",
+        }, ensure_ascii=False)
+        return
+
+    breadth = overview.get("breadth") or {}
+    if not breadth.get("total"):
+        yield json.dumps({"type": "error", "message": f"{now_as_of} 没有行情数据"}, ensure_ascii=False)
+        return
+
+    data_dir = Path(repo.store.data_dir)
+    reaction_block, reaction_ctx = await asyncio.to_thread(
+        _grouped_reaction_block, data_dir, now_as_of,
+    )
+    analog_block, analog_ctx = await asyncio.to_thread(
+        _regime_analog_block, data_dir, now_as_of,
+    )
+
+    session = current_session()
+    now_snapshot = build_snapshot(overview)
+
+    try:
+        from app.services.ai_provider import current_ai_model
+        model = current_ai_model() or "—"
+    except Exception:  # noqa: BLE001
+        model = "—"
+
+    yield json.dumps({
+        "type": "meta",
+        "as_of": now_as_of,
+        "model": model,
+        "session": session,
+        "kind": "update",
+        "summary": _summary(overview),
+        "snapshot": now_snapshot,
+        "context": {
+            "reaction": reaction_ctx,
+            "analog": analog_ctx,
+            "has_reaction": bool(reaction_block),
+            "has_analog": bool(analog_block),
+        },
+    }, ensure_ascii=False)
+
+    try:
+        from app.services.ai_provider import stream_ai_text
+
+        prompt = build_update_prompt(
+            question=question,
+            morning_content=morning_content,
+            morning_snapshot=morning_snapshot or {},
+            now_snapshot=now_snapshot,
+            now_session=session,
+            reaction_block=reaction_block,
+            analog_block=analog_block,
+            morning_reaction=morning_reaction,
+        )
+        got = False
+        async for delta in stream_ai_text(
+            [
+                {"role": "system", "content": _UPDATE_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            max_tokens=None,
+            prefer_final_answer=True,
+        ):
+            got = True
+            yield json.dumps({"type": "delta", "content": delta}, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("ai_qa: update llm failed: %s", e)
+        yield json.dumps({"type": "error", "message": f"接续失败: {e}"}, ensure_ascii=False)
+        return
+
+    if not got:
+        yield json.dumps({"type": "error", "message": "AI 未返回正文（输出被截断），请重试"}, ensure_ascii=False)
+        return
+    yield json.dumps({"type": "done"}, ensure_ascii=False)
 
 
 # ================================================================
