@@ -41,6 +41,7 @@ function render(records: AiQaRecord[], dates: string[] = ['2026-12-08', '2026-12
   vi.spyOn(api, 'aiQaOutcome').mockResolvedValue({
     available: false, reason: '这一天还没有后续数据',
   })
+  const saveSpy = vi.spyOn(api, 'aiQaSaveRecord').mockResolvedValue({ ok: true, record: record() })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -52,6 +53,7 @@ function render(records: AiQaRecord[], dates: string[] = ['2026-12-08', '2026-12
       </QueryClientProvider>,
     )
   })
+  return { saveSpy }
 }
 
 async function settle() {
@@ -84,7 +86,7 @@ it('没有任何留档时不显示回看入口', async () => {
 })
 
 it('历史按交易日分组，点一条回到那天的回答', async () => {
-  render([
+  const { saveSpy } = render([
     record({ id: 'aiq_1', as_of: '2026-12-08' }),
     record({ id: 'aiq_2', as_of: '2026-12-07', question: '高位股怎么样了', content: '5 板全断。' }),
   ])
@@ -110,9 +112,13 @@ it('历史按交易日分组，点一条回到那天的回答', async () => {
   // 回到那天的回答：原问题与正文都在，且带「回看」标记
   expect(host.textContent).toContain('5 板全断。')
   expect(host.textContent).toContain('回看')
+
+  // 回看不是重问：打开已留档的记录，绝不能把同一条再存一遍
+  //（2026-12-08 修复：openRecord 没置 savedRef，历史里会多出重复副本）
+  expect(saveSpy).not.toHaveBeenCalled()
 })
 
-it('同一天重复提问在历史里标出「同日重问」', async () => {
+it('同一问题问过多次时，历史里标出次数', async () => {
   render([
     record({ id: 'aiq_1', as_of: '2026-12-08' }),
     record({ id: 'aiq_2', as_of: '2026-12-08' }),
@@ -122,5 +128,5 @@ it('同一天重复提问在历史里标出「同日重问」', async () => {
     .find(b => b.textContent?.includes('历史'))
   act(() => { historyTab!.click() })
   await settle()
-  expect(host.textContent).toContain('同日重问')
+  expect(host.textContent).toContain('问过 2 次')
 })

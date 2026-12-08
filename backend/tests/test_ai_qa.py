@@ -68,6 +68,19 @@ def test_ask_rejects_malformed_date(client):
     assert resp.status_code == 400
 
 
+def test_ask_rejects_overlong_question(client):
+    """问题再长就不是提问而是贴文档 —— 在进入流之前挡住，别让用户等完才被告知。"""
+    resp = client.post("/api/ai-qa/ask", json={"question": "字" * (ai_qa_api.MAX_QUESTION_CHARS + 1)})
+    assert resp.status_code == 400
+    assert "上限" in resp.json()["detail"]
+
+
+def test_ask_overlong_question_does_not_reach_stream(client):
+    """负控：被拒的请求不产生任何 meta/delta 事件（响应体是普通 JSON 而不是 NDJSON）。"""
+    resp = client.post("/api/ai-qa/ask", json={"question": "字" * (ai_qa_api.MAX_QUESTION_CHARS + 1)})
+    assert not resp.headers.get("content-type", "").startswith("application/x-ndjson")
+
+
 def test_available_dates_empty_without_history(client):
     data = client.get("/api/ai-qa/dates").json()
     assert data["dates"] == []

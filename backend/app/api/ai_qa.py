@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ai-qa", tags=["ai-qa"])
 
+# 问题长度上限。不是模型限制，是「一句话提问」的体量约定：
+# 再长就不是提问而是贴文档，贴文档会让旁证被正文淹没，也会把 prompt 顶到截断。
+MAX_QUESTION_CHARS = 2000
+
 
 class AskRequest(BaseModel):
     """一次提问。"""
@@ -76,6 +80,8 @@ async def ask(request: Request, req: AskRequest):
 
     if not (req.question or "").strip():
         raise HTTPException(400, "请先写下要问的问题")
+    if len(req.question.strip()) > MAX_QUESTION_CHARS:
+        raise HTTPException(400, f"问题太长了，上限 {MAX_QUESTION_CHARS} 字")
 
     as_of = _parse_date(req.as_of)
 

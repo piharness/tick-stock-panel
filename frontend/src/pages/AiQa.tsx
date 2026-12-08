@@ -58,6 +58,9 @@ const PRESETS = [
 
 type Phase = 'idle' | 'loading' | 'streaming' | 'done' | 'error'
 
+/** 与后端 MAX_QUESTION_CHARS 同值：前端先挡，避免用户写完 3000 字才被告知太长。 */
+const MAX_QUESTION = 2000
+
 interface AnswerMeta {
   as_of?: string
   model?: string
@@ -134,6 +137,9 @@ export function AiQa() {
   }, [records])
 
   const ask = useCallback(async (raw?: string) => {
+    // 按钮在生成中会 disabled，但快捷键不会自己变哑：⌘/Ctrl+Enter 曾经能在
+    // 生成途中再发一次请求（白烧一次模型调用，前一次的回答被丢弃）。
+    if (phase === 'loading' || phase === 'streaming') return
     const q = (raw ?? question).trim()
     if (!q) {
       toast('先写下要问的问题', 'error')
@@ -181,7 +187,7 @@ export function AiQa() {
       setPhase('error')
       setError(e instanceof Error ? e.message : String(e))
     }
-  }, [question, asOf])
+  }, [question, asOf, phase])
 
   // 完成后自动落档：用户不需要额外按一次「保存」，
   // 而留档是这页存在的前提（明天要回看今天）。
@@ -206,6 +212,10 @@ export function AiQa() {
 
   const openRecord = useCallback((r: AiQaRecord) => {
     streamRef.current++
+    // 这条记录本来就在档里。不置位的话，下面的自动落档 effect 会看到
+    // phase=done + content + meta.as_of 全齐，把同一条再存一遍 —— 历史里
+    // 就多出一条一模一样的副本（2026-12-08 修）。
+    savedRef.current = true
     setViewing(r)
     setQuestion(r.question)
     setContent(r.content)
@@ -303,9 +313,18 @@ export function AiQa() {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); ask() }
                 }}
                 rows={2}
+                maxLength={MAX_QUESTION}
                 placeholder="比如：今天股市的走向有什么猫腻？（⌘/Ctrl + Enter 直接提问）"
                 className="w-full resize-none rounded-btn border border-border bg-elevated px-3 py-2.5 text-[13px] leading-[1.6] text-foreground outline-none transition-colors placeholder:text-muted focus:border-accent"
               />
+              {question.length > MAX_QUESTION * 0.8 ? (
+                <div className="mt-1 text-right text-[10px] text-muted">
+                  <span className={question.length >= MAX_QUESTION ? 'text-warning' : undefined}>
+                    {question.length}
+                  </span>
+                  {' / '}{MAX_QUESTION}
+                </div>
+              ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {PRESETS.map(p => (
                   <button
@@ -630,7 +649,9 @@ function HistoryView({
           />
           <div className="mt-2 flex flex-col">
             {items.map(r => {
-              const repeat = (questionCounts.get(r.question.trim()) ?? 0) > 1
+              // 次数是「这个问题一共被问过几次」，跨日也算 —— 所以标签不能说
+              // 「同日重问」：12-08 问过、12-09 再问，12-08 那条并不在同日重问。
+              const times = questionCounts.get(r.question.trim()) ?? 0
               return (
                 <div
                   key={r.id}
@@ -646,7 +667,7 @@ function HistoryView({
                   >
                     <div className="flex items-baseline gap-2">
                       <span className="truncate text-[13px] font-medium text-foreground">{r.question}</span>
-                      {repeat ? <Badge tone="warn">同日重问</Badge> : null}
+                      {times > 1 ? <Badge tone="warn">问过 {times} 次</Badge> : null}
                     </div>
                     <div className="mt-1 line-clamp-2 text-[11px] leading-[1.65] text-muted">
                       {r.summary || r.content.replace(/[#*\n]/g, ' ').slice(0, 90)}

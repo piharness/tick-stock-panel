@@ -255,6 +255,8 @@ def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
         ("B 涨停≥70 且最高连板≤3", b, "无高度普涨，不看前一日"),
         ("C A 与 B 同时成立", c, "最接近「今日」这一形态"),
     ):
+        # 样本不足的条件既不进正文也不进 summary：页面右栏只读 meta.context，
+        # 若把 n=3 也塞进去，读者会看到一条「有中位数、但没有样本量」的读数。
         if frame.height < 5:
             lines.append(f"- {name}（{note}）：样本仅 {frame.height} 个，不足以下结论，请勿引用。")
             continue
@@ -366,6 +368,17 @@ async def qa_stream(
         yield json.dumps({
             "type": "error",
             "message": "暂无市场数据，请先在「数据」页同步日 K 与指数",
+        }, ensure_ascii=False)
+        return
+
+    # 显式传日期时 build_market_overview 不会校验"这一天有没有数据"（它只在缺省时
+    # 取 latest_date），所以选到周末/未来日期会拿到一份全零的总览，模型对着零写作文。
+    # 这里用「有没有可统计的股票」做闸门，比校验日历更贴近真实数据。
+    breadth = overview.get("breadth") or {}
+    if not breadth.get("total"):
+        yield json.dumps({
+            "type": "error",
+            "message": f"{as_of_str} 没有行情数据（可能不是交易日或尚未同步），换一个日期再问",
         }, ensure_ascii=False)
         return
 
