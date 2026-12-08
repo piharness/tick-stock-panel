@@ -1,0 +1,83 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>159792 vs 513050 对比</title><style>
+:root{--bg:#fbfbf9;--card:#fff;--ink:#1b1f24;--mut:#6b7280;--line:#e6e3dc;--accent:#8a5a2b;
+--up:#c0392b;--down:#0a7d4f;--soft:#f5f2ea}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--card:#1b1e22;--ink:#e8e6e1;--mut:#9aa0a6;
+--line:#2c3036;--accent:#d3a46a;--up:#e06c5f;--down:#4fbf8f;--soft:#23262b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+padding:40px 20px 60px}
+.wrap{max-width:980px;margin:0 auto}
+h1{font-size:22px;margin:0 0 6px;letter-spacing:.3px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;
+margin-bottom:18px}
+table{width:100%;border-collapse:collapse}
+caption{text-align:left;padding:14px 18px 10px;font-size:13px;font-weight:600;color:var(--accent);
+letter-spacing:.5px}
+th,td{padding:8px 14px;border-top:1px solid var(--line);vertical-align:top}
+thead th{background:var(--soft);font-size:12.5px;letter-spacing:.4px;color:var(--ink);
+border-top:none;font-weight:600}
+tbody th{font-weight:400;color:var(--mut);width:30%;text-align:left}
+td:nth-child(2),td:nth-child(3){width:22%;font-variant-numeric:tabular-nums;font-weight:500}
+td.note{width:26%;color:var(--mut);font-size:12.5px;font-weight:400}
+.up{color:var(--up)}.down{color:var(--down)}
+.chart{padding:6px 18px 18px}
+.chart .h{font-size:12.5px;color:var(--mut);margin-bottom:6px}
+svg{display:block;width:100%;height:90px}
+.note-box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;
+font-size:12.5px;color:var(--mut)}
+.note-box b{color:var(--ink);font-weight:600}
+.note-box ul{margin:8px 0 0 18px;padding:0}
+.note-box li{margin:4px 0}
+</style></head><body><div class="wrap">
+<h1>159792 与 513050 对比</h1>
+<div class="sub">同一赛道（港股/中概互联网）的两个载体 · 不复权日线 · 数据截至 2026-12-08</div>
+
+<div class="card"><table><thead><tr><th></th><th>159792 港股通互联网ETF富国</th>
+<th>513050 中概互联网ETF易方达</th><th>说明</th></tr></thead>
+<tbody><tr class=""><th>名称</th><td>港股通互联网ETF富国</td><td>中概互联网ETF易方达</td><td class="note"></td></tr><tr class=""><th>代码</th><td>159792.SZ</td><td>513050.SH</td><td class="note"></td></tr><tr class=""><th>上市日</th><td>2021-09-28</td><td>2017-01-18</td><td class="note"></td></tr><tr class=""><th>交易日数</th><td>1258</td><td>2400</td><td class="note"></td></tr><tr class=""><th>最新收盘</th><td>0.456</td><td>0.874</td><td class="note"></td></tr><tr class=""><th>历史区间</th><td>0.430 – 1.070</td><td>0.816 – 2.570</td><td class="note"></td></tr><tr class=""><th>上市以来</th><td><span class="down">-54.0%</span></td><td><span class="down">-10.5%</span></td><td class="note">首日收盘→最新</td></tr><tr class=""><th>最大回撤</th><td><span class="down">-59.7%</span></td><td><span class="down">-68.2%</span></td><td class="note">全历史，收盘价</td></tr><tr class=""><th>近 250 日</th><td><span class="down">-50.0%</span></td><td><span class="down">-43.5%</span></td><td class="note"></td></tr><tr class=""><th>近 60 日</th><td><span class="down">-19.7%</span></td><td><span class="down">-16.7%</span></td><td class="note"></td></tr></tbody></table></div>
+
+<div class="card"><table><caption>风险与流动性</caption><thead><tr><th></th><th>159792</th>
+<th>513050</th><th>说明</th></tr></thead><tbody><tr class=""><th>日波动 σ</th><td>2.28%</td><td>1.83%</td><td class="note">全历史</td></tr><tr class=""><th>年化波动</th><td>36.17%</td><td>29.10%</td><td class="note">σ×√252</td></tr><tr class=""><th>近 20 日 σ</th><td>2.11%</td><td>2.00%</td><td class="note">当前状态</td></tr><tr class=""><th>中位日振幅</th><td>2.39%</td><td>1.60%</td><td class="note">(高−低)/前收</td></tr><tr class=""><th>残价日占比</th><td>3.26%</td><td>5.54%</td><td class="note">|日收益|<0.1%，跨境休市</td></tr><tr class=""><th>一分钱宽度</th><td>1.50%</td><td>0.80%</td><td class="note">最小报价单位 / 中位价</td></tr><tr class=""><th>20 日均成交额</th><td>18.1 亿</td><td>24.4 亿</td><td class="note">本地 kline_etf_enriched</td></tr></tbody></table></div>
+
+<div class="card"><table><caption>两者关系</caption><thead><tr><th></th><th>读数</th><th>基准</th>
+<th>说明</th></tr></thead><tbody><tr class=""><th>日收益相关</th><td>0.929</td><td></td><td class="note">重叠 1,257 日（2021-09-29 起）</td></tr><tr class=""><th>近 250 日相关</th><td>0.947</td><td></td><td class="note"></td></tr><tr class=""><th>近 60 日相关</th><td>0.946</td><td></td><td class="note">同步性在升高</td></tr><tr class=""><th>β（159792 ~ 513050）</th><td>1.07</td><td>1.00</td><td class="note"></td></tr><tr class=""><th>年化跟踪误差</th><td>13.56%</td><td></td><td class="note">日收益差 σ×√252</td></tr><tr class=""><th>日收益差均值</th><td>-0.023%%</td><td></td><td class="note">159792 系统性跑输</td></tr></tbody></table></div>
+
+<div class="card"><table><caption>区间体检（同口径，单票零模型）</caption><thead><tr><th></th>
+<th>159792</th><th>513050</th><th>说明</th></tr></thead><tbody><tr class=""><th>换格 0.05 元（百分位）</th><td>48–51%</td><td>30%</td><td class="note">观测在零模型分布里的位置；<5% 才算更粘</td></tr><tr class=""><th>换格 0.10 元（百分位）</th><td>56% / 52%</td><td>31% / 24%</td><td class="note"></td></tr><tr class=""><th>穿越 MA20（次/日）</th><td>0.1002</td><td>0.1089</td><td class="note">零模型 0.1181 / 0.1203</td></tr><tr class=""><th>区间持留（前 20 日→后 20 日）</th><td>12.7%</td><td>14.5%</td><td class="note">零模型块长 20：12.8% / 12.5%</td></tr><tr class=""><th>VR(20)</th><td>1.036</td><td>0.958</td><td class="note">1 = 随机游走；零模型 0.998 / 0.955</td></tr><tr class=""><th>最长“平台”</th><td>19–21 天</td><td>17–22 天</td><td class="note">0.05 元格</td></tr></tbody></table></div>
+
+<div class="card"><table><caption>相对强弱</caption><thead><tr><th></th><th>读数</th><th>基准</th>
+<th>说明</th></tr></thead><tbody><tr class=""><th>159792 / 513050 比值</th><td>0.5217</td><td>—</td><td class="note"></td></tr><tr class=""><th>比值 3 年分位</th><td>1%</td><td>—</td><td class="note">1% = 历史最弱</td></tr><tr class=""><th>比值区间</th><td>0.513 – 0.711</td><td>—</td><td class="note"></td></tr><tr class=""><th>比值近 1 年变化</th><td><span class="down">-11.5%</span></td><td>—</td><td class="note">相对跑输</td></tr></tbody></table>
+<div class="chart"><div class="h">159792 / 513050 比值（周频，2023-11-06 → 2026-12-02）· 越低 = 159792 相对越弱</div>
+<svg viewBox="0 0 520 90" preserveAspectRatio="none" role="img">
+<line x1="0" y1="82" x2="520" y2="82" stroke="var(--line)" stroke-width="1"/>
+<polyline points="0.0,20.2 3.5,18.2 7.0,18.8 10.5,24.2 14.0,39.2 17.4,38.7 20.9,41.9 24.4,50.3 27.9,46.2 31.4,55.4 34.9,54.3 38.4,69.1 41.9,77.6 45.4,78.5 48.9,67.4 52.3,65.8 55.8,59.7 59.3,47.4 62.8,49.1 66.3,52.7 69.8,48.8 73.3,49.3 76.8,54.9 80.3,47.5 83.8,44.1 87.2,44.8 90.7,51.9 94.2,52.7 97.7,54.2 101.2,54.8 104.7,53.9 108.2,57.3 111.7,61.0 115.2,65.8 118.7,63.4 122.1,70.7 125.6,69.5 129.1,75.0 132.6,78.8 136.1,82.0 139.6,71.5 143.1,70.0 146.6,65.9 150.1,65.7 153.6,55.9 157.0,62.4 160.5,54.5 164.0,51.1 167.5,50.1 171.0,38.8 174.5,43.0 178.0,38.7 181.5,36.0 185.0,32.9 188.5,39.3 191.9,39.0 195.4,36.1 198.9,37.4 202.4,35.9 205.9,40.9 209.4,33.5 212.9,32.0 216.4,26.0 219.9,24.2 223.4,25.7 226.8,25.1 230.3,31.9 233.8,36.4 237.3,38.9 240.8,27.5 244.3,34.1 247.8,30.2 251.3,28.2 254.8,36.7 258.3,36.6 261.7,34.1 265.2,30.9 268.7,22.9 272.2,19.6 275.7,19.7 279.2,17.9 282.7,14.4 286.2,10.5 289.7,13.7 293.2,12.2 296.6,10.2 300.1,13.6 303.6,8.0 307.1,9.8 310.6,16.7 314.1,22.6 317.6,25.9 321.1,26.9 324.6,32.6 328.1,34.1 331.5,42.2 335.0,45.7 338.5,45.5 342.0,46.0 345.5,46.7 349.0,40.7 352.5,46.3 356.0,47.7 359.5,47.4 363.0,48.2 366.4,48.1 369.9,33.4 373.4,38.2 376.9,38.9 380.4,41.5 383.9,37.1 387.4,37.8 390.9,47.1 394.4,45.7 397.9,47.4 401.3,48.0 404.8,49.1 408.3,43.8 411.8,49.8 415.3,52.1 418.8,53.7 422.3,48.9 425.8,57.1 429.3,60.3 432.8,55.6 436.2,64.6 439.7,62.6 443.2,67.6 446.7,70.4 450.2,68.1 453.7,71.3 457.2,68.5 460.7,67.8 464.2,69.3 467.7,72.3 471.1,73.0 474.6,70.8 478.1,69.3 481.6,67.1 485.1,73.9 488.6,76.1 492.1,72.3 495.6,75.3 499.1,72.3 502.6,70.7 506.0,70.9 509.5,68.8 513.0,67.5 516.5,77.9 520.0,77.9" fill="none" stroke="var(--accent)" stroke-width="1.6"
+vector-effect="non-scaling-stroke"/>
+<circle cx="520" cy="77.9" r="3" fill="var(--down)"/>
+</svg></div></div>
+
+<div class="note-box"><b>三条结论</b>
+<ul>
+<li><b>159792 是同一赛道的“高波版本”。</b>日波动 2.28% vs 1.83%（年化 36% vs 29%），
+β 1.07，相关 0.93；多出来的波动没有带来收益：日收益差均值 −0.023%，近一年 −0.049%/日。</li>
+<li><b>它没有独立行情。</b>近 60 日相关 0.946，同期最像的 513040 相关 0.998。判断它要判断整条赛道，
+而不是它自己。</li>
+<li><b>相对位置处于历史最弱。</b>159792/513050 比值 0.5217，3 年分位 1%
+（区间 0.513–0.711），近一年再跌 11.7%。要买“这条赛道”，
+513050 是更省波动的载体；要赌“港股通相对 ADR 补涨”，才轮到 159792。</li>
+</ul>
+<b>口径与未核验项</b>
+<ul>
+<li>价格全部为腾讯 ifzq <b>不复权</b>日线，|日收益|&gt;15% 视为分红/拆分置 0；成交额取自本地
+kline_etf_enriched 近 20 个交易日。</li>
+<li><b>跟踪指数名称、管理费/托管费、基金规模未从公告核验</b>，本表不列，避免用名称推定当事实。</li>
+<li>“区间体检”是单票口径：零模型 = 同一只票的收益打乱顺序（iid / 块长 20），
+百分位 &gt;95 或 &lt;5 才算异常；单票噪声大，只读方向不读显著性。</li>
+<li>159792/513050 比值受两地上市结构影响（港股通标的 vs 含美股 ADR 的中概 50），
+比值走低不等于“该补涨”。</li>
+</ul>
+</div>
+</div></body></html>
