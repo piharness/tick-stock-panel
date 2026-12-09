@@ -48,10 +48,19 @@ from pathlib import Path
 import etf_strategy as S
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# ── 闲置资金的去处：GC001（沪市 1 天期国债逆回购，204001） ──
+# 2026-12-09 起替代 511010。它不是持仓：T 日「卖出」（出借资金）、T+1 资金自动
+# 回笼到可用，账本上永远只有现金，所以这条腿没有目标市值、没有差额委托 ——
+# 实盘由券商/同花顺的条件单执行，系统只负责说清「今天有多少钱该出借」。
+IDLE_VEHICLE = "GC001"
+IDLE_SYMBOL = "204001"
+IDLE_LABEL = "GC001（1 天期国债逆回购）"
+IDLE_FEE_BP = 0.1          # 十万分之一/天 = 万 0.1；按天计息、30 元封顶，无印花税
+IDLE_MIN = 1_000.0         # 沪市 1000 元起、1000 的整数倍
+
+#: 遗留标的：迁移前是债券腿。账本里若还有它，`diff` 会当「不在目标里」清掉。
 BOND = "511010.SH"
-#: 债券对齐阈值：差额低于此不动（最低佣金在碎单上会放大费率）。与
-#: `etf_watch_account.BOND_ALIGN_MIN` 同一数值，两处都只表达「不值得动」。
-BOND_ALIGN_MIN = 3_000.0
 
 # ── 账本视图的派生读数（account.json 由 paper 投影时用同一份实现） ──
 NAV_MAX = 2000               # 日权益序列上限（约 8 年交易日）；超了砍最早的并留痕
@@ -184,9 +193,9 @@ def build(layer: dict, pool: list[dict], account: dict, *,
             skipped.append({"industry": ind, "why": "拆单后每只不足一手"})
 
     leg1_value = sum(float(l["shares"]) * float(l["close"] or 0) for l in legs)
-    defensive = state.get("defensive") or {}
-    bond_actual = float(defensive.get("value") or 0)
-    bond_px = float((pool_by_sym.get(BOND) or {}).get("close") or 0)
+    # 闲置资金：权益 − 策略腿市值。不看 `defensive` —— 那是旧债券腿的字段，
+    # GC001 没有持仓，账本上只有现金。
+    idle_target = round(max(equity - leg1_value, 0.0), 2)
 
     return {
         "version": "v1",
@@ -199,14 +208,15 @@ def build(layer: dict, pool: list[dict], account: dict, *,
         "legs": legs,
         "expired": expired,
         "skipped": skipped,
-        "bond": {
-            "symbol": BOND,
-            # 债券腿是**市值**目标（每日差额），与策略腿的股数目标不同：
-            # 「剩余资金买国债」问的是「还差多少钱」，不是「还差多少份」。
-            "target": round(max(equity - leg1_value, 0.0), 2),
-            "actual": round(bond_actual, 2),
-            "close": bond_px,
-            "align_min": BOND_ALIGN_MIN,
+        "idle": {
+            "vehicle": IDLE_VEHICLE,
+            "symbol": IDLE_SYMBOL,
+            "label": IDLE_LABEL,
+            # 可出借金额（= 闲置资金）。低于 IDLE_MIN 不操作，1000 的整数倍。
+            "target": idle_target,
+            "lots": int(idle_target // IDLE_MIN) if idle_target >= IDLE_MIN else 0,
+            "fee_bp": IDLE_FEE_BP,
+            "min": IDLE_MIN,
         },
         "counts": {"legs": len(legs), "expired": len(expired), "skipped": len(skipped),
                        "industries": len({l["industry"] for l in legs if l.get("industry")})},
@@ -266,23 +276,9 @@ def diff(book: dict, account: dict, in_transit: list[dict] | None = None) -> lis
                            "shares": qty, "price": None, "limit": None, "order_type": "close",
                            "source": "orphan", "why": "不在目标持仓里（到期或已移出策略）"})
 
-    bond = book.get("bond") or {}
-    delta_value = float(bond.get("target") or 0) - float(bond.get("actual") or 0)
-    px = float(bond.get("close") or 0)
-    # 对齐阈值取 max(配置值, 一手金额)：债券一手 = 100 份 × ~100 元 = 1 万元，
-    # 3,000 元的阈值在一手之下毫无意义 —— 差额 3,650 会天天挂单、天天资金不足。
-    align = max(float(bond.get("align_min") or BOND_ALIGN_MIN), px * S.LOT)
-    if abs(delta_value) >= align and px > 0:
-        shares = int(abs(delta_value) / px / S.LOT) * S.LOT
-        if shares > 0:
-            side = "buy" if delta_value > 0 else "sell"
-            orders.append({
-                "action": "BUY" if side == "buy" else "SELL", "side": side,
-                "symbol": str(bond.get("symbol") or BOND), "industry": "债券",
-                "shares": shares, "price": round(px, 3), "limit": None, "order_type": "close",
-                "source": "bond",
-                "why": f"债券市值目标 {bond.get('target')} − 现值 {bond.get('actual')}",
-            })
+    # 闲置资金不产生委托：GC001 是 T 日「卖出」（出借）、T+1 自动回笼，账本上
+    # 没有持仓可持，实盘由券商/同花顺的条件单执行。这里只把金额与手数交给页面，
+    # 不在此处下单 —— 系统没有券商通道，编一笔「买逆回购」的委托只会自欺。
     return orders
 
 
@@ -427,7 +423,9 @@ def to_plan(book: dict, pool: list[dict] | None = None, *,
             "used_slots": book.get("used_slots"), "free_slots": book.get("free_slots"),
             "free_amount": round(float(book.get("slot_amount") or 0) * int(book.get("free_slots") or 0), 2),
             "leg1_value": held_value,
-            "defensive_target": float((book.get("bond") or {}).get("target") or 0),
+            # 字段名保留（页面/现金腿还在读），语义已是「闲置资金」：GC001 没有持仓，
+            # 这笔钱在账本上就是现金。
+            "defensive_target": float((book.get("idle") or {}).get("target") or 0),
             "frozen": None,
         },
         "account_perf": account_perf,
@@ -435,10 +433,11 @@ def to_plan(book: dict, pool: list[dict] | None = None, *,
                            "value": l.get("value"), "cost": l.get("cost"),
                            "entry": l.get("entry"), "held": l.get("held"),
                            "remaining": l.get("remaining")} for l in held],
-        "defensive": {"value": float((book.get("bond") or {}).get("actual") or 0),
-                          "weight": (round(float((book.get("bond") or {}).get("actual") or 0)
-                                        / float(book.get("equity") or 1), 4)
-                                  if book.get("equity") else None)},
+        "idle": book.get("idle") or None,
+        "defensive": {"value": float((book.get("idle") or {}).get("target") or 0),
+                      "weight": (round(float((book.get("idle") or {}).get("target") or 0)
+                                       / float(book.get("equity") or 1), 4)
+                                 if book.get("equity") else None)},
         "orders": orders,
         "skipped": book.get("skipped") or [],
         "counts": {"actionable": len(by_ind),

@@ -110,6 +110,8 @@ def to_account(positions: dict, cash: float, meta: dict, closes: dict) -> dict:
         px = float(closes.get(sym) or pos.get("avg_cost") or 0)
         value = round(qty * px, 2)
         if sym == PF.BOND:
+            # 遗留：迁移前的债券腿（511010）。它不在目标里，`diff` 会当目标外持仓
+            # 清掉；清掉之前先算进闲置资金，不让这笔钱凭空消失。
             bond_value += value
             continue
         m = meta.get(sym) or {}
@@ -124,6 +126,7 @@ def to_account(positions: dict, cash: float, meta: dict, closes: dict) -> dict:
         })
     leg1 = round(sum(float(p["value"]) for p in legs), 2)
     equity = round(cash + bond_value + leg1, 2)
+    idle = round(cash + bond_value, 2)
     return {
         "meta": {"init": None, "settled_at": None},
         "asof": None,
@@ -133,6 +136,14 @@ def to_account(positions: dict, cash: float, meta: dict, closes: dict) -> dict:
             "defensive": {"value": round(bond_value, 2),
                           "weight": round(bond_value / equity, 4) if equity else 0},
             "leg1": {"value": leg1, "positions": legs},
+            # 闲置资金的去处是 GC001（T 日卖出、T+1 回笼），账本上永远是现金 ——
+            # 所以这里没有「国债市值」，只有「今天有多少钱该出借」。
+            "idle": {
+                "target": idle,
+                "lots": int(idle // PF.IDLE_MIN) if idle >= PF.IDLE_MIN else 0,
+                "fee_bp": PF.IDLE_FEE_BP,
+                "label": PF.IDLE_LABEL,
+            },
         },
     }
 
@@ -172,9 +183,9 @@ def project(data_dir: Path, account_id: str, meta: dict, asof: str, hist: dict) 
     # 否则「目标买 59.8 万国债 / 账户仍是全现金」会被读成没执行（其实单已挂出，
     # 等次日开盘）。这也是旧 `open_orders.json` 唯一有信息量的部分，收敛到视图里。
     view["pending"] = [
-        dict(symbol=o.get("symbol"), side=o.get("side"), shares=int(o.get("qty") or 0),
-             order_type=o.get("order_type"), limit=o.get("limit_price"),
-             ref_price=o.get("ref_price"), created_at=o.get("created_at"))
+        {"symbol": o.get("symbol"), "side": o.get("side"), "shares": int(o.get("qty") or 0),
+             "order_type": o.get("order_type"), "limit": o.get("limit_price"),
+             "ref_price": o.get("ref_price"), "created_at": o.get("created_at")}
         for o in paper.load_orders(data_dir, account_id) if o.get("status") == "pending"
     ]
     view["performance"] = PF.performance(view, sessions)
@@ -211,10 +222,6 @@ def main() -> None:
         return
 
     book = PF.build(layer, pool, view)
-    if not book["bond"]["close"]:
-        # `etf_pool` 是行业 ETF 池，不含 511010。债券价单独取 —— 否则「剩余资金买
-        # 国债」这条腿算得出差额、算不出股数，会静默变成永远不执行。
-        book["bond"]["close"] = _closes([PF.BOND], asof).get(PF.BOND) or 0.0
     errs = PF.validate(book, view)
     if errs:
         raise SystemExit("目标自检失败（不下单）：\n  - " + "\n  - ".join(errs))
@@ -229,7 +236,9 @@ def main() -> None:
 
     print(f"目标 {book['asof']}：{book['counts']['industries']} 行业 / {book['counts']['legs']} 腿"
           f" / 到期 {book['counts']['expired']} / 跳过 {book['counts']['skipped']}")
-    print(f"  债券目标 {book['bond']['target']:,.0f}（现值 {book['bond']['actual']:,.0f}）")
+    idle = book.get("idle") or {}
+    print(f"  闲置资金 {float(idle.get('target') or 0):,.0f}"
+          f"（{idle.get('lots', 0)} 手 GC001，费率 {idle.get('fee_bp')} bp/天）")
     if not orders:
         print("差额为 0 —— 今天没有委托。")
     for o in orders:

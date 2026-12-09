@@ -176,20 +176,25 @@ def test_orphan_position_is_sold():
     held = [_held("512999.SH", "军工", 30_000, 1.0, "2026-12-04")]
     acct = _account(equity=600_000.0, positions=held)
     empty_book = dict(legs=[], slots=6, equity=600_000.0,
-                      bond=dict(symbol=P.BOND, target=0, actual=0, close=100.0, align_min=3000))
+                      idle=dict(target=600_000.0, lots=600, fee_bp=0.1))
     sells = [o for o in P.diff(empty_book, acct) if o["side"] == "sell"]
     assert [(o["symbol"], o["shares"], o["source"]) for o in sells] == [("512999.SH", 30_000, "orphan")]
 
 
-def test_bond_target_is_market_value_not_shares():
-    """债券腿是市值目标（剩余资金），策略腿才是股数目标。"""
+def test_idle_target_is_a_cash_amount_not_a_position():
+    """闲置资金的去处是 GC001：T 日卖出（出借）、T+1 回笼，账本上没有持仓。
+
+    所以它是一个**金额**（今天有多少钱该出借），不是目标股数，也不产生委托 ——
+    实盘由券商/同花顺的条件单执行，系统没有券商通道，编一笔「买逆回购」只会自欺。
+    """
     layer, pool, acct = _layer(["军工"]), _pool(), _account()
     book = P.build(layer, pool, acct, sessions=SESSIONS)
     leg1 = sum(l["shares"] * l["close"] for l in book["legs"])
-    assert book["bond"]["target"] == pytest.approx(600_000.0 - leg1, abs=0.01)
-    # 差额低于对齐阈值时不下单
-    book["bond"]["actual"] = book["bond"]["target"] - 1_000.0
-    assert [o for o in P.diff(book, acct) if o["source"] == "bond"] == []
+    idle = book["idle"]
+    assert idle["target"] == pytest.approx(600_000.0 - leg1, abs=0.01)
+    assert idle["lots"] == int(idle["target"] // P.IDLE_MIN)
+    assert idle["fee_bp"] == 0.1                 # 十万分之一/天
+    assert [o for o in P.diff(book, acct) if o["source"] in ("bond", "idle")] == []
 
 
 def test_validate_rejects_non_lot_shares():

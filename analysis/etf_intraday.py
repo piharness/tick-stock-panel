@@ -134,33 +134,6 @@ def shape_table(m: pl.DataFrame, vol_mult: float) -> dict:
 
 
 # ---------- ETF 池 ----------
-def _bond_close() -> float:
-    """债券收盘：etf_pool 是行业池、不含 511010，只能单独读一个日线分区。
-
-    读不到就返回 0，调用方据此跳过债券腿 —— 不要用常量兜底，那会让「剩余资金买国债」
-    在数据缺失时按一个假价格下单。
-    """
-    import polars as pl
-
-    root = DATA / "kline_etf_daily"
-    if not root.exists():
-        return 0.0
-    days = sorted((d.name[5:] for d in root.iterdir()
-                   if d.is_dir() and d.name.startswith("date=")), reverse=True)
-    for day in days[:5]:
-        f = root / f"date={day}" / "part.parquet"
-        if not f.exists():
-            continue
-        try:
-            df = pl.read_parquet(f, columns=["symbol", "close"]).filter(
-                pl.col("symbol") == etf_portfolio.BOND)
-            if df.height:
-                return float(df["close"][0])
-        except Exception:  # noqa: BLE001 —— 缺价只是跳过债券腿
-            continue
-    return 0.0
-
-
 def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """行业 ETF 的流动性 / 振幅 / 历史 T 价差。"""
     daily = pl.read_parquet(DATA / "kline_etf_daily" / "*" / "*.parquet",
@@ -650,11 +623,6 @@ def main() -> None:
 
     try:
         book = etf_portfolio.build(layer, pool, account)
-        if not book["bond"]["close"]:
-            # etf_pool 是行业 ETF 池，不含 511010；债券价单独取，否则债券腿算不出股数
-            book["bond"]["close"] = next(
-                (float(p["close"]) for p in pool if p.get("symbol") == etf_portfolio.BOND
-                 and p.get("close")), 0.0) or _bond_close()
         plan = etf_portfolio.to_plan(book, pool,
                                      account_perf=account.get("performance"))
         # 在途委托透传给页面：目标买什么、单有没有挂出去，是两件事，

@@ -8149,6 +8149,21 @@ export interface EtfPendingOrder {
   created_at: string | null
 }
 
+/** 闲置资金的去处：GC001（沪市 1 天期国债逆回购）。它不是持仓 ——
+ *  T 日卖出（出借）、T+1 资金自动回笼，所以这里只有金额与手数，没有市值。 */
+export interface EtfIdle {
+  vehicle: string
+  symbol: string
+  label: string
+  /** 今天有多少钱该出借（= 权益 − 策略腿市值）。 */
+  target: number
+  /** 可出借手数（1000 元一手）。 */
+  lots: number
+  /** 费率：万 0.1/天（十万分之一），30 元封顶。 */
+  fee_bp: number
+  min: number
+}
+
 export interface EtfStrategyPlan {
   version: string
   error?: string
@@ -8156,6 +8171,8 @@ export interface EtfStrategyPlan {
   budget: EtfStrategyBudget
   /** 挂出未成交的委托（次日开盘判定）。空数组 = 账本与目标已收敛。 */
   pending?: EtfPendingOrder[]
+  /** 闲置资金（GC001）：替代原来的「剩余资金买国债」。 */
+  idle?: EtfIdle | null
   /** 账户绩效（累计/年化/回撤/回合胜率）；老账户没有这个字段时为 null。 */
   account_perf?: EtfAccountPerf | null
   positions?: EtfStrategyPosition[]
