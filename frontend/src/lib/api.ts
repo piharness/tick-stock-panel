@@ -8137,11 +8137,25 @@ export interface EtfAccountPerf {
   realized_pnl: number
 }
 
+/** 在途委托：目标驱动下「已挂单」不在账本里（账本只有成交后的持仓），
+ *  由 `etf_portfolio_run` 从 paper 的 pending orders 投影进视图。 */
+export interface EtfPendingOrder {
+  symbol: string
+  side: string
+  shares: number
+  order_type: string
+  limit: number | null
+  ref_price: number | null
+  created_at: string | null
+}
+
 export interface EtfStrategyPlan {
   version: string
   error?: string
   identity?: { policy: string; contract: string; account_asof: string | null }
   budget: EtfStrategyBudget
+  /** 挂出未成交的委托（次日开盘判定）。空数组 = 账本与目标已收敛。 */
+  pending?: EtfPendingOrder[]
   /** 账户绩效（累计/年化/回撤/回合胜率）；老账户没有这个字段时为 null。 */
   account_perf?: EtfAccountPerf | null
   positions?: EtfStrategyPosition[]

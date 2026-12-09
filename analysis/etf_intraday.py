@@ -657,6 +657,9 @@ def main() -> None:
                  and p.get("close")), 0.0) or _bond_close()
         plan = etf_portfolio.to_plan(book, pool,
                                      account_perf=account.get("performance"))
+        # 在途委托透传给页面：目标买什么、单有没有挂出去，是两件事，
+        # 中间隔着「次日开盘」。不显示这一步，读者会把「还没成交」读成「没执行」。
+        plan["pending"] = account.get("pending") or []
         derr = etf_portfolio.validate(book, account)
         if derr:
             plan["error"] = "目标自检失败：" + "；".join(derr)

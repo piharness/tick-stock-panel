@@ -234,3 +234,23 @@ def test_performance_total_and_drawdown():
     assert p["nav_from"] == "2026-11-20" and p["nav_points"] == 4
     # 4 个交易日 < 20：不给年化，也不给 0
     assert p["annual_pct"] is None and "20" in p["annual_note"]
+
+
+def test_single_point_has_no_drawdown():
+    """一个净值点没有「从峰值跌下来」可言 —— 给 None，不给 0。
+
+    显示 `−0.00%` 会被读成「跌过但回到原点」，与「还没开始」是两句话。
+    """
+    assert P.max_drawdown_pct([598_075.86]) is None
+    assert P.max_drawdown_pct([]) is None
+    assert P.max_drawdown_pct([100.0, 90.0]) == 10.0
+
+
+def test_single_point_has_no_drawdown():
+    """一个净值点没有「从峰值跌下来」可言 —— 给 None，不给 0。
+
+    显示 `−0.00%` 会被读成「跌过但回到原点」，与「还没开始」是两句话。
+    """
+    assert P.max_drawdown_pct([598_075.86]) is None
+    assert P.max_drawdown_pct([]) is None
+    assert P.max_drawdown_pct([100.0, 90.0]) == 10.0

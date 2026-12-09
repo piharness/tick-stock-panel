@@ -1242,6 +1242,8 @@ function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatch
   const bud = plan?.budget
   const holdDays = plan?.rules?.hold_days ?? 20
   const pending = acct?.meta?.pending_fills
+  // 目标驱动下的在途单（来自 paper 的 pending orders）：与人工「待核销」不是一回事
+  const bondPending = (plan?.pending ?? []).find(o => o.symbol === '511010.SH')
   // 收益数字一律从预注册基线读：写死的那种「依据」会随重跑悄悄变成假话。
   const base20 = prereg?.baseline?.all20
   const base33 = prereg?.baseline?.['3+3']
@@ -1354,11 +1356,15 @@ function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatch
             {
               label: '国债（剩余资金）',
               value: money(plan?.defensive?.value ?? 0),
-              sub: pending
-                ? `待核销 ${pending.legs ?? '?'} 条腿 · 读数失真`
-                : (acct?.state?.cash ?? 0) > 1000
-                  ? `另现金 ${money(acct?.state?.cash)} 未投（不足一手的零头）`
-                  : plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
+              // 目标买什么、单挂出去没有，是两件事 —— 中间隔着「次日开盘」。
+              // 只看 defensive.value 会把「已挂单待成交」读成「没执行」。
+              sub: bondPending
+                ? `已挂 ${bondPending.shares.toLocaleString()} 股 · 待下一交易日开盘`
+                : pending
+                  ? `待核销 ${pending.legs ?? '?'} 条腿 · 读数失真`
+                  : (acct?.state?.cash ?? 0) > 1000
+                    ? `另现金 ${money(acct?.state?.cash)} 未投（不足一手的零头）`
+                    : plan?.defensive?.weight != null ? `占权益 ${(plan.defensive.weight * 100).toFixed(1)}%` : '收盘后按差额调仓',
             },
           ]}
         />

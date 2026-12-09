@@ -302,12 +302,17 @@ def nav_append(tail: list, asof: str, equity: float) -> tuple[list, str | None]:
 
 def max_drawdown_pct(values: list[float]) -> float | None:
     """峰值回撤（0~100 的百分数）。与 `paper.max_drawdown` 同一算法与语义
-    （那边是 0~1 小数，这里乘 100 只为贴合页面刻度），空序列返回 None 而不是 0。"""
+    （那边是 0~1 小数，这里乘 100 只为贴合页面刻度）。
+
+    少于两个有效点返回 None 而不是 0：一个点没有「从峰值跌下来」可言，
+    显示 `−0.00%` 会被读成「跌过但正好回到原点」，那是另一句话。
+    """
+    valid = [v for v in values if v is not None and v > 0]
+    if len(valid) < 2:
+        return None
     peak: float | None = None
     mdd: float | None = None
-    for v in values:
-        if v is None or v <= 0:
-            continue
+    for v in valid:
         peak = v if peak is None else max(peak, v)
         dd = (peak - v) / peak
         mdd = dd if mdd is None else max(mdd, dd)

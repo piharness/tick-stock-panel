@@ -168,6 +168,15 @@ def project(data_dir: Path, account_id: str, meta: dict, asof: str, hist: dict) 
     # 回合台账由 paper 的成交推导最准确，但迁移后的历史回合只在 account.json 里；
     # 这里沿用 hist，等 paper 第一次到期卖出后再由执行器追加（下一步接）。
     view["closed_rounds"] = hist.get("closed_rounds") or []
+    # 在途委托：目标驱动后「已挂单」不再是账本状态的一部分，但页面必须看得见 ——
+    # 否则「目标买 59.8 万国债 / 账户仍是全现金」会被读成没执行（其实单已挂出，
+    # 等次日开盘）。这也是旧 `open_orders.json` 唯一有信息量的部分，收敛到视图里。
+    view["pending"] = [
+        dict(symbol=o.get("symbol"), side=o.get("side"), shares=int(o.get("qty") or 0),
+             order_type=o.get("order_type"), limit=o.get("limit_price"),
+             ref_price=o.get("ref_price"), created_at=o.get("created_at"))
+        for o in paper.load_orders(data_dir, account_id) if o.get("status") == "pending"
+    ]
     view["performance"] = PF.performance(view, sessions)
     return view, positions
 
