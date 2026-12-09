@@ -254,3 +254,11 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
             stop="不加价格止损：-3% 止损砍掉 30% 的 EV，-8% 止损等于没做",
         ),
     )
+
+
+# 组合层（`etf_portfolio.py`，2026-12-09）复用这三个：目标驱动与 plan 必须用同一份
+# 「载体怎么挑、股数怎么拆、格位不够谁先上」。留公开别名而不是让调用方去摸下划线，
+# 是因为「唯一实现点」写在下划线函数上，读者会以为它只服务本模块。
+carriers_for = _carriers_for
+split_shares = _split_shares
+rank_key = _rank_key

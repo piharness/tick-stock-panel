@@ -2571,48 +2571,54 @@ def _etf_settle_fills_reconciler_item(repo):
 
 
 def _etf_settle_reconciler_item(repo):
-    """账户盯市续记：按当日收盘重估持仓 + 补 equity_tail 末点（`--settle`）。
+    """账户执行 + 投影：算今日目标 → 差额下单 → paper 账本投影成 account.json。
 
-    `verify` = `account.meta.settle_asof == exp`（已盯市到当日）。`due` 要求挂单账本
-    不存在 —— settle_fills 没结算完就盯市，会把「半成品持仓」当成事实。
-    账户未建立时不 due（settle 续记不建账），etf_intraday 也不依赖它。
+    2026-12-09 起 ETF 的账本是 paper 账户 `jb0`（`fills.jsonl` 可重放），
+    `account.json` 只是它的视图 —— 删掉重跑一次就能重建。所以本 item 不再做
+    「盯市续记」（那是 paper 的 `settle_day`，主管道已对全部账户跑过），
+    只做组合层那一步：`targets − positions = orders`。
+
+    `verify` = `account.json` 的 asof 已到当日且带 `projected_from`。只验「文件在」
+    不够：投影没跑时 asof 会停在上一个交易日，而页面照常可读，看起来像「今天无事」。
     """
     from app.jobs.reconciler import Item
     from app.services import maintenance
 
     data_dir = repo.store.data_dir
     acct_path = Path(data_dir) / "etf_watch" / "account.json"
-    oo_path = Path(data_dir) / "etf_watch" / "open_orders.json"
+    paper_acc = Path(data_dir) / "paper" / "accounts" / "jb0"
 
     def _verify() -> bool:
         exp, _phase = _expected_session_and_phase(data_dir)
         if exp is None:
             return False
         acct = _etf_account(data_dir)
-        return bool(acct) and acct.get("meta", {}).get("settle_asof") == exp
+        meta = (acct or {}).get("meta") or {}
+        return bool(acct) and acct.get("asof") == exp and bool(meta.get("projected_from"))
 
     def _due() -> tuple[bool, str]:
         if not acct_path.exists():
-            return False, "账户未建立（settle 续记不建账）"
-        if oo_path.exists():
-            return False, "挂单未结算（先 settle_fills）"
-        return _etf_due(data_dir, need_upstream=False)
+            return False, "账户未建立（先跑 etf_portfolio_migrate.py）"
+        if not paper_acc.exists():
+            return False, "paper 账户 jb0 未建立（先跑 etf_portfolio_migrate.py）"
+        return _etf_due(data_dir, need_upstream=True)
 
     def _produce() -> bool:
         def _job(on_progress=None):
             maintenance.run_analysis_script(
-                Path(__file__).resolve().parents[2] / "analysis" / "etf_watch_account.py",
-                args=["--settle"],
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_portfolio_run.py",
+                args=[],
                 progress=on_progress or (lambda *a, **k: None),
-                stage="etf_watch_settle",
+                stage="etf_portfolio_run",
             )
             if not _verify():
-                raise RuntimeError("账户未盯市到当日")
+                raise RuntimeError("账户未投影到当日")
             acct = _etf_account(data_dir) or {}
-            return {"settle_asof": acct.get("meta", {}).get("settle_asof")}
+            return {"asof": acct.get("asof"),
+                    "equity": (acct.get("state") or {}).get("equity")}
 
-        return _run_tracked(_job, "etf_watch_settle", kind="etf_watch_settle",
-                            source="etf_watch_settle")
+        return _run_tracked(_job, "etf_portfolio_run", kind="etf_portfolio_run",
+                            source="etf_portfolio_run")
 
     def _inputs() -> dict:
         exp, _phase = _expected_session_and_phase(data_dir)
@@ -2621,7 +2627,7 @@ def _etf_settle_reconciler_item(repo):
 
     return Item(
         id="etf_watch_settle",
-        label="账户盯市续记",
+        label="账户执行与投影",
         due=_due,
         verify=_verify,
         produce=_produce,
@@ -3142,7 +3148,9 @@ def _register_reconciler(scheduler, repo, capset=None):
             _five_min_fill_reconciler_item(repo),
             _minute_completeness_reconciler_item(repo, capset),
             _etf_watch_reconciler_item(repo),
-            _etf_settle_fills_reconciler_item(repo),
+            # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
+            # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」
+            # 账本。`analysis/etf_watch_settle_fills.py` 保留作历史脚本，不进调度。
             _etf_settle_reconciler_item(repo),
             _etf_intraday_reconciler_item(repo),
             _etf_prereg_forward_reconciler_item(repo),

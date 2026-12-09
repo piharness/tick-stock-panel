@@ -44,7 +44,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import etf_intents  # noqa: E402  （同目录模块，全样本无重依赖，顶层导入即可）
-import etf_strategy  # noqa: E402  预算/执行计划（唯一实现点，页面只读）
+import etf_portfolio  # noqa: E402  目标驱动（2026-12-09 起的唯一执行口径）
+import etf_strategy  # noqa: E402  预算/执行计划（旧口径，保留作回归对照）
 
 DATA = ROOT / "data"
 OUT_DIR = DATA / "etf_intraday"
@@ -133,6 +134,33 @@ def shape_table(m: pl.DataFrame, vol_mult: float) -> dict:
 
 
 # ---------- ETF 池 ----------
+def _bond_close() -> float:
+    """债券收盘：etf_pool 是行业池、不含 511010，只能单独读一个日线分区。
+
+    读不到就返回 0，调用方据此跳过债券腿 —— 不要用常量兜底，那会让「剩余资金买国债」
+    在数据缺失时按一个假价格下单。
+    """
+    import polars as pl
+
+    root = DATA / "kline_etf_daily"
+    if not root.exists():
+        return 0.0
+    days = sorted((d.name[5:] for d in root.iterdir()
+                   if d.is_dir() and d.name.startswith("date=")), reverse=True)
+    for day in days[:5]:
+        f = root / f"date={day}" / "part.parquet"
+        if not f.exists():
+            continue
+        try:
+            df = pl.read_parquet(f, columns=["symbol", "close"]).filter(
+                pl.col("symbol") == etf_portfolio.BOND)
+            if df.height:
+                return float(df["close"][0])
+        except Exception:  # noqa: BLE001 —— 缺价只是跳过债券腿
+            continue
+    return 0.0
+
+
 def etf_pool(ind_map: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """行业 ETF 的流动性 / 振幅 / 历史 T 价差。"""
     daily = pl.read_parquet(DATA / "kline_etf_daily" / "*" / "*.parquet",
@@ -606,11 +634,12 @@ def main() -> None:
     print("[etf_intraday] etf pool ...", flush=True)
     pool, ladder = etf_pool(ind_map)
 
-    # 预算与执行计划：把「候选 → 今天开几格、挂什么价、买哪只」翻成人能照着做的三行。
-    # 两个事实源各答一件事：`account.json` 答「已持有」，`intents` 答「已下单」。
-    # 只看持仓会把「挂过但未成交」的主张每天重出（2026-12-04：6 个行业 × 2 条腿）；
-    # 仓位不再由 LAYER_RULES 的 pos 决定 —— 那是研究分层的期望，不是预算。
-    print("[etf_intraday] strategy plan ...", flush=True)
+    # 目标持仓：2026-12-09 起执行口径从「事件驱动」换成「目标驱动」——
+    # `etf_portfolio.build()` 给目标（已持有 ∪ 今日段首），`diff()` 给差额。
+    # 页面读的结构仍由 `to_plan()` 适配成 EtfStrategyPlan，前端不改字段。
+    # 为什么不再问 intents / open_orders：目标驱动下「是否已下单」由账本持仓回答，
+    # 那两份状态机已从调度里摘掉（见 daily_pipeline 的 ETF 段落）。
+    print("[etf_intraday] portfolio targets ...", flush=True)
     account = {}
     acc_p = DATA / "etf_watch" / "account.json"
     if acc_p.exists():
@@ -618,33 +647,24 @@ def main() -> None:
             account = json.loads(acc_p.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             account = {}
-    # 挂单账本：昨天挂出的单还没判成交 → 冻结新格（钱可能已经出去了，不能重复分配）。
-    # 只读，不在这里判成交、不删单 —— 那归 `etf_watch_settle_fills.py`。
-    pending_orders: dict = {}
-    oo_p = DATA / "etf_watch" / "open_orders.json"
-    if oo_p.exists():
-        try:
-            pending_orders = json.loads(oo_p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            pending_orders = {}
 
     try:
-        plan = etf_strategy.plan(layer, pool, account, intents=intents,
-                                 pending_orders=pending_orders)
-    except Exception as exc:  # 计划失败不能拖垮整份产出：页面会标「计划不可用」
-        print(f"  [warn] strategy plan failed: {exc}", flush=True)
-        plan = dict(version="v2", error=str(exc), orders=[], skipped=[], budget={})
-    print(f"  可开 {plan.get('budget', {}).get('free_slots')} 格 / 计划 {len(plan.get('orders', []))} 笔", flush=True)
-
-    # 挂单持久化：今天挂出的订单落盘，交给 settle_fills 次日判成交。
-    # 覆盖写是安全的：frozen 时 orders 为空、不会碰昨天的单；能挂新单说明昨天已结算。
-    if plan.get("orders"):
-        oo_p.parent.mkdir(parents=True, exist_ok=True)
-        oo_p.write_text(
-            json.dumps(dict(asof=str(layer.get("asof") or ""), orders=plan["orders"]),
-                       ensure_ascii=False, indent=1),
-            encoding="utf-8")
-        print(f"  挂单 {len(plan['orders'])} 笔 → open_orders.json", flush=True)
+        book = etf_portfolio.build(layer, pool, account)
+        if not book["bond"]["close"]:
+            # etf_pool 是行业 ETF 池，不含 511010；债券价单独取，否则债券腿算不出股数
+            book["bond"]["close"] = next(
+                (float(p["close"]) for p in pool if p.get("symbol") == etf_portfolio.BOND
+                 and p.get("close")), 0.0) or _bond_close()
+        plan = etf_portfolio.to_plan(book, pool,
+                                     account_perf=account.get("performance"))
+        derr = etf_portfolio.validate(book, account)
+        if derr:
+            plan["error"] = "目标自检失败：" + "；".join(derr)
+    except Exception as exc:  # 目标失败不能拖垮整份产出：页面会标「计划不可用」
+        print(f"  [warn] portfolio build failed: {exc}", flush=True)
+        plan = dict(version="v3-target", error=str(exc), orders=[], skipped=[], budget={})
+    print(f"  目标 {plan.get('budget', {}).get('used_slots')} 格在用 / "
+          f"计划 {len(plan.get('orders', []))} 格", flush=True)
 
     # 载体统一：以**实际下单的第一腿**为准，回填到「今天」页的候选行。
     # 否则「今天」显示 best_symbol（etf_watch 扫描口径）、「策略」按成交额前 2 下单，

@@ -277,17 +277,3 @@ def test_performance_rounds_stats_and_missing_data():
     empty = A.performance({**acct, "closed_rounds": []}, [])
     assert empty["rounds"] == 0 and empty["win_rate_pct"] is None
     assert empty["realized_pnl"] == 0.0
-
-
-def test_nav_append_caps_and_reports_dropped(monkeypatch):
-    monkeypatch.setattr(A, "NAV_MAX", 3)
-    rows, dropped = A._nav_append(
-        [["2026-01-01", 1.0], ["2026-01-02", 2.0], ["2026-01-03", 2.5]], "2026-01-05", 3.0)
-    assert [r[0] for r in rows] == ["2026-01-02", "2026-01-03", "2026-01-05"]
-    assert dropped == "2026-01-01"
-
-
-def test_nav_append_overwrites_same_day_and_sorts():
-    rows, dropped = A._nav_append([["2026-01-05", 1.0], ["2026-01-02", 2.0]], "2026-01-05", 9.0)
-    assert rows == [["2026-01-02", 2.0], ["2026-01-05", 9.0]]
-    assert dropped is None
