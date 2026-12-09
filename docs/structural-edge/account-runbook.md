@@ -113,6 +113,11 @@
 4. `plan()` 的「已动作」判据 = `positions`（已持有）∪ `intents.ordered_date`（已下单）。
    已下单未成交不再重出；格位满、从未下单的意向不算已动作，腾格后仍可进场。
 5. 现金腿只从事实账算 `available = equity − leg1`；`cash_leg` 的 40/60 是影子，不进事实账。
+6. `performance` 是事实账的**派生读数**，跟 `--settle` 一起写，页面只读、不重算：
+   累计收益的分母是 `meta.init`；回撤只在 `equity_tail` 覆盖的窗口内有效（窗口起点写在
+   `nav_from` —— 2026-12-04 清空事实账时更早的净值没有留存，那段补不回来，只能标窗口）；
+   回合胜率的分母是 `closed_rounds`（已平仓回合，不含未平仓，按 `(symbol, entry, exit)` 去重）。
+   三处缺数据一律给 `null` 而不是 0，年化低于 20 个交易日不给（`annual_note` 说明原因）。
 
 > 待办（拆分时必须一起做）：
 > ① `etf_intents._match_fill` 目前只读 `data/paper/accounts`，ETF 事实账不在那里，

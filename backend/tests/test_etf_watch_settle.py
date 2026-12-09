@@ -170,3 +170,124 @@ def test_settle_does_not_sell_before_hold(monkeypatch):
     assert st["trades_closed"] == 0
     assert st["leg1"]["positions"][0]["remaining"] == 11
     assert "settle_sold" not in out["meta"]
+
+
+# ---------- 日净值与绩效（2026-12-09） ----------
+
+def test_settle_records_closed_round_and_performance(monkeypatch):
+    """到期卖出同时写两件事实：`closed_rounds`（台账）与 `performance`（派生读数）。
+
+    这两件是页面「回合胜率 / 回撤 / 累计收益」的唯一来源 —— 只写 trades_closed 计数
+    时，卖了什么、赚没赚、这一轮持了几天都无从回溯。
+    """
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 21)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    acct = _acct()
+    acct["state"]["defensive"] = {"value": 0.0, "weight": 0.0}
+    out, _ = A.settle(acct, sessions[-1])
+
+    rounds = out["closed_rounds"]
+    assert len(rounds) == 1
+    r = rounds[0]
+    value = round(50485.0 * 0.52 / 0.575, 2)
+    net = round(value * (1 - A.pf.COST), 2)
+    assert r["symbol"] == "512710.SH" and r["exit"] == sessions[-1]
+    assert r["proceeds"] == net
+    # 回合盈亏以净额为准（已扣卖出 6bp）
+    assert r["pnl"] == round(net - 50485.0, 2)
+    assert r["held"] == 20
+
+    perf = out["performance"]
+    assert perf["rounds"] == 1
+    # 这一轮是亏的（0.52 < 0.575 进场价）
+    assert perf["win_rate_pct"] == 0.0
+    assert perf["realized_pnl"] < 0
+    assert perf["avg_holding_days"] == 20.0
+    assert perf["nav_points"] == 2 and perf["nav_from"] == "2026-12-02"
+    # 缺 meta.init：累计收益给 None，不补 0
+    assert perf["total_return_pct"] is None
+
+
+def test_settle_same_day_twice_does_not_duplicate_round(monkeypatch):
+    """同日重跑幂等：回合台账按 (symbol, entry, exit) 去重，不重复计一次卖出。"""
+    monkeypatch.setattr(A, "_etf_closes", lambda asof, syms: {"512710.SH": 0.52})
+    sessions = ["2026-12-04"] + [f"2027-01-{i:02d}" for i in range(1, 21)]
+    monkeypatch.setattr(A, "_sessions_upto", lambda asof: sessions)
+
+    once, _ = A.settle(_acct(), sessions[-1])
+    twice, _ = A.settle(once, sessions[-1])
+    assert len(twice["closed_rounds"]) == 1
+    assert twice["performance"]["rounds"] == 1
+
+
+def test_performance_total_and_drawdown():
+    acct = {
+        "meta": {"init": 100_000.0, "adoption": "2026-11-20"},
+        "asof": "2026-12-04",
+        "state": {"equity": 110_000.0},
+        "equity_tail": [["2026-11-20", 100_000.0], ["2026-11-21", 120_000.0],
+                        ["2026-11-24", 90_000.0], ["2026-12-04", 110_000.0]],
+    }
+    p = A.performance(acct, ["2026-11-20", "2026-11-21", "2026-11-24", "2026-12-04"])
+    assert p["total_return_pct"] == 10.0
+    # 峰值 120,000 → 谷 90,000 = 25%
+    assert p["max_drawdown_pct"] == 25.0
+    assert p["nav_from"] == "2026-11-20" and p["nav_points"] == 4
+    # 4 个交易日 < 20：不给年化，也不给 0
+    assert p["annual_pct"] is None
+    assert "20" in p["annual_note"]
+
+
+def test_performance_annual_needs_enough_sessions():
+    sessions = [f"2026-11-{d:02d}" for d in range(1, 31)]
+    acct = {
+        "meta": {"init": 100_000.0, "adoption": "2026-11-01"},
+        "asof": "2026-11-30",
+        "state": {"equity": 110_000.0},
+        "equity_tail": [["2026-11-01", 100_000.0], ["2026-11-30", 110_000.0]],
+    }
+    p = A.performance(acct, sessions)
+    assert p["sessions"] == 30
+    assert p["annual_pct"] == pytest.approx((1.1 ** (A.TRADING_DAYS_PER_YEAR / 30) - 1) * 100, abs=0.01)
+    assert "annual_note" not in p
+
+
+def test_performance_rounds_stats_and_missing_data():
+    acct = {
+        "meta": {"init": 100_000.0},
+        "asof": "2026-12-04",
+        "state": {"equity": 100_000.0},
+        "equity_tail": [],
+        "closed_rounds": [
+            {"pnl": 1000.0, "held": 20}, {"pnl": -500.0, "held": 20}, {"pnl": 200.0, "held": 18},
+        ],
+    }
+    p = A.performance(acct, [])
+    assert p["rounds"] == 3
+    assert p["win_rate_pct"] == pytest.approx(66.67)
+    # 平均盈利 (1000+200)/2=600 / 平均亏损 500
+    assert p["profit_loss_ratio"] == pytest.approx(1.2)
+    assert p["realized_pnl"] == 700.0
+    assert p["avg_holding_days"] == pytest.approx(19.3)
+    # 没有净值序列：回撤是 None 而不是 0（0 会被读成"没跌过"）
+    assert p["max_drawdown_pct"] is None
+
+    empty = A.performance({**acct, "closed_rounds": []}, [])
+    assert empty["rounds"] == 0 and empty["win_rate_pct"] is None
+    assert empty["realized_pnl"] == 0.0
+
+
+def test_nav_append_caps_and_reports_dropped(monkeypatch):
+    monkeypatch.setattr(A, "NAV_MAX", 3)
+    rows, dropped = A._nav_append(
+        [["2026-01-01", 1.0], ["2026-01-02", 2.0], ["2026-01-03", 2.5]], "2026-01-05", 3.0)
+    assert [r[0] for r in rows] == ["2026-01-02", "2026-01-03", "2026-01-05"]
+    assert dropped == "2026-01-01"
+
+
+def test_nav_append_overwrites_same_day_and_sorts():
+    rows, dropped = A._nav_append([["2026-01-05", 1.0], ["2026-01-02", 2.0]], "2026-01-05", 9.0)
+    assert rows == [["2026-01-02", 2.0], ["2026-01-05", 9.0]]
+    assert dropped is None

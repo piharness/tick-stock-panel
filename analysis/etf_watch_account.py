@@ -45,7 +45,104 @@ ENTRY_CAP = 1.03           # 次日开盘限价 = 信号收盘 ×1.03；改它 =
 ADOPTION = "2026-11-20"      # 启用日前最后一个收盘（账户以全现金存在于该日）
 EQ_TOL = 2.0                 # 恒等式容差：逐项四舍五入到元，最多差 1–2 元
 LEG1_TOL = 1.0               # 腿1 汇总 vs 持仓求和
-SETTLE_TAIL = 6              # --settle 保留的权益点数（引擎重放给 5 个；人工账多留 1）
+NAV_MAX = 2000               # 日权益序列上限（约 8 年交易日）；超了砍最早的并留痕
+ROUNDS_MAX = 400             # 已平仓回合明细上限（6 格 × 每年约 12 轮 ⇒ 约 5.5 年）
+MIN_ANNUAL_SESSIONS = 20     # 低于 20 个交易日不给年化：一个月的日频噪声能撑出 ±30pp
+TRADING_DAYS_PER_YEAR = 244  # A 股年均交易日，年化换算用（不是自然日 365）
+
+
+def _nav_append(tail: list, asof: str, equity: float) -> tuple[list, str | None]:
+    """把当日权益并入日序列：同日覆盖、按日期排序、超上限砍最早的。
+
+    旧实现只留 6 个点（`tail[-SETTLE_TAIL:]`），于是页面能显示「账户权益」却
+    算不出回撤、画不出曲线 —— 「读数 593,080 / 曲线 620,777」这种分家正是
+    曲线停更造成的。上限只是防文件无限增长，不是保留窗口。
+
+    返回 (序列, 被截掉的最早日期)；没截断时第二项为 None。
+    """
+    rows = [[str(d), float(v)] for d, v in (tail or []) if str(d) != str(asof)]
+    rows.append([str(asof), float(equity)])
+    rows.sort(key=lambda r: r[0])          # YYYY-MM-DD 字典序 = 时间序
+    dropped = rows[0][0] if len(rows) > NAV_MAX else None
+    return rows[-NAV_MAX:], dropped
+
+
+def _max_drawdown_pct(values: list[float]) -> float | None:
+    """峰值回撤（0~100 的百分数）。与 `paper.max_drawdown` 同一算法与同一语义
+    （0~1 小数 → 这里乘 100 只为贴合页面刻度），空序列返回 None 而不是 0。"""
+    peak: float | None = None
+    mdd: float | None = None
+    for v in values:
+        if v is None or v <= 0:
+            continue
+        peak = v if peak is None else max(peak, v)
+        dd = (peak - v) / peak
+        mdd = dd if mdd is None else max(mdd, dd)
+    return round(mdd * 100, 2) if mdd is not None else None
+
+
+def performance(account: dict, sessions: list[str] | None = None) -> dict:
+    """账户绩效读数 —— 与 `paper.stats` 同一套口径，输入换成这家账户的两份事实。
+
+    paper 的 stats() 读它自己的 nav/rounds 文件（定版净值 + 成交台账）；本函数读
+    `equity_tail`（日权益）与 `closed_rounds`（已平仓回合）。对齐的是算法不是代码：
+    回撤都是峰值回撤、胜率都是 pnl>0 的回合占比、盈亏比都是平均盈利/平均亏损。
+
+    缺数据一律给 None，不给 0 —— 0 会被读成「平盘」，与「没有样本」是两句话。
+    `max_drawdown_pct` 只覆盖 `nav_from` 之后的窗口（序列首点），不是全历史：
+    2026-12-04 清空事实账时更早的点没有留存，补不回来，只能标窗口。
+    """
+    meta = account.get("meta") or {}
+    st = account.get("state") or {}
+    init = float(meta.get("init") or 0)
+    equity = float(st.get("equity") or 0)
+    asof = str(account.get("asof") or "")
+    since = str(meta.get("adoption") or "")
+    tail = [(str(d), float(v)) for d, v in (account.get("equity_tail") or [])]
+    rounds = [r for r in (account.get("closed_rounds") or []) if r.get("pnl") is not None]
+
+    out: dict = {
+        "init": round(init, 2) if init > 0 else None,
+        "equity": round(equity, 2) if equity > 0 else None,
+        "since": since or None,
+        "asof": asof or None,
+        "nav_from": tail[0][0] if tail else None,
+        "nav_points": len(tail),
+    }
+
+    # 累计收益：分母用 init（纸面账户无出入金，init 就是本金）
+    total = (equity / init - 1) * 100 if init > 0 and equity > 0 else None
+    out["total_return_pct"] = round(total, 2) if total is not None else None
+
+    if sessions is None:
+        sessions = _sessions_upto(asof) if asof else []
+    n = len([d for d in sessions if since and d >= since]) if since else 0
+    out["sessions"] = n or None
+
+    ann = ((equity / init) ** (TRADING_DAYS_PER_YEAR / n) - 1) * 100 \
+        if total is not None and n >= MIN_ANNUAL_SESSIONS else None
+    out["annual_pct"] = round(ann, 2) if ann is not None else None
+    if ann is None:
+        out["annual_note"] = f"样本 {n} 个交易日 < {MIN_ANNUAL_SESSIONS}，不给年化"
+
+    out["max_drawdown_pct"] = _max_drawdown_pct([v for _, v in tail])
+
+    # 回合统计：分母是「已平仓回合」，未平仓不计（paper 同款）
+    wins = [r for r in rounds if float(r["pnl"]) > 0]
+    losses = [r for r in rounds if float(r["pnl"]) <= 0]
+    avg_win = sum(float(r["pnl"]) for r in wins) / len(wins) if wins else 0.0
+    avg_loss = abs(sum(float(r["pnl"]) for r in losses) / len(losses)) if losses else 0.0
+    holds = [float(r["held"]) for r in rounds if r.get("held") is not None]
+    out.update(
+        # 字段名与 `paper.stats` 一一对应，只给百分比加 `_pct` 后缀标明单位：
+        # paper 的 max_drawdown 是 0~1 小数，这里直接给百分数，同名会误读。
+        rounds=len(rounds),
+        win_rate_pct=round(len(wins) / len(rounds) * 100, 2) if rounds else None,
+        profit_loss_ratio=round(avg_win / avg_loss, 2) if avg_loss else None,
+        avg_holding_days=round(sum(holds) / len(holds), 1) if holds else None,
+        realized_pnl=round(sum(float(r["pnl"]) for r in rounds), 2),
+    )
+    return out
 
 
 def state_errors(state: dict) -> list[str]:
@@ -149,9 +246,16 @@ def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
             p["remaining"] = 0
             p["exit_ret"] = (round(value / float(p.get("cost") or 1) - 1, 4)
                              if p.get("cost") else None)
-            sold_info.append(dict(industry=p.get("industry"), symbol=p.get("symbol"),
-                                  entry=p.get("entry"), exit=asof, cost=p.get("cost"),
-                                  value=value, proceeds=net))
+            cost = float(p.get("cost") or 0)
+            sold_info.append({
+                "industry": p.get("industry"), "symbol": p.get("symbol"),
+                "entry": p.get("entry"), "exit": asof, "held": held,
+                "cost": round(cost, 2), "proceeds": net,
+                # 回合盈亏以**净额**为准（已扣卖出 6bp）：页面读的是「这个回合赚没赚」，
+                # 用未扣成本的市值会把 12bp 的往返成本算成利润。
+                "pnl": round(net - cost, 2) if cost > 0 else None,
+                "ret_pct": round((net / cost - 1) * 100, 2) if cost > 0 else None,
+            })
         else:
             p["held"] = held
             p["remaining"] = hold - held
@@ -172,14 +276,31 @@ def settle(account: dict, asof: str) -> tuple[dict, list[str]]:
     st["defensive"] = dict(defensive, value=round(dv, 0),
                            weight=round(dv / equity, 3) if equity else 0)
 
-    tail = [row for row in tail if row[0] != asof]  # 同日重跑不重复追加
-    tail.append([asof, st["equity"]])
-    out["equity_tail"] = tail[-SETTLE_TAIL:]
+    # 日序列保留全量：只留末几个点就算不出回撤、画不出曲线（旧实现留 6 个）。
+    nav_rows, dropped = _nav_append(out.get("equity_tail"), asof, st["equity"])
+    out["equity_tail"] = nav_rows
+    if dropped:
+        out.setdefault("meta", {})["nav_dropped_from"] = dropped
+
+    # 已平仓回合：append-only，按 (symbol, entry, exit) 去重 —— 同日重跑幂等。
+    # 这是唯一能算胜率的台账：positions 只回答「还持有什么」，卖出后什么都不留。
+    rounds = list(out.get("closed_rounds") or [])
+    known = {(r.get("symbol"), r.get("entry"), r.get("exit")) for r in rounds}
+    for s in sold_info:
+        key = (s.get("symbol"), s.get("entry"), s.get("exit"))
+        if key in known:
+            continue
+        known.add(key)
+        rounds.append(s)
+    out["closed_rounds"] = rounds[-ROUNDS_MAX:]
+
     out["asof"] = asof
     out["meta"]["settled_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     out["meta"]["settle_asof"] = asof
     if sold_info:
         out["meta"]["settle_sold"] = sold_info
+    # 绩效读数是派生量，跟着事实账一起写 —— 页面只读 account.json，不在前端重算。
+    out["performance"] = performance(out, days)
     return out, stale
 
 
@@ -383,6 +504,12 @@ def main() -> None:
               f" + 腿1 {float((st['leg1'] or {}).get('value') or 0):,.0f}"
               f"（{len((st['leg1'] or {}).get('positions') or [])} 条）")
         print(f"  equity_tail 末点 → {out['equity_tail'][-1]}")
+        perf = out.get("performance") or {}
+        win, mdd, ann = perf.get("win_rate_pct"), perf.get("max_drawdown_pct"), perf.get("annual_pct")
+        print(f"  绩效：累计 {perf.get('total_return_pct') or 0:+.2f}%"
+              f" / 年化 {'—' if ann is None else f'{ann:+.2f}%'}"
+              f" / 回撤 {'—' if mdd is None else f'{mdd:.2f}%'}"
+              f" / 回合 {perf.get('rounds', 0)}（胜率 {'—' if win is None else f'{win:.1f}%'}）")
         for sold in (out.get("meta") or {}).get("settle_sold") or []:
             print(f"  到期卖出 {sold['symbol']}（{sold['industry']}）{sold['entry']} 进场 · "
                   f"市值 {sold['value']:,.0f} · 净额 {sold['proceeds']:,.0f} → 国债")
@@ -465,11 +592,17 @@ def main() -> None:
             "trades_closed": len(r["trades"]),
         },
         "instructions": instructions,
-        "equity_tail": [[str(t.date()), round(float(v), 0)] for t, v in r["equity"].tail(5).items()],
+        # 日权益全量（上限 NAV_MAX）：页面靠它算回撤/画曲线，不再只留 5 个点。
+        "equity_tail": [[str(t.date()), round(float(v), 0)]
+                        for t, v in r["equity"].tail(NAV_MAX).items()],
+        # 回合台账沿用事实账、不由重放覆盖：重放重算的是持仓与净值，
+        # 「历史上真实成交过的回合」是台账，两者混写会让胜率变成引擎口径。
+        "closed_rounds": list(prev.get("closed_rounds") or []),
     }
     errs = state_errors(out["state"])
     if errs:
         raise SystemExit("账户快照自检失败（不写盘）：\n  - " + "\n  - ".join(errs))
+    out["performance"] = performance(out, [str(t.date()) for t in sessions])
     OUT.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
     print(f"写入 {OUT.relative_to(ROOT)}  asof={out['asof']}")
     print(f"权益 {eq:,.0f} = 现金 {out['state']['cash']:,.0f} + 债券 {out['state']['defensive']['value']:,.0f}"

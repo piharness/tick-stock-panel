@@ -8110,11 +8110,40 @@ export interface EtfStrategyPosition {
   remaining: number | null
 }
 
+/** 账户绩效：产地是 `analysis/etf_watch_account.py` 写进 account.json 的 performance，
+ *  `etf_strategy.plan` 只透传。带 `*_pct` 后缀的都是百分数（-0.32 = −0.32%）；
+ *  缺样本一律 null —— 页面显示「—」，不要补 0（0 会被读成"平盘"）。 */
+export interface EtfAccountPerf {
+  init: number | null
+  equity: number | null
+  /** 账户启用日（meta.adoption）：累计收益的分母从这里算。 */
+  since: string | null
+  asof: string | null
+  /** 日权益序列起点：回撤只在这个窗口内有效，更早的点没有留存。 */
+  nav_from: string | null
+  nav_points: number
+  total_return_pct: number | null
+  /** 启用日 → asof 的交易日数。 */
+  sessions: number | null
+  annual_pct: number | null
+  /** 年化缺席的原因（样本不足），给页面显示依据。 */
+  annual_note?: string
+  max_drawdown_pct: number | null
+  /** 已平仓回合数（不是持仓数）。 */
+  rounds: number
+  win_rate_pct: number | null
+  profit_loss_ratio: number | null
+  avg_holding_days: number | null
+  realized_pnl: number
+}
+
 export interface EtfStrategyPlan {
   version: string
   error?: string
   identity?: { policy: string; contract: string; account_asof: string | null }
   budget: EtfStrategyBudget
+  /** 账户绩效（累计/年化/回撤/回合胜率）；老账户没有这个字段时为 null。 */
+  account_perf?: EtfAccountPerf | null
   positions?: EtfStrategyPosition[]
   defensive?: { value: number; weight: number | null }
   orders: EtfStrategyOrder[]

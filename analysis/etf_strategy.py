@@ -229,6 +229,10 @@ def plan(layer: dict, pool: list[dict], account: dict, *,
             intents_asof=(intents or {}).get("asof"),
         ),
         budget=bud,
+        # 账户绩效（累计/年化/回撤/回合胜率）：产地是 `etf_watch_account.py` 写进
+        # account.json 的 `performance`，这里只透传。页面不在前端重算 —— 同一件事
+        # 两处算必然分家；历史账户缺这个字段时返回 None，页面显示「—」而不是 0。
+        account_perf=(account or {}).get("performance"),
         positions=[dict(industry=p.get("industry"), symbol=p.get("symbol"),
                         value=round(float(p.get("value") or 0), 2),
                         cost=round(float(p.get("cost") or 0), 2),

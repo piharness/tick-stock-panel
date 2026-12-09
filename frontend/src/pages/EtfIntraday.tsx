@@ -34,6 +34,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Clock, Loader2, RefreshCw } from 'lucide-react'
 import {
   api,
+  type EtfAccountPerf,
   type EtfIntentRow,
   type EtfIntradayLayerRule,
   type EtfIntradayMapRow,
@@ -49,7 +50,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
-  Badge, Button, Callout, Dot, Label, PageFrame, Panel, SectionHeading, StatStrip, Tabs,
+  Badge, Button, Callout, Dot, Label, PageFrame, Panel, SectionHeading, Stat, StatStrip, Tabs,
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
@@ -393,6 +394,61 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
         </div>
       </div>
     </Panel>
+  )
+}
+
+// ---------- 账户绩效（账面表现，不是今日判定） ----------
+/**
+ * 为什么单列一条、不并进「六格容量」：格位回答「今天还能不能开」，绩效回答
+ * 「这套规则跑到今天值不值」。混在一张读数带里，读者会用当日开格数解释累计收益。
+ *
+ * 四个数字都不在前端算 —— `analysis/etf_watch_account.py` 写进 account.json，
+ * `etf_strategy.plan` 透传。缺样本一律显「—」：补 0 会被读成"平盘"，与"没有样本"
+ * 是两句话。回撤必须带窗口（nav_from）：2026-12-04 清空事实账时更早的净值没留存，
+ * 那段补不回来，只能标出「从哪天起」。
+ */
+function PerfBand({ perf }: { perf?: EtfAccountPerf | null }) {
+  if (!perf) return null
+  const total = perf.total_return_pct
+  const ann = perf.annual_pct
+  const win = perf.win_rate_pct
+  const tone = (v: number | null, neutral: 'muted' | 'warn' = 'muted') =>
+    v == null ? neutral : v > 0 ? 'bull' : v < 0 ? 'bear' : 'neutral'
+  return (
+    <div className="grid gap-x-5 gap-y-3 border-t border-border pt-3 sm:grid-cols-2 xl:grid-cols-4">
+      <Stat
+        label="账户累计"
+        size="sm"
+        value={total == null ? '—' : `${total > 0 ? '+' : ''}${total.toFixed(2)}%`}
+        tone={tone(total)}
+        sub={perf.since ? `自 ${perf.since} · ${perf.sessions ?? '—'} 个交易日` : '缺启用日'}
+      />
+      <Stat
+        label="年化"
+        size="sm"
+        value={ann == null ? '—' : `${ann > 0 ? '+' : ''}${ann.toFixed(2)}%`}
+        tone={tone(ann)}
+        // 年化缺席时把依据说出来（样本几天），而不是留一个空白让人以为是 0
+        sub={ann == null ? perf.annual_note ?? '样本不足' : '几何年化 · 按交易日折算'}
+      />
+      <Stat
+        label="最大回撤"
+        size="sm"
+        value={perf.max_drawdown_pct == null ? '—' : `−${perf.max_drawdown_pct.toFixed(2)}%`}
+        tone={perf.max_drawdown_pct == null ? 'muted' : 'warn'}
+        sub={perf.nav_from ? `净值 ${perf.nav_from} 起 · ${perf.nav_points} 个点` : '无净值序列'}
+      />
+      <Stat
+        label="已平仓回合"
+        size="sm"
+        value={perf.rounds}
+        sub={
+          win == null
+            ? '尚无平仓回合'
+            : `胜率 ${win.toFixed(1)}%${perf.profit_loss_ratio == null ? '' : ` · 盈亏比 ${perf.profit_loss_ratio.toFixed(2)}`}`
+        }
+      />
+    </div>
   )
 }
 
@@ -989,6 +1045,7 @@ function TodayView({ d, acct, prereg, vol, holdings, onPreview }: {
   return (
     <div className="space-y-6">
       <DecisionBar d={d} acct={acct} />
+      <PerfBand perf={plan?.account_perf} />
       <LedgerBand acct={acct} />
 
       {bud?.frozen && !pending && (

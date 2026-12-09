@@ -311,8 +311,16 @@ def buy_fee(qty: int, price: float, commission_pct: float) -> float:
     return round(max(qty * price * commission_pct, MIN_COMMISSION), 2)
 
 
-def sell_fee(qty: int, price: float, commission_pct: float, stamp_tax_pct: float) -> float:
-    return round(max(qty * price * commission_pct, MIN_COMMISSION) + qty * price * stamp_tax_pct, 2)
+def sell_fee(qty: int, price: float, commission_pct: float, stamp_tax_pct: float,
+             asset_type: str = "stock") -> float:
+    """卖出费用。ETF（场内基金）免印花税。
+
+    2026-12-09 前不区分资产类型：纯 ETF 账户只能靠把 `stamp_tax_pct` 手动设 0 绕过，
+    股票 + ETF 混持仓的账户则无处表达（同一账户只有一个印花税率）。这不是费率参数
+    问题，是费用模型少了资产类型这个维度 —— 6bp/边 的策略被收千 1 卖出，读数会假。
+    """
+    stamp = 0.0 if asset_type == "etf" else stamp_tax_pct
+    return round(max(qty * price * commission_pct, MIN_COMMISSION) + qty * price * stamp, 2)
 
 
 # ── 涨跌停 (纯函数, 金融口径须测试) ─────────────────────
@@ -692,7 +700,8 @@ def _fill_order(data_dir: Path, order: dict, raw_price: float, day: str, account
             _queue_or_expire(data_dir, order, acc, f"触及跌停 {down} 卖不出 (模拟)", account_id)
             return None
 
-    fee = buy_fee(qty, price, acc["commission_pct"]) if side == "buy" else sell_fee(qty, price, acc["commission_pct"], acc["stamp_tax_pct"])
+    fee = (buy_fee(qty, price, acc["commission_pct"]) if side == "buy"
+           else sell_fee(qty, price, acc["commission_pct"], acc["stamp_tax_pct"], asset_type))
     gross = qty * price
     if side == "buy":
         if gross + fee > float(acc["cash"]) + 1e-6:

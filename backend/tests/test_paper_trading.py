@@ -60,6 +60,22 @@ def test_fees_min_commission_and_stamp_tax_sell_only():
     assert paper.buy_fee(10000, 10.0, 0.001) == 100.0
 
 
+def test_etf_sell_fee_excludes_stamp_tax():
+    """ETF（场内基金）卖出免印花税 —— 费用模型必须带资产类型维度。
+
+    修复前 `sell_fee` 只有 4 个参数，一律收 stamp_tax_pct：纯 ETF 账户只能靠把
+    账户参数手动设 0 绕过，股票 + ETF 混持仓的账户无处表达。对 6bp/边的策略，
+    千 1 的卖出印花税是每边 16 倍的费率错误。
+    """
+    fee_etf = paper.sell_fee(10000, 10.0, 0.00025, 0.001, "etf")
+    fee_stock = paper.sell_fee(10000, 10.0, 0.00025, 0.001, "stock")
+    # 佣金 25 元；ETF 不再加 10万 x 千1 = 100 元
+    assert fee_etf == 25.0
+    assert fee_stock == 25.0 + 100.0
+    # 缺省仍是股票口径（存量调用点/历史账户不因新增参数改变行为）
+    assert paper.sell_fee(10000, 10.0, 0.00025, 0.001) == fee_stock
+
+
 def test_slippage_direction_adverse():
     assert paper.apply_slippage(10.0, "buy", 5) > 10.0
     assert paper.apply_slippage(10.0, "sell", 5) < 10.0
@@ -140,6 +156,39 @@ def test_cancel_pending_only(tmp_path, monkeypatch):
     assert err is None and cancelled["status"] == "cancelled"
     _, err = paper.cancel_order(tmp_path, order["id"])
     assert "不可撤销" in err
+
+
+def test_etf_fill_fee_uses_asset_type_at_settlement(tmp_path, monkeypatch):
+    """端到端：ETF 卖出成交的 fee 不含印花税 —— 证明撮合调用点也传了资产类型。
+
+    只打桩 `read_daily_bar`：不依赖真实行情分区也能走完 next_open 撮合。
+    """
+    day = date(2026, 9, 24)
+    monkeypatch.setattr(paper, "cn_today", lambda: day)
+    monkeypatch.setattr(paper, "read_daily_bar",
+                        lambda *a, **k: {"open": 4.0, "high": 4.0, "low": 4.0, "close": 4.0})
+    paper.create_account(tmp_path, 1_000_000.0)
+
+    buy, err = paper.create_order(tmp_path, "510300.SH", "buy", qty=10000,
+                                  order_type="next_open", asset_type="etf", ref_price=4.0)
+    assert err is None
+    paper.settle_day(tmp_path, day.isoformat())
+    assert paper.get_order(tmp_path, buy["id"])["status"] == "filled"
+
+    # T+1：卖单必须在次日创建（可卖数量按 lot.date < today 推导）
+    monkeypatch.setattr(paper, "cn_today", lambda: day + timedelta(days=1))
+    sell, err = paper.create_order(tmp_path, "510300.SH", "sell", qty=10000,
+                                   order_type="next_open", asset_type="etf")
+    assert err is None
+    paper.settle_day(tmp_path, (day + timedelta(days=1)).isoformat())
+    got = paper.get_order(tmp_path, sell["id"])
+    assert got["status"] == "filled"
+    # 费用只有佣金（> 最低 5 元），没有印花税
+    expected = round(max(10000 * got["fill_price"] * paper.DEFAULT_COMMISSION_PCT,
+                         paper.MIN_COMMISSION), 2)
+    assert got["fees"] == pytest.approx(expected)
+    # 按股票口径会多 10万 x 千1 ≈ 40 元，这一条把"漏传 asset_type"钉死
+    assert got["fees"] < expected + 10000 * got["fill_price"] * paper.DEFAULT_STAMP_TAX_PCT * 0.5
 
 
 # ── 撮合流程 ────────────────────────────────────────────
