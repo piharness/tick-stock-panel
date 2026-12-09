@@ -1274,7 +1274,7 @@ function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatch
     },
     {
       rule: '仓位',
-      now: '权益 / 6 一格，最多 6 格，剩余买 511010 国债',
+      now: '权益 / 6 一格，最多 6 格，剩余做 GC001 逆回购（万 0.1/天）',
       why: base20
         ? `JB0 回放（按日盯市、含未平仓）年化 ${pct1(base20.ann)} / MDD ${pct1(base20.mdd)} / 最差 20 日 ${pct1(base20.worst20)}`
           + `；档位仓位在 6 个候选时合计 240%，装不下`
@@ -1326,7 +1326,7 @@ function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatch
   return (
     <div className="space-y-6">
       <Callout tone="accent" icon={Clock}>
-        <b>只有一个策略：JB0。六格等权、固定 20 个交易日、剩余资金买国债。</b>
+        <b>只有一个策略：JB0。六格等权、固定 20 个交易日、剩余资金做 GC001 逆回购。</b>
         它和账户（<code className="text-[11px]">data/etf_watch/account.json</code>）跑同一套规则；
         页面的「档位」只表达期望持有期，仓位由「还剩几格」决定。
         <span className="mt-1 block text-muted">
