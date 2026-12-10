@@ -1,0 +1,174 @@
+{
+  "_meta": {
+    "window": "2015-01-05~2026-11-17",
+    "symbols": 20,
+    "industries": 20,
+    "flex_max": 3,
+    "cost_oneway": 5e-05,
+    "note": "先跌后涨推进，对多头有利，属上界"
+  },
+  "by_step": {
+    "0.01": {
+      "n": 20,
+      "hold_mult": 4.28,
+      "hold_ann_pct": 28.27,
+      "grid_up_mult": 25.16,
+      "grid_up_ann_pct": 73.72,
+      "grid_dn_mult": 22.96,
+      "grid_dn_ann_pct": 71.02,
+      "diff_up_pp": 45.45,
+      "diff_dn_pp": 42.74,
+      "trades_per_year": 474.0
+    },
+    "0.015": {
+      "n": 20,
+      "hold_mult": 4.28,
+      "hold_ann_pct": 28.27,
+      "grid_up_mult": 30.94,
+      "grid_up_ann_pct": 79.98,
+      "grid_dn_mult": 28.4,
+      "grid_dn_ann_pct": 77.36,
+      "diff_up_pp": 51.71,
+      "diff_dn_pp": 49.09,
+      "trades_per_year": 413.0
+    },
+    "0.02": {
+      "n": 20,
+      "hold_mult": 4.28,
+      "hold_ann_pct": 28.27,
+      "grid_up_mult": 33.66,
+      "grid_up_ann_pct": 82.6,
+      "grid_dn_mult": 30.34,
+      "grid_dn_ann_pct": 79.38,
+      "diff_up_pp": 54.32,
+      "diff_dn_pp": 51.11,
+      "trades_per_year": 367.0
+    },
+    "0.03": {
+      "n": 20,
+      "hold_mult": 4.28,
+      "hold_ann_pct": 28.27,
+      "grid_up_mult": 32.01,
+      "grid_up_ann_pct": 81.03,
+      "grid_dn_mult": 29.65,
+      "grid_dn_ann_pct": 78.67,
+      "diff_up_pp": 52.76,
+      "diff_dn_pp": 50.4,
+      "trades_per_year": 256.0
+    },
+    "0.05": {
+      "n": 20,
+      "hold_mult": 4.28,
+      "hold_ann_pct": 28.27,
+      "grid_up_mult": 28.08,
+      "grid_up_ann_pct": 77.02,
+      "grid_dn_mult": 27.53,
+      "grid_dn_ann_pct": 76.42,
+      "diff_up_pp": 48.74,
+      "diff_dn_pp": 48.14,
+      "trades_per_year": 160.0
+    }
+  },
+  "by_symbol_step2": {
+    "公用环保": {
+      "grid": 5.54,
+      "hold": 4.38,
+      "trades": 176
+    },
+    "计算机": {
+      "grid": 8.1,
+      "hold": 4.33,
+      "trades": 379
+    },
+    "农业": {
+      "grid": 2.91,
+      "hold": 3.57,
+      "trades": 59
+    },
+    "传媒": {
+      "grid": 4.45,
+      "hold": 3.94,
+      "trades": 201
+    },
+    "化工": {
+      "grid": 3.98,
+      "hold": 3.67,
+      "trades": 129
+    },
+    "消费": {
+      "grid": 107.98,
+      "hold": 5.32,
+      "trades": 5163
+    },
+    "医药": {
+      "grid": 103.98,
+      "hold": 4.42,
+      "trades": 6007
+    },
+    "地产基建": {
+      "grid": 59.59,
+      "hold": 3.42,
+      "trades": 7555
+    },
+    "有色": {
+      "grid": 5.51,
+      "hold": 4.28,
+      "trades": 266
+    },
+    "军工": {
+      "grid": 5.98,
+      "hold": 3.94,
+      "trades": 347
+    },
+    "银行": {
+      "grid": 58.03,
+      "hold": 4.82,
+      "trades": 3940
+    },
+    "券商": {
+      "grid": 7.45,
+      "hold": 3.98,
+      "trades": 385
+    },
+    "煤炭钢铁": {
+      "grid": 66.86,
+      "hold": 5.35,
+      "trades": 3077
+    },
+    "电新": {
+      "grid": 4.08,
+      "hold": 3.65,
+      "trades": 205
+    },
+    "通信": {
+      "grid": 108.53,
+      "hold": 5.18,
+      "trades": 8875
+    },
+    "汽车": {
+      "grid": 5.51,
+      "hold": 4.08,
+      "trades": 217
+    },
+    "交运": {
+      "grid": 6.27,
+      "hold": 4.12,
+      "trades": 231
+    },
+    "石油": {
+      "grid": 4.49,
+      "hold": 4.31,
+      "trades": 76
+    },
+    "机械": {
+      "grid": 6.13,
+      "hold": 3.82,
+      "trades": 391
+    },
+    "电子": {
+      "grid": 97.85,
+      "hold": 5.04,
+      "trades": 5227
+    }
+  }
+}
