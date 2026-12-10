@@ -22,12 +22,14 @@ v2 把「+1.5% 卖」「间距 2%」「3 档」写成常数，但没有一处说
 要面对逆向选择）。**窄目标的绝对收益不可信，只可信曲线形状**；≥1% 的目标偏差小得多。
 
 用法：python analysis/_diag_t_harvest_sweep.py
+六载体含底仓对照：python analysis/_diag_t_harvest_sweep.py --carriers-h2
 """
 
 from __future__ import annotations
 
 import json
 import statistics
+import sys
 from pathlib import Path
 
 import polars as pl
@@ -37,6 +39,15 @@ DATA = ROOT / "data"
 OUT = DATA / "_diag_t_harvest_sweep.json"
 
 SYMBOLS = ["512400.SH", "515220.SH", "512200.SH", "159819.SZ"]
+CARRIERS_H2 = {
+    "513310.SH": "中韩半导体",
+    "588000.SH": "科创50",
+    "515220.SH": "煤炭钢铁",
+    "512100.SH": "中证1000",
+    "159915.SZ": "创业板",
+    "512400.SH": "有色",
+}
+CARRIER_OUT = DATA / "_diag_t_harvest_carriers_h2.json"
 TARGETS = [0.006, 0.008, 0.010, 0.012, 0.015, 0.020, 0.025, 0.030]
 SPACINGS = [0.010, 0.015, 0.020, 0.030]
 TIME_STOPS = [0, 5, 10, 20]  # 0 = 不设时间止损
@@ -60,7 +71,7 @@ def load(sym: str) -> list[dict]:
 
 
 def add_screen(bars: list[dict]) -> None:
-    """与 v2 §5 同口径的准入，写进每根 bar 的 ok 字段；另算趋势过滤位。"""
+    """复核文档 §2.6b 的四条用户筛选；不等同于 v2 全部五条门槛。"""
     for i, b in enumerate(bars):
         prev = bars[i - 1]["close"] if i else b["close"]
         b["amp"] = (b["high"] - b["low"]) / prev
@@ -200,6 +211,171 @@ def three_slots(bars: list[dict], g: float, spacing: float, time_stop: int = 0, 
     }
 
 
+def load_many(symbols: list[str]) -> dict[str, list[dict]]:
+    """一次批量扫描六只 ETF，避免容器挂载盘上逐分区打开文件。"""
+    path = (DATA / "kline_etf_daily" / "date=*" / "part.parquet").as_posix()
+    df = (pl.scan_parquet(path, hive_partitioning=True)
+          .filter(pl.col("symbol").is_in(symbols))
+          .select(["symbol", "date", "high", "low", "close", "volume", "amount"])
+          .sort(["symbol", "date"])
+          .collect())
+    bars = {sym: [] for sym in symbols}
+    for row in df.to_dicts():
+        row["date"] = str(row["date"])
+        bars[row["symbol"]].append(row)
+    missing = [sym for sym, rows in bars.items() if not rows]
+    if missing:
+        raise ValueError(f"ETF 日线缺失: {missing}")
+    return bars
+
+
+def base_t_account(bars: list[dict], start: str, end: str, key: str = "ok",
+                   target_g: float = 0.015, spacing: float = 0.02) -> dict:
+    """25% 底仓 + 三个 25% 固定预算档，全部按初始总资金记账。
+
+    收盘入场是旧表沿用的理想化代理，因此即使载体实际支持 T+0，也不可能在
+    同一根日线的收盘买入后再卖；所有档位统一从次一交易日起判目标价成交。
+    「在途最大浮亏」是日终未平仓档位中 price/entry-1 的历史最小值，不是账户回撤。
+    """
+    fee = COST / 2  # COST 是双边万 1；买、卖各万 0.5，分别过现金账。
+    idx = [i for i, b in enumerate(bars) if start <= b["date"] <= end]
+    if not idx:
+        raise ValueError(f"空回测窗口: {start}..{end}")
+    first, last = idx[0], idx[-1]
+    base_cost = 0.25 * (1 + fee)
+    base_units = 0.25 / bars[first]["close"]
+    cash = 1.0 - base_cost
+    slots: list[dict] = []
+    realized_t = 0.0
+    holds: list[int] = []
+    entries = 0
+    max_slots = 0
+    full_slot_days = 0
+    worst_open = 0.0
+    worst_open_date = None
+    curve: list[float] = []
+    peak = 0.0
+    max_account_dd = 0.0
+    min_cash = cash
+
+    for i in idx:
+        b = bars[i]
+        sold = False
+        for k in reversed(range(len(slots))):
+            slot = slots[k]
+            # 收盘买入后当日已无交易时段；统一次日才判出场。
+            if i <= slot["entry_i"] or b["high"] < slot["target"]:
+                continue
+            proceeds = slot["units"] * slot["target"] * (1 - fee)
+            cash += proceeds
+            realized_t += proceeds - slot["cost"]
+            holds.append(i - slot["entry_i"])
+            slots.pop(k)
+            sold = True
+
+        if not sold and len(slots) < 3 and b[key]:
+            spaced = not slots or b["close"] <= slots[-1]["entry"] * (1 - spacing)
+            if spaced:
+                allocation = min(0.25, cash / (1 + fee))
+                if allocation > 1e-9:
+                    cost = allocation * (1 + fee)
+                    cash -= cost
+                    slots.append({
+                        "entry": b["close"], "entry_i": i, "entry_date": b["date"],
+                        "units": allocation / b["close"], "cost": cost,
+                        "target": ceil_tick(b["close"] * (1 + target_g)),
+                    })
+                    entries += 1
+        min_cash = min(min_cash, cash)
+        max_slots = max(max_slots, len(slots))
+        full_slot_days += int(len(slots) == 3)
+        if slots:
+            daily_worst = min(b["close"] / s["entry"] - 1 for s in slots)
+            if daily_worst < worst_open:
+                worst_open = daily_worst
+                worst_open_date = b["date"]
+        equity = cash + base_units * b["close"] + sum(s["units"] * b["close"] for s in slots)
+        curve.append(equity)
+        peak = max(peak, equity)
+        max_account_dd = max(max_account_dd, 1 - equity / peak)
+
+    close = bars[last]["close"]
+    base_value = base_units * close
+    open_value = sum(s["units"] * close for s in slots)
+    open_cost = sum(s["cost"] for s in slots)
+    base_pnl = base_value - base_cost
+    unrealized_t = open_value - open_cost
+    equity = cash + base_value + open_value
+    total_return = equity - 1.0
+    # 会计恒等式必须逐分毫不差地闭合，防止把 β 或在途库存漏出净值。
+    assert abs(total_return - (base_pnl + realized_t + unrealized_t)) < 1e-10
+    assert min_cash >= -1e-10
+    return {
+        "start": bars[first]["date"], "end": bars[last]["date"], "days": len(idx),
+        "screen_days": sum(bool(bars[i][key]) for i in idx),
+        "net_return": total_return,
+        "base_contribution": base_pnl,
+        "t_realized_contribution": realized_t,
+        "t_unrealized_contribution": unrealized_t,
+        "base_buy_hold_return": close / bars[first]["close"] - 1,
+        "max_inflight_loss": worst_open,
+        "max_inflight_loss_date": worst_open_date,
+        "max_account_drawdown": max_account_dd,
+        "entries": entries, "closed_trips": len(holds),
+        "median_hold": statistics.median(holds) if holds else None,
+        "max_open_slots": max_slots, "full_slot_days": full_slot_days,
+        "final_open_slots": len(slots), "final_cash": cash,
+        "amount_unit_ratio_median": statistics.median(
+            bars[i]["amount"] / (bars[i]["volume"] * bars[i]["close"])
+            for i in idx if bars[i]["volume"] and bars[i]["close"]
+        ),
+        "open_positions": [{
+            "entry_date": s["entry_date"], "entry": s["entry"],
+            "close": close, "floating": close / s["entry"] - 1,
+        } for s in slots],
+    }
+
+
+def run_carrier_h2() -> None:
+    """六载体同窗口、同筛选、含底仓的账户级对照；不读写任何生产账户。"""
+    all_bars = load_many(list(CARRIERS_H2))
+    rows = []
+    for sym, name in CARRIERS_H2.items():
+        bars = all_bars[sym]
+        add_screen(bars)
+        metrics = base_t_account(bars, "2026-07-01", "2026-12-09")
+        if metrics["days"] != 110:
+            raise ValueError(f"{sym} H2 窗口应为 110 日，实际 {metrics['days']}")
+        rows.append({"symbol": sym, "name": name, **metrics})
+    rows.sort(key=lambda r: (-r["net_return"], -r["max_inflight_loss"], r["symbol"]))
+    result = {
+        "meta": {
+            "window": "2026-07-01..2026-12-09（底仓也在 12-09 估值）",
+            "data": "data/kline_etf_daily；原始市价；成交额/(成交量手×收盘价)≈100",
+            "screen": "价格≥1；20日振幅中位≥2%；距可得250日高点≤−20%；20日均额≥1亿",
+            "screen_boundary": "复核文档四条用户筛选，不含 v2 的滚动20笔出清门槛",
+            "execution": "收盘买入；次日起 high>=ceil_tick(entry×1.015) 卖出；卖出当日不回买",
+            "account": "初始资金1；25%底仓 + 三个各25%固定预算档；加档间距2%；三档停买",
+            "fee": "买、卖各0.005%（双边0.01%）；未平仓按12-09收盘盯市，不预扣卖出费",
+            "risk": "在途最大浮亏=日终未平仓单档 price/entry-1 最小值；账户最大回撤另列",
+            "t0_boundary": "513310 与其他载体使用同一次日出场代理，不计 T+0 制度红利",
+            "lookback_boundary": "本地序列始于2025-11-04，H2 前段的250日高点使用当时可得历史",
+        },
+        "rows": rows,
+    }
+    CARRIER_OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{'代码':<10} {'名称':<8} {'净收益':>8} {'在途浮亏':>9} {'账户回撤':>9} "
+          f"{'底仓贡献':>9} {'T已实现':>8} {'T未实现':>8} {'买/平':>7} {'末档':>4} {'筛选日':>5}")
+    for r in rows:
+        print(f"{r['symbol']:<10} {r['name']:<8} {r['net_return']*100:7.2f}% "
+              f"{r['max_inflight_loss']*100:8.2f}% {r['max_account_drawdown']*100:8.2f}% "
+              f"{r['base_contribution']*100:8.2f}% {r['t_realized_contribution']*100:7.2f}% "
+              f"{r['t_unrealized_contribution']*100:7.2f}% "
+              f"{r['entries']:3d}/{r['closed_trips']:<3d} {r['final_open_slots']:4d} "
+              f"{r['screen_days']:5d}")
+    print(f"\nwrote {CARRIER_OUT}")
+
+
 def main() -> None:
     result: dict = {
         "meta": {"cost": COST, "note": "daily-high fill proxy; narrow targets optimistic"},
@@ -238,7 +414,7 @@ def main() -> None:
         for g in TARGETS:
             m = result["target_scan"][sym][f"{g:.3f}"]
             print(f"{g*100:5.1f}% {m['trips']:5d} {m['total']*100:8.1f}% {m['ann']*100:8.1f}% "
-                  f"{str(m['med_hold']):>9} {m['stuck']:5d} {m['max_dd']*100:8.1f}% {m['busy']:6.2f}")
+                  f"{m['med_hold']!s:>9} {m['stuck']:5d} {m['max_dd']*100:8.1f}% {m['busy']:6.2f}")
         print(f"--- {sym} 三槽间距（g=1.5%）")
         for sp in SPACINGS:
             m = result["spacing_scan"][sym][f"{sp:.3f}"]
@@ -264,4 +440,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if "--carriers-h2" in sys.argv:
+        run_carrier_h2()
+    else:
+        main()
