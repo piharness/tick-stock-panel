@@ -1,0 +1,211 @@
+{
+  "_meta": {
+    "window": "2015-01-05~2026-12-09",
+    "symbols": 717,
+    "up": 0.04,
+    "dn": -0.02
+  },
+  "event_study": [
+    {
+      "n": 7485,
+      "back_down": 74.3,
+      "back_up": 74.3,
+      "med_low": -1.99,
+      "med_high": 2.61,
+      "med_end": 0.0,
+      "mean_end_bp": 16.4,
+      "event": "涨>4%",
+      "h": 5
+    },
+    {
+      "n": 7141,
+      "back_down": 81.2,
+      "back_up": 79.3,
+      "med_low": -3.6,
+      "med_high": 4.06,
+      "med_end": -0.19,
+      "mean_end_bp": 52.7,
+      "event": "涨>4%",
+      "h": 10
+    },
+    {
+      "n": 7078,
+      "back_down": 86.6,
+      "back_up": 84.2,
+      "med_low": -6.01,
+      "med_high": 6.04,
+      "med_end": -0.85,
+      "mean_end_bp": -2.6,
+      "event": "涨>4%",
+      "h": 20
+    },
+    {
+      "n": 6720,
+      "back_down": 90.4,
+      "back_up": 86.9,
+      "med_low": -9.03,
+      "med_high": 7.94,
+      "med_end": -3.75,
+      "mean_end_bp": -131.0,
+      "event": "涨>4%",
+      "h": 40
+    },
+    {
+      "n": 25942,
+      "back_down": 75.6,
+      "back_up": 76.8,
+      "med_low": -2.1,
+      "med_high": 2.01,
+      "med_end": -0.07,
+      "mean_end_bp": 18.8,
+      "event": "跌>2%",
+      "h": 5
+    },
+    {
+      "n": 25806,
+      "back_down": 82.5,
+      "back_up": 83.0,
+      "med_low": -3.55,
+      "med_high": 3.25,
+      "med_end": -0.1,
+      "mean_end_bp": 17.1,
+      "event": "跌>2%",
+      "h": 10
+    },
+    {
+      "n": 24898,
+      "back_down": 87.5,
+      "back_up": 87.6,
+      "med_low": -5.48,
+      "med_high": 4.77,
+      "med_end": -0.75,
+      "mean_end_bp": 24.2,
+      "event": "跌>2%",
+      "h": 20
+    },
+    {
+      "n": 23699,
+      "back_down": 91.0,
+      "back_up": 90.5,
+      "med_low": -8.51,
+      "med_high": 6.77,
+      "med_end": -2.15,
+      "mean_end_bp": -56.4,
+      "event": "跌>2%",
+      "h": 40
+    },
+    {
+      "n": 3216,
+      "back_down": 74.1,
+      "back_up": 80.4,
+      "med_low": -2.5,
+      "med_high": 3.37,
+      "med_end": 1.16,
+      "mean_end_bp": 121.7,
+      "event": "跌>5%",
+      "h": 5
+    },
+    {
+      "n": 3213,
+      "back_down": 81.3,
+      "back_up": 88.4,
+      "med_low": -4.43,
+      "med_high": 5.27,
+      "med_end": 1.24,
+      "mean_end_bp": 145.0,
+      "event": "跌>5%",
+      "h": 10
+    },
+    {
+      "n": 3002,
+      "back_down": 83.5,
+      "back_up": 90.1,
+      "med_low": -6.52,
+      "med_high": 7.33,
+      "med_end": 0.94,
+      "mean_end_bp": 179.2,
+      "event": "跌>5%",
+      "h": 20
+    },
+    {
+      "n": 2746,
+      "back_down": 87.3,
+      "back_up": 91.8,
+      "med_low": -9.12,
+      "med_high": 9.46,
+      "med_end": -1.05,
+      "mean_end_bp": -105.3,
+      "event": "跌>5%",
+      "h": 40
+    }
+  ],
+  "baseline": [
+    {
+      "n": 198943,
+      "back_down": 77.6,
+      "back_up": 74.3,
+      "med_low": -1.68,
+      "med_high": 1.4,
+      "med_end": -0.22,
+      "mean_end_bp": -0.6,
+      "h": 5
+    },
+    {
+      "n": 197654,
+      "back_down": 84.4,
+      "back_up": 80.9,
+      "med_low": -2.89,
+      "med_high": 2.39,
+      "med_end": -0.42,
+      "mean_end_bp": -3.7,
+      "h": 10
+    },
+    {
+      "n": 195042,
+      "back_down": 89.0,
+      "back_up": 85.5,
+      "med_low": -4.61,
+      "med_high": 3.67,
+      "med_end": -1.03,
+      "mean_end_bp": -13.0,
+      "h": 20
+    },
+    {
+      "n": 190040,
+      "back_down": 91.9,
+      "back_up": 89.2,
+      "med_low": -7.13,
+      "med_high": 5.49,
+      "med_end": -1.92,
+      "mean_end_bp": -14.2,
+      "h": 40
+    }
+  ],
+  "by_year_sell": {
+    "2015": 91.3,
+    "2019": 90.0,
+    "2020": 89.1,
+    "2021": 89.6,
+    "2022": 87.6,
+    "2023": 91.6,
+    "2024": 72.9,
+    "2025": 88.4,
+    "2026": 89.5
+  },
+  "recovery": {
+    "20": 85.7,
+    "60": 90.8,
+    "120": 93.0,
+    "250": 94.2
+  },
+  "now": {
+    "asof": "2026-12-09",
+    "n": 509,
+    "dd_med_pct": -36.08,
+    "dd_p25": -44.63,
+    "dd_p75": -23.66,
+    "share_below_20pct": 77.6,
+    "vol_pct_med": 88.5,
+    "share_vol_above_66": 80.6
+  }
+}
