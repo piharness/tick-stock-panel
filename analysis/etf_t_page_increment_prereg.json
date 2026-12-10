@@ -1,0 +1,84 @@
+{
+ "version": "t-page-increment-forward-v1",
+ "status": "FORWARD_PENDING",
+ "implementation_status": "PROTOCOL_ONLY_NOT_SCHEDULED",
+ "frozen_at": "2026-12-10T21:11:31+08:00",
+ "history_used_for_design": true,
+ "question": "在底仓T既有的四条筛选上，再加入 etf-intraday 的 CANDIDATE 状态标签，作为独立入场闸，是否改善账户结果？",
+ "historical_diagnostic": {
+  "status": "NOT_IDENTIFIABLE",
+  "script": "analysis/_diag_t_harvest_page_cohort.py",
+  "result": "data/_diag_t_harvest_page_cohort.json",
+  "why": [
+   "79个处理样本中只有41个有同日匹配，匹配率52%",
+   "匹配后 dd250 的标准化差仍为 -0.58，超过 0.25 平衡线",
+   "处理组只有5个自然月簇，少于12",
+   "页面标签由深回撤/高波定义，T合格对照缺少同一状态空间；不是加样本就能修",
+   "历史点估计（C5 -1.22pp、MAE -0.24pp、每档日收益 -0.07pp）不得作为规则依据"
+  ]
+ },
+ "why_not_entry_matched_forward": "继续做观测性matched cohort仍会缺少共同支撑；前向只登记同一时点的两组观测，不能解决页标签与状态的共线。",
+ "design": {
+  "type": "parallel paper policy accounts",
+  "purpose": "比较两条可执行政策在同一市场路径、同一初始资金下的结果，而不是给已发生的处理组硬找反事实",
+  "P0": "current T：四条筛选 + 25%底仓 + 3个各25%固定预算档 + 2%加档 + 三档停买 + +1.5%止盈",
+  "P1": "current T 且 当日行业状态为 etf-intraday CANDIDATE（R1位置 + R2波动形态 + R3市场 + F6容量）；不加60日段首冷却、不拆2只、不改20日持有",
+  "universe": "20个行业每日的页面代表ETF；宽基/跨境/商品不进入本实验",
+  "capital": "两本 paper 账本使用相同初始资金、相同底仓比例、相同档位金额与成本；不按候选数扩容",
+  "carrier": "两本账本均按页面当日同行业20日均额最大的ETF；P1 只是在 P0 的合格集合里停掉非CANDIDATE日",
+  "entry": "信号日收盘价作为共同代理；不声称可实盘成交",
+  "exit": "+1.5%目标价，次日起判成交；卖出当日不回买；未出清无限期占用档位",
+  "fee": "买、卖各0.005%，双边0.01%；不计印花税、过户费；现金不计息",
+  "base": "25%底仓始终持有；底仓β与T损益分开归因",
+  "same_path": "两本账本从同一交易日、同一初始权益启动，按同一交易日历推进"
+ },
+ "record_fields": [
+  "date", "policy", "industry", "symbol", "decision", "skip_reason",
+  "entry_close", "target", "entry_date", "exit_date", "clear_day",
+  "mae_close", "slot_days", "realized_pnl", "unrealized_pnl",
+  "open_slots", "base_value", "cash"
+ ],
+ "endpoints": {
+  "primary": "Δ账户净收益（P1-P0）/同一日历日，按初始资金归一；包含跳过机会与未平仓盯市",
+  "mechanism": [
+   "ΔC5：5日内触及+1.5%的比例差",
+   "Δq90：Kaplan-Meier 90%出清日差；20日未达10%生存率则记>20",
+   "ΔMAE_p10：未出清尾部差，越接近0越好",
+   "Δ每档日收益：单档T损益/占用档日差",
+   "候选供给率：P1可入场日/P0可入场日"
+  ],
+  "guardrails": [
+   "账户最大回撤不得恶化",
+   "满三档天数不得恶化",
+   "单档在途最大浮亏不得恶化"
+  ]
+ },
+ "inference": {
+  "cluster": "自然月；月度簇是重采样单位，不按行业-日行数",
+  "bootstrap": {"resamples": 4000, "seed": 20261210, "ci": 0.95},
+  "minimum_months": 12,
+  "insufficient_action": "只报进度，不读收益、不改规则"
+ },
+ "decision": {
+  "promote_to_review_if": [
+   "至少12个完整自然月簇",
+   "primary 的95%区间下界 > 0",
+   "三项guardrail均不劣于P0"
+  ],
+  "reject_if": [
+   "至少12个完整自然月簇且 primary 的95%区间上界 < 0"
+  ],
+  "otherwise": "UNRESOLVED；不因方向好看而提前改规则",
+  "adoption_note": "promote_to_review 只代表值得人工复核，不自动进入实盘或替换现有筛选"
+ },
+ "forbidden": [
+  "把历史NOT_IDENTIFIABLE的点估计写成页面筛选有效或无效",
+  "把页面60日段首冷却引入T，破坏反复入场",
+  "把同行业拆2只引入T，稀释单档库存与容量",
+  "把页面20日固定出场混合进T",
+  "用同一H2的整窗净收益裁决",
+  "在看过前向结果后改宇宙、匹配变量、端点或最短月份"
+ ],
+ "forward_start": "2026-12-11",
+ "ledger": "data/etf_watch/t_page_increment_forward.jsonl"
+}
