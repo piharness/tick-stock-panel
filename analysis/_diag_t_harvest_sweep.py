@@ -204,7 +204,7 @@ def main() -> None:
     result: dict = {
         "meta": {"cost": COST, "note": "daily-high fill proxy; narrow targets optimistic"},
         "target_scan": {}, "spacing_scan": {}, "time_stop": {}, "bench": {}, "filter_scan": {},
-        "addvol_scan": {},
+        "addvol_scan": {}, "target3_scan": {}, "tstop3_scan": {},
     }
     filters = {"no_filter": "ok", "close>ma20": "f_ma20", "close>ma60": "f_ma60",
                "ma20>ma60": "f_cross", "close>ma60且ma60上行": "f_trend",
@@ -223,6 +223,8 @@ def main() -> None:
         result["target_scan"][sym] = {f"{g:.3f}": simulate(bars, g) for g in TARGETS}
         result["spacing_scan"][sym] = {f"{sp:.3f}": three_slots(bars, 0.015, sp) for sp in SPACINGS}
         result["time_stop"][sym] = {str(ts): simulate(bars, 0.015, ts) for ts in TIME_STOPS}
+        result["target3_scan"][sym] = {f"{g:.3f}": three_slots(bars, g, 0.015) for g in TARGETS}
+        result["tstop3_scan"][sym] = {str(ts): three_slots(bars, 0.015, 0.015, ts) for ts in TIME_STOPS}
         result["addvol_scan"][sym] = {f"{v:.2f}": three_slots(bars, 0.015, 0.015, 0, "ok", v)
                                      for v in (0.0, 0.33, 0.50, 0.66)}
         result["filter_scan"][sym] = {name: three_slots(bars, 0.015, 0.015, 0, key)
