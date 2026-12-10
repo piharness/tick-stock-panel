@@ -57,6 +57,21 @@ def test_t1_exit_and_no_same_day_reentry_with_per_side_fees() -> None:
     )
 
 
+def test_cash_dividend_is_credited_only_to_pre_exdate_holdings() -> None:
+    result = harvest.base_t_account(
+        [bar(1, 1.00), bar(2, 0.99), bar(3, 0.99, high=1.02)],
+        "2026-07-01", "2026-07-03", dividends={"2026-07-02": 0.01},
+    )
+
+    assert result["base_dividend"] == pytest.approx(0.0025)
+    assert result["t_dividend"] == pytest.approx(0.0025)
+    assert result["net_return"] == pytest.approx(
+        result["base_contribution"]
+        + result["t_realized_contribution"]
+        + result["t_unrealized_contribution"]
+    )
+
+
 def test_additions_require_two_percent_spacing_and_stop_at_three_slots() -> None:
     result = run([
         bar(1, 1.0000),

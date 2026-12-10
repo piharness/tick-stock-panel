@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>底仓 T 收割 · 六载体 H2 同口径账户表</title>
+<style>
+  :root {
+    --bg: #f6f7f8;
+    --card: #ffffff;
+    --ink: #17202a;
+    --muted: #667085;
+    --line: #dfe3e8;
+    --soft: #eef1f4;
+    --pos: #c23a3a;
+    --neg: #08795b;
+    --accent: #2d5f8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.68;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 38px 26px 56px; }
+  header { margin-bottom: 28px; }
+  .eyebrow { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  h1 { margin: 8px 0 10px; font-size: 31px; line-height: 1.28; letter-spacing: -.02em; }
+  h2 { margin: 0 0 14px; font-size: 20px; line-height: 1.4; }
+  h3 { margin: 22px 0 8px; font-size: 16px; }
+  p { margin: 8px 0 12px; }
+  .lead { max-width: 930px; color: #344054; font-size: 16px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px 0 26px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 16px 14px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { margin-top: 6px; font-size: 27px; line-height: 1.15; font-weight: 750; letter-spacing: -.02em; }
+  .card .n { margin-top: 6px; color: #475467; font-size: 12px; line-height: 1.55; }
+  .pos { color: var(--pos); }
+  .neg { color: var(--neg); }
+  section { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 940px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { color: #475467; font-size: 12px; font-weight: 700; background: #f9fafb; position: sticky; top: 0; }
+  th:first-child, th:nth-child(2), td:first-child, td:nth-child(2) { text-align: left; }
+  tbody tr:hover { background: #fafbfc; }
+  tfoot td { color: var(--muted); font-size: 12px; text-align: left; white-space: normal; line-height: 1.55; }
+  .tag { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: #475467; font-size: 11px; text-align: center; }
+  .rank { font-weight: 700; color: #344054; }
+  .eq { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr; align-items: center; gap: 9px; margin: 12px 0 8px; }
+  .eq .box { padding: 12px; border-radius: 9px; background: #f8fafc; border: 1px solid var(--line); text-align: center; }
+  .eq .box b { display: block; font-size: 19px; }
+  .eq .op { color: var(--muted); font-size: 20px; font-weight: 700; }
+  .note { color: #475467; font-size: 13px; }
+  ul { margin: 8px 0 10px; padding-left: 22px; }
+  li { margin: 7px 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .callout { border-left: 3px solid var(--accent); padding: 2px 0 2px 15px; color: #344054; }
+  .warn { border-left-color: #b7791f; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+  .source { margin-top: 30px; color: var(--muted); font-size: 12px; }
+  .source a { color: var(--accent); }
+  .disclaimer { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); color: #667085; font-size: 12px; line-height: 1.65; }
+  @media (max-width: 900px) {
+    main { padding: 24px 16px 40px; }
+    .cards { grid-template-columns: 1fr 1fr; }
+    .grid2 { grid-template-columns: 1fr; }
+    .eq { grid-template-columns: 1fr; }
+    .eq .op { display: none; }
+    h1 { font-size: 26px; }
+  }
+  @media print {
+    body { background: #fff; }
+    main { max-width: none; padding: 0; }
+    section, .card { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">底仓 T 收割 · 复核表 03</div>
+    <h1>不是池子空了，是判据少了库存结局</h1>
+    <p class="lead">六个载体在同一 H2 窗口、同一用户筛选、同一 25% 底仓与三档预算下，账户净收益与在途尾部并不同步。已平仓 T 六只全为正；期末未平仓库存把其中五只拖成负收益。</p>
+    <div class="meta">窗口：2026-07-01～2026-12-09（110 个交易日） · 初始资金归一为 1 · 本地 ETF 日线 + 512400 现金分红 · 生成于 2026-12-10</div>
+  </header>
+
+  <div class="cards">
+    <div class="card">
+      <div class="k">唯一正净收益</div>
+      <div class="v pos">+3.88%</div>
+      <div class="n">煤炭钢铁（515220）。但仅 11 个筛选日、6 笔入场，不能当稳定属性。</div>
+    </div>
+    <div class="card">
+      <div class="k">期末压满三档</div>
+      <div class="v">5 / 6</div>
+      <div class="n">除煤炭外全部在 12-09 留有 3 档未平仓；按 v2 §6.4 已处于停买状态。</div>
+    </div>
+    <div class="card">
+      <div class="k">最高的已平仓 T</div>
+      <div class="v pos">+8.46%</div>
+      <div class="n">有色（512400，含 T 持仓分红）。同期未平仓 T 为 −21.32%，周转成绩被库存吞掉。</div>
+    </div>
+    <div class="card">
+      <div class="k">两条排序并不相同</div>
+      <div class="v">2 / 6 换位</div>
+      <div class="n">创业板净收益最差，中韩半导体在途尾部最深；只看一个指标会给出不同“最差”。</div>
+    </div>
+  </div>
+
+  <section>
+    <h2>主表：按账户净收益降序</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>净收益<br>排名</th>
+            <th>载体</th>
+            <th>净收益</th>
+            <th>在途最大<br>浮亏</th>
+            <th>浮亏<br>排名</th>
+            <th>账户最大<br>回撤</th>
+            <th>底仓贡献</th>
+            <th>T 已实现</th>
+            <th>T 未实现</th>
+            <th>买 / 平 / 末档</th>
+            <th>满档<br>天数</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="rank">1</span></td>
+            <td><b>515220</b> 煤炭钢铁</td>
+            <td class="pos"><b>+3.88%</b></td>
+            <td class="pos">−0.35%</td>
+            <td>1</td>
+            <td>5.33%</td>
+            <td class="pos">+1.64%</td>
+            <td class="pos">+2.24%</td>
+            <td>0.00%</td>
+            <td>6 / 6 / 0</td>
+            <td>0</td>
+          </tr>
+          <tr>
+            <td><span class="rank">2</span></td>
+            <td><b>512100</b> 中证1000</td>
+            <td class="neg"><b>−7.20%</b></td>
+            <td class="neg">−18.19%</td>
+            <td>2</td>
+            <td>15.71%</td>
+            <td class="neg">−7.63%</td>
+            <td class="pos">+5.22%</td>
+            <td class="neg">−4.79%</td>
+            <td>17 / 14 / 3</td>
+            <td>21</td>
+          </tr>
+          <tr>
+            <td><span class="rank">3</span></td>
+            <td><b>588000</b> 科创50</td>
+            <td class="neg"><b>−12.45%</b></td>
+            <td class="neg">−30.77%</td>
+            <td>3</td>
+            <td>26.65%</td>
+            <td class="neg">−9.03%</td>
+            <td class="pos">+5.59%</td>
+            <td class="neg">−9.02%</td>
+            <td>18 / 15 / 3</td>
+            <td>53</td>
+          </tr>
+          <tr>
+            <td><span class="rank">4</span></td>
+            <td><b>512400</b> 有色</td>
+            <td class="neg"><b>−18.82%</b></td>
+            <td class="neg">−38.33%</td>
+            <td>5</td>
+            <td>30.99%</td>
+            <td class="neg">−5.97%</td>
+            <td class="pos">+8.46%</td>
+            <td class="neg">−21.32%</td>
+            <td>23 / 20 / 3</td>
+            <td>59</td>
+          </tr>
+          <tr>
+            <td><span class="rank">5</span></td>
+            <td><b>513310</b> 中韩半导体</td>
+            <td class="neg"><b>−25.10%</b></td>
+            <td class="neg">−38.36%</td>
+            <td>6</td>
+            <td>35.01%</td>
+            <td class="neg">−10.60%</td>
+            <td class="pos">+4.85%</td>
+            <td class="neg">−19.35%</td>
+            <td>16 / 13 / 3</td>
+            <td>71</td>
+          </tr>
+          <tr>
+            <td><span class="rank">6</span></td>
+            <td><b>159915</b> 创业板</td>
+            <td class="neg"><b>−30.05%</b></td>
+            <td class="neg">−36.37%</td>
+            <td>4</td>
+            <td>33.50%</td>
+            <td class="neg">−11.43%</td>
+            <td class="pos">+3.73%</td>
+            <td class="neg">−22.35%</td>
+            <td>13 / 10 / 3</td>
+            <td>51</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="11">
+              净收益、底仓贡献、T 已实现/未实现均以<b>初始总资金</b>为分母；三项相加等于净收益。底仓贡献含 512400 的 1.08% 现金分红，T 已实现含其 1.02% 持仓分红。浮亏排名按数值由浅到深，1 为最浅。满档天数指日终三档同时未平仓的天数。
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="eq">
+      <div class="box">账户净收益<b class="pos">+3.88% ～ −30.05%</b></div>
+      <div class="op">=</div>
+      <div class="box">底仓 β + 分红<b>−11.43% ～ +1.64%</b></div>
+      <div class="op">+</div>
+      <div class="box">已平仓 T<b class="pos">+2.24% ～ +8.46%</b></div>
+      <div class="op">+</div>
+      <div class="box">未平仓 T<b class="neg">0 ～ −22.35%</b></div>
+    </div>
+    <p class="note">最值得注意的不是“T 能不能赚”：六只的已平仓 T 全部为正，中位出清 1～2 天。真正的分化发生在终点：五只把 75% 的机动预算锁在未平仓库存里，<b>已实现的正收益不足以覆盖底仓 β 加库存浮亏</b>。</p>
+  </section>
+
+  <section>
+    <h2>三条读法，以及不能读出的东西</h2>
+    <div class="grid2">
+      <div>
+        <h3>1. “有色最该停”只说对了一半</h3>
+        <p>有色确实符合 v2 的三档停手条件：期末 3 档、110 天里 59 天满档、在途最深 −38.33%，净收益排第 4。它不是“唯一失效”，也不是“最差”：创业板净收益更低，中韩半导体尾部还深 0.03 个百分点。可支持的结论是<b>有色在 H2 不符合继续加码的条件</b>，不是“有色永久出池”。</p>
+
+        <h3>2. 煤炭不是“压舱石被证伪”，但也不能反证它稳</h3>
+        <p>煤炭是唯一正收益、零未平仓、在途最深仅 −0.35%。但 H2 只有 11 个筛选日、6 笔交易；这是小样本，不足以把“这一窗抗跌”写成属性。上一轮用最后 20 笔窗口说它失效，是选窗口；这一轮同样不能用一个 H2 把它封成安全资产。</p>
+
+        <h3>3. 科创50 的画像被纠正，但“砍一档”还没有证据</h3>
+        <p>科创50 账户净收益排第 3、已平仓 T +5.59%，不是“最不该做”；但期末 3 档、53 天满档、在途 −30.77%，也不能被旧表的“20 日清率 80.9%”洗白。<b>这张表只证明尾部指标会改排序，没有检验“单档上限降为 2 档”的代价，因此不能顺手推荐降档规则。</b></p>
+      </div>
+      <div>
+        <div class="callout">
+          <p><b>一句话结论：</b>H2 的差异不是“谁的 T 更会赚”，而是“谁在期末还端着几档、端得多深”。已实现 T 全部为正，说明出清速度仍有；账户大面积转负，说明只看清率会漏掉库存占满与尾部浮亏这两个状态量。</p>
+        </div>
+        <div class="callout warn">
+          <p><b>不能从这张表读出：</b>① 策略长期能否赚钱；② 六个载体谁应永久留在池里；③ 513310 的 T+0 真实优势；④ “平准压缩振幅”“资金进入科技”的因果。这里是同一代理下的账户对照，不是因果识别，也不是完整 v2 验收。</p>
+        </div>
+        <h3>为什么中韩半导体不能判死</h3>
+        <p>为了同口径，513310 也被强制“收盘买、次日卖”，它的 T+0 资格完全没被使用。表里的 −25.10% 和最深 −38.36% 只能说明<b>在 T+1 代理下</b>它最差之一，不能否定真实 T+0 载体。它的 71 天满档反而说明：若不给 T+0 出路，库存会长期占死。</p>
+        <h3>真正的操作状态</h3>
+        <p>按 v2 的规则，12-09 收盘时煤炭为 0 档；其余五只为 3 档，状态是<b>停买、只等出清</b>。这是库存规则触发的状态，不是本报告新增的买卖建议。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>口径与可复现路径</h2>
+    <ul>
+      <li><b>账户：</b>初始资金 1；25% 底仓在 2026-07-01 收盘买入并持有到 12-09；机动为三个各 25% 的固定预算档，不用复利放大单档。</li>
+      <li><b>筛选：</b>价格 ≥1 元、20 日振幅中位 ≥2%、距当时可得 250 日高点 ≤−20%、20 日均成交额 ≥1 亿元。<b>不含</b> v2 的 60 日振幅供给门槛和滚动 20 笔出清门槛。</li>
+      <li><b>交易：</b>筛选日收盘买入；次一交易日起，日线最高价触及 <code>ceil(买入价 × 1.015, 0.001)</code> 即按目标价卖出；卖出当日不回买；第二、三档须较前一档再低至少 2%；三档用满即停买。</li>
+      <li><b>成本与权益：</b>买卖各 0.005%（双边 0.01%）；512400 于 2026-09-09 除息 0.08 元/份，登记日持仓记现金分红，税前；其余五只窗口内无分红/折算。</li>
+      <li><b>估值：</b>未平仓按 2026-12-09 收盘盯市，不预扣卖出费；现金不计利息。旧表底仓曾用到 12-10 收盘，本表统一收口到 12-09。</li>
+      <li><b>数据：</b><code>data/kline_etf_daily</code>，269 个交易日（2025-11-04～2026-12-10）；成交额/(成交量手×收盘价) 六只中位 99.4～100.8，量纲自洽。</li>
+      <li><b>复现：</b><code>backend/.venv/Scripts/python.exe analysis/_diag_t_harvest_sweep.py --carriers-h2</code>；结果落 <code>data/_diag_t_harvest_carriers_h2.json</code>。</li>
+    </ul>
+    <details>
+      <summary>这张表还留下的偏差（必须与结论一起读）</summary>
+      <ul>
+        <li><b>成交代理偏乐观：</b>用日线最高价判“触及即成交”，不看排队、盘口量、逆向选择；收盘信号又用当日完整日线生成，存在同一根 bar 的理想化。绝对收益不可当作可实现收益。</li>
+        <li><b>筛选不是完整 v2：</b>没有 60 日「振幅&gt;1.5%」占比≥70%，也没有滚动 20 笔出清中位≤5 天。因此本表回答“同一用户筛选下的账户差异”，不回答“v2 全部准入是否成立”。</li>
+        <li><b>历史长度不足：</b>本地序列始于 2025-11-04；H2 前段的“250 日高点”实际只用了当时可得的 150～250 日历史。</li>
+        <li><b>单一 regime：</b>H2 是明显下行窗口，不能外推到上涨年或横盘年；也没有证明任何因果叙事。</li>
+        <li><b>载体制度差异未计价：</b>513310 的 T+0、溢价、限购、IOPV 偏离均未建模；其表内结果只是同一 T+1 代理下的对照。</li>
+        <li><b>权益事件覆盖有限：</b>本表已核对六只 H2 分红/折算，但未计红利税、再投资和除息日盘前路径。</li>
+      </ul>
+    </details>
+  </section>
+
+  <section>
+    <h2>下一步只该动哪一块</h2>
+    <p>在这张表之后，仍不足以直接改池子。可以成立的下一步是一次<b>同口径的档数敏感性与前向记录</b>：用同一六只、同一筛选、同一窗口，把机动上限从 3 档改成 2 档/1 档，量出“尾部压缩了多少、已实现 T 放弃了多少”。在没有这张代价表之前，新增“振幅趋势”门槛或直接把某只永久移出池子，仍是把猜测写成规则。</p>
+    <p>短期的操作边界已经由 v2 给出，不需要新规则：期末三档的载体处于停买状态；煤炭没有触发库存上限，但小样本不足以支持加规模。真正需要前向登记的仍是三件事——<b>出清周期、在途档数、在途最大浮亏</b>。</p>
+  </section>
+
+  <div class="source">
+    <b>来源与时点</b><br>
+    行情与成交额：本地 <code>data/kline_etf_daily</code>，截至 2026-12-09 收盘（另有 12-10 数据未进入本表）。<br>
+    分红：南方基金《南方中证申万有色金属交易型开放式指数证券投资基金分红公告》，公告日 2026-09-04，权益登记日 2026-09-08、除息日 2026-09-09、每 10 份派 0.80 元；公告转载页
+    <a href="https://www.cnfin.com/announ/detail/index.html?id=841784486526&amp;dannoun=mfdetail&amp;announ=mf">中国金融信息网</a>。<br>
+    其余五只 ETF 的窗口内分红/拆分核对：基金公司公告与天天基金 F10 分红拆分页（588000、512100、159915、513310、515220），均未命中窗口内权益事件。<br>
+    报告生成：2026-12-10。
+  </div>
+
+  <div class="disclaimer">
+    免责声明：以上内容基于公开数据和量化分析，仅供参考，不构成投资建议。市场有风险，投资需谨慎。任何投资决策应结合个人风险承受能力、资金状况和投资目标独立判断，必要时咨询持牌专业机构。过往表现不预示未来收益。
+  </div>
+</main>
+</body>
+</html>

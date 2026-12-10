@@ -48,6 +48,9 @@ CARRIERS_H2 = {
     "512400.SH": "有色",
 }
 CARRIER_OUT = DATA / "_diag_t_harvest_carriers_h2.json"
+# 本地 adj_factor_etf 为空；H2 唯一权益事件由南方基金 2026-09-04 分红公告核对。
+# 键为除息日，值为每份税前现金分红；登记日持仓者取得。
+CARRIER_DIVIDENDS = {"512400.SH": {"2026-09-09": 0.08}}
 TARGETS = [0.006, 0.008, 0.010, 0.012, 0.015, 0.020, 0.025, 0.030]
 SPACINGS = [0.010, 0.015, 0.020, 0.030]
 TIME_STOPS = [0, 5, 10, 20]  # 0 = 不设时间止损
@@ -230,14 +233,17 @@ def load_many(symbols: list[str]) -> dict[str, list[dict]]:
 
 
 def base_t_account(bars: list[dict], start: str, end: str, key: str = "ok",
-                   target_g: float = 0.015, spacing: float = 0.02) -> dict:
+                   target_g: float = 0.015, spacing: float = 0.02,
+                   dividends: dict[str, float] | None = None) -> dict:
     """25% 底仓 + 三个 25% 固定预算档，全部按初始总资金记账。
 
     收盘入场是旧表沿用的理想化代理，因此即使载体实际支持 T+0，也不可能在
     同一根日线的收盘买入后再卖；所有档位统一从次一交易日起判目标价成交。
+    `dividends` 是除息日->每份现金分红；除息日前已持仓的底仓和档位取得现金。
     「在途最大浮亏」是日终未平仓档位中 price/entry-1 的历史最小值，不是账户回撤。
     """
     fee = COST / 2  # COST 是双边万 1；买、卖各万 0.5，分别过现金账。
+    dividends = dividends or {}
     idx = [i for i, b in enumerate(bars) if start <= b["date"] <= end]
     if not idx:
         raise ValueError(f"空回测窗口: {start}..{end}")
@@ -247,6 +253,8 @@ def base_t_account(bars: list[dict], start: str, end: str, key: str = "ok",
     cash = 1.0 - base_cost
     slots: list[dict] = []
     realized_t = 0.0
+    base_dividend = 0.0
+    t_dividend = 0.0
     holds: list[int] = []
     entries = 0
     max_slots = 0
@@ -260,6 +268,14 @@ def base_t_account(bars: list[dict], start: str, end: str, key: str = "ok",
 
     for i in idx:
         b = bars[i]
+        if b["date"] in dividends and bars[first]["date"] < b["date"]:
+            per_share = dividends[b["date"]]
+            cash += base_units * per_share
+            base_dividend += base_units * per_share
+            for s in slots:
+                if s["entry_date"] < b["date"]:
+                    cash += s["units"] * per_share
+                    t_dividend += s["units"] * per_share
         sold = False
         for k in reversed(range(len(slots))):
             slot = slots[k]
@@ -304,18 +320,24 @@ def base_t_account(bars: list[dict], start: str, end: str, key: str = "ok",
     open_value = sum(s["units"] * close for s in slots)
     open_cost = sum(s["cost"] for s in slots)
     base_pnl = base_value - base_cost
+    base_contribution = base_pnl + base_dividend
+    t_realized = realized_t + t_dividend
     unrealized_t = open_value - open_cost
     equity = cash + base_value + open_value
     total_return = equity - 1.0
-    # 会计恒等式必须逐分毫不差地闭合，防止把 β 或在途库存漏出净值。
-    assert abs(total_return - (base_pnl + realized_t + unrealized_t)) < 1e-10
+    # 会计恒等式必须逐分毫不差地闭合，防止把 β、分红或在途库存漏出净值。
+    assert abs(total_return - (base_contribution + t_realized + unrealized_t)) < 1e-10
     assert min_cash >= -1e-10
     return {
         "start": bars[first]["date"], "end": bars[last]["date"], "days": len(idx),
         "screen_days": sum(bool(bars[i][key]) for i in idx),
         "net_return": total_return,
-        "base_contribution": base_pnl,
-        "t_realized_contribution": realized_t,
+        "base_contribution": base_contribution,
+        "base_price_pnl": base_pnl,
+        "base_dividend": base_dividend,
+        "t_realized_contribution": t_realized,
+        "t_price_realized": realized_t,
+        "t_dividend": t_dividend,
         "t_unrealized_contribution": unrealized_t,
         "base_buy_hold_return": close / bars[first]["close"] - 1,
         "max_inflight_loss": worst_open,
@@ -343,7 +365,8 @@ def run_carrier_h2() -> None:
     for sym, name in CARRIERS_H2.items():
         bars = all_bars[sym]
         add_screen(bars)
-        metrics = base_t_account(bars, "2026-07-01", "2026-12-09")
+        metrics = base_t_account(bars, "2026-07-01", "2026-12-09",
+                                 dividends=CARRIER_DIVIDENDS.get(sym))
         if metrics["days"] != 110:
             raise ValueError(f"{sym} H2 窗口应为 110 日，实际 {metrics['days']}")
         rows.append({"symbol": sym, "name": name, **metrics})
@@ -353,10 +376,11 @@ def run_carrier_h2() -> None:
             "window": "2026-07-01..2026-12-09（底仓也在 12-09 估值）",
             "data": "data/kline_etf_daily；原始市价；成交额/(成交量手×收盘价)≈100",
             "screen": "价格≥1；20日振幅中位≥2%；距可得250日高点≤−20%；20日均额≥1亿",
-            "screen_boundary": "复核文档四条用户筛选，不含 v2 的滚动20笔出清门槛",
+            "screen_boundary": "复核文档四条用户筛选，不含 v2 的60日振幅供给和滚动20笔出清门槛",
+            "dividend": "512400 于2026-09-09除息0.08元/份，按登记日持仓记现金；其余五只窗口内无权益事件",
             "execution": "收盘买入；次日起 high>=ceil_tick(entry×1.015) 卖出；卖出当日不回买",
             "account": "初始资金1；25%底仓 + 三个各25%固定预算档；加档间距2%；三档停买",
-            "fee": "买、卖各0.005%（双边0.01%）；未平仓按12-09收盘盯市，不预扣卖出费",
+            "fee": "买、卖各0.005%（双边0.01%）；未平仓按12-09收盘盯市，不预扣卖出费；分红税前",
             "risk": "在途最大浮亏=日终未平仓单档 price/entry-1 最小值；账户最大回撤另列",
             "t0_boundary": "513310 与其他载体使用同一次日出场代理，不计 T+0 制度红利",
             "lookback_boundary": "本地序列始于2025-11-04，H2 前段的250日高点使用当时可得历史",
