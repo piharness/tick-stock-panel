@@ -1,0 +1,99 @@
+{
+  "_meta": {
+    "window": "2015-01-05~2026-12-09",
+    "symbols": 717
+  },
+  "daily_vol": {
+    "pooled_std_pct": 2.19,
+    "median_symbol_std_pct": 2.16,
+    "symbol_std_p25_p75_pct": [
+      1.64,
+      2.75
+    ],
+    "pooled_share_abs_gt2_pct": 26.6,
+    "median_symbol_share_abs_gt2_pct": 31.3,
+    "grid_2pct_in_daily_sigma_pooled": 0.91,
+    "grid_2pct_in_daily_sigma_median": 0.92
+  },
+  "worst_10d": {
+    "median_of_symbol_worst_10d_drawdown_pct": -17.14,
+    "median_of_symbol_worst_fwd10_pct": -17.53,
+    "current_cross_section_10d_dd_median_pct": -2.97
+  },
+  "recovery": {
+    "20": {
+      "truncated_all_rows_pct": 85.7,
+      "full_window_pct": 85.9,
+      "n_all": 561460,
+      "intraday_high_full_window_pct": 97.2
+    },
+    "60": {
+      "truncated_all_rows_pct": 90.8,
+      "full_window_pct": 91.7,
+      "n_all": 556497
+    },
+    "120": {
+      "truncated_all_rows_pct": 93.0,
+      "full_window_pct": 94.6,
+      "n_all": 550884
+    },
+    "250": {
+      "truncated_all_rows_pct": 94.2,
+      "full_window_pct": 96.5,
+      "n_all": 542201,
+      "intraday_high_full_window_pct": 99.5
+    }
+  },
+  "paired_event_minus_base": {
+    "sell40_end": {
+      "n_months": 106,
+      "event_pct": 0.72,
+      "base_pct": 1.74,
+      "diff_pct": -1.02,
+      "diff_ci95_pct": [
+        -2.06,
+        0.18
+      ]
+    },
+    "sell40_lo": {
+      "n_months": 106,
+      "event_pct": -9.67,
+      "base_pct": -7.84,
+      "diff_pct": -1.83,
+      "diff_ci95_pct": [
+        -2.34,
+        -1.31
+      ]
+    },
+    "sell20_end": {
+      "n_months": 107,
+      "event_pct": 0.05,
+      "base_pct": 0.86,
+      "diff_pct": -0.81,
+      "diff_ci95_pct": [
+        -1.75,
+        0.35
+      ]
+    },
+    "dn5_20_end": {
+      "n_months": 78,
+      "event_pct": 1.2,
+      "base_pct": -0.78,
+      "diff_pct": 1.99,
+      "diff_ci95_pct": [
+        0.37,
+        3.66
+      ]
+    },
+    "dn2_20_end": {
+      "n_months": 120,
+      "event_pct": 1.43,
+      "base_pct": 0.21,
+      "diff_pct": 1.22,
+      "diff_ci95_pct": [
+        0.75,
+        1.66
+      ]
+    }
+  }
+}

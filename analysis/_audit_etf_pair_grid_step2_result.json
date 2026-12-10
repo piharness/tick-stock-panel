@@ -1,0 +1,96 @@
+{
+  "arms": {
+    "F_fix": {
+      "n_ep": 14716,
+      "breach": 0.965,
+      "mean_days": 34.8,
+      "ann": -0.0744,
+      "cum": -0.587,
+      "trades_total": 182748,
+      "trades_per_symbol_year": 22.33,
+      "episodes_per_symbol_year": 1.8,
+      "avg_exposure_pct": 0.5
+    },
+    "F_fix_cost0": {
+      "n_ep": 14716,
+      "breach": 0.965,
+      "mean_days": 34.8,
+      "ann": -0.0721,
+      "cum": -0.5747,
+      "trades_total": 182748,
+      "trades_per_symbol_year": 22.33,
+      "episodes_per_symbol_year": 1.8,
+      "avg_exposure_pct": 0.7
+    },
+    "V_both": {
+      "n_ep": 2539,
+      "breach": 0.17,
+      "mean_days": 206.7,
+      "ann": -0.0027,
+      "cum": -0.0305,
+      "trades_total": 188123,
+      "trades_per_symbol_year": 22.98,
+      "episodes_per_symbol_year": 0.31,
+      "avg_exposure_pct": 0.5
+    },
+    "V_perm": {
+      "n_ep": 2552,
+      "breach": 0.188,
+      "mean_days": 205.6,
+      "ann": -0.0034,
+      "cum": -0.038,
+      "trades_total": 195152,
+      "trades_per_symbol_year": 23.84,
+      "episodes_per_symbol_year": 0.31,
+      "avg_exposure_pct": 0.5
+    },
+    "V_both_b3": {
+      "n_ep": 2383,
+      "breach": 0.052,
+      "mean_days": 220.3,
+      "ann": 0.0003,
+      "cum": 0.0036,
+      "trades_total": 203689,
+      "trades_per_symbol_year": 24.88,
+      "episodes_per_symbol_year": 0.29,
+      "avg_exposure_pct": 0.5
+    },
+    "V_both_b3_cost0": {
+      "n_ep": 2383,
+      "breach": 0.052,
+      "mean_days": 220.3,
+      "ann": 0.0005,
+      "cum": 0.0055,
+      "trades_total": 203689,
+      "trades_per_symbol_year": 24.88,
+      "episodes_per_symbol_year": 0.29,
+      "avg_exposure_pct": 0.5
+    }
+  },
+  "diff": {
+    "V_both_minus_V_perm": {
+      "ann_diff_pp": 0.06,
+      "ci95_pp": [
+        -0.06,
+        0.19
+      ],
+      "n_months": 144,
+      "corr_daily": 0.999,
+      "se_ann_diff_pp": 0.01
+    },
+    "V_both_b3_minus_V_both": {
+      "ann_diff_pp": 0.28,
+      "ci95_pp": [
+        0.08,
+        0.52
+      ],
+      "n_months": 144,
+      "corr_daily": 0.998,
+      "se_ann_diff_pp": 0.01
+    }
+  },
+  "cost_share": {
+    "F_fix_cost_effect_ann_pp": -0.23,
+    "V_both_b3_cost_effect_ann_pp": -0.02
+  }
+}
