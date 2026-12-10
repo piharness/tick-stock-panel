@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>底仓 T 收割 · 一页版 v2</title>
+<style>
+  @page { size: A4 portrait; margin: 11mm 12mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 11mm 12mm;
+    font-family: "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #16181d; background: #fff;
+    font-size: 9.2pt; line-height: 1.42;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 15pt; margin: 0 0 2px; letter-spacing: -.2px; }
+  .sub { color: #6b7280; font-size: 8pt; margin-bottom: 8px; }
+  h2 {
+    font-size: 9.6pt; margin: 9px 0 4px; padding-left: 6px;
+    border-left: 3px solid #1f4e79; color: #1f4e79;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 8.4pt; }
+  th, td { padding: 2.6px 5px; border-bottom: 1px solid #e6e8ec; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; font-weight: 600; color: #374151; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .box { background: #f6f8fa; border-left: 3px solid #1f4e79; padding: 6px 9px; border-radius: 2px; }
+  .warn { color: #a5311e; font-weight: 600; }
+  .ok { color: #1f6f43; font-weight: 600; }
+  .muted { color: #6b7280; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  ol, ul { margin: 0; padding-left: 15px; }
+  li { margin-bottom: 1.6px; }
+  .tag { display: inline-block; font-size: 7.4pt; padding: 0 4px; border-radius: 2px; background: #eef2f7; color: #1f4e79; }
+  footer { margin-top: 8px; padding-top: 5px; border-top: 1px solid #e6e8ec; color: #8a919c; font-size: 7.4pt; }
+  .kpi td { padding: 2.2px 5px; }
+</style>
+</head>
+<body>
+
+<h1>底仓 T 收割 · 一页版 v2</h1>
+<div class="sub">2026-12-10 定稿 ｜ 样本：本地 268 个交易日（2025-11~2026-12）+ 22 日 5min + 期权链 ｜ 完整版 docs/structural-edge/etf-t-harvest.md</div>
+
+<div class="box">
+  <strong>定位：单边、主观、有限库存的做市。</strong>低点承接、高点卖回、赚固定 1.5%，用<strong>档数</strong>控库存。
+  与做市商唯一区别是不做双向报价。<span class="muted">→ 管理指标是周转率与库存上限，不是胜率。</span>
+</div>
+
+<h2>一、三个会计事实</h2>
+<table>
+  <tr><th style="width:46%">事实</th><th>含义</th></tr>
+  <tr><td>唯一成本 = 佣金万0.5 单边、无最低5元 ⇒ 双边 <strong>0.01%</strong></td><td>ETF 无印花税、无过户费；25 万级对 12 亿日均额无冲击</td></tr>
+  <tr><td>T+1：<strong>日卖出额度 = 昨日结存</strong>，买回份额当日冻结</td><td>日周转 ≤ 隔夜持仓；<strong>T 容量与 β 敞口是同一个参数</strong></td></tr>
+  <tr><td>只止盈不止损 ⇒ 每笔闭合按构造都是 +1.5%</td><td>已实现胜率恒 100%，<strong>胜率/盈亏比无信息量，弃用</strong>；那 1.5% 量在缩水后的基数上</td></tr>
+</table>
+
+<h2>二、结构与单笔数学（以总资金 100 万为例）</h2>
+<div class="two">
+<table>
+  <tr><th>部分</th><th class="n">金额</th><th>规则</th></tr>
+  <tr><td>底仓</td><td class="n">25 万</td><td>不参与日常决策</td></tr>
+  <tr><td>机动 1 档</td><td class="n">25 万</td><td>买入即占用，卖出即释放</td></tr>
+  <tr><td>机动 2 档</td><td class="n">25 万</td><td>与 1 档间距 <strong>≥2%</strong></td></tr>
+  <tr><td>机动 3 档</td><td class="n">25 万</td><td><span class="warn">用满即硬停手</span></td></tr>
+</table>
+<table>
+  <tr><th>项</th><th class="n">25 万</th><th class="n">15 万</th></tr>
+  <tr><td>毛利（1.5%）</td><td class="n">3,750</td><td class="n">2,250</td></tr>
+  <tr><td>佣金（双边）</td><td class="n">25</td><td class="n">15</td></tr>
+  <tr><td>净利</td><td class="n"><strong>3,725</strong></td><td class="n"><strong>2,235</strong></td></tr>
+  <tr><td><strong>67 笔 = 底仓成本归零</strong></td><td class="n" colspan="2">现金口径，非净值口径</td></tr>
+  <tr><td>tick 精度</td><td class="n" colspan="2">1.33 元 = 20 tick｜1.00 元 = 15 tick｜0.53 元 = 8 tick</td></tr>
+</table>
+</div>
+
+<h2>三、只盯三个数（每周一次）</h2>
+<div class="two">
+<table class="kpi">
+  <tr><th>指标</th><th>健康</th><th>警戒</th></tr>
+  <tr><td>出清中位（近 20 笔）</td><td class="ok">≤5 天</td><td class="warn">&gt;10 天</td></tr>
+  <tr><td>在途档数</td><td class="ok">0–1</td><td class="warn">3 = 硬停手</td></tr>
+  <tr><td>在途最大浮亏</td><td class="ok">&gt;−15%</td><td class="warn">&lt;−25%＊</td></tr>
+</table>
+<table>
+  <tr><th>标的</th><th class="n">无条件</th><th class="n">筛选后</th><th class="n">最深浮亏</th></tr>
+  <tr><td><strong>515220 煤炭</strong></td><td class="n">3.0%</td><td class="n ok">0%</td><td class="n">−9.1%</td></tr>
+  <tr><td><strong>512400 有色</strong></td><td class="n">16.8%</td><td class="n">12.7%</td><td class="n">−39.9%</td></tr>
+  <tr><td>512200 地产</td><td class="n">14.4%</td><td class="n">8.5%</td><td class="n">−26.0%</td></tr>
+  <tr><td>159819 计算机</td><td class="n">10.2%</td><td class="n warn">25.6%</td><td class="n">−32.8%</td></tr>
+</table>
+</div>
+<div class="muted" style="font-size:7.6pt;margin-top:3px">＊ −25% 为设计值，512400 实测 P10 为 −30%，触发只做复核、不自动平仓。右表 = 未出清比例（只取剩余 ≥40 日的入场，同口径）。</div>
+
+<h2>四、准入与标的池</h2>
+<div class="two">
+<div>
+  <strong>五条硬门槛</strong>（缺一不做）
+  <ol>
+    <li>价格 ≥1.00 元</li>
+    <li>日均成交额 ≥1 亿</li>
+    <li>20 日振幅中位 ≥2.0%</li>
+    <li>滚动 60 日「振幅&gt;1.5%」占比 ≥70%</li>
+    <li>滚动 20 笔出清中位 ≤5 天</li>
+  </ol>
+  <div class="muted" style="margin-top:2px">250 日斜率仅作观察：本地无区分度且方向相反（14.3% vs 21.1%，n=7/90）。</div>
+</div>
+<div>
+  <strong>池内只有两只</strong>
+  <ul>
+    <li><strong>512400 有色</strong>（1.327｜振幅 3.03%｜95.5%｜12.1 亿）＝ 主战场；15 笔深套全在 2026-08~10。</li>
+    <li><strong>515220 煤炭钢铁</strong>（1.168｜2.50%｜71.9%｜7.95 亿）＝ 压舱；第 4 条刚过线。</li>
+    <li><span class="warn">512200 不做</span>：第 4 条 57.3% 不过线。</li>
+    <li><span class="warn">159819 不做</span>：主题无回归锚，筛选后 25.6% 反而最差。</li>
+  </ul>
+</div>
+</div>
+
+<h2>五、执行（照做）</h2>
+<div class="two">
+<ol>
+  <li><strong>开盘 30 分钟后</strong>才下单（早盘噪声骗掉一半价差）。</li>
+  <li>买：挂「买一价」排队；3 分钟未成交改「卖一价 −2 tick」。不追涨、不打市价。</li>
+  <li>卖：<strong>买入价 × 1.015</strong> 挂限价，收盘前不撤。</li>
+</ol>
+<ol start="4">
+  <li><strong>14:50 未成交 → 撤单，当天不做</strong>；空手是保留档位。</li>
+  <li>未达标 → <strong>不平仓</strong>，转隔夜库存；次日目标价不变；再跌 ≥2% 且准入门槛仍满足才动下一档。</li>
+  <li>卖出当日不回买；<strong>卖飞不追</strong>。</li>
+</ol>
+</div>
+
+<h2>六、停手 / 恢复 / 不看什么</h2>
+<table>
+  <tr><th style="width:52%">触发</th><th>动作</th></tr>
+  <tr><td>在途档数 = 3</td><td>停买，只卖</td></tr>
+  <tr><td>20 日波动分位 &lt;33% 且价格创新低</td><td>停手（没生意）</td></tr>
+  <tr><td>滚动 20 笔出清中位 &gt;10 天，持续 1 个月</td><td>减半仓；仍不恢复则减底仓、换标的</td></tr>
+  <tr><td>出清 ≥1 档 且 波动分位回到 33% 以上</td><td>恢复，先做 1 档</td></tr>
+</table>
+<div style="margin-top:4px"><strong>不看：</strong>胜率、盈亏比、单笔最大盈利、今天赚多少。<strong>换载体：</strong>要"库存当日清零"→ T+0 跨境（513310/513120，付溢价）；要"出清有期限"→ 期权备兑（588000 ≈1.75%/月，付上行封顶）。</div>
+
+<footer>
+  已验证：成本 0.01%｜单笔 2,235 元/15 万｜67 笔归零底仓｜出清中位 1–4 天｜512400 β −20.4%/回撤 −53.3%。
+  <strong>未验证：无实盘记录；样本仅 13 个月单边下跌 regime；515220 的 0% 含"它同期只跌 3.5%"的运气；T+0 溢价缺 IOPV。</strong>
+  本页已含 3 处自检修正：口径不一致、斜率门臆测、池内不自洽。
+</footer>
+
+</body>
+</html>
