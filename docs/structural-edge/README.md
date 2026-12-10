@@ -1,7 +1,7 @@
 # 结构优势：收敛后的任务定义与九项交付
 
 > **【策略定义·先读】「底仓 T 收割」见 [`etf-t-harvest.md`](etf-t-harvest.md)** —— 用户本人的操作法，**不是网格、不是高抛低吸**：底仓换可卖资格 + 单笔独立判断 + 1%–1.5% 价差 + 万 0.5 成本（占毛利 0.67%）+ 成本逐次磨到零。含「它不是什么」对照表、五条筛选（价格≥1元 / 振幅≥2% / 周期锚 / 位置 / 流动性）、失效条件（低波阴跌）。**任何会话再提网格/做T/高抛低吸，先按此定义对齐，不要按字面归类。**
-> **【2026-12 不可识别】给底仓 T 加 `/etf-intraday` 状态标签的增量不能由 matched cohort 裁决，见 [`t-harvest-page-cohort-20261210.html`](t-harvest-page-cohort-20261210.html)** —— T 合格行业日中页面 CANDIDATE 79 个，仅 41 个有同日匹配；匹配后 dd250 的 |SMD| 仍 0.58、处理组只有 5 个自然月簇。历史点估计（ΔC5 −1.22pp / ΔMAE −0.24pp / 每档日收益 −0.07pp）只作描述。改为同资金、同日历 P0/P1 双 paper 账本，协议 `analysis/etf_t_page_increment_prereg.json`（12 月簇+尾部护栏；尚未接调度）。
+> **【2026-12 结项】给底仓 T 加 `/etf-intraday` 状态标签：关闭，不采纳，见 [`t-harvest-page-cohort-20261210.html`](t-harvest-page-cohort-20261210.html)** —— matched cohort 本身不可识别（79 处理/41 匹配、dd250 |SMD|0.58、5 月簇）；政策面板进一步显示 P1 只剩 37/469 笔、4/20 行业有交易、满档 3733→9 天。它把 T 变成低频事件下注，不是 T 筛子。协议 `analysis/etf_t_page_increment_prereg.json` 标 **CLOSED_NOT_ADOPTED**，前向未启动；页面 CANDIDATE 仅保留为独立 20 日事件策略线索。
 > **【已收敛】完整裁决见 [`verdict.md`](verdict.md)** —— 5 个可复现实验跑完后，「凭什么是我」的两半答案（moat 真、edge 负）+ 正面的路。
 > **【2026-11 增补】行业 ETF 的非对称见 [`industry-etf-asymmetry.md`](industry-etf-asymmetry.md)** —— 位置梯度真、月度可执行版证伪；唯一新变量是「跌的波动形态」（高波砸盘 p10 −1.2% vs 低波阴跌 −6.7%）。
 > **【2026-12 证伪】ETF 策略的 +1095bp 里 70% 是 β，见 [`etf-strategy-falsification.md`](etf-strategy-falsification.md)** —— 17 事件里 14 笔在 2022+2024（独立月 10 个）；200 日核心档 +6.7% 是 6 个行业「中位数的中位数」，去银行/煤炭/军工任一即 −1.1%；同一规则在 474 只 ETF 池上 200 日中位 −208bp、43.5% 不回来；「不止损」换成 EV/槽位日即消失（+54.8 vs +55.4）；日内 40 次检验 2 次显著 = 期望假阳性。脚本 `analysis/_diag_etf_falsification.py`。

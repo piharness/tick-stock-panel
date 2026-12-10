@@ -58,21 +58,21 @@
 </head>
 <body>
 <main>
-  <div class="eyebrow">底仓 T · 匹配队列诊断 · 阶段 01</div>
-  <h1>不是没有差异，而是没有可识别的反事实</h1>
-  <p class="lead">在 T 已筛出的行业代表 ETF 中，加一层 <code>/etf-intraday</code> 的 CANDIDATE 状态标签。历史匹配队列能描述差异，但因共同支撑不足、月簇过少，不能裁决这个标签是否值得采纳。</p>
+  <div class="eyebrow">底仓 T · 页面状态标签 · 结项</div>
+  <h1>不能裁决增量，但足以关闭这个口子</h1>
+  <p class="lead">在 T 已筛出的行业代表 ETF 中，加一层 <code>/etf-intraday</code> 的 CANDIDATE 状态标签。匹配队列无法识别条件增量；政策级预检进一步显示：它会几乎关掉 T 的周转。因此停止该方向，不启动 12 个月前向。</p>
   <div class="meta">数据：2018-06-25～2026-12-10 页面行业扫描 × 本地 ETF 全历史 · 20 日结果窗 · 生成于 2026-12-10</div>
 
   <div class="verdict">
-    <b>结论：NOT IDENTIFIABLE（不可识别），不是“有效”也不是“无效”。</b>
-    处理组 79 个 T 合格行业日，只有 41 个找到同日匹配（52%）；匹配后回撤的标准化差仍是 <b>−0.58</b>，远超 0.25 的平衡线；处理组只剩 <b>5 个自然月簇</b>。继续报一个“置信区间”只会让外推值看起来更精确，不会让它更真。
+    <b>结论：不作为底仓 T 的入场闸门；协议 CLOSED_NOT_ADOPTED，未启动前向。</b>
+    匹配队列判为 <b>NOT IDENTIFIABLE</b>：79 个处理只有 41 个同日匹配、dd250 |SMD| 仍 0.58、仅 5 个自然月簇。政策面板中 P1 只留下 <b>37/469 笔</b>、<b>4/20 个行业</b>有交易，满档天数 <b>3,733 → 9</b>。T 合计转正主要来自<b>避开亏损</b>，不是提高周转。
   </div>
 
   <div class="cards">
     <div class="card"><div class="k">T 合格行业日</div><div class="v">2,335</div><div class="n">完整 20 日结果窗；每行业每日只用页面代表 ETF，避免多份额重复计数。</div></div>
     <div class="card"><div class="k">页面 CANDIDATE</div><div class="v">79</div><div class="n">其中仅 41 个有同日、相近 T 特征的对照。</div></div>
     <div class="card"><div class="k">匹配后失衡</div><div class="v warn">0.58</div><div class="n">dd250 的 |SMD|，页面组天然更深，控制组没有同状态空间。</div></div>
-    <div class="card"><div class="k">事件簇</div><div class="v warn">5</div><div class="n">自然月簇；协议要求至少 12，不能做确认性区间。</div></div>
+    <div class="card"><div class="k">政策面板入场</div><div class="v warn">37 / 469</div><div class="n">P1 / P0；只有 4/20 个行业还留有交易。</div></div>
   </div>
 
   <section>
@@ -136,19 +136,25 @@
   </section>
 
   <section>
-    <h2>四、因此不再硬做 matched cohort 的确认</h2>
-    <p>若继续在前向只登记“观测到的页面标签组 vs 非标签组”，同样会继承回撤失衡：页面标签不是随机分配，而是状态空间的一块。无论 12 个月还是 24 个月，只要状态定义不变，对照仍不在同一支撑区。</p>
-    <p>下一步改成<b>政策级双 paper 账本</b>：</p>
-    <ul>
-      <li><b>P0：</b>现行 T 四条筛选 + 25% 底仓 + 三个各 25% 固定档 + 2% 加档 + 三档停买 + +1.5% 止盈。</li>
-      <li><b>P1：</b>P0 且当日行业状态为 <code>etf-intraday CANDIDATE</code>；不加 60 日段首冷却，不拆 2 只，不改 20 日持有。</li>
-      <li><b>同：</b>同一初始资金、同一交易日历、同一成本、同一 carrier 规则、同一底仓比例。</li>
-      <li><b>主端点：</b>两本账本净收益差 / 同一日历日；它把“少交易、现金闲置”的机会成本也算进来。</li>
-      <li><b>机制端点：</b>ΔC5、Δq90、ΔMAE P10、Δ每档日收益、候选供给率。</li>
-      <li><b>护栏：</b>账户最大回撤、满档天数、单档在途最大浮亏均不得恶化。</li>
-      <li><b>门槛：</b>至少 12 个完整自然月簇；不足时只报进度，不读收益。</li>
-    </ul>
-    <p class="note">协议已冻结在 <code>analysis/etf_t_page_increment_prereg.json</code>，前向账本路径为 <code>data/etf_watch/t_page_increment_forward.jsonl</code>。当前状态是 <b>FORWARD_PENDING / PROTOCOL_ONLY_NOT_SCHEDULED</b>——尚未接入调度，不能假装已经在采集。</p>
+    <h2>四、政策级预检：它把 T 关小，而不是做得更好</h2>
+    <p>为了不花 12 个月去确认“少交易”，先做每行业固定代表 ETF 的政策配对：P0 = 现行 T，P1 = 现行 T 且当日页面 CANDIDATE；两本同起点、同初始资金、同底仓、同三档与成本。这里是<b>20 个等资金行业子账本的配对汇总</b>，不是单一账户跨行业抢三档。</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>政策面板</th><th>P0 现行 T</th><th>P1 页面闸门</th><th>读法</th></tr></thead>
+        <tbody>
+          <tr><td>入场笔数</td><td>469</td><td>37</td><td>保留 7.9% 的机会</td></tr>
+          <tr><td>有交易的行业</td><td>14 / 20</td><td>4 / 20</td><td>只剩传媒、医药、有色、机械</td></tr>
+          <tr><td>T 贡献合计</td><td>−37.47pp</td><td>+5.39pp</td><td>20 本等资金账本合计；改善来自避损，不是周转</td></tr>
+          <tr><td>满档天数合计</td><td>3,733</td><td>9</td><td>库存机制几乎消失</td></tr>
+          <tr><td>正 ΔT 行业</td><td>—</td><td>7 / 20</td><td>负 ΔT：煤炭 −25.35pp、机械 −12.66pp、有色 −9.44pp</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">T 贡献合计是 20 个等资金子账本的代数和，不是某个单一账户收益；各行业起点不同。即便如此方向足够清楚：页面闸门在军工、电子、传媒、计算机等行业“避免大亏”，同时把煤炭、机械、有色的正 T 全部砍掉。它是一张<b>事件停手牌</b>，不是高频库存策略的筛子。</p>
+    <div class="callout bad">
+      <p><b>为什么不启动前向：</b>一个在 8 年样本里只保留 37 笔、4 个行业、9 个满档日的入场闸，已经改变了策略本体。即使它最终有正的 T 合计，也不能支持“底仓 T 收割”；它支持的是另一个低频率的 20 日事件策略。继续搭两本 12 个月 paper 账，只会用一年时间确认“T 被关掉了”。</p>
+    </div>
+    <p><b>结项决定：</b>页面 CANDIDATE 不进入底仓 T 的筛选或入场闸门。它保留为独立 20 日事件策略的研究线索；只有先提出新的、可检验的 T 独立机制，才重新开题。协议 <code>analysis/etf_t_page_increment_prereg.json</code> 已标记 <b>CLOSED_NOT_ADOPTED / NOT_SCHEDULED_AND_NOT_STARTED</b>，前向账本未创建。</p>
   </section>
 
   <section>
@@ -159,6 +165,7 @@
       <li>入场用信号日收盘，筛选用当日完整 OHLC，属于日线理想化代理，绝对收益偏乐观。</li>
       <li>历史窗口经过多轮设计迭代，本报告只用于暴露识别边界，不是确认性检验。</li>
       <li>q90 依赖 Kaplan-Meier 与 20 日行政截尾；若未出清率超过 10%，只能记 <code>&gt;20</code>。</li>
+      <li>政策面板固定“当前代表 ETF”，存在载体生存/切换偏差；各行业起点不同，且 ETF 复权因子为空，历史分红未全面计入，故只用于结项判断，不作收益预测。</li>
     </ul>
   </section>
 

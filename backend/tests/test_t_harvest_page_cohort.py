@@ -55,6 +55,20 @@ def test_matching_is_same_date_and_respects_caliper() -> None:
     assert audit["audit"]["treated_without_same_date_control"] == 0
 
 
+def test_page_gate_reduces_policy_turnover() -> None:
+    dates = pd.date_range("2026-01-01", periods=90).strftime("%Y-%m-%d").tolist()
+    bars = [{"date": d, "high": 1.02, "close": 1.0, "volume": 100.0,
+             "amount": 10000.0, "ok": True} for d in dates]
+    scan = pd.DataFrame([
+        {"date": dates[70], "industry": "测试", "status": "CANDIDATE", "best_symbol": "TEST"},
+        {"date": dates[-1], "industry": "测试", "status": "NEUTRAL", "best_symbol": "TEST"},
+    ])
+    panel = cohort.policy_panel({"TEST": bars}, scan)
+
+    assert panel["summary"]["industries"] == 1
+    assert panel["summary"]["p0_entries"] > panel["summary"]["p1_entries"] == 1
+
+
 def test_metrics_reports_censor_flag() -> None:
     rows = [
         {"clear_day": 1, "c5": 1, "c10": 1, "c20": 1, "mae": -0.01,

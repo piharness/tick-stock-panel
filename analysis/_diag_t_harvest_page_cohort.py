@@ -279,6 +279,74 @@ def bootstrap_diff(pairs: pd.DataFrame, df: pd.DataFrame) -> dict:
     return out
 
 
+def policy_panel(bars: dict[str, list[dict]], scan: pd.DataFrame) -> dict:
+    """每行业一个固定代表 ETF，P0/P1 各自从同一日、同一初始资金起跑。
+
+    这是“每只载体自己的政策配对”，不是单一账户跨行业抢三档；它避免给多行业
+    同时入场临时发明排序规则，也保留页面标签的时间闸门。底仓两本相同，故净差只来自 T。
+    """
+    latest = scan.sort_values("date").groupby("industry", sort=False).tail(1)
+    cand = {
+        r.industry: set(scan[(scan["industry"] == r.industry)
+                             & (scan["status"] == "CANDIDATE")]["date"])
+        for r in latest.itertuples()
+    }
+    rows = []
+    for r in latest.itertuples():
+        symbol = str(r.best_symbol)
+        if symbol not in bars:
+            continue
+        b = bars[symbol]
+        eligible = [i for i, x in enumerate(b) if x["date"] >= EVENT_START]
+        if not eligible:
+            continue
+        start_i = max(60, eligible[0])
+        start = b[start_i]["date"]
+        end = min(EVENT_END, b[-1]["date"])
+        if start >= end:
+            continue
+        for x in b:
+            x["page_ok"] = bool(x.get("ok")) and x["date"] in cand.get(r.industry, set())
+        p0 = harvest.base_t_account(b, start, end, key="ok",
+                                    dividends=harvest.CARRIER_DIVIDENDS.get(symbol))
+        p1 = harvest.base_t_account(b, start, end, key="page_ok",
+                                    dividends=harvest.CARRIER_DIVIDENDS.get(symbol))
+        t0 = p0["t_realized_contribution"] + p0["t_unrealized_contribution"]
+        t1 = p1["t_realized_contribution"] + p1["t_unrealized_contribution"]
+        rows.append({
+            "industry": r.industry, "symbol": symbol, "start": start, "end": end,
+            "p0_entries": p0["entries"], "p1_entries": p1["entries"],
+            "p0_t": round(t0, 6), "p1_t": round(t1, 6), "delta_t": round(t1 - t0, 6),
+            "p0_tail": p0["max_inflight_loss"], "p1_tail": p1["max_inflight_loss"],
+            "p0_full": p0["full_slot_days"], "p1_full": p1["full_slot_days"],
+            "p0_net": p0["net_return"], "p1_net": p1["net_return"],
+        })
+    p0_t = sum(r["p0_t"] for r in rows)
+    p1_t = sum(r["p1_t"] for r in rows)
+    return {
+        "meta": {
+            "unit": "每行业一个固定代表ETF；P0/P1同起点同初始资金；等权汇总，不是单一三档账户",
+            "history_used_for_design": True,
+            "screen": "T四条；P1再加页面CANDIDATE",
+            "dividend_boundary": "ETF复权因子为空；仅512400 2026-09-09现金分红已计，其他历史分红未计",
+        },
+        "summary": {
+            "industries": len(rows),
+            "p1_with_entries": sum(1 for r in rows if r["p1_entries"] > 0),
+            "p0_entries": sum(r["p0_entries"] for r in rows),
+            "p1_entries": sum(r["p1_entries"] for r in rows),
+            "p0_t_sum": round(p0_t, 4),
+            "p1_t_sum": round(p1_t, 4),
+            "delta_t_sum": round(p1_t - p0_t, 4),
+            "t_ratio": round(p1_t / p0_t, 4) if p0_t > 0 else None,
+            "carriers_delta_positive": sum(1 for r in rows if r["delta_t"] > 0),
+            "p0_full_days": sum(r["p0_full"] for r in rows),
+            "p1_full_days": sum(r["p1_full"] for r in rows),
+        },
+        "rows": sorted(rows, key=lambda r: -r["delta_t"]),
+    }
+
+
 def main() -> None:
     scan = pd.read_parquet(SCAN)
     scan["date"] = scan["date"].astype(str)
@@ -307,6 +375,12 @@ def main() -> None:
             "page_candidate_industry_days_all": int((scan["status"] == "CANDIDATE").sum()),
         },
     }
+    result["raw"] = {
+        "treated": metrics([r._asdict() for r in df[df["treat"]].itertuples()]),
+        "control": metrics([r._asdict() for r in df[~df["treat"]].itertuples()]),
+        "treated_share_of_t_days": round(float(df["treat"].mean()), 4),
+    }
+    result["policy_panel"] = policy_panel(bars, scan)
     if len(df) == 0:
         raise SystemExit("没有完整 20 日样本")
     pairs, match_audit = nearest_match(df)
@@ -346,11 +420,19 @@ def main() -> None:
         reasons.append("匹配后仍失衡：" + "；".join(imbalanced))
     if match_audit["audit"]["match_rate"] < 0.8:
         reasons.append(f"匹配率 {match_audit['audit']['match_rate']:.0%}，共同支撑不足")
+    panel = result["policy_panel"]["summary"]
+    t_trades_collapse = panel["p1_entries"] < 0.2 * max(1, panel["p0_entries"])
     result["read"] = {
         "primary": PRIMARY,
         "status": "NOT_IDENTIFIABLE" if reasons else "EXPLORATORY_ONLY",
         "reasons": reasons,
-        "note": "历史诊断样本相关且经历过设计迭代；不可作为规则。确认须走政策级前向双账本。",
+        "policy_status": "NOT_ADOPT_AS_T_GATE" if t_trades_collapse else "NEEDS_POLICY_TEST",
+        "policy_reasons": [
+            f"P1 只保留 {panel['p1_entries']}/{panel['p0_entries']} 笔、{panel['p1_with_entries']}/{panel['industries']} 个行业有交易",
+            f"满档天数 {panel['p0_full_days']} → {panel['p1_full_days']}：已不是可周转的 T 库存",
+            "面板盈利差主要来自避开亏损交易，不是提高首达或每档日收益；T 收益绝对值仅 5.4pp/20 个等资金账户",
+        ],
+        "note": "历史诊断样本相关且经历过设计迭代；不可作为规则。页面标签不进入 T 闸门，保留为独立 20 日事件策略的研究线索。",
     }
     OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({
@@ -358,6 +440,7 @@ def main() -> None:
         "treated": result["metrics"]["treated"],
         "control": result["metrics"]["control_per_treated_mean"],
         "increment": result["increment"],
+        "policy_panel": result["policy_panel"]["summary"],
     }, ensure_ascii=False, indent=1))
     print(f"wrote {OUT}")
 

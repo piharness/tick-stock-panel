@@ -1,8 +1,17 @@
 {
  "version": "t-page-increment-forward-v1",
- "status": "FORWARD_PENDING",
- "implementation_status": "PROTOCOL_ONLY_NOT_SCHEDULED",
+ "status": "CLOSED_NOT_ADOPTED",
+ "implementation_status": "NOT_SCHEDULED_AND_NOT_STARTED",
  "frozen_at": "2026-12-10T21:11:31+08:00",
+ "closed_at": "2026-12-10T21:24:00+08:00",
+ "closure": {
+  "decision": "页面状态标签不进入底仓T的入场闸门",
+  "reason": "历史政策面板里P1仅37/469笔、4/20行业有交易，满档天数3733→9；T合计从−0.3747变为+0.0539主要是避开亏损而非提高周转。它已把T变成低频率事件下注，不是同一策略。",
+  "counterfactual": "matched cohort本身不可识别：41/79匹配、dd250 |SMD|0.58、5个月簇；不把历史点估计当效果。",
+  "what_remains": "页面CANDIDATE仍可作为独立20日事件策略的状态标签；不得复用为底仓T筛选。",
+  "reopen_condition": "只有先提出并预注册新的、可检验的T独立机制，才重新开题；不要仅因想再比较而重跑同一队列。",
+  "forward_started": false
+ },
  "history_used_for_design": true,
  "question": "在底仓T既有的四条筛选上，再加入 etf-intraday 的 CANDIDATE 状态标签，作为独立入场闸，是否改善账户结果？",
  "historical_diagnostic": {
@@ -17,7 +26,7 @@
    "历史点估计（C5 -1.22pp、MAE -0.24pp、每档日收益 -0.07pp）不得作为规则依据"
   ]
  },
- "why_not_entry_matched_forward": "继续做观测性matched cohort仍会缺少共同支撑；前向只登记同一时点的两组观测，不能解决页标签与状态的共线。",
+ "why_not_entry_matched_forward": "继续做观测性matched cohort仍会缺少共同支撑；前向只登记同一时点的两组观测，不能解决页标签与状态的共线。政策面板随后给出更直接的关闭理由，故未启动。",
  "design": {
   "type": "parallel paper policy accounts",
   "purpose": "比较两条可执行政策在同一市场路径、同一初始资金下的结果，而不是给已发生的处理组硬找反事实",
@@ -79,6 +88,7 @@
   "用同一H2的整窗净收益裁决",
   "在看过前向结果后改宇宙、匹配变量、端点或最短月份"
  ],
- "forward_start": "2026-12-11",
- "ledger": "data/etf_watch/t_page_increment_forward.jsonl"
+ "forward_start_planned": "2026-12-11",
+ "planned_ledger_not_created": "data/etf_watch/t_page_increment_forward.jsonl",
+ "archive_note": "本文件保留为设计存档；因政策面板已显示策略本体改变，未启动任何前向账本或调度。"
 }
