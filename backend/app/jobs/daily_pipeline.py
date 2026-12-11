@@ -2863,6 +2863,45 @@ def _five_min_fill_reconciler_item(repo):
     )
 
 
+#: ETF 日K 源发布探测：代表标的、缓存窗口、缓存槽。
+#:
+#: 代表标的用沪深300ETF —— 沪深规模最大、流动性最好，源侧最后才缺；探测只问
+#: 「源最新发到哪天」，不落盘、不进任何分区。
+_ETF_SOURCE_PROBE_SYMBOL = "510300.SH"
+_ETF_SOURCE_PROBE_TTL_S = 300.0
+_ETF_SOURCE_PROBE: dict[str, object] = {"latest": None, "ts": 0.0}
+
+
+def _etf_source_latest() -> str | None:
+    """ETF 日K 源当前发布到哪个交易日；None = 判不了。
+
+    为什么要探：ETF 当日日K 只走官方源（`realtime_pull_etf` 默认关，且扶摇快照
+    实测不返回 ETF），发布时刻实测在 16:2x–16:5x（`kline_etf_daily` 历史分区 mtime
+    16:31–16:56，11-27 到过 18:26）；而管道 15:35 起跑、15:55 就走 ETF 阶段，
+    必然拉不到当日 ⇒ `market_data` verify 失败 ⇒ reconciler 重跑**整条**管道
+    （约 18 分钟/次，12-10 跑了两次）。只差这一张表时，先问源比反复重跑便宜
+    几个数量级。
+
+    判不了返回 None —— 调用方按「源可能已发布」处理（去补跑），不拿探测失败
+    当「可以等」的理由。
+    """
+    now = time.time()
+    cached = _ETF_SOURCE_PROBE.get("latest")
+    cached_at = float(_ETF_SOURCE_PROBE.get("ts") or 0.0)
+    if cached and now - cached_at < _ETF_SOURCE_PROBE_TTL_S:
+        return str(cached)
+    try:
+        frame = kline_sync.sync_daily_batch([_ETF_SOURCE_PROBE_SYMBOL], count=5)
+    except Exception:  # noqa: BLE001 — 探测失败不该把巡检打断
+        logger.warning("ETF 源发布探测失败", exc_info=True)
+        return None
+    if frame.is_empty() or "date" not in frame.columns:
+        return None
+    latest = str(frame["date"].max())[:10]
+    _ETF_SOURCE_PROBE.update({"latest": latest, "ts": now})
+    return latest
+
+
 def _market_data_reconciler_item(repo, capset):
     """行情管道这一件产出物的判据 —— 自愈补跑安全网。
 
@@ -2887,11 +2926,28 @@ def _market_data_reconciler_item(repo, capset):
         # 「每 30 分钟重跑一遍 33–73 分钟的管道」—— 那不是自愈，是拿机器换一个
         # 谁也证明不了的结论。判不了就如实说判不了。
         try:
-            stale, detail = maintenance.market_status(data_dir)
+            st = maintenance.status(data_dir)
         except Exception as e:  # noqa: BLE001
             return False, f"行情状态判定异常：{e}"
-        if stale is None:
-            return False, f"行情状态判不了（{detail or '体检不可用'}）"
+        if st.get("phase") == "unknown":
+            return False, "行情状态判不了（体检不可用）"
+        domain = (st.get("domains") or [{}])[0]
+        if not domain.get("stale"):
+            return True, ""
+        # 只差 ETF/指数时先问源发布了没有：ETF 当日日K 只走官方源，实测 16:2x
+        # 前后才发布，而管道 15:55 就到 ETF 阶段 ⇒ 那一轮注定拉不到 ⇒ verify 失败
+        # ⇒ 退避重跑整条管道。用一次单只探测换掉一轮 18 分钟的重跑，是这个分支
+        # 存在的全部理由。
+        #
+        # 边界：daily/enriched 也在落后时**不走这里** —— 个股缺当日是真缺，必须
+        # 立刻补；探测只服务「只差 ETF/指数」这一种形态。
+        expected = str(st.get("expected") or "")
+        lagging = [p for p in (domain.get("parts") or []) if p.get("stale")]
+        lagging_ids = {str(p.get("id") or "") for p in lagging}
+        if expected and lagging and lagging_ids <= {"etf", "index"}:
+            latest = _etf_source_latest()
+            if latest is not None and latest < expected:
+                return False, f"等待数据源发布 {expected}（ETF 日K 源最新 {latest}）"
         return True, ""
 
     def _verify() -> bool:
