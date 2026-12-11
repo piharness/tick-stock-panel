@@ -165,3 +165,95 @@ def test_market_data_needs_catchup_when_regime_behind(tmp_path, monkeypatch):
     }))
 
     assert _verify(tmp_path) is False
+
+
+# ── 只差 ETF 时先问源，别拿整条管道换一个注定失败的结论 ────────────────
+#
+# 现场（2026-12-11）：管道 15:35 起跑、15:55 走 ETF 阶段，而 ETF 当日日K 只走
+# 官方源、实测 16:2x 才发布 ⇒ 那一轮必然拉不到 ⇒ verify 失败 ⇒ reconciler 退避
+# 重跑整条管道（约 18 分钟/次；12-10 跑了两次）。这不是「源没有能力」，是
+# 「问得太早」，所以判据要能表达「等源」而不是「再跑一遍」。
+
+def _status_with_parts(expected: str, *, stale_ids: set[str]) -> dict:
+    """造一个「只有 stale_ids 这些产物落后」的维护状态（parts 与 expected 齐全）。"""
+    behind = "2026-12-10"
+    ids = ("daily", "enriched", "etf", "index")
+    return {
+        "phase": "post",
+        "expected": expected,
+        "domains": [{
+            "id": "kline", "label": "行情数据", "stale": bool(stale_ids),
+            "detail": "落后", "asof": behind,
+            "parts": [
+                {"id": pid, "label": pid, "stale": pid in stale_ids,
+                 "asof": behind if pid in stale_ids else expected}
+                for pid in ids
+            ],
+        }],
+    }
+
+
+def _due_env(monkeypatch, *, expected: str, stale_ids: set[str], probe_latest: str | None):
+    """把 `_due` 的外部依赖钉死，返回探测调用计数器。"""
+    from datetime import date as _date
+    from datetime import datetime as _datetime
+
+    calls: list[list[str]] = []
+
+    def _probe(symbols, count=None):  # noqa: ARG001
+        calls.append(list(symbols))
+        days = [_date.fromisoformat(probe_latest)] if probe_latest else []
+        return pl.DataFrame({"date": days, "symbol": ["x"] * len(days)})
+
+    monkeypatch.setattr(daily_pipeline, "cn_now", lambda: _datetime(2026, 12, 11, 16, 0))
+    monkeypatch.setattr(daily_pipeline, "_skip_non_trading_day", lambda _l: False)
+    monkeypatch.setattr(daily_pipeline._prefs, "get_pipeline_schedule",
+                        lambda: {"hour": 15, "minute": 35})
+    monkeypatch.setattr(maintenance, "status",
+                        lambda _d: _status_with_parts(expected, stale_ids=stale_ids))
+    monkeypatch.setattr(daily_pipeline, "_ETF_SOURCE_PROBE", {"latest": None, "ts": 0.0})
+    monkeypatch.setattr(daily_pipeline.kline_sync, "sync_daily_batch", _probe)
+    return calls
+
+
+def test_market_data_waits_for_the_etf_source_instead_of_rerunning(tmp_path, monkeypatch):
+    """只差 ETF、源还没发当日 → 不跑管道，等（这就是 16:00–16:50 那段常态）。"""
+    calls = _due_env(monkeypatch, expected="2026-12-11", stale_ids={"etf"},
+                     probe_latest="2026-12-10")
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    due, reason = item.due()
+
+    assert due is False, "源还没发当日数据，重跑整条管道只会再失败一次"
+    assert "等待数据源发布" in reason and "2026-12-10" in reason
+    assert calls, "该问一次源，而不是凭本地缺文件直接判"
+
+
+def test_market_data_reruns_as_soon_as_the_etf_source_publishes(tmp_path, monkeypatch):
+    """负控：源已发当日 → 立刻补跑（否则上面那条可以用「恒不跑」通过）。"""
+    _due_env(monkeypatch, expected="2026-12-11", stale_ids={"etf"},
+             probe_latest="2026-12-11")
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    assert item.due()[0] is True
+
+
+def test_market_data_reruns_when_the_daily_itself_is_behind(tmp_path, monkeypatch):
+    """负控：个股日K 也落后 → 不走探测，直接补跑。
+
+    个股缺当日是真缺（不是源没发），让它等 ETF 的探测结果就是把真问题一起压住。
+    """
+    calls = _due_env(monkeypatch, expected="2026-12-11", stale_ids={"daily", "etf"},
+                     probe_latest="2026-12-10")
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    assert item.due()[0] is True
+    assert calls == [], "日K都在落后时不该把判据交给 ETF 探测"
+
+
+def test_market_data_reruns_when_the_etf_probe_is_unavailable(tmp_path, monkeypatch):
+    """负控：探测判不了 → 去补跑，不拿「探测失败」当「可以等」的理由。"""
+    _due_env(monkeypatch, expected="2026-12-11", stale_ids={"etf"}, probe_latest=None)
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    assert item.due()[0] is True
