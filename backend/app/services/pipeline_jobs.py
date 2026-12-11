@@ -80,6 +80,7 @@ _WRITE_DOMAINS: dict[str, str] = {
     "instruments": MARKET_DOMAIN,
     "integrity": MARKET_DOMAIN,
     "five_min": MARKET_DOMAIN,
+    "depth_finalize": MARKET_DOMAIN,
     "clear": GLOBAL_DOMAIN,
     "slate": DECISION_DOMAIN,
     "etf_watch": ETF_DOMAIN,

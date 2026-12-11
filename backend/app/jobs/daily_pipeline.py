@@ -2987,6 +2987,121 @@ def _etf_5min_fill_reconciler_item(repo):
     )
 
 
+#: 盘前维表同步的兜底时刻（cron 09:10 主跑之后 30 分钟）。
+_INSTRUMENTS_BACKSTOP_HM = (9, 40)
+#: 盘口 sealed 定版的兜底时刻（cron 15:02 主跑之后）。
+_DEPTH_FINALIZE_BACKSTOP_HM = (15, 30)
+
+
+def _instruments_reconciler_item(repo):
+    """盘前维表同步的判据兜底 —— cron 09:10 主跑失败/错过时补。
+
+    verify 读 `data/instruments/instruments.parquet` 的 mtime：落在最近交易日即算已
+    同步（维表每天盘前重写，mtime 就是当天）。due 在 09:40（cron 主跑后 30 分钟）——
+    维表含当日涨跌停价，必须每天开盘前到位，失败会影响连板梯队/策略读到的限价。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = repo.store.data_dir
+    inst_path = Path(data_dir) / "instruments" / "instruments.parquet"
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _INSTRUMENTS_BACKSTOP_HM:
+            return False, "未到盘前维表兜底时刻 09:40"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        try:
+            st = inst_path.stat()
+        except OSError:
+            return False
+        mday = datetime.fromtimestamp(st.st_mtime).date().isoformat()
+        return mday >= exp
+
+    def _produce() -> bool:
+        return _run_tracked(
+            lambda on_progress=None: run_instruments_sync(repo),
+            "instruments", kind="instruments", source="reconciler_instruments",
+        )
+
+    return Item(
+        id="instruments",
+        label="盘前维表",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_market_domain_busy,
+    )
+
+
+def _depth_finalize_reconciler_item(repo):
+    """盘口 sealed 定版的判据兜底 —— cron 15:02 主跑错过/失败时补。
+
+    verify 读 `data/depth5/date=最近交易日/part.parquet` 本身：存在且非空即已定版。
+    depth_service 已有启动补跑（boot_check），这里补「进程一直活着但 cron 错过」。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = repo.store.data_dir
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _DEPTH_FINALIZE_BACKSTOP_HM:
+            return False, "未到盘口定稿兜底时刻 15:30"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        part = Path(data_dir) / "depth5" / f"date={exp}" / "part.parquet"
+        try:
+            return part.exists() and part.stat().st_size > 0
+        except OSError:
+            return False
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            state = _get_app_state()
+            if state is None:
+                raise RuntimeError("app.state 未就绪")
+            depth_svc = getattr(state, "depth_service", None)
+            if depth_svc is None:
+                raise RuntimeError("depth_service 未初始化")
+            depth_svc.finalize()
+            return {"depth_finalized": True}
+
+        return _run_tracked(_job, "depth_finalize", kind="depth_finalize",
+                            source="reconciler_depth")
+
+    return Item(
+        id="depth_finalize",
+        label="盘口定稿",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_market_domain_busy,
+    )
+
+
 #: ETF 日K 源发布探测：代表标的、缓存窗口、缓存槽。
 #:
 #: 代表标的用沪深300ETF —— 沪深规模最大、流动性最好，源侧最后才缺；探测只问
@@ -3375,7 +3490,9 @@ def _register_reconciler(scheduler, repo, capset=None):
     # 只靠列表顺序是「约定」，所以投影那边另有一道显式的上游判据（见 `_due`）。
     reconciler = Reconciler(
         [
+            _instruments_reconciler_item(repo),
             _limit_up_pool_reconciler_item(repo),
+            _depth_finalize_reconciler_item(repo),
             _market_data_reconciler_item(repo, capset),
             _slate_reconciler_item(repo),
             _five_min_fill_reconciler_item(repo),

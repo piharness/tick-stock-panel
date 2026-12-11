@@ -41,14 +41,17 @@ def _hm(scheduler, job_id: str) -> str:
 def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
-        "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
+        "instruments", "limit_up_pool", "depth_finalize", "market_data", "daily_slate",
+        "five_min_fill", "minute_completeness",
         "etf_5min", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
     ]
-    # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
-    # 行情管道仍是其余行情下游的最前一项。
-    assert rec.items[0].id == "limit_up_pool"
-    assert rec.items[1].id == "market_data"
+    # 盘前维表最早（09:40 兜底），涨停池不依赖行情管道且页面要早看、排在行情管道前，
+    # 盘口定稿（15:30）在行情管道（15:35）之前；行情管道仍是其余行情下游的最前一项。
+    assert rec.items[0].id == "instruments"
+    assert rec.items[1].id == "limit_up_pool"
+    assert rec.items[2].id == "depth_finalize"
+    assert rec.items[3].id == "market_data"
     # ETF：扫描 → 决策台 → 账户投影。投影的 asof 取自决策台 latest.json，
     # 反过来排就是每天先失败一次（2026-12-09/12-10 各一条「账户未投影到当日」）。
     ids = [item.id for item in rec.items]
@@ -453,3 +456,52 @@ def test_etf_5min_due_holds_on_weekend_and_holiday(monkeypatch, tmp_path):
     monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 14, 16, 0))  # 周一
     monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "holiday"))
     assert item.due()[0] is False  # 休市日同样不补
+
+
+# ── 7. 盘前维表 / 盘口定稿 的兜底（2026-12-11：绝对时刻统一双保险）──
+
+def test_instruments_verify_reads_the_parquet_mtime(monkeypatch, tmp_path):
+    import os
+    from datetime import datetime
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._instruments_reconciler_item(repo)
+
+    assert item.verify() is False  # 缺维表 → 不判绿
+
+    p = tmp_path / "instruments"
+    p.mkdir(parents=True)
+    f = p / "instruments.parquet"
+    f.write_bytes(b"x")
+    # mtime 设到足够晚（12-20），任何时区下日期都 >= 12-11
+    ts = datetime(2026, 12, 20, 12, 0).timestamp()
+    os.utime(f, (ts, ts))
+    assert item.verify() is True
+
+
+def test_instruments_due_waits_for_the_cron_backstop(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._instruments_reconciler_item(repo)
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 9, 10))
+    assert item.due()[0] is False  # 09:10 未到 09:40 兜底
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 9, 50))
+    assert item.due()[0] is True
+
+
+def test_depth_finalize_verify_reads_the_depth5_partition(monkeypatch, tmp_path):
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._depth_finalize_reconciler_item(repo)
+
+    assert item.verify() is False  # 缺 depth5 分区 → 不判绿
+
+    p = tmp_path / "depth5" / "date=2026-12-11"
+    p.mkdir(parents=True)
+    (p / "part.parquet").write_bytes(b"x")
+    assert item.verify() is True
