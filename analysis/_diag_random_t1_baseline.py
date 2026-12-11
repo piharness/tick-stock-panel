@@ -57,7 +57,7 @@ def adj_split(g: pd.DataFrame) -> pd.DataFrame:
         return g
     chg = np.concatenate([[0.0], c[1:] / c[:-1] - 1])
     f = np.ones(len(c))
-    for i in np.where(np.abs(chg) > 0.15)[0]:
+    for i in np.where(np.abs(chg) > 0.30)[0]:
         f[:i] *= c[i] / c[i - 1]
     for col in ("open", "high", "low", "close"):
         g[col] = g[col].values * f

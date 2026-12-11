@@ -127,7 +127,7 @@ def match_etf_to_index(anchor: pd.DataFrame) -> pd.DataFrame:
             continue
         chg = np.concatenate([[0.0], c[1:] / c[:-1] - 1])
         f = np.ones(len(c))
-        for i in np.where(np.abs(chg) > 0.15)[0]:
+        for i in np.where(np.abs(chg) > 0.30)[0]:
             f[:i] *= c[i] / c[i - 1]
         g["close"] = c * f
         parts.append(g)
