@@ -115,6 +115,7 @@ backend/.venv/Scripts/python.exe analysis/_paper_pledge_line.py --start 2025-01-
 | 2026-11-27 23:40 | 真前瞻账本初始化：`data/paper/pledge_line_forward.json`，起点 2026-11-30，评估日 2027-06-30，当前 0 信号（事件源截止 2026-08-22，需补 2026-09+） |
 | 2026-11-27 23:29 | 补数据：`pledge_raw_v2.parquet` 更新到 **2026-11-28**（82,039 条 / 2,931 只）。2026-08-23 后 65 条 near 信号：3 待入场、62 开仓、0 满 60 日；62 条按 11-27 收盘盯市均值 **−6.11%**、中位 −7.51%、胜率 30.6%；同期 CSI500 均值 **−7.44%**，超额 +1.33pp、中位 −1.22pp、超额胜率 46.8%。缺口期不进入裁决 |
 | 2026-11-27 23:31 | 0.8% 成本：holdout **t 1.62**（+263.7bp），design t 4.19（+301.9bp）；1.0% holdout t 1.49。`reports/pledge-line-verdict-2027-06-30.md` 列出裁决表 |
+| 2026-12-11 21:50 | 前向盯市刷新（DuckDB 重标 62 笔 open 到 12-11，绕开 enriched kline 的 manifest.json）。超额 vs CSI500：均值 **+2.38pp / 中位 −1.73pp / 命中 46.8%**；分月 09月 +10.29pp(n=14)、10月 +5.72pp(n=26)、11月 **−7.03pp(n=21)**。design 的 +291bp 尚未在前向复现（均值正、中位负、最新队列为负）。事件源停在 2026-11-28，`_paper_pledge_line_forward.py` 用 `ds.dataset()` 读 enriched kline 会撞 manifest.json 报错，需改读法。缺口期不进入裁决。 |
 
 ## 9. 纸面结果（2026-11-27 首次运行）
 
