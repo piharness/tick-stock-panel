@@ -166,6 +166,39 @@ body {
   animation: breath-sync 2.8s ease-in-out infinite;
 }
 
+/* 「进行中」行的不确定进度条。
+ *
+ * 刻意不画百分比：后端只给 started_at，没有分阶段进度，编一个数比不画更坏
+ * （用户会拿它判断还要等多久）。宽度固定 30% 来回扫，只回答「在动」。
+ */
+@keyframes tf-running-bar {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(360%); }
+}
+.tf-running-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 30%;
+  border-radius: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    hsl(var(--accent) / 0.7),
+    transparent
+  );
+  animation: tf-running-bar 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tf-running-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.3;
+  }
+}
+
+
 /* === §6.1 长文排版 (tf-prose) ===
  * 用于 /library /chip 这类「读」的页面。看板页不要用它——
  * 那些页面靠表格与指标对齐, 行高放大反而降低扫描效率。

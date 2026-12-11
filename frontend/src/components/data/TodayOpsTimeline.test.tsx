@@ -199,3 +199,68 @@ it('巡检超过 5 分钟没更新 → 标黄提示，而不是显示一个旧�
   expect(text).toContain('巡检已 12 分钟未更新')
   expect(host.querySelector('.text-warning')).not.toBeNull()
 })
+
+// ── 时间列口径（2026-12-11）: 不许把上一交易日的时刻冒充今天 ──────────
+
+it('承接行的时间列是月日，不是上一交易日的 15:52', async () => {
+  // 现场：判据行盘前成立的是上一交易日的成品，只显示 15:52 会让人以为今天跑过。
+  const text = await render([
+    row({
+      id: 'pool', label: '涨停池', origin: 'criterion', at: null,
+      produced_at: '2026-12-10T15:52:00+08:00', carried_from: '2026-12-10',
+      reason: '承接 2026-12-10 的产出（今日尚未产生新的）',
+    }),
+  ])
+  expect(text).toContain('12-10')
+  expect(text).not.toContain('15:52')
+})
+
+it('待条件的判据行不显示上一次产出的时刻', async () => {
+  // produced_at 是「上次看到成品」，属于历史日期。塞进时间列等于说今天 20:24 跑过。
+  const text = await render([
+    row({
+      id: 'slate', label: '每日名单', origin: 'criterion', at: null, state: 'waiting',
+      produced_at: '2026-12-10T20:24:00+08:00', reason: '未到收盘定稿',
+    }),
+  ])
+  expect(text).not.toContain('20:24')
+  expect(text).toContain('未到收盘定稿')
+})
+
+// ── 进行中：只表明「在动」，不编造完成度 ──────────────────────────────
+
+it('进行中 → 有不确定进度条与已用时，不出现百分比', async () => {
+  const text = await render([
+    row({
+      id: 'minute', label: '分钟数据完整性', origin: 'criterion', at: null, state: 'running',
+      started_at: new Date(Date.now() - 65_000).toISOString(), duration_s: null,
+      summary: null, reason: null,
+    }),
+  ])
+  expect(text).toContain('进行中')
+  expect(text).toContain('已用')
+  expect(host.querySelector('.tf-running-bar')).not.toBeNull()
+  // 后端没有分阶段进度，页面不许编一个百分数出来
+  expect(text).not.toContain('%')
+})
+
+it('首轮巡检未完成 → 合并成一条说明，不逐行重复同一句原因', async () => {
+  await act(async () => {
+    root.render(
+      <TodayOpsTimeline
+        rows={[
+          row({ id: 'a', label: '涨停池', origin: 'criterion', at: null, state: 'waiting',
+            reason: '等待首轮巡检' }),
+          row({ id: 'b', label: '每日名单', origin: 'criterion', at: null, state: 'waiting',
+            reason: '等待首轮巡检' }),
+        ]}
+        tickAt={null}
+        onSelect={() => {}}
+      />,
+    )
+  })
+  const text = host.textContent ?? ''
+  expect(text).toContain('首轮巡检尚未完成')
+  // 只在分组标题旁出现一次；行内不再各重复一句
+  expect(text.split('等待首轮巡检').length - 1).toBeLessThanOrEqual(1)
+})
