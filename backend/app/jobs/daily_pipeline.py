@@ -2863,6 +2863,79 @@ def _five_min_fill_reconciler_item(repo):
     )
 
 
+def _etf_5min_parquet_max_date(parquet: Path) -> str | None:
+    """ETF 5min 样本 parquet 的最新交易日（读 date 列 max）。缺失/读失败返回 None。"""
+    if not parquet.exists():
+        return None
+    try:
+        v = pl.scan_parquet(parquet).select(pl.col("date").max()).collect().item()
+    except Exception:  # noqa: BLE001 — 半写/损坏按「不知道」处理，fail-closed
+        return None
+    return str(v)[:10] if v is not None else None
+
+
+def _etf_5min_fill_reconciler_item(repo):
+    """ETF 5min 样本（新浪）的增量回补判据 —— 替代「每天手动跑一次」。
+
+    `verify` 读 `data/etf_5min_sina/etf_5min.parquet` 的 date 列最大日期本身：到了
+    最近交易日就算成品。它是 `etf_intraday` 的数据上游 —— 决策台的 `inputs` 指纹里
+    就有 `etf_5min`，所以本 item 回补成功后，下一轮 `etf_intraday` 会因指纹变化
+    自动重算 `latest.json`，页面的 `lag_sessions` 随之归零（不在这里再跑一遍决策台，
+    避免两个 item 各自写同一份产出）。
+
+    新浪 5min 源收盘后即可拉到当日（实测 16:29 已返回 12-11 15:00 的 bar），所以
+    `due` 只要求「收盘定稿 + 交易日」，不等行情日K（那是 ETF 日K 官方源 16:2x 才
+    发布，两腿无关）。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    parquet = Path(data_dir) / "etf_5min_sina" / "etf_5min.parquet"
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
+            return False, "未到收盘定稿"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        latest = _etf_5min_parquet_max_date(parquet)
+        return bool(latest and latest >= exp)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "_fetch_etf_5min_incremental.py",
+                progress=on_progress or (lambda *a, **k: None),
+                stage="etf_5min",
+            )
+            if not _verify():
+                raise RuntimeError("ETF 5min 样本未回补到最近交易日")
+            return {"asof": _etf_5min_parquet_max_date(parquet)}
+
+        return _run_tracked(_job, "etf_5min", kind="etf_5min", source="etf_5min")
+
+    return Item(
+        id="etf_5min",
+        label="ETF 5min 样本",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+    )
+
+
 #: ETF 日K 源发布探测：代表标的、缓存窗口、缓存槽。
 #:
 #: 代表标的用沪深300ETF —— 沪深规模最大、流动性最好，源侧最后才缺；探测只问
@@ -3256,6 +3329,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _slate_reconciler_item(repo),
             _five_min_fill_reconciler_item(repo),
             _minute_completeness_reconciler_item(repo, capset),
+            _etf_5min_fill_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」

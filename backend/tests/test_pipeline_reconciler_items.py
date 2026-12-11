@@ -42,7 +42,7 @@ def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
         "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
-        "etf_watch", "etf_intraday", "etf_watch_settle",
+        "etf_5min", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
     ]
     # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
@@ -394,3 +394,59 @@ def test_etf_intraday_due_waits_for_settle_fills(monkeypatch, tmp_path):
 
     (watch / "open_orders.json").unlink()
     assert item.due() == (True, "")
+
+
+# ── 6. ETF 5min 样本回补（2026-12-11：新浪 5min 停了 15 个交易日没人补）──
+
+def _write_etf_5min(tmp_path, max_date: str) -> None:
+    import polars as pl
+
+    p = tmp_path / "etf_5min_sina"
+    p.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({"date": [max_date], "symbol": ["510300.SH"]}).write_parquet(
+        p / "etf_5min.parquet"
+    )
+
+
+def test_etf_5min_verify_reads_the_parquet_max_date(monkeypatch, tmp_path):
+    """verify 读 5min parquet 的 date 列最大日期，而不是任务记录。"""
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._etf_5min_fill_reconciler_item(repo)
+
+    assert item.verify() is False  # 缺文件 → 不判绿（fail-closed）
+
+    _write_etf_5min(tmp_path, "2026-12-10")
+    assert item.verify() is False  # 落后一个交易日 → 缺
+
+    _write_etf_5min(tmp_path, "2026-12-11")
+    assert item.verify() is True  # 到当日 → 成品
+
+
+def test_etf_5min_due_waits_for_close(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._etf_5min_fill_reconciler_item(repo)
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 15, 0))
+    assert item.due()[0] is False  # 15:00 未到收盘定稿
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 15, 30))
+    assert item.due()[0] is True
+
+
+def test_etf_5min_due_holds_on_weekend_and_holiday(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
+    item = dp._etf_5min_fill_reconciler_item(repo)
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 12, 16, 0))  # 周六
+    assert item.due()[0] is False
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 14, 16, 0))  # 周一
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "holiday"))
+    assert item.due()[0] is False  # 休市日同样不补
