@@ -37,8 +37,16 @@
 </head>
 <body>
 
-<h1>底仓 T 收割 · 一页版 v2</h1>
-<div class="sub">2026-12-10 定稿 ｜ 样本：本地 268 个交易日（2025-11~2026-12）+ 22 日 5min + 期权链 ｜ 完整版 docs/structural-edge/etf-t-harvest.md</div>
+<h1>底仓 T 收割 · 一页版 v2（已退役）</h1>
+<div class="sub">2026-12-10 定稿 ｜ <strong class="warn">2026-12-11 裁决：死路，停止执行</strong> ｜ 样本：本地 268 个交易日（2025-11~2026-12）+ 22 日 5min + 期权链 ｜ 完整版 docs/structural-edge/etf-t-harvest.md</div>
+<div class="box" style="border-left-color:#a5311e;margin:6px 0 8px">
+<strong class="warn">本页保留为口径与教训留档，不再作为执行规格。</strong>
+所以判死不是"哪一笔做错了"，而是四条结构事实同时成立：①只止盈不止损 ⇒ 收益有界、风险无界；
+②日周转 ≤ 隔夜持仓 ⇒ 容量与 β 是同一个参数；③档间距 ≥2% 与 ETF 振幅 2.1% 之间
+<strong>不存在能同时"触发"与"出清"的间距</strong>；④成交额 3.13→1.61 万亿（−48%）系统性压低出清率。
+账户层实证：六载体 H2 复核，已平仓 T 全为 +2.24%~+8.46%，除煤炭外期末全部 3 档，
+未平仓 T −4.79%~−22.35% 吞掉账户。裁决全文见 etf-t-harvest.md §11。
+</div>
 
 <div class="box">
   <strong>定位：单边、主观、有限库存的做市。</strong>低点承接、高点卖回、赚固定 1.5%，用<strong>档数</strong>控库存。
