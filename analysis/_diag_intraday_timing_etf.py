@@ -37,7 +37,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 OUT = Path(__file__).resolve().parent / "_diag_intraday_timing_etf_result.json"
 
-ETF_START, ETF_END = "2026-09-01", "2026-11-20"
+ETF_START = "2026-09-01"
+# ETF 5min 样本末端：跟 parquet 的实际最后一天走，不硬编码。
+# 硬编码会在数据回补后留下「落后 N 日」的假象 —— 2026-12-11 现场：数据止 11-20、
+# 页面报 lag_sessions=15，但那是窗口写死，不是数据源没有能力（新浪源可拉到当日）。
+_ETF_P = DATA / "etf_5min_sina" / "etf_5min.parquet"
+ETF_END = (
+    str(pl.scan_parquet(_ETF_P).select(pl.col("date").max()).collect().item())
+    if _ETF_P.exists() else "2026-11-20"
+)
 STK_START, STK_END = "2024-09-02", "2026-12-02"
 STK_STEP = 2
 MIN_AMT_ETF = 2.0e7
