@@ -82,7 +82,9 @@ class Item:
     due     现在是不是「该有了」的时刻（含数据就绪判定）。返回 (是否, 原因)。
             原因只用于日志 —— 「今天为什么没名单」必须能回答。
     verify  已经有了吗。**必须读产出物本身**，不许看任务记录。
-    produce 产出它。必须幂等（同一件事跑两遍不产生第二份证据），返回值真值 = 成功。
+    produce 产出它。必须幂等（同一件事跑两遍不产生第二份证据）。返回值真值 = 成功，
+            **且框架会用 `verify()` 再复核一次**：返回真但产物仍不成立，按失败退避。
+            这条约束的理由见 `_tick_one` 里「一次产出要过两道闸」的注释。
     busy    已经有人在做了吗（写域单飞里的其他入口）。为真时本轮不碰 ——
             被别处挡住不是失败，不该留失败记录，也不该退避。
     inputs  这条产物的**上游输入指纹**，`{名字: 值}`，值要能 JSON 化（mtime / 大小 /
@@ -409,6 +411,27 @@ class Reconciler:
 
         if not ok:
             return self._after_failure(item, state, "produce 返回失败")
+        # 一次产出要过两道闸：执行体说成功，还要产物自己说成立。
+        #
+        # 为什么不能只信返回值：`produce` 的常见写法是 `return _run_tracked(...)`，
+        # 而 `_run_tracked` 只回答「这段代码跑完了、任务记录是成功」。产物成立与否
+        # 是另一件事（B1 就是这个现场：任务列表全绿、当天没有名单）。漏了这道复核，
+        # 后果不是「少判一次」，而是**attempts 被清零 → 下一轮 60 秒后立刻再产**：
+        # 产物永远不成立时退化成一整天的不间断全量重拉（2026-12-10 分钟补拉实测：
+        # 每轮 833 秒、5.3–6.7M 行，当晚连跑 6 轮）。复核之后同样的现场会走 5→10→30
+        # 分钟退避，代价从「一小时一次」变成「半小时一次」，且失败原因可读。
+        #
+        # ETF 那几件产出物此前各自在 produce 末尾手写了一次 `if not _verify(): raise`
+        # —— 同一份纪律写在五个地方，就是五个会漂的地方。现在收口在这里。
+        try:
+            landed = item.verify()
+        except Exception:
+            logger.warning("reconciler: %s 产出后复核 verify() 失败", item.id, exc_info=True)
+            landed = False
+        if not landed:
+            return self._after_failure(
+                item, state, "produce 返回成功，但产物仍未通过 verify（本轮不算产出）",
+            )
         self._reset_attempts(state)
         state.produced_at = self.clock()
         self._capture_inputs(item, state)

@@ -685,12 +685,22 @@ class JobStore:
             self._write_file(j)
         _record_day_snapshot(j, self._store_dir.parent)
 
-    def fail(self, job_id: str, error: str) -> None:
+    def fail(self, job_id: str, error: str, *, stage: str | None = None) -> None:
+        """把活跃任务收成失败终态。
+
+        `stage="skipped"` 是**跳过**而非失败（被单飞/执行槽挡下）。它与
+        `record_skipped` 落同一种终态形态（status=failed + stage=skipped），
+        `job_result.job_state` 再把它翻译成「跳过」——「已创建的任务被挡下」与
+        「还没创建就被挡下」不该是两种状态：前者原先直接记 failed，同一件事在
+        任务列表里一半是「跳过」一半是「失败」，读起来像系统坏了两处。
+        """
         with self._lock:
             j = self._active_jobs.pop(job_id, None)
             if not j:
                 return
             j["status"] = "failed"
+            if stage is not None:
+                j["stage"] = stage
             j["finished_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
             j["error"] = error
             j["duration_s"] = _duration_s(j)

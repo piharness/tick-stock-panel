@@ -1349,7 +1349,7 @@ def _run_decision_stage_in_domain(repo, today) -> dict:
         )
         return {"status": "skipped_busy", "busy_job": job_id}
     if not try_acquire_run_slot(job_id):
-        job_store.fail(job_id, "决策域执行槽被占用(疑似上次任务卡死)")
+        job_store.fail(job_id, "决策域执行槽被占用(疑似上次任务卡死)", stage="skipped")
         return {"status": "skipped_busy", "busy_job": None}
 
     try:
@@ -1426,7 +1426,10 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline", source: str | No
         return False
     if not try_acquire_run_slot(job_id):
         logger.warning("scheduled %s 跳过: 本写域的重任务槽被占用(疑似上次任务卡死)", job_label)
-        job_store.fail(job_id, f"scheduled {job_label} skipped: 本写域已有数据任务在运行")
+        # 与上面单飞挡下同一种语义：**跳过**，不是失败。记成 failed 会让同一件事
+        # 在任务列表里一半「跳过」一半「失败」。
+        job_store.fail(job_id, f"scheduled {job_label} skipped: 本写域已有数据任务在运行",
+                       stage="skipped")
         return False
 
     def progress(stage: str, pct: int, msg: str, stage_pct: int | None = None,
@@ -1467,10 +1470,10 @@ def _scheduled_pipeline_task(pipeline_fn, *, source: str = "daily_pipeline") -> 
 
     这是**主路**: 管道刚跑完、重任务槽刚释放，是 lab 链最合适的启动时机。
     它不是唯一入口 —— 管道被挡下/软失败/由维护链代跑时都不会走到这里，那些情况由
-    阶梯上的 `scheduled_lab`（`_run_lab_cycle`）兜底；三条链的 claim 幂等，两处都喊
-    也只会真正跑一次。
+    reconciler 的 `lab` 项兜底；三条链的 claim 幂等，两处都喊也只会真正跑一次。
 
-    source: 写进 job 记录的触发来源，区分「主管道」与「20:40 补跑」（两者同 kind）。
+    source: 写进 job 记录的触发来源，区分「主管道 cron」与「reconciler 自愈补跑」
+    （两者同 kind，靠 source 分开）。
     """
     if not _run_tracked(pipeline_fn, "daily_pipeline", source=source):
         return
@@ -1752,10 +1755,11 @@ def _maybe_push_review(content: str, meta: dict) -> None:
 # 盘后龙虎榜增量 (data/dragon_tiger/date=*.json)
 # ================================================================
 
-DRAGON_TIGER_JOB_ID = "dragon_tiger_daily"
-DRAGON_TIGER_RETRY_JOB_ID = "dragon_tiger_daily_retry"
-# 披露通常在 18:00 之后; 19:10 主跑, 20:40 幂等补一次兜披露延迟
-DRAGON_TIGER_SLOTS = ((DRAGON_TIGER_JOB_ID, 19, 10), (DRAGON_TIGER_RETRY_JOB_ID, 20, 40))
+#: 榜单由上游在 18:00 之后披露。19:10 起允许开工，23:30 之后不再重试 ——
+#: 当晚真没披露就留一条缺口告警等次日补采（fuyao 一年回溯窗口内可补），
+#: 而不是整夜每 30 分钟打一次接口。
+DRAGON_TIGER_EARLIEST_HM = (19, 10)
+DRAGON_TIGER_LATEST_HM = (23, 30)
 
 
 # ================================================================
@@ -1950,10 +1954,10 @@ def _clear_dragon_tiger_miss(data_dir) -> None:
         logger.warning("dragon_tiger 告警收回失败: %s", e)
 
 
-def _run_dragon_tiger_pull(repo) -> None:
-    """把当日龙虎榜三榜落进本地缓存。失败记日志并留痕告警, 不阻断任何主流程。
+def _run_dragon_tiger_pull(repo) -> bool:
+    """把当日龙虎榜三榜落进本地缓存。返回「今天这份榜单入库了吗」。
 
-    必须单独排 job 的两个理由:
+    必须单独拉、不能复用在线路径的两个理由:
     - 在线路径 (get_dragon_tiger) 只在 trade_date < today 时写缓存, 拉「今天」
       永远不落盘 ⇒ 复用在线路径做增量等于每天都不写;
     - fuyao 只允许回溯一年, 漏掉的这一天过了窗口就永久缺失, 补不回来。
@@ -1969,36 +1973,69 @@ def _run_dragon_tiger_pull(repo) -> None:
         today = cn_today()
         if svc.has_cache(data_dir, today):
             logger.info("dragon_tiger %s 已在缓存, 跳过", today)
-            return
+            return True
         if _is_trading_day() is False:
             logger.info("dragon_tiger %s 休市, 跳过", today)
-            return
+            return True
         res = svc.pull_latest(data_dir, today)
         state = res.get("state")
         if state == "ok" and res.get("is_expected_day"):
             logger.info("dragon_tiger %s 入库: %s 只 / %s 席位",
                         today, res.get("stocks"), res.get("seats"))
             _clear_dragon_tiger_miss(data_dir)
-        elif state == "source_unavailable":
+            return True
+        if state == "source_unavailable":
+            # 没 Key 不是「缺数据」，是「这条源本就不可用」—— 报警只会天天响。
             logger.info("dragon_tiger 跳过: fuyao 未配置")
-        else:
-            _escalate_dragon_tiger_miss(data_dir, today, res)
+            return True
+        _escalate_dragon_tiger_miss(data_dir, today, res)
+        return False
     except Exception:  # noqa: BLE001 — 定时任务异常不得影响调度器主循环
         logger.exception("dragon_tiger scheduled pull 异常")
+        return False
 
 
-def _register_dragon_tiger_jobs(scheduler, repo) -> None:
-    """注册两个时点 (主跑 + 幂等补跑), 工作日 mon-fri Asia/Shanghai。"""
-    for job_id, hour, minute in DRAGON_TIGER_SLOTS:
-        scheduler.add_job(
-            lambda: _run_dragon_tiger_pull(repo),
-            trigger=CronTrigger(day_of_week="mon-fri",
-                                hour=hour, minute=minute,
-                                timezone="Asia/Shanghai"),
-            id=job_id,
-            misfire_grace_time=3600,
-            replace_existing=True,
-        )
+def _dragon_tiger_reconciler_item(repo):
+    """龙虎榜这一件产出物的判据（取代 19:10 主跑 + 20:40 兜底两个固定时刻）。
+
+    为什么迁到判据驱动：
+      - 两个时刻是「上游披露延迟到 20:40」的猜测；披露更晚就漏一天，而 fuyao 只留
+        一年窗口 —— 漏一天是不可逆的。判据驱动会一直试到 `DRAGON_TIGER_LATEST_HM`
+        为止（退避 5→10→30 分钟），披露多晚都能接住；
+      - 时刻制还有个只有运维能发现的问题：进程恰好在 19:10–20:40 之间重启，两条
+        cron 一起错过，当天就永久缺件，而页面只会显示「不记录」。
+
+    `verify` 读缓存文件本身（`has_cache(今天)`），不看任务记录 —— 「跑过了」不等于
+    「今天这份榜单落盘了」，服务端未发布时 state 仍然是 ok。
+    """
+    from app.jobs.reconciler import Item
+    from app.market_time import cn_today
+    from app.services import dragon_tiger as svc
+
+    data_dir = repo.store.data_dir
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        if (now.hour, now.minute) < DRAGON_TIGER_EARLIEST_HM:
+            return False, "未到披露时点（19:10 起）"
+        if (now.hour, now.minute) > DRAGON_TIGER_LATEST_HM:
+            return False, "已过当晚重试窗口（23:30 后等次日补采）"
+        if _is_trading_day() is False:
+            return False, "休市"
+        return True, ""
+
+    def _verify() -> bool:
+        return svc.has_cache(data_dir, cn_today())
+
+    def _produce() -> bool:
+        return _run_dragon_tiger_pull(repo)
+
+    return Item(
+        id="dragon_tiger", label="龙虎榜",
+        due=_due, verify=_verify, produce=_produce,
+    )
 
 
 def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
@@ -2036,13 +2073,14 @@ def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
 PIPELINE_JOB_ID = "daily_pipeline"
 
 #: 盘后产出物已全部迁到 reconciler 的判据驱动（每 60s 巡检 due/verify/produce）：
-#: 涨停池 / 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab
+#: 涨停池 / 名单 / 5min / 分钟完整性 / ETF 全链 / 雷达体检 / Lab / 龙虎榜
 #: 各是一件 `Item`，没有固定时刻。15:35 的 cron 仍是管道的**主触发**（保留用户
 #: 「最早启动时刻」偏好与定时复盘的顺延语义）；`market_data` 收敛项是自愈安全网
 #: —— 管道被打断/软失败时无需等到次日，下一轮 tick 就补。两者都由行情写域单飞串行。
 #:
-#: **龙虎榜 / 盘口定稿 / 盘前维表仍是绝对时刻任务**：它们的时点由上游披露或
-#: 用户偏好决定，与「数据齐没齐」无关，不套判据驱动。
+#: **盘口定稿 / 盘前维表仍是绝对时刻任务**：它们的时点由上游披露或用户偏好决定，
+#: 与「数据齐没齐」无关，不套判据驱动。龙虎榜曾属于这一类，但它有「当日必须有这份
+#: 缓存」的明确产出判据，且两个固定时刻接不住披露延迟，已迁入收敛循环。
 
 
 def pipeline_schedule() -> dict:
@@ -2051,8 +2089,8 @@ def pipeline_schedule() -> dict:
     `trading_day` 会走交易日探针（内部有 30–60 分钟缓存）；它决定「已过点但无记录」
     是「该跑没跑」还是「休市」，不能让每个消费方各自再探一次、各自判错。
 
-    只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿 / 龙虎榜）。盘后产出物
-    （涨停池 / 名单 / 5min / 分钟完整性 / ETF 扫描 / ETF 决策台 / 雷达体检 / Lab）
+    只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿）。盘后产出物
+    （涨停池 / 名单 / 5min / 分钟完整性 / ETF 全链 / 雷达体检 / Lab / 龙虎榜）
     已迁到 reconciler 判据驱动，没有固定时刻 —— 它们由 `app/jobs/today_view.py`
     合成进「今日」读模型，不在这张表里。
     """
@@ -2068,19 +2106,11 @@ def pipeline_schedule() -> dict:
          "at": _fmt(inst["hour"], inst["minute"]), "tracked": True},
         {"job_id": PIPELINE_JOB_ID, "label": "盘后管道", "kind": "pipeline",
          "at": _fmt(sched["hour"], sched["minute"]), "tracked": True},
-        # 盘口定稿与龙虎榜是纯 cron 回调，不写 job 记录（前端据此显示「不记录」，
+        # 盘口定稿是纯 cron 回调，不写 job 记录（前端据此显示「不记录」，
         # 而不是永远显示「待运行」——那会让用户以为任务一直没跑）。
         {"job_id": "depth_finalize", "label": "盘口定稿", "kind": "depth_finalize",
          "at": _fmt(depth["hour"], depth["minute"]), "tracked": False},
     ]
-    for jid, h, m in DRAGON_TIGER_SLOTS:
-        tasks.append({
-            "job_id": jid,
-            "label": "龙虎榜" if jid == DRAGON_TIGER_JOB_ID else "龙虎榜兜底",
-            "kind": "dragon_tiger",
-            "at": _fmt(h, m),
-            "tracked": False,
-        })
 
     tasks.sort(key=lambda t: t["at"])
     return {
@@ -2524,52 +2554,6 @@ def _etf_intraday_reconciler_item(repo):
     )
 
 
-def _etf_settle_fills_reconciler_item(repo):
-    """挂单成交结算：判昨日挂单（开盘 vs 限价）→ 回写 positions → 删挂单账本。
-
-    `verify` = 挂单账本不存在（已结算 / 今天没挂单）。`due` 只在「有挂单待判」时成立
-    —— 无挂单是常态、不是缺失，不该留失败记录也不该退避。
-    不设 `inputs` 指纹：它的「产出」就是删掉输入本身，拿输入做指纹会退化成每轮重跑。
-    """
-    from app.jobs.reconciler import Item
-    from app.services import maintenance
-
-    data_dir = repo.store.data_dir
-    oo_path = Path(data_dir) / "etf_watch" / "open_orders.json"
-
-    def _verify() -> bool:
-        return not oo_path.exists()
-
-    def _due() -> tuple[bool, str]:
-        if not oo_path.exists():
-            return False, "无挂单待判"
-        return _etf_due(data_dir, need_upstream=False)
-
-    def _produce() -> bool:
-        def _job(on_progress=None):
-            maintenance.run_analysis_script(
-                Path(__file__).resolve().parents[2] / "analysis" / "etf_watch_settle_fills.py",
-                args=[],
-                progress=on_progress or (lambda *a, **k: None),
-                stage="etf_watch_settle_fills",
-            )
-            if not _verify():
-                raise RuntimeError("挂单账本仍在（结算未删单）")
-            return {"settled": True}
-
-        return _run_tracked(_job, "etf_watch_settle_fills", kind="etf_watch_settle_fills",
-                            source="etf_watch_settle_fills")
-
-    return Item(
-        id="etf_watch_settle_fills",
-        label="挂单成交结算",
-        due=_due,
-        verify=_verify,
-        produce=_produce,
-        busy=_etf_produce_busy,
-    )
-
-
 def _etf_settle_reconciler_item(repo):
     """账户执行 + 投影：算今日目标 → 差额下单 → paper 账本投影成 account.json。
 
@@ -2601,6 +2585,13 @@ def _etf_settle_reconciler_item(repo):
             return False, "账户未建立（先跑 etf_portfolio_migrate.py）"
         if not paper_acc.exists():
             return False, "paper 账户 jb0 未建立（先跑 etf_portfolio_migrate.py）"
+        # 投影的 asof 取自决策台 `latest.json` 的 `today.asof`：上游没到预期交易日，
+        # 这里开工只会写出一份 asof 还是昨天的账户，然后在 produce 的自检里失败 ——
+        # 那正是 2026-12-09/12-10 每天一条「账户未投影到当日」的来源。
+        exp, _phase = _expected_session_and_phase(data_dir)
+        intra = _etf_intraday_latest(data_dir)
+        if not intra or (intra.get("today") or {}).get("asof") != exp:
+            return False, f"上游决策台读数未到 {exp or '预期交易日'}"
         return _etf_due(data_dir, need_upstream=True)
 
     def _produce() -> bool:
@@ -2612,7 +2603,11 @@ def _etf_settle_reconciler_item(repo):
                 stage="etf_portfolio_run",
             )
             if not _verify():
-                raise RuntimeError("账户未投影到当日")
+                exp_now, _ = _expected_session_and_phase(data_dir)
+                got = (_etf_account(data_dir) or {}).get("asof")
+                raise RuntimeError(
+                    f"账户未投影到当日（期望 {exp_now or '—'}，实际 {got or '—'}）"
+                )
             acct = _etf_account(data_dir) or {}
             return {"asof": acct.get("asof"),
                     "equity": (acct.get("state") or {}).get("equity")}
@@ -2995,6 +2990,23 @@ def _lab_reconciler_item(repo):
 
     data_dir = repo.store.data_dir
 
+    def _chain_enabled() -> bool:
+        """三条链（周度挖掘 / 每日守护 / 月度主动搜索）里有没有一条开着。
+
+        全关时这一项**没有「该有的产物」**：旧实现 `verify()` 直接返回 True（守护关闭
+        时无 claim 可等），于是页面每天把「Lab 链」显示成「完成」——那是一条从来没跑
+        过、也没有东西可跑的假绿。现在改为「不适用」，`due()` 用原因说清楚。
+        """
+        from app.services import preferences
+
+        return bool(
+            preferences.get_guardian_schedule().get("guardian_schedule_enabled")
+            or preferences.get_mining_schedule().get("mining_schedule_enabled")
+            # 注意键名不是 `alpha_search_enabled`：getter 的返回结构里它是 `enabled`
+            # （入参/磁盘键名与返回结构不同名）。按磁盘键名 `.get()` 会静默拿到 None。
+            or preferences.get_alpha_search_schedule().get("enabled")
+        )
+
     def _due() -> tuple[bool, str]:
         now = cn_now()
         if now.weekday() >= 5:
@@ -3006,17 +3018,20 @@ def _lab_reconciler_item(repo):
             return False, "休市"
         if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
             return False, "未到收盘定稿"
+        if not _chain_enabled():
+            return False, "Lab 三条链均未开启（挖掘 / 守护 / 主动搜索）"
         ready, reason = _market_ready(data_dir)
         if not ready:
             return False, reason
         return True, ""
 
     def _verify() -> bool:
-        from app.services import preferences
         from app.services.guardian_schedule import daily_claim
 
-        if not preferences.get_guardian_schedule().get("guardian_schedule_enabled"):
-            return True  # 守护关闭，无 claim 可等
+        if not _chain_enabled():
+            return False  # 没有「该有」的产物 —— 不许把「没开启」读成「已完成」
+        if not _prefs.get_guardian_schedule().get("guardian_schedule_enabled"):
+            return True  # 守护关闭、但另有链在跑：本项只负责点火，无 claim 可等
         state = _get_app_state()
         store = getattr(getattr(state, "guardian_manager", None), "store", None) if state else None
         if store is None:
@@ -3111,11 +3126,34 @@ def _minute_completeness_reconciler_item(repo, capset):
             symbols = sorted(active)
 
         def _job(on_progress=None):
+            emit = on_progress or _noop
+            total_gap = len(symbols)
+
+            def _chunk(cur: int, all_: int, seg_label: str = "") -> None:
+                # 必须上报：分钟全市场补拉实测 833 秒，旧实现只在最后返回，
+                # 停滞判据（1200s 无进度）会把它当卡死取消 —— 2026-12-10 那一轮
+                # 跑了 1878 秒后被终止，两个多小时的计算白烧。
+                pct = int(min(99, 100 * cur / max(all_, 1)))
+                tail = f" · {seg_label}" if seg_label else ""
+                emit("minute_fill", pct,
+                     f"补拉分钟K {cur}/{all_} 段（缺口 {total_gap} 只）{tail}")
+
+            # days=1：本 item 只对**预期交易日那一天**判定缺口（verify 也只扫那天），
+            # 却按 days=10 全量回溯 —— 每只多拉 9 天、整轮 5–6.7M 行。force_full_days
+            # 的窗口是 `days*7/5 + 5` 自然日，days=1 仍有 6 天余量覆盖长假，
+            # 既能重写当天分区，又不再为「只差今天」多写九倍。
             written = kline_sync.sync_and_persist_minute(
-                symbols, repo, capset, days=10, force_full_days=True,
+                symbols, repo, capset, days=1, force_full_days=True,
+                on_chunk_done=_chunk,
             )
             if written <= 0:
                 raise RuntimeError(f"分钟补拉未写入任何行（{len(symbols)} 只缺口标的）")
+            # 补完自检：缺口仍在就**记失败**（退避 5→10→30），不要返回成功 ——
+            # 成功后 attempts 会被清零，下一轮 60 秒又开一次全量重拉。
+            if not _verify():
+                raise RuntimeError(
+                    f"分钟补拉已写入 {written} 行，但 {exp} 仍有缺口（{len(symbols)} 只）"
+                )
             return {"minute_rows": written}
 
         return _run_tracked(
@@ -3140,6 +3178,12 @@ def _register_reconciler(scheduler, repo, capset=None):
     # 顺序有意：涨停池不依赖行情且页面要早看，排在可能跑 33–73 分钟的管道之前；
     # 行情管道是其余行情下游的最前一项，其后按依赖关系。单个 tick 串行执行，管道那
     # 33–73 分钟会占住这一轮，下游项本就因「上游未就绪」判 not_due，等下一轮再收敛。
+    #
+    # ETF 三件必须按「扫描 → 决策台 → 账户投影 → 前向登记」排：2026-12-09 起
+    # `账户执行与投影` 的 asof 取自决策台 `latest.json` 的 `today.asof`，把它排在
+    # 决策台之前就是拿昨天的 asof 去比今天的预期交易日 —— 每天先失败一次、15 分钟
+    # 后靠退避重试才成功（2026-12-09 / 12-10 各一条 `账户未投影到当日`）。
+    # 只靠列表顺序是「约定」，所以投影那边另有一道显式的上游判据（见 `_due`）。
     reconciler = Reconciler(
         [
             _limit_up_pool_reconciler_item(repo),
@@ -3151,16 +3195,30 @@ def _register_reconciler(scheduler, repo, capset=None):
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」
             # 账本。`analysis/etf_watch_settle_fills.py` 保留作历史脚本，不进调度。
-            _etf_settle_reconciler_item(repo),
             _etf_intraday_reconciler_item(repo),
+            _etf_settle_reconciler_item(repo),
             _etf_prereg_forward_reconciler_item(repo),
             _shortline_audit_reconciler_item(repo),
             _lab_reconciler_item(repo),
+            _dragon_tiger_reconciler_item(repo),
         ],
         state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
     )
+
+    def _tick() -> None:
+        """一轮巡检 + 顺手看一眼「自己的闹钟还在不在」。
+
+        把调度器自检挂在这里而不是每小时的 `reprobe_capabilities` 上：巡检本身
+        每 60 秒必然被调度器调起，**它跑起来就是调度器活着的最强证据**；反过来，
+        某个 job 被摘掉（改期逻辑写错、手工 remove_job）时，这条路径下一个 tick
+        就能发现（此前最长要盲 60 分钟）。检测周期应当匹配「失效代价」，
+        而这里的失效代价是「整套自动化静默停摆」。
+        """
+        reconciler.tick()
+        _check_scheduler_alive()
+
     scheduler.add_job(
-        reconciler.tick,
+        _tick,
         trigger=IntervalTrigger(seconds=TICK_SECONDS),
         id=RECONCILER_JOB_ID,
         misfire_grace_time=TICK_SECONDS,
@@ -3214,20 +3272,24 @@ def _sync_review_job(scheduler, repo, *, pipeline_sched: dict | None = None) -> 
 
 #: 任何配置下都必须在调度器里的 job（绝对时刻 / 间隔制注册，不随管道时刻变化）。
 #:
-#: 盘后产出物（涨停池 / 名单 / 5min / 分钟完整性 / ETF / 雷达体检 / Lab）由
-#: reconciler 判据驱动，不是独立 job；管道 cron 是主触发、`market_data` 收敛项是自愈安全网。
+#: 盘后产出物（涨停池 / 名单 / 5min / 分钟完整性 / ETF 全链 / 雷达体检 / Lab /
+#: 龙虎榜）由 reconciler 判据驱动，不是独立 job；管道 cron 是主触发、
+#: `market_data` 收敛项是自愈安全网。
 REQUIRED_SCHEDULER_JOBS = (
     "pre_market_instruments",
     PIPELINE_JOB_ID,
     "depth_finalize",
-    "dragon_tiger_daily",
     "reprobe_capabilities",
-    "reconciler_tick",
+    RECONCILER_JOB_ID,
 )
 
 #: 启动失败的原因。main 在 except 里写入，`scheduler_health` 原样报出去 ——
 #: 「调度器没起来」这句话必须带上原因，否则运维只知道又失败了。
 _scheduler_error: str | None = None
+
+#: 调度器自检的留痕节流（秒）。进程内状态，不落盘。
+_ALIVE_CHECK_INTERVAL_S = 300.0
+_last_alive_check_at: float = 0.0
 
 
 def set_scheduler_error(message: str | None) -> None:
@@ -3301,12 +3363,24 @@ def report_scheduler_down(data_dir, reason: str) -> None:
         logger.exception("scheduler 告警留痕失败")
 
 
-def _check_scheduler_alive() -> None:
-    """周期自检（挂在每小时的 reprobe 上）: 起得来但中途坏掉也要报。
+def _check_scheduler_alive(*, force: bool = False) -> None:
+    """周期自检（挂在每 60s 的 reconciler tick 上）: 起得来但中途坏掉也要报。
 
     补的是 `start()` 之后没人再看一眼的那种坏法 —— 任务被摘掉（改期逻辑写错、
     有人手工 remove_job）时调度器仍然 `running=True`，探活依然绿。
+
+    调用方每 60 秒一次，但**留痕按 5 分钟节流**：缺口是状态不是事件，一分钟一条
+    会把监控中心刷成一片「任务缺失」。节流用进程内时钟（不落盘、不跨重启），
+    所以这里用 monotonic 是对的 —— 它只回答「距上次检查多久」。
+    `force=True` 跳过节流（运维手动触发/测试）。
     """
+    global _last_alive_check_at
+    if not force:
+        now = time.monotonic()
+        if now - _last_alive_check_at < _ALIVE_CHECK_INTERVAL_S:
+            return
+        _last_alive_check_at = now
+
     health = scheduler_health()
     if health["ok"] is not False:
         return
@@ -3325,7 +3399,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     工作日 09:10 — 同步个股维表
     工作日 HH:MM — 盘后管道（时间由用户偏好决定，默认 15:35，主触发）
     每 60s       — 盘后产出物收敛循环（reconciler，判据驱动，自愈补跑）
-    绝对时刻     — 盘口定稿 / 龙虎榜（各自偏好与上游披露决定）
+    绝对时刻     — 盘口定稿（用户偏好决定）；龙虎榜已迁入收敛循环
     """
     from app.services import preferences
     sched = preferences.get_pipeline_schedule()
@@ -3375,10 +3449,9 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
         replace_existing=True,
     )
 
-    # 盘后: 龙虎榜当日榜单入库 (19:10 主跑 + 20:40 幂等补跑)
-    # **不随管道时刻移动**: 榜单由上游在 18:00 之后披露，与管道跑在几点无关；
-    # 一年回溯窗口使漏采不可逆，所以它有自己的两个绝对时点。
-    _register_dragon_tiger_jobs(scheduler, repo)
+    # 盘后: 龙虎榜当日榜单入库 **由 reconciler 的 `dragon_tiger` 项接手**
+    # (19:10 起、23:30 止，按产出判据重试)。原先的 19:10 主跑 + 20:40 兜底两个
+    # 固定时刻已删除：它们是「披露会拖到 20:40」的猜测，披露更晚就永久漏一天。
 
     # 盘后产出物收敛循环：涨停池 / 行情管道（自愈补跑）/ 名单 / 5min / 分钟完整性 /
     # ETF 扫描 / ETF 决策台 / 雷达体检 / Lab 各是一件判据驱动的产出物，每 60s 巡检。
@@ -3412,10 +3485,9 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                 )
         except Exception as e:  # noqa: BLE001
             logger.warning("周期能力重探失败(保留现有能力集): %s", e)
-        # 顺带每小时看一眼「闹钟还在不在」。放在这里是因为它是唯一一个不属于任何
-        # 业务产物、且稳定每小时跑一次的 job；单独为它加一级阶梯只是多一条需要维护
-        # 的时刻表。坏的时候它自己也会缺，那就由 /health 和启动告警兜。
-        _check_scheduler_alive()
+        # 「闹钟还在不在」不再搭在这条上：reconciler 的 tick 每 60 秒跑一次，
+        # 那里顺手自检（见 `_register_reconciler._tick`）。此前它挂在每小时一次
+        # 的能力重探上，缺一个 job 最长要盲一小时才留痕。
 
     scheduler.add_job(
         _reprobe_capabilities,
@@ -3433,7 +3505,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
 
     scheduler.start()
     logger.info("scheduler started; instruments@%02d:%02d, pipeline@%02d:%02d, "
-                "depth@%02d:%02d, dragon_tiger@19:10/20:40, reconciler@60s mon-fri",
+                "depth@%02d:%02d, reconciler@60s mon-fri（含龙虎榜 19:10–23:30）",
                 inst_sched["hour"], inst_sched["minute"], sched["hour"], sched["minute"],
                 depth_sched["hour"], depth_sched["minute"])
     return scheduler

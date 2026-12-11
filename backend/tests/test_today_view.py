@@ -26,7 +26,6 @@ def _schedule(*, trading_day=True):
             {"job_id": "pre_market_instruments", "label": "盘前维表", "at": "09:10", "tracked": True},
             {"job_id": "depth_finalize", "label": "盘口定稿", "at": "15:02", "tracked": False},
             {"job_id": "daily_pipeline", "label": "盘后管道", "at": "15:35", "tracked": True},
-            {"job_id": "dragon_tiger_daily", "label": "龙虎榜", "at": "19:10", "tracked": False},
         ],
     }
 
@@ -82,15 +81,15 @@ def test_untracked_clock_task_is_unrecorded():
 
 
 def test_clock_task_in_future_is_waiting():
-    row = _by_id(_view())["dragon_tiger_daily"]
-    # 龙虎榜不写记录：即使还没到点也如实标「不记录」，不能承诺一个不会出现的状态
+    # 盘口定稿不写记录：即使还没到点也如实标「不记录」，不能承诺一个不会出现的状态
+    row = _by_id(_view())["depth_finalize"]
     assert row["state"] == "unrecorded"
 
 
 def test_non_trading_day_marks_clock_rows_closed():
     view = _view(schedule=_schedule(trading_day=False))
     assert _by_id(view)["pre_market_instruments"]["state"] == "closed"
-    assert _by_id(view)["dragon_tiger_daily"]["state"] == "closed"
+    assert _by_id(view)["daily_pipeline"]["state"] == "closed"
 
 
 def test_yesterdays_job_does_not_count_for_today():
@@ -119,6 +118,32 @@ def test_criterion_rows_come_from_reconciler_verdicts():
     assert by_id["minute_completeness"]["state"] == "failed"
     assert by_id["etf_watch"]["state"] == "running"
     assert view["reconciler_tick_at"] is not None
+
+
+def test_criterion_row_says_which_day_its_product_is_from():
+    """盘前「已完成」要能说清是**哪一天**的成品 —— 否则读成「今天的活干完了」。
+
+    判据驱动按「应覆盖的交易日」验收，盘前那一刻成立的通常是上一交易日的产出。
+    状态不改（它确实是成品），但必须把承接口径说出来。
+    """
+    rows = [
+        # 昨天 16:05 产出的涨停池：今天还没到收盘，它就是「承接 2026-12-03」
+        {"id": "limit_up_pool", "label": "涨停池", "action": "ready",
+         "produced_at": 1796285100.0},
+        # 今天 16:20 产出的名单：不标承接
+        {"id": "daily_slate", "label": "每日名单", "action": "ready",
+         "produced_at": 1796372400.0},
+        # Lab 链是按周/月产出的，「不是今天」是常态，不许标承接
+        {"id": "lab", "label": "Lab 链", "action": "ready",
+         "produced_at": 1796285100.0},
+    ]
+    by_id = _by_id(_view(reconciler_rows=rows, tick_at=1796372400.0))
+
+    assert by_id["limit_up_pool"]["state"] == "done"
+    assert by_id["limit_up_pool"]["carried_from"] == "2026-12-03"
+    assert "承接 2026-12-03" in by_id["limit_up_pool"]["reason"]
+    assert by_id["daily_slate"]["carried_from"] is None
+    assert by_id["lab"]["carried_from"] is None
 
 
 def test_criterion_row_links_latest_job_by_source():

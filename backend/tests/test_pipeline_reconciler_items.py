@@ -42,13 +42,17 @@ def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
         "limit_up_pool", "market_data", "daily_slate", "five_min_fill", "minute_completeness",
-        "etf_watch", "etf_watch_settle_fills", "etf_watch_settle", "etf_intraday",
-        "etf_prereg_forward", "shortline_audit", "lab",
+        "etf_watch", "etf_intraday", "etf_watch_settle",
+        "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
     ]
     # 涨停池不依赖行情管道且页面要早看，必须在可能跑 33–73 分钟的管道之前验收；
     # 行情管道仍是其余行情下游的最前一项。
     assert rec.items[0].id == "limit_up_pool"
     assert rec.items[1].id == "market_data"
+    # ETF：扫描 → 决策台 → 账户投影。投影的 asof 取自决策台 latest.json，
+    # 反过来排就是每天先失败一次（2026-12-09/12-10 各一条「账户未投影到当日」）。
+    ids = [item.id for item in rec.items]
+    assert ids.index("etf_intraday") < ids.index("etf_watch_settle")
 
 
 def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
@@ -124,13 +128,16 @@ def test_etf_prereg_forward_verify_follows_the_watch_ledger_stamp(monkeypatch, t
 
 
 # ── 2. 绝对时刻任务不受阶梯删除影响 ─────────────────────────────────
-def test_dragon_tiger_stays_on_its_own_absolute_slots():
-    """榜单由上游 18:00 后披露，与管道跑在几点无关 —— 保持绝对时点。"""
-    s = _sched()
-    dp._register_dragon_tiger_jobs(s, _repo())
-
-    assert _hm(s, dp.DRAGON_TIGER_JOB_ID) == "19:10"
-    assert _hm(s, dp.DRAGON_TIGER_RETRY_JOB_ID) == "20:40"
+def test_absolute_jobs_left_are_only_pre_market_pipeline_and_depth():
+    """龙虎榜已迁入收敛循环（有明确的当日产出判据），盘口定稿/盘前维表仍是绝对时刻。"""
+    assert dp.PIPELINE_JOB_ID in dp.REQUIRED_SCHEDULER_JOBS
+    assert "depth_finalize" in dp.REQUIRED_SCHEDULER_JOBS
+    assert "pre_market_instruments" in dp.REQUIRED_SCHEDULER_JOBS
+    assert "dragon_tiger_daily" not in dp.REQUIRED_SCHEDULER_JOBS
+    assert dp.RECONCILER_JOB_ID in dp.REQUIRED_SCHEDULER_JOBS
+    # 披露窗口仍是常量（19:10 起、23:30 止），只是不再注册 cron
+    assert dp.DRAGON_TIGER_EARLIEST_HM == (19, 10)
+    assert dp.DRAGON_TIGER_LATEST_HM == (23, 30)
 
 
 # ── 3. 改时间只重排管道 + 复盘，不再搬阶梯 ───────────────────────────
@@ -182,9 +189,9 @@ async def test_start_scheduler_registers_absolute_jobs_and_reconciler(monkeypatc
         assert dp.RECONCILER_JOB_ID in {j.id for j in scheduler.get_jobs()}
         rec = next(j for j in scheduler.get_jobs() if j.id == dp.RECONCILER_JOB_ID)
         assert "interval" in str(rec.trigger).lower()
-        # 不属于收敛循环的两类: 盘前维表与龙虎榜（各自的绝对时点）
+        # 不属于收敛循环的只剩两类: 盘前维表与盘口定稿（各自的绝对时点）
         assert _hm(scheduler, "pre_market_instruments") == "09:10"
-        assert _hm(scheduler, dp.DRAGON_TIGER_JOB_ID) == "19:10"
+        assert "dragon_tiger_daily" not in {j.id for j in scheduler.get_jobs()}
         # 旧时间表阶梯与归档的手册链不得再注册任何一级
         for gone in ("decision_slate_finalize", "decision_slate_finalize_retry",
                      "shortline_audit_daily", "shortline_audit_daily_retry",
@@ -237,11 +244,26 @@ def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypa
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
     monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-03", "postclose"))
     monkeypatch.setattr(mg, "daily_active_symbols", lambda _d, _s: {"600519.SH", "000001.SZ"})
+    # 第一次扫（找缺口）要报缺；补完之后的那次自检要报干净。否则 produce 会
+    # 按「补完仍有缺口」退出 —— 那是另一条用例。
+    scans = {"n": 0}
+
+    def _scan(*a, **k):
+        scans["n"] += 1
+        if scans["n"] == 1:
+            return {"summary_by_date": [{"date": "2026-12-03", "gap_symbols": 2}],
+                    "gaps": [{"symbol": "600519.SH"}],
+                    "whole_day_gaps": [{"symbol": "000001.SZ"}]}
+        return {"summary_by_date": [], "gaps": [], "whole_day_gaps": []}
+
+    (tmp_path / "kline_minute" / "date=2026-12-03").mkdir(parents=True)
+    monkeypatch.setattr(mg, "scan_minute_gaps", _scan)
 
     captured: dict = {}
 
     def _fake_sync(symbols, _repo, _capset, **kw):
         captured["symbols"] = list(symbols)
+        captured["days"] = kw.get("days")
         return len(symbols)
 
     monkeypatch.setattr(ks, "sync_and_persist_minute", _fake_sync)
@@ -250,106 +272,112 @@ def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypa
     item = dp._minute_completeness_reconciler_item(repo, capset=None)
     assert item.produce(), "产出应成功"
     assert set(captured["symbols"]) == {"600519.SH", "000001.SZ"}
+    # 只差「那一天」：按 days=10 全量回溯会为每只多拉九天（实测整轮 5–6.7M 行）
+    assert captured["days"] == 1
+
+
+def test_minute_completeness_produce_fails_when_gaps_survive(monkeypatch, tmp_path):
+    """补完仍有缺口必须记失败：返回成功会清零退避，下一轮 60 秒又全量重拉一次。"""
+    import app.services.kline_sync as ks
+    import app.services.minute_gaps as mg
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-03", "postclose"))
+    (tmp_path / "kline_minute" / "date=2026-12-03").mkdir(parents=True)
+    monkeypatch.setattr(mg, "scan_minute_gaps", lambda *a, **k: {
+        "summary_by_date": [{"date": "2026-12-03", "gap_symbols": 1}],
+        "gaps": [{"symbol": "600519.SH"}],
+        "whole_day_gaps": [],
+    })
+    monkeypatch.setattr(ks, "sync_and_persist_minute", lambda *a, **k: 240)
+    monkeypatch.setattr(dp, "_run_tracked", lambda job, *a, **k: _call(job))
+
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+    assert item.produce() is False
+
+
+def _call(job):
+    """跑执行体并把它抛的异常翻译成 False —— 与 `_run_tracked` 的失败边界同向。"""
+    try:
+        job()
+    except Exception:
+        return False
+    return True
+
+
+# ── 5min 面板：上游没落盘不等于「已满足」 ────────────────────────────
+
+def test_five_min_is_filled_is_false_before_the_upstream_lands(tmp_path):
+    """盘前 1min 当日分区还没落，5min 这一项不许判「完成」。
+
+    旧实现把「1min 无有成交股」和「1min 分区不存在」都当成已满足，于是跨零点后
+    这一行立刻显示「完成」——但那是**上一交易日**的成品，「今日 1min 未落盘」的
+    due 判据根本没机会被问。
+    """
+    from app.services import five_min_fill
+    import polars as pl
+
+    day = "2026-12-04"
+    assert five_min_fill.is_filled(tmp_path, day) is False
+
+    # 分区在、整日无成交（全停牌）：没有「该有」的 5min，才算已满足
+    (tmp_path / "kline_minute" / f"date={day}").mkdir(parents=True)
+    pl.DataFrame({
+        "symbol": ["600519.SH"], "datetime": [None],
+        "open": [0.0], "high": [0.0], "low": [0.0], "close": [0.0],
+        "volume": [0], "amount": [0.0],
+    }).write_parquet(tmp_path / "kline_minute" / f"date={day}" / "part.parquet")
+    assert five_min_fill.is_filled(tmp_path, day) is True
 
 
 # ── 挂单结算 / 账户盯市（2026-12-05）─────────────────────────────
 
-def test_etf_settle_fills_due_only_when_open_orders_exists(monkeypatch, tmp_path):
+def test_etf_settle_due_waits_for_intraday_asof(monkeypatch, tmp_path):
+    """投影的 asof 来自决策台 `latest.json` 的 `today.asof`；上游没到预期交易日就不该开工。
+
+    2026-12-09 / 12-10 各有一次「账户未投影到当日」：它排在决策台之前，
+    拿昨天的 asof 去比今天的预期交易日，每天先失败一次、15 分钟后靠退避重试成功。
+    """
     watch = tmp_path / "etf_watch"
     watch.mkdir(parents=True)
+    (tmp_path / "paper" / "accounts" / "jb0").mkdir(parents=True)
+    (watch / "account.json").write_text('{"meta":{}}', encoding="utf-8")
+
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
-    item = dp._etf_settle_fills_reconciler_item(repo)
-
-    # 无挂单是常态：verify 真（无事）、due 假（不算缺失、不退避）
-    assert item.verify() is True
-    assert item.due() == (False, "无挂单待判")
-
-    (watch / "open_orders.json").write_text('{"asof":"2026-12-03","orders":[]}', encoding="utf-8")
-    assert item.verify() is False
-    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
-    assert item.due() == (True, "")
-
-
-def test_etf_settle_requires_account_then_settled_fills(monkeypatch, tmp_path):
-    watch = tmp_path / "etf_watch"
-    watch.mkdir(parents=True)
-    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-04", "postclose"))
     item = dp._etf_settle_reconciler_item(repo)
 
-    # 无账户 → 不 due（settle 续记不建账）
-    assert item.due() == (False, "账户未建立（settle 续记不建账）")
+    assert item.due() == (False, "上游决策台读数未到 2026-12-04")
 
-    (watch / "account.json").write_text('{"meta":{}}', encoding="utf-8")
-    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
-    assert item.due() == (False, "挂单未结算（先 settle_fills）")
+    intra = tmp_path / "etf_intraday"
+    intra.mkdir(parents=True)
+    (intra / "latest.json").write_text(
+        json.dumps({"today": {"asof": "2026-12-03"}}), encoding="utf-8")
+    assert item.due()[0] is False, "决策台还停在前一交易日"
 
-    (watch / "open_orders.json").unlink()
-    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
-    assert item.due() == (True, "")
-
-    # verify 只认「盯市到当日」的 settle_asof
-    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda d: ("2026-12-04", "postclose"))
-    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-04"}}', encoding="utf-8")
-    assert item.verify() is True
-    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-03"}}', encoding="utf-8")
-    assert item.verify() is False
-
-
-def test_etf_intraday_due_waits_for_settle_fills(monkeypatch, tmp_path):
-    """挂单没结算就 plan，会读到残留 open_orders 而误冻结 —— 必须先结算。"""
-    watch = tmp_path / "etf_watch"
-    watch.mkdir(parents=True)
-    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
-    item = dp._etf_intraday_reconciler_item(repo)
-
-    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
-    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
-    assert item.due() == (False, "挂单未结算（先 settle_fills）")
-
-    (watch / "open_orders.json").unlink()
-    assert item.due() == (True, "")
-
-
-# ── 挂单结算 / 账户盯市（2026-12-05）─────────────────────────────
-
-def test_etf_settle_fills_due_only_when_open_orders_exists(monkeypatch, tmp_path):
-    watch = tmp_path / "etf_watch"
-    watch.mkdir(parents=True)
-    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
-    item = dp._etf_settle_fills_reconciler_item(repo)
-
-    # 无挂单是常态：verify 真（无事）、due 假（不算缺失、不退避）
-    assert item.verify() is True
-    assert item.due() == (False, "无挂单待判")
-
-    (watch / "open_orders.json").write_text('{"asof":"2026-12-03","orders":[]}', encoding="utf-8")
-    assert item.verify() is False
+    (intra / "latest.json").write_text(
+        json.dumps({"today": {"asof": "2026-12-04"}}), encoding="utf-8")
     monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
     assert item.due() == (True, "")
 
 
-def test_etf_settle_requires_account_then_settled_fills(monkeypatch, tmp_path):
+def test_etf_settle_verify_requires_projected_account(monkeypatch, tmp_path):
+    """「文件在」不等于「投影跑过」：没有 projected_from 的账户可能只是昨日视图。"""
     watch = tmp_path / "etf_watch"
     watch.mkdir(parents=True)
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-04", "postclose"))
     item = dp._etf_settle_reconciler_item(repo)
 
-    # 无账户 → 不 due（settle 续记不建账）
-    assert item.due() == (False, "账户未建立（settle 续记不建账）")
+    (watch / "account.json").write_text('{"asof":"2026-12-04","meta":{}}', encoding="utf-8")
+    assert item.verify() is False
 
-    (watch / "account.json").write_text('{"meta":{}}', encoding="utf-8")
-    (watch / "open_orders.json").write_text('{}', encoding="utf-8")
-    assert item.due() == (False, "挂单未结算（先 settle_fills）")
-
-    (watch / "open_orders.json").unlink()
-    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
-    assert item.due() == (True, "")
-
-    # verify 只认「盯市到当日」的 settle_asof
-    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda d: ("2026-12-04", "postclose"))
-    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-04"}}', encoding="utf-8")
+    (watch / "account.json").write_text(
+        '{"asof":"2026-12-04","meta":{"projected_from":"paper/jb0"}}', encoding="utf-8")
     assert item.verify() is True
-    (watch / "account.json").write_text('{"meta":{"settle_asof":"2026-12-03"}}', encoding="utf-8")
+
+    (watch / "account.json").write_text(
+        '{"asof":"2026-12-03","meta":{"projected_from":"paper/jb0"}}', encoding="utf-8")
     assert item.verify() is False
 
 

@@ -126,10 +126,20 @@ def missing_symbols(data_dir: Path, day: str) -> list[str]:
 
 
 def is_filled(data_dir: Path, day: str) -> bool:
-    """5min 当日是否已覆盖 1min 当日有成交集（reconciler 的 verify 用）。"""
+    """5min 当日是否已覆盖 1min 当日有成交集（reconciler 的 verify 用）。
+
+    「上游还没有数据」**不等于**「已经满足」。旧实现两者都返回 True，于是：
+      - 盘前 08:00 打开数据页，今日 1min 分区还没落，5min 这一行显示「完成」；
+      - 跨零点后 verify 先把这一项判成成品，`due()` 的「今日 1min 未落盘」根本没机会
+        被问 —— 页面把昨天的产出算成今天的（「今日已就绪」）。
+    「无有成交股」只在分区**存在**时才成立（真的整日无成交/全停牌）；分区不存在是
+    「上游未落盘」，如实返回未产出，由 `due()` 解释在等什么。
+    """
+    if not _partition(data_dir, "kline_minute", day).exists():
+        return False
     want = active_symbols_1min(data_dir, day)
     if not want:
-        # 1min 当日无有成交股（未落盘/整日无成交）→ 没有「该有」的 5min，视为已满足。
+        # 分区在、但整日没有任何有成交的标的 → 没有「该有」的 5min，视为已满足。
         return True
     return want <= _symbols_in_5min(data_dir, day)
 

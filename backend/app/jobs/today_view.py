@@ -48,6 +48,17 @@ CN_TZ = timezone(timedelta(hours=8))
 #: 判据驱动产出物的 id → 任务记录里的 source（只有行情自愈这一项不同名）。
 _CRITERION_JOB_SOURCE = {"market_data": "reconciler_market"}
 
+#: 「承接上一交易日」只对**按交易日产出**的项成立。
+#:
+#: Lab 链的 claim 是周/月度节奏（周度挖掘、月度主动搜索），`produced_at` 不是今天
+#: 就是它的正常状态 —— 给它标「承接上一交易日」等于每天说一句错话。其余项都是
+#: 每个交易日一份，盘前那一刻成立的产出确实是上一交易日的。
+_CARRYABLE_ITEMS = frozenset({
+    "limit_up_pool", "market_data", "daily_slate", "five_min_fill",
+    "minute_completeness", "etf_watch", "etf_intraday", "etf_watch_settle",
+    "etf_prereg_forward", "shortline_audit", "dragon_tiger",
+})
+
 #: 任务类别 → 中文名。只服务「手动/其他」这一组；时刻表与判据行的名字来自各自的
 #: 定义点（schedule / Item.label），不在这里重复。
 #: 少数任务记录的 source 比 kind 更精确（决策阶段是管道内部的子步骤，
@@ -237,6 +248,16 @@ def build_today_view(
             produced_iso = job_finished
         else:
             produced_iso = _iso(datetime.fromtimestamp(produced, CN_TZ)) if produced else None
+        # 承接口径：判据驱动的产出物大多按「应覆盖的交易日」验收，盘前那一刻它成立
+        # 指的就是**上一个交易日**的那份成品。只写「完成」会让 08:00 打开页面的人
+        # 以为今天的活已经干完了（更不能把上一交易日的产出算成「今日已就绪」）。
+        # 这里不改状态 —— 它确实是成品 —— 只把「这份成品是哪天的」说出来。
+        carried_from = None
+        if state == "done" and produced_iso and item_id in _CARRYABLE_ITEMS:
+            produced_day = _cn_dt(produced_iso)
+            if produced_day is not None and produced_day.date() < day:
+                carried_from = produced_day.date().isoformat()
+                reason = f"承接 {carried_from} 的产出（今日尚未产生新的）"
         rows.append({
             "id": item_id,
             "label": it.get("label") or item.get("label") or item_id,
@@ -251,6 +272,7 @@ def build_today_view(
             "summary": summarize_result(job.get("result")) if job else None,
             "error": error,
             "produced_at": produced_iso,
+            "carried_from": carried_from,
             "retry_in_s": item.get("retry_in_s"),
         })
 

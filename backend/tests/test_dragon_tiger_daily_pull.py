@@ -13,10 +13,8 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import date
 from pathlib import Path
-
 import pytest
 
 from app.jobs import daily_pipeline as dp
@@ -227,7 +225,7 @@ def test_job_pulls_today(data_dir, trading, monkeypatch):
     monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
     _use_provider(monkeypatch, _FakeProvider(serve="2026-08-28"))
 
-    dp._run_dragon_tiger_pull(_Repo(data_dir))
+    assert dp._run_dragon_tiger_pull(_Repo(data_dir)) is True
     assert _cache(data_dir, "2026-08-28").exists()
 
 
@@ -238,7 +236,7 @@ def test_job_never_raises(data_dir, trading, monkeypatch):
 
     monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
     monkeypatch.setattr(dt, "pull_latest", boom)
-    dp._run_dragon_tiger_pull(_Repo(data_dir))  # 不抛即通过
+    assert dp._run_dragon_tiger_pull(_Repo(data_dir)) is False  # 不抛, 且如实报「没入库」
 
 
 def test_job_skips_on_holiday(data_dir, monkeypatch):
@@ -364,18 +362,17 @@ def test_job_clears_miss_alert_after_success(data_dir, trading, monkeypatch):
             if e.get("source") == "paper"] == []
 
 
-# ---- 注册 ----
+# ---- 收敛循环项（取代 19:10 主跑 + 20:40 兜底两个固定时刻）----
 
 class _Sched:
+    """只实现 start_scheduler 用到的那部分接口（不 start）。"""
+
     def __init__(self):
         self.jobs: list[dict] = []
 
     def add_job(self, fn, **kw):
         self.jobs.append({"fn": fn, **kw})
 
-    # 阶梯注册器是「先撤再建」（见 daily_pipeline._add_ladder_job），桩要跟上
-    # 真实调度器被用到的那部分接口面 —— 缺一个方法就 TypeError，而失败信息会
-    # 指向别处。
     def get_job(self, job_id):
         return next((j for j in self.jobs if j["id"] == job_id), None)
 
@@ -383,24 +380,40 @@ class _Sched:
         self.jobs[:] = [j for j in self.jobs if j["id"] != job_id]
 
 
-def test_registers_two_slots_after_disclosure(data_dir):
-    sched = _Sched()
-    dp._register_dragon_tiger_jobs(sched, _Repo(data_dir))
+def test_reconciler_item_judges_todays_cache(data_dir, trading, monkeypatch):
+    """判据是「今天这份缓存到底在不在」，不是「job 跑过没有」。"""
+    monkeypatch.setattr("app.market_time.cn_today", lambda: TODAY)
+    item = dp._dragon_tiger_reconciler_item(_Repo(data_dir))
 
-    ids = [j["id"] for j in sched.jobs]
-    assert ids == [dp.DRAGON_TIGER_JOB_ID, dp.DRAGON_TIGER_RETRY_JOB_ID]
-    for j in sched.jobs:
-        trig = j["trigger"]
-        assert "mon-fri" in str(trig)
-        assert str(trig.timezone) == "Asia/Shanghai"
-    # 披露在 18:00 之后 —— 主跑必须晚于盘后管道 (默认 15:35)
-    hours = [int(re.search(r"hour='(\d+)'", str(j["trigger"])).group(1))
-             for j in sched.jobs]
-    assert hours == [19, 20]
+    assert item.id == "dragon_tiger"
+    assert item.verify() is False
+    _cache(data_dir, "2026-08-28").parent.mkdir(parents=True, exist_ok=True)
+    _cache(data_dir, "2026-08-28").write_text("{}", encoding="utf-8")
+    assert item.verify() is True
 
 
-def test_start_scheduler_registers_the_jobs(data_dir, monkeypatch):
-    """接线测试: 只注册了 helper 却没在 start_scheduler 里调用, 等于没接。"""
+def test_reconciler_item_only_due_inside_the_disclosure_window(data_dir, trading, monkeypatch):
+    """19:10 之前不打接口（披露更早是偶然），23:30 之后不再试（留缺口等次日补采）。"""
+    from datetime import datetime
+
+    item = dp._dragon_tiger_reconciler_item(_Repo(data_dir))
+    cases = [
+        ((19, 9), False), ((19, 10), True), ((20, 40), True), ((23, 31), False),
+    ]
+    for (hour, minute), expected in cases:
+        fake = datetime(2026, 8, 28, hour, minute)  # 周五
+        monkeypatch.setattr(dp, "cn_now", lambda fake=fake: fake)
+        assert item.due()[0] is expected, (hour, minute)
+
+
+def test_reconciler_item_gives_up_on_weekend(data_dir, monkeypatch):
+    monkeypatch.setattr(dp, "cn_now", lambda: __import__("datetime").datetime(2026, 8, 29, 20, 0))
+    item = dp._dragon_tiger_reconciler_item(_Repo(data_dir))
+    assert item.due() == (False, "周末")
+
+
+def test_start_scheduler_has_no_dragon_tiger_cron(data_dir, monkeypatch):
+    """两个固定时刻必须真的从调度器里消失 —— 只加 item 不撤 cron 就是双份触发。"""
     from app.services import preferences
 
     monkeypatch.setattr(preferences, "get_pipeline_schedule", lambda: {"hour": 15, "minute": 35})
@@ -416,8 +429,7 @@ def test_start_scheduler_registers_the_jobs(data_dir, monkeypatch):
     dp.start_scheduler(_Repo(data_dir), capset=object())
 
     ids = [j["id"] for j in sched.jobs]
-    assert dp.DRAGON_TIGER_JOB_ID in ids
-    assert dp.DRAGON_TIGER_RETRY_JOB_ID in ids
-    # 排序体检（预注册 heat-sort-2026-11-24）已迁到 reconciler 判据驱动，不再注册
-    # 固定时刻 job；收敛循环本身必须在调度器里。
+    assert "dragon_tiger_daily" not in ids
+    assert "dragon_tiger_daily_retry" not in ids
+    # 收敛循环本身必须在调度器里 —— 龙虎榜现在挂在它身上。
     assert dp.RECONCILER_JOB_ID in ids

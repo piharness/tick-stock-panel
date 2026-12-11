@@ -62,7 +62,7 @@ function countStates(rows: TodayRow[]): Counts {
 }
 
 /** hero：一屏回答「今天要不要我管」。严重度从高到低。 */
-function verdict(c: Counts, reconcilerReady: boolean) {
+function verdict(c: Counts, reconcilerReady: boolean, carried = 0) {
   if (c.running > 0) {
     return { tone: 'busy' as const, label: '进行中', icon: Loader2, spin: true,
       detail: `${c.running} 项进行中 · ${c.done} 项已完成` }
@@ -88,10 +88,13 @@ function verdict(c: Counts, reconcilerReady: boolean) {
       detail: '通常因前序任务仍在跑，后续时点会自动接手' }
   }
   if (c.done > 0) {
+    // 「已完成」里可能有一半是**上一交易日**的成品（盘前那一刻按应覆盖交易日验收）。
+    // 不把这层说破，08:00 打开页面的人会以为今天的活已经干完了。
+    const carriedNote = carried > 0 ? `（其中 ${carried} 项承接上一交易日）` : ''
     return { tone: 'ok' as const, label: '今日已就绪', icon: CheckCircle2, spin: false,
       detail: c.waiting > 0
-        ? `${c.done} 项已产出 · ${c.waiting} 项待条件`
-        : `${c.done} 项自动化任务全部完成` }
+        ? `${c.done} 项已产出${carriedNote} · ${c.waiting} 项待条件`
+        : `${c.done} 项自动化任务全部完成${carriedNote}` }
   }
   if (c.waiting > 0) {
     return { tone: 'idle' as const, label: '等待上游就绪', icon: Clock, spin: false,
@@ -185,7 +188,8 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
   onSelect: (id: string) => void
 }) {
   const counts = useMemo(() => countStates(rows), [rows])
-  const v = verdict(counts, reconcilerReady)
+  const carried = useMemo(() => rows.filter(r => r.carried_from).length, [rows])
+  const v = verdict(counts, reconcilerReady, carried)
   const VIcon = v.icon
 
   const groups = useMemo(() => ({

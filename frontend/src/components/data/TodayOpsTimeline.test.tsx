@@ -52,6 +52,19 @@ async function render(rows: TodayRow[], tickAt: string | null = new Date().toISO
   return host.textContent ?? ''
 }
 
+it('承接上一交易日的成品 → hero 说破，不让人以为今天的活干完了', async () => {
+  const text = await render([
+    row({
+      id: 'pool', label: '涨停池', origin: 'criterion', at: null,
+      produced_at: '2026-12-03T16:05:00+08:00', carried_from: '2026-12-03',
+      reason: '承接 2026-12-03 的产出（今日尚未产生新的）',
+    }),
+  ])
+  expect(text).toContain('今日已就绪')
+  expect(text).toContain('承接上一交易日')
+  expect(text).toContain('承接 2026-12-03 的产出')
+})
+
 it('全部完成 → hero「今日已就绪」，成功项不标红', async () => {
   const text = await render([
     row({}),
@@ -65,8 +78,7 @@ it('全部完成 → hero「今日已就绪」，成功项不标红', async () =
 
 it('失败行 → hero 报「N 项失败」并标红', async () => {
   const text = await render([
-    row({ id: 'm', label: '分钟数据完整性', origin: 'criterion', at: null, state: 'failed', error: '上游超时' }),
-  ])
+    row({ id: 'm', label: '分钟数据完整性', origin: 'criterion', at: null, state: 'failed', error: '上游超时' }),  ])
   expect(text).toContain('1 项失败')
   expect(text).toContain('上游超时')
   expect(host.querySelector('.text-danger')).not.toBeNull()

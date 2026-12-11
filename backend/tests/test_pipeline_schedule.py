@@ -4,7 +4,7 @@
 盘后产出物（名单 / 5min / 分钟完整性 / ETF / 雷达体检 / Lab）已迁到 reconciler
 判据驱动，没有固定时刻，不出现在时刻表里，改由执行记录（source=item id）呈现。
 这一组守：
-1. 时刻表只含绝对时刻任务（盘前维表/盘后管道/盘口定稿/龙虎榜）；
+1. 时刻表只含绝对时刻任务（盘前维表/盘后管道/盘口定稿）；龙虎榜已迁入收敛循环；
 2. 任务按时间排序，`dropped` 恒空（无跨日阶梯）；
 3. `source` 是「时刻表任务 → job 记录」的关联键，关键调用点不能静默回退。
 """
@@ -36,29 +36,28 @@ def test_pipeline_schedule_has_only_absolute_time_tasks(monkeypatch):
     assert by_id["pre_market_instruments"]["at"] == "09:10"
     assert by_id[dp.PIPELINE_JOB_ID]["at"] == "15:35"
     assert by_id["depth_finalize"]["at"] == "15:02"
-    assert by_id[dp.DRAGON_TIGER_JOB_ID]["at"] == "19:10"
-    assert by_id[dp.DRAGON_TIGER_RETRY_JOB_ID]["at"] == "20:40"
+    # 龙虎榜不在时刻表里：它按「今天这份缓存有没有」收敛（19:10 起、23:30 止），
+    # 两个固定时刻接不住披露延迟，漏一天在 fuyao 一年窗口内不可逆。
+    assert not any(t["kind"] == "dragon_tiger" for t in out["tasks"])
 
     # 任务按时间排序（前端直接渲染时间轴）
     times = [t["at"] for t in out["tasks"]]
     assert times == sorted(times)
 
-    # 是否写 job 执行记录：盘口定稿/龙虎榜是纯 cron 回调，必须如实标注，
+    # 是否写 job 执行记录：盘口定稿是纯 cron 回调，必须如实标注，
     # 否则前端只能把「永远没有记录」显示成「待运行」。
     assert by_id["pre_market_instruments"]["tracked"] is True
     assert by_id[dp.PIPELINE_JOB_ID]["tracked"] is True
     assert by_id["depth_finalize"]["tracked"] is False
-    assert by_id[dp.DRAGON_TIGER_JOB_ID]["tracked"] is False
-    assert by_id[dp.DRAGON_TIGER_RETRY_JOB_ID]["tracked"] is False
 
 
 def test_pipeline_schedule_moves_with_pipeline(monkeypatch):
-    """管道挪到 17:00，时刻表里的管道时刻跟着走；龙虎榜不搬（等上游披露）。"""
+    """管道挪到 17:00，时刻表里的管道时刻跟着走。"""
     _prefs_defaults(monkeypatch, pipeline_hour=17, pipeline_minute=0)
     out = dp.pipeline_schedule()
     by_id = {t["job_id"]: t for t in out["tasks"]}
     assert by_id[dp.PIPELINE_JOB_ID]["at"] == "17:00"
-    assert by_id[dp.DRAGON_TIGER_JOB_ID]["at"] == "19:10"
+    assert by_id["pre_market_instruments"]["at"] == "09:10"
 
 
 def test_schedule_endpoint_returns_pipeline_schedule(monkeypatch):

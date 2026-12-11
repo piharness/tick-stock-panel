@@ -18,7 +18,7 @@ import polars as pl
 
 from app.jobs import daily_pipeline
 from app.market_time import cn_today
-from app.services import maintenance, preferences, regime_builder
+from app.services import maintenance, preferences, reconcile, regime_builder
 
 
 def _repo(tmp_path):
@@ -51,7 +51,13 @@ def _status(*, stale: bool, detail: str = "落后：ETF") -> dict:
 # ── 判据只有一个来源 ────────────────────────────────────────────────
 
 def test_market_data_verify_defers_to_the_maintenance_kline_domain(monkeypatch):
-    """判据就是维护页那一个布尔 —— 不在这里复制第二份。"""
+    """判据就是维护页那一个布尔 —— 不在这里复制第二份。
+
+    `_verify` 在布尔之后还有一道「跨日缺口」对账（asof 到了但中间缺一天）。这里把
+    它钉成「无洞」：本用例只问布尔，洞的判定不是它的被测对象，否则临时目录里
+    只有今天一个分区、必然被算成有洞，负控永远过不了。
+    """
+    monkeypatch.setattr(reconcile, "market_daily_holes", lambda _d, _e: {})
     monkeypatch.setattr(maintenance, "status", lambda _d: _status(stale=True))
     monkeypatch.setattr(daily_pipeline._prefs, "get_pipeline_regime_enabled", lambda: False)
     assert _verify(Path("/nonexistent")) is False  # 落后 → 未齐，要补
@@ -106,6 +112,7 @@ def test_market_data_quiet_when_every_table_reached_today(tmp_path, monkeypatch)
     monkeypatch.setattr(maintenance, "_last_job", lambda: None)
     maintenance.reset_cache()
     monkeypatch.setattr(daily_pipeline._prefs, "get_pipeline_regime_enabled", lambda: False)
+    monkeypatch.setattr(reconcile, "market_daily_holes", lambda _d, _e: {})
 
     assert _verify(tmp_path) is True
 
@@ -121,6 +128,7 @@ def test_market_data_fails_safe_when_the_audit_is_unavailable(tmp_path, monkeypa
     monkeypatch.setattr(maintenance, "_last_job", lambda: None)
     maintenance.reset_cache()
     monkeypatch.setattr(daily_pipeline._prefs, "get_pipeline_regime_enabled", lambda: False)
+    monkeypatch.setattr(reconcile, "market_daily_holes", lambda _d, _e: {})
 
     assert _verify(tmp_path) is True  # 判不了按已齐
 

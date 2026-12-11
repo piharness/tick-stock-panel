@@ -49,6 +49,9 @@ STAGES: dict[str, StageSpec] = {
     "compute_enriched": StageSpec("计算技术指标", "enriched"),
     "sync_minute": StageSpec("同步分钟 K", "minute"),
     "minute_audit": StageSpec("验收分钟 K", "minute"),
+    # 收敛循环的分钟缺口补拉（`_minute_completeness_reconciler_item`）。它不是
+    # 「整表同步」而是「只补缺口标的」，单独一个阶段名，免得进度卡把它读成全量同步。
+    "minute_fill": StageSpec("补拉分钟缺口", "minute"),
     "sync_index": StageSpec("同步指数/ETF 日K", "index_daily"),
     "compute_regime": StageSpec("计算市场环境", "regime"),
     "compute_mainline": StageSpec("主线归因"),
@@ -66,6 +69,10 @@ STAGES: dict[str, StageSpec] = {
     # 阶段名就是任务名。
     "etf_watch": StageSpec("ETF 扫描"),
     "etf_intraday": StageSpec("ETF 决策台"),
+    # 账户执行（目标 → 差额下单 → paper 账本投影）与前向登记：同属 ETF 账本链，
+    # 但都不是「扫描/决策」那一步 —— 阶段名直接说出它在账本的哪一端。
+    "etf_portfolio_run": StageSpec("账户执行与投影"),
+    "etf_prereg_forward": StageSpec("前向预注册"),
     "5min": StageSpec("5分钟面板"),
     "done": StageSpec("完成"),
     # 伪阶段：管道把 regime 计算失败记进 skipped_stages 时用的是卡片 id 而不是阶段名。

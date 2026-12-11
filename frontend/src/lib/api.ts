@@ -7096,6 +7096,12 @@ export interface TodayRow {
   summary?: string | null
   error?: string | null
   produced_at?: string | null
+  /**
+   * 这份成品是**哪一天**产出的（ISO 日期）。
+   * 只在「已完成但不是今天产的」时给值 —— 判据驱动按「应覆盖的交易日」验收，
+   * 盘前那一刻成立的产出其实是上一交易日的，不能读成「今天已经跑完了」。
+   */
+  carried_from?: string | null
   retry_in_s?: number | null
 }
 

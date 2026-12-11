@@ -36,18 +36,40 @@ class _Clock:
 
 
 def _item(**kw):
-    """默认「到点、缺、产出成功」的一件；用例只覆盖自己关心的那格。"""
+    """默认「到点、缺、产出成功**且产物随之成立**」的一件；用例只覆盖自己关心的那格。
+
+    产出与成立必须联动：框架在 `produce` 之后会复核一次 `verify()`（返回成功但产物
+    不成立按失败退避）。这两个判据分开写的话，默认桩就表达了「永远产不出来的东西
+    却一直报成功」——那正是这次要修掉的形态，不该是这个文件的默认前提。
+    """
     calls: list[str] = []
+    ready = {"value": False}
+
+    def _produce() -> bool:
+        calls.append("produce")
+        ready["value"] = True
+        return True
+
     defaults = {
         "id": "thing",
         "label": "测试产物",
         "due": lambda: (True, ""),
-        "verify": lambda: False,
-        "produce": lambda: calls.append("produce") or True,
+        "verify": lambda: ready["value"],
+        "produce": _produce,
         "busy": lambda: False,
     }
     defaults.update(kw)
     return Item(**defaults), calls
+
+
+def _mark(ready, calls=None, ok=True):
+    """产出成功并把 ready 置真 —— 给显式覆盖 `verify` 的用例用。"""
+    def _fn():
+        if calls is not None:
+            calls.append("produce")
+        ready["value"] = True
+        return ok
+    return _fn
 
 
 # ── 引擎分支 ─────────────────────────────────────────────────────────
@@ -76,6 +98,30 @@ def test_due_and_missing_is_produced_once():
 
     assert out[0]["action"] == "produced"
     assert calls == ["produce"]
+
+
+def test_produce_success_without_the_artifact_is_a_failure():
+    """「跑完了」不等于「产出了」：produce 返回真但 verify 仍假 → 按失败退避。
+
+    漏了这道复核的现场：attempts 被清零 ⇒ 下一轮 60 秒后立刻再产。产物永远不成立
+    时退化成一整天的连续性全量重拉（2026-12-10 分钟补拉：833 秒 × 6 轮，
+    5.3–6.7M 行/轮）。
+    """
+    clock = _Clock()
+    runs: list[int] = []
+    item, _ = _item(verify=lambda: False, produce=lambda: runs.append(1) or True)
+    rec = Reconciler([item], clock=clock)
+
+    out = rec.tick()
+
+    assert out[0]["action"] == "failed"
+    assert "verify" in out[0]["error"]
+    assert runs == [1]
+
+    clock.advance(60)
+    again = rec.tick()[0]
+    assert again["action"] == "backoff", "不能 60 秒后再全量重拉一次"
+    assert runs == [1]
 
 
 def test_busy_item_is_skipped_silently():
@@ -217,7 +263,15 @@ def test_long_failed_attempt_backs_off_from_its_completion(tmp_path):
 def test_success_clears_persisted_backoff(tmp_path):
     clock = _Clock()
     ok = {"value": False}
-    item, _ = _item(produce=lambda: ok["value"])
+    done = {"value": False}
+
+    def _produce():
+        if not ok["value"]:
+            return False
+        done["value"] = True
+        return True
+
+    item, _ = _item(verify=lambda: done["value"], produce=_produce)
     path = tmp_path / "reconciler_state.json"
 
     assert Reconciler([item], clock=clock, state_path=path).tick()[0]["action"] == "failed"
@@ -230,6 +284,7 @@ def test_success_clears_persisted_backoff(tmp_path):
 
     clock.advance(1)
     ok["value"] = False
+    done["value"] = False
     out = Reconciler([item], clock=clock, state_path=path).tick()[0]
     assert out["action"] == "failed"
     assert out["attempts"] == 1
@@ -318,7 +373,8 @@ def test_success_resets_the_backoff():
     clock = _Clock()
     ok = {"value": False}
 
-    item, _ = _item(produce=lambda: ok["value"] or (_ for _ in ()).throw(RuntimeError("x")))
+    item, _ = _item(verify=lambda: ok["value"],
+                    produce=lambda: ok["value"] or (_ for _ in ()).throw(RuntimeError("x")))
     rec = Reconciler([item], clock=clock)
 
     rec.tick()                     # 失败一次
@@ -352,7 +408,15 @@ def test_item_without_inputs_keeps_the_state_shape(tmp_path):
 def test_produce_records_the_fingerprint(tmp_path):
     inputs = {"enriched_mtime": 1000.0}
     ready = {"value": False}
-    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"])
+    calls: list[str] = []
+
+    def _produce():
+        calls.append("produce")
+        ready["value"] = True
+        return True
+
+    item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                    produce=_produce)
     path = tmp_path / "state.json"
     rec = Reconciler([item], clock=_Clock(), state_path=path)
 
@@ -387,8 +451,10 @@ def test_changed_inputs_invalidate_the_finished_artifact(tmp_path):
     inputs = {"enriched_mtime": 1000.0, "as_of": "2026-12-02"}
     ready = {"value": False}
     due = {"value": True}
-    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
-                        due=lambda: (due["value"], "未到收盘定稿"))
+    calls: list[str] = []
+    item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                    due=lambda: (due["value"], "未到收盘定稿"),
+                    produce=_mark(ready, calls))
     path = tmp_path / "state.json"
     rec = Reconciler([item], clock=_Clock(), state_path=path)
 
@@ -417,7 +483,8 @@ def test_fingerprint_survives_restarts(tmp_path):
     ready = {"value": False}
     due = {"value": True}
     item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
-                    due=lambda: (due["value"], "未到收盘定稿"))
+                    due=lambda: (due["value"], "未到收盘定稿"),
+                    produce=_mark(ready))
     path = tmp_path / "state.json"
     assert Reconciler([item], clock=_Clock(), state_path=path).tick()[0]["action"] == "produced"
 
@@ -440,7 +507,9 @@ def test_broken_inputs_fall_back_to_ready(tmp_path):
             raise OSError("stat 失败")
         return dict(inputs)
 
-    item, calls = _item(inputs=_inputs, verify=lambda: ready["value"])
+    calls: list[str] = []
+    item, _ = _item(inputs=_inputs, verify=lambda: ready["value"],
+                    produce=_mark(ready, calls))
     path = tmp_path / "state.json"
     rec = Reconciler([item], clock=_Clock(), state_path=path)
 
@@ -462,7 +531,9 @@ def test_int_and_float_fingerprints_compare_equal(tmp_path):
     """`1000` 与 `1000.0` 是同一份输入，不能因为类型漂移每分钟重跑一次。"""
     inputs = {"mtime": 1000}
     ready = {"value": False}
-    item, calls = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"])
+    calls: list[str] = []
+    item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
+                    produce=_mark(ready, calls))
     rec = Reconciler([item], clock=_Clock(), state_path=tmp_path / "state.json")
 
     rec.tick()
@@ -481,7 +552,10 @@ def test_stale_reproduce_still_respects_the_backoff(tmp_path):
 
     def _produce():
         n["produce"] += 1
-        return n["produce"] == 1
+        if n["produce"] == 1:
+            ready["value"] = True
+            return True
+        return False
 
     item, _ = _item(inputs=lambda: dict(inputs), verify=lambda: ready["value"],
                     produce=_produce)
@@ -663,7 +737,11 @@ def test_slate_produce_records_the_inputs_fingerprint(fixed_today, tmp_path, mon
     """真实 item 经 Reconciler 产出后，输入指纹落盘到状态文件。"""
     written = _slate_partition(tmp_path)
     monkeypatch.setattr(dp, "_decision_domain_busy", lambda: False)
-    monkeypatch.setattr(dp, "_run_tracked", lambda fn, label, *, kind="pipeline", source=None: True)
+    def _fake_tracked(fn, label, *, kind="pipeline", source=None):
+        _write_slate(tmp_path, "2026-12-02", "ready")
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake_tracked)
     item = dp._slate_reconciler_item(_repo(tmp_path, latest="2026-12-02"))
     path = tmp_path / "user_data" / "reconciler_state.json"
 

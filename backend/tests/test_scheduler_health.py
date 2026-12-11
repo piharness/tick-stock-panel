@@ -119,20 +119,20 @@ def test_start_failure_writes_a_notify_alert(tmp_path, no_dispatch):
     assert ev in no_dispatch, "写盘了但没投交给分发器"
 
 
-def test_hourly_selfcheck_alerts_when_a_job_vanished(tmp_path, no_dispatch, monkeypatch):
-    """切换逻辑把任务摘掉时，每小时那次自检要喊出来。"""
-    ids = [j for j in dp.REQUIRED_SCHEDULER_JOBS if j != "dragon_tiger_daily"]
+def test_tick_selfcheck_alerts_when_a_job_vanished(tmp_path, no_dispatch, monkeypatch):
+    """切换逻辑把任务摘掉时，下一轮巡检的自检要喊出来（不再等每小时那次）。"""
+    ids = [j for j in dp.REQUIRED_SCHEDULER_JOBS if j != "reprobe_capabilities"]
     state = SimpleNamespace(
         scheduler=_FakeScheduler(ids),
         repo=SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)),
     )
     monkeypatch.setattr(dp, "_app_state_ref", state)
 
-    dp._check_scheduler_alive()
+    dp._check_scheduler_alive(force=True)
 
     assert no_dispatch, "任务缺了却没人知道"
     assert no_dispatch[0]["source"] == "scheduler"
-    assert "dragon_tiger_daily" in no_dispatch[0]["message"]
+    assert "reprobe_capabilities" in no_dispatch[0]["message"]
 
 
 def test_startup_failure_path_calls_the_reporter():
@@ -148,14 +148,14 @@ def test_startup_failure_path_calls_the_reporter():
     assert "daily_pipeline.set_scheduler_error(" in src
 
 
-def test_hourly_selfcheck_is_silent_when_healthy(tmp_path, no_dispatch, monkeypatch):
-    """负控: 健康时不许刷告警（否则每小时一条 critical，人会把它关掉）。"""
+def test_selfcheck_is_silent_when_healthy(tmp_path, no_dispatch, monkeypatch):
+    """负控: 健康时不许刷告警（否则每分钟一条 critical，人会把它关掉）。"""
     state = SimpleNamespace(
         scheduler=_FakeScheduler(dp.REQUIRED_SCHEDULER_JOBS),
         repo=SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)),
     )
     monkeypatch.setattr(dp, "_app_state_ref", state)
 
-    dp._check_scheduler_alive()
+    dp._check_scheduler_alive(force=True)
 
     assert no_dispatch == []
