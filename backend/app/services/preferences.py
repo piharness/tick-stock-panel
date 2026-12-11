@@ -791,6 +791,17 @@ def set_pipeline_schedule(hour: int, minute: int) -> dict:
     return {"hour": h, "minute": m}
 
 
+def get_etf_5min_fill_time() -> dict:
+    """ETF 5min 样本回补的 cron 主触发时刻 {"hour": 15, "minute": 40}。
+
+    15:40 = 收盘 15:00 + 盘后固定价 15:30 终止后留 10 分钟，确保新浪 5min 当日
+    48 根 bar 已稳定；也早于 ETF 日K 官方源发布（16:2x），两腿互不干扰。
+    它是「cron 主跑 + reconciler 兜底」里的主跑时刻；兜底在 16:00 之后。
+    """
+    d = load().get("etf_5min_fill_time", {"hour": 15, "minute": 40})
+    return {"hour": d.get("hour", 15), "minute": d.get("minute", 40)}
+
+
 def get_instruments_schedule() -> dict:
     """返回盘前标的维表调度时间 {"hour": 9, "minute": 10}。"""
     d = load().get("instruments_schedule", {"hour": 9, "minute": 10})

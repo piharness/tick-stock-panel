@@ -2089,14 +2089,17 @@ def pipeline_schedule() -> dict:
     `trading_day` 会走交易日探针（内部有 30–60 分钟缓存）；它决定「已过点但无记录」
     是「该跑没跑」还是「休市」，不能让每个消费方各自再探一次、各自判错。
 
-    只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿）。盘后产出物
-    （涨停池 / 名单 / 5min / 分钟完整性 / ETF 全链 / 雷达体检 / Lab / 龙虎榜）
-    已迁到 reconciler 判据驱动，没有固定时刻 —— 它们由 `app/jobs/today_view.py`
-    合成进「今日」读模型，不在这张表里。
+    只列**绝对时刻**任务（盘前维表 / 盘后管道 / 盘口定稿 / ETF 5min 回补）。其余盘后
+    产出物（涨停池 / 名单 / 5min 面板 / 分钟完整性 / ETF 全链 / 雷达体检 / Lab /
+    龙虎榜）已迁到 reconciler 判据驱动，没有固定时刻 —— 它们由
+    `app/jobs/today_view.py` 合成进「今日」读模型，不在这张表里。
+    （ETF 5min 回补是例外：有 cron 主触发 15:40，reconciler 的 `etf_5min` 项 16:00
+    后兜底，所以这里既列时刻、又有一条判据驱动的兜底。）
     """
     sched = _prefs.get_pipeline_schedule()
     inst = _prefs.get_instruments_schedule()
     depth = _prefs.get_depth_finalize_time()
+    fill5 = _prefs.get_etf_5min_fill_time()
 
     def _fmt(h: int, m: int) -> str:
         return f"{h:02d}:{m:02d}"
@@ -2110,6 +2113,8 @@ def pipeline_schedule() -> dict:
         # 而不是永远显示「待运行」——那会让用户以为任务一直没跑）。
         {"job_id": "depth_finalize", "label": "盘口定稿", "kind": "depth_finalize",
          "at": _fmt(depth["hour"], depth["minute"]), "tracked": False},
+        {"job_id": ETF_5MIN_FILL_JOB_ID, "label": "ETF 5min 回补", "kind": "etf_5min",
+         "at": _fmt(fill5["hour"], fill5["minute"]), "tracked": True},
     ]
 
     tasks.sort(key=lambda t: t["at"])
@@ -2874,8 +2879,59 @@ def _etf_5min_parquet_max_date(parquet: Path) -> str | None:
     return str(v)[:10] if v is not None else None
 
 
+def _run_etf_5min_fill(repo, on_progress=None) -> dict:
+    """跑 ETF 5min 增量回补脚本（cron 主触发与 reconciler 兜底共用同一执行体）。
+
+    幂等：`_fetch_etf_5min_incremental.py` 只 append 大于现有 max_date 的 bar，
+    没有新交易日时正常退出、不写盘。所以 cron 每天固定时刻跑一次无害。
+    """
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    maintenance.run_analysis_script(
+        Path(__file__).resolve().parents[2] / "analysis" / "_fetch_etf_5min_incremental.py",
+        progress=on_progress or (lambda *a, **k: None),
+        stage="etf_5min",
+    )
+    parquet = Path(data_dir) / "etf_5min_sina" / "etf_5min.parquet"
+    asof = _etf_5min_parquet_max_date(parquet)
+    if asof is None:
+        raise RuntimeError("ETF 5min 回补后仍无法读取样本 max_date")
+    return {"asof": asof}
+
+
+#: ETF 5min 回补的 cron 主触发 job id；reconciler 在 16:00 后兜底。
+ETF_5MIN_FILL_JOB_ID = "etf_5min_fill"
+_ETF_5MIN_FILL_BACKSTOP_HM = (16, 0)
+
+
+def _register_etf_5min_fill_job(scheduler, repo, hour: int, minute: int) -> None:
+    """注册（或改期）ETF 5min 回补的 cron 主触发。
+
+    cron 主跑 + reconciler 兜底：cron 15:40 跑一次，失败/错过时 reconciler 的
+    `etf_5min` 项在 16:00 后按「落后」兜底补。两者同 kind 单飞串行，不会并发写盘。
+    """
+    if scheduler.get_job(ETF_5MIN_FILL_JOB_ID) is not None:
+        scheduler.remove_job(ETF_5MIN_FILL_JOB_ID)
+    scheduler.add_job(
+        _only_trading_days(
+            ETF_5MIN_FILL_JOB_ID,
+            lambda: _run_tracked(
+                lambda on_progress=None: _run_etf_5min_fill(repo, on_progress),
+                "etf_5min", kind="etf_5min", source="cron_etf_5min",
+            ),
+        ),
+        trigger=CronTrigger(day_of_week="mon-fri",
+                            hour=hour, minute=minute,
+                            timezone="Asia/Shanghai"),
+        id=ETF_5MIN_FILL_JOB_ID,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+
+
 def _etf_5min_fill_reconciler_item(repo):
-    """ETF 5min 样本（新浪）的增量回补判据 —— 替代「每天手动跑一次」。
+    """ETF 5min 样本（新浪）的增量回补判据 —— cron 主跑失败时的兜底安全网。
 
     `verify` 读 `data/etf_5min_sina/etf_5min.parquet` 的 date 列最大日期本身：到了
     最近交易日就算成品。它是 `etf_intraday` 的数据上游 —— 决策台的 `inputs` 指纹里
@@ -2883,12 +2939,11 @@ def _etf_5min_fill_reconciler_item(repo):
     自动重算 `latest.json`，页面的 `lag_sessions` 随之归零（不在这里再跑一遍决策台，
     避免两个 item 各自写同一份产出）。
 
-    新浪 5min 源收盘后即可拉到当日（实测 16:29 已返回 12-11 15:00 的 bar），所以
-    `due` 只要求「收盘定稿 + 交易日」，不等行情日K（那是 ETF 日K 官方源 16:2x 才
-    发布，两腿无关）。
+    `due` 定在 16:00（cron 15:40 主跑之后）：cron 成功则这里 verify 已过、不再碰；
+    cron 失败/错过才轮到这里兜底 —— 与「pipeline 15:35 主跑 + market_data 自愈」
+    同一分工。15:40 之前这里不 due，避免抢在 cron 前面白跑一遍。
     """
     from app.jobs.reconciler import Item
-    from app.services import maintenance
 
     data_dir = repo.store.data_dir
     parquet = Path(data_dir) / "etf_5min_sina" / "etf_5min.parquet"
@@ -2902,8 +2957,8 @@ def _etf_5min_fill_reconciler_item(repo):
             return False, "交易日历不可用"
         if phase == "holiday":
             return False, "休市"
-        if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
-            return False, "未到收盘定稿"
+        if (now.hour, now.minute) < _ETF_5MIN_FILL_BACKSTOP_HM:
+            return False, "未到兜底时刻 16:00（cron 15:40 主跑后）"
         return True, ""
 
     def _verify() -> bool:
@@ -2915,14 +2970,10 @@ def _etf_5min_fill_reconciler_item(repo):
 
     def _produce() -> bool:
         def _job(on_progress=None):
-            maintenance.run_analysis_script(
-                Path(__file__).resolve().parents[2] / "analysis" / "_fetch_etf_5min_incremental.py",
-                progress=on_progress or (lambda *a, **k: None),
-                stage="etf_5min",
-            )
+            out = _run_etf_5min_fill(repo, on_progress)
             if not _verify():
                 raise RuntimeError("ETF 5min 样本未回补到最近交易日")
-            return {"asof": _etf_5min_parquet_max_date(parquet)}
+            return out
 
         return _run_tracked(_job, "etf_5min", kind="etf_5min", source="etf_5min")
 
@@ -3418,6 +3469,7 @@ REQUIRED_SCHEDULER_JOBS = (
     "pre_market_instruments",
     PIPELINE_JOB_ID,
     "depth_finalize",
+    ETF_5MIN_FILL_JOB_ID,
     "reprobe_capabilities",
     RECONCILER_JOB_ID,
 )
@@ -3639,6 +3691,11 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # (19:10 起、23:30 止，按产出判据重试)。原先的 19:10 主跑 + 20:40 兜底两个
     # 固定时刻已删除：它们是「披露会拖到 20:40」的猜测，披露更晚就永久漏一天。
 
+    # 盘后: ETF 5min 样本回补的 cron 主触发（默认 15:40，cron 主跑 + reconciler 兜底）。
+    # 它不依赖行情管道（新浪 5min 收盘后即可拉），所以是独立时刻，不跟管道顺延。
+    fill5 = preferences.get_etf_5min_fill_time()
+    _register_etf_5min_fill_job(scheduler, repo, fill5["hour"], fill5["minute"])
+
     # 盘后产出物收敛循环：涨停池 / 行情管道（自愈补跑）/ 名单 / 5min / 分钟完整性 /
     # ETF 扫描 / ETF 决策台 / 雷达体检 / Lab 各是一件判据驱动的产出物，每 60s 巡检。
     _register_reconciler(scheduler, repo, capset)
@@ -3662,9 +3719,9 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
 
     scheduler.start()
     logger.info("scheduler started; instruments@%02d:%02d, pipeline@%02d:%02d, "
-                "depth@%02d:%02d, reconciler@60s mon-fri（含龙虎榜 19:10–23:30）",
+                "depth@%02d:%02d, etf5min@%02d:%02d, reconciler@60s mon-fri（含龙虎榜 19:10–23:30）",
                 inst_sched["hour"], inst_sched["minute"], sched["hour"], sched["minute"],
-                depth_sched["hour"], depth_sched["minute"])
+                depth_sched["hour"], depth_sched["minute"], fill5["hour"], fill5["minute"])
     return scheduler
 
 

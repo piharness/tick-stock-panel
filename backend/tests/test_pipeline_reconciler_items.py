@@ -128,11 +128,12 @@ def test_etf_prereg_forward_verify_follows_the_watch_ledger_stamp(monkeypatch, t
 
 
 # ── 2. 绝对时刻任务不受阶梯删除影响 ─────────────────────────────────
-def test_absolute_jobs_left_are_only_pre_market_pipeline_and_depth():
-    """龙虎榜已迁入收敛循环（有明确的当日产出判据），盘口定稿/盘前维表仍是绝对时刻。"""
+def test_absolute_jobs_left_are_pre_market_pipeline_depth_and_etf_5min():
+    """龙虎榜已迁入收敛循环；盘前维表/盘后管道/盘口定稿/ETF 5min 回补仍是绝对时刻。"""
     assert dp.PIPELINE_JOB_ID in dp.REQUIRED_SCHEDULER_JOBS
     assert "depth_finalize" in dp.REQUIRED_SCHEDULER_JOBS
     assert "pre_market_instruments" in dp.REQUIRED_SCHEDULER_JOBS
+    assert dp.ETF_5MIN_FILL_JOB_ID in dp.REQUIRED_SCHEDULER_JOBS
     assert "dragon_tiger_daily" not in dp.REQUIRED_SCHEDULER_JOBS
     assert dp.RECONCILER_JOB_ID in dp.REQUIRED_SCHEDULER_JOBS
     # 披露窗口仍是常量（19:10 起、23:30 止），只是不再注册 cron
@@ -189,8 +190,9 @@ async def test_start_scheduler_registers_absolute_jobs_and_reconciler(monkeypatc
         assert dp.RECONCILER_JOB_ID in {j.id for j in scheduler.get_jobs()}
         rec = next(j for j in scheduler.get_jobs() if j.id == dp.RECONCILER_JOB_ID)
         assert "interval" in str(rec.trigger).lower()
-        # 不属于收敛循环的只剩两类: 盘前维表与盘口定稿（各自的绝对时点）
+        # 不属于收敛循环的只剩三类: 盘前维表、盘口定稿、ETF 5min 回补（各自的绝对时点）
         assert _hm(scheduler, "pre_market_instruments") == "09:10"
+        assert _hm(scheduler, dp.ETF_5MIN_FILL_JOB_ID) == "15:40"
         assert "dragon_tiger_daily" not in {j.id for j in scheduler.get_jobs()}
         # 旧时间表阶梯与归档的手册链不得再注册任何一级
         for gone in ("decision_slate_finalize", "decision_slate_finalize_retry",
@@ -423,18 +425,19 @@ def test_etf_5min_verify_reads_the_parquet_max_date(monkeypatch, tmp_path):
     assert item.verify() is True  # 到当日 → 成品
 
 
-def test_etf_5min_due_waits_for_close(monkeypatch, tmp_path):
+def test_etf_5min_due_waits_for_the_cron_backstop(monkeypatch, tmp_path):
+    """reconciler 的兜底在 16:00 之后才 due，让 cron 15:40 主跑先动手。"""
     from datetime import datetime
 
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
     monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-11", "closed"))
     item = dp._etf_5min_fill_reconciler_item(repo)
 
-    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 15, 0))
-    assert item.due()[0] is False  # 15:00 未到收盘定稿
-
     monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 15, 30))
-    assert item.due()[0] is True
+    assert item.due()[0] is False  # 15:30 还没到 cron 15:40，更没到 16:00 兜底
+
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 11, 16, 30))
+    assert item.due()[0] is True  # 16:30 已过兜底时刻，cron 没补齐就补
 
 
 def test_etf_5min_due_holds_on_weekend_and_holiday(monkeypatch, tmp_path):
