@@ -87,16 +87,16 @@ const TONE_CLS = {
 
 type Counts = Record<TodayRowState, number>
 
+/** 未知状态归到「待条件」。计数、筛选、渲染共用这一套映射，否则点进去数量对不上。 */
+const stateOf = (row: TodayRow): TodayRowState =>
+  (row.state in META ? row.state : 'waiting')
+
 function countStates(rows: TodayRow[]): Counts {
   const c: Counts = {
     done: 0, running: 0, waiting: 0, retrying: 0,
     failed: 0, skipped: 0, missing: 0, unrecorded: 0, closed: 0,
   }
-  for (const r of rows) {
-    // 未知状态按「待条件」计数：否则 hero 的 N 项会漏掉它，chip 也对不上
-    if (r.state in c) c[r.state]++
-    else c.waiting++
-  }
+  for (const r of rows) c[stateOf(r)]++
   return c
 }
 
@@ -288,7 +288,15 @@ function Row({ row, onSelect, suppressDetail = false }: {
     </>
   )
   return clickable
-    ? <button onClick={() => onSelect(row.job_id!)} className={className}>{body}</button>
+    ? (
+      <button
+        onClick={() => onSelect(row.job_id!)}
+        data-job-id={row.job_id}
+        className={className}
+      >
+        {body}
+      </button>
+    )
     : <div className={className}>{body}</div>
 }
 
@@ -324,11 +332,21 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
   const v = verdict(counts, reconcilerReady, carried)
   const VIcon = v.icon
 
+  // 状态筛选：点 chip 只看该状态，再点同一个恢复全部。
+  const [filter, setFilter] = useState<TodayRowState | null>(null)
+  // 数据刷新后某状态可能归零（例如重试成功）：此时筛选自动失效，
+  // 否则会停在一个永远空着的列表上，且没有任何东西提示可以取消。
+  const activeFilter = filter && counts[filter] > 0 ? filter : null
+  const shown = useMemo(
+    () => (activeFilter ? rows.filter(r => stateOf(r) === activeFilter) : rows),
+    [rows, activeFilter],
+  )
+
   const groups = useMemo(() => ({
-    clock: rows.filter(r => r.origin === 'clock'),
-    criterion: rows.filter(r => r.origin === 'criterion'),
-    manual: rows.filter(r => r.origin === 'manual'),
-  }), [rows])
+    clock: shown.filter(r => r.origin === 'clock'),
+    criterion: shown.filter(r => r.origin === 'criterion'),
+    manual: shown.filter(r => r.origin === 'manual'),
+  }), [shown])
 
   const chips: TodayRowState[] = ['done', 'running', 'failed', 'retrying', 'missing', 'skipped', 'waiting']
   const tickAgeMin = tickAt
@@ -359,19 +377,44 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
         <div className="flex min-w-0 basis-full flex-wrap items-center justify-start gap-2 text-[10px] md:basis-auto md:flex-1 md:justify-end">
           {chips.filter(k => counts[k] > 0).map(k => {
             const m = META[k]
+            const on = activeFilter === k
             return (
-              <span
+              <button
                 key={k}
-                className="inline-flex items-center gap-1 rounded-chip bg-elevated px-1.5 py-0.5 font-medium text-muted"
+                type="button"
+                onClick={() => setFilter(prev => (prev === k ? null : k))}
+                aria-pressed={on}
+                title={on ? `取消筛选「${m.label}」` : `只看「${m.label}」`}
+                className={`inline-flex min-h-[24px] items-center gap-1 rounded-chip px-2 py-1 font-medium text-muted transition-colors duration-150 ease-smooth ${
+                  on ? 'bg-elevated ring-1 ring-muted/50' : 'bg-elevated hover:bg-elevated/70'
+                }`}
               >
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${m.dot}`} aria-hidden="true" />
                 <span className={m.cls}>{m.label}</span>
                 <span className="font-mono tabular-nums">{counts[k]}</span>
-              </span>
+              </button>
             )
           })}
         </div>
       </div>
+
+      {activeFilter && (
+        <div
+          className="flex items-center justify-between gap-3 border-b border-border bg-elevated/40 px-5 py-2"
+          aria-live="polite"
+        >
+          <span className="min-w-0 truncate text-[11px] text-muted">
+            只显示「{META[activeFilter].label}」 · {shown.length} / {rows.length} 项
+          </span>
+          <button
+            type="button"
+            onClick={() => setFilter(null)}
+            className="shrink-0 text-[11px] text-accent hover:underline"
+          >
+            显示全部
+          </button>
+        </div>
+      )}
 
       {rows.length === 0 && reconcilerReady ? (
         <div className="px-5 py-8 text-center text-sm text-muted">
@@ -384,7 +427,8 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
               {groups.clock.map(r => <Row key={`${r.origin}:${r.id}`} row={r} onSelect={onSelect} />)}
             </div>
           )}
-          {(groups.criterion.length > 0 || !tickAt || !reconcilerReady) && (
+          {(groups.criterion.length > 0
+            || (!activeFilter && (!tickAt || !reconcilerReady))) && (
             <>
               <GroupHeader
                 title={`判据驱动 · 按产出收敛（${groups.criterion.length}）`}

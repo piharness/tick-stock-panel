@@ -144,11 +144,70 @@ it('只有带 job_id 的行可点，点击回传任务 id', async () => {
       />,
     )
   })
-  const buttons = [...host.querySelectorAll('button')]
-  expect(buttons).toHaveLength(1)
-  await act(async () => buttons[0].click())
+  // chips 也是 button，所以按行按钮自己的标记定位，而不是数全部 button
+  const rows = [...host.querySelectorAll<HTMLElement>('[data-job-id]')]
+  expect(rows).toHaveLength(1)
+  await act(async () => rows[0].click())
   expect(onSelect).toHaveBeenCalledWith('job-9')
 })
+
+// ── 状态筛选 chip ─────────────────────────────────────────────────────
+
+function chipOf(label: string): HTMLElement {
+  const chip = [...host.querySelectorAll<HTMLElement>('button[aria-pressed]')]
+    .find(b => (b.textContent ?? '').includes(label))
+  if (!chip) throw new Error(`找不到 chip: ${label}`)
+  return chip
+}
+
+const FILTER_ROWS = () => [
+  row({ id: 'ok', label: '盘后管道' }),
+  row({ id: 'bad', label: '每日名单', origin: 'criterion', at: null, state: 'failed', error: '上游超时' }),
+]
+
+it('点状态 chip → 只看该状态的行，并说明筛掉了多少；再点恢复全部', async () => {
+  await act(async () => {
+    root.render(<TodayOpsTimeline rows={FILTER_ROWS()} onSelect={() => {}} />)
+  })
+  await act(async () => chipOf('失败').click())
+
+  let text = host.textContent ?? ''
+  expect(text).toContain('每日名单')
+  expect(text).not.toContain('盘后管道')
+  expect(text).toContain('1 / 2 项')
+  expect(chipOf('失败').getAttribute('aria-pressed')).toBe('true')
+
+  await act(async () => chipOf('失败').click())
+  text = host.textContent ?? ''
+  expect(text).toContain('盘后管道')
+  expect(text).not.toContain('只显示')
+  expect(chipOf('失败').getAttribute('aria-pressed')).toBe('false')
+})
+
+it('筛选条上的「显示全部」清除筛选', async () => {
+  await act(async () => {
+    root.render(<TodayOpsTimeline rows={FILTER_ROWS()} onSelect={() => {}} />)
+  })
+  await act(async () => chipOf('失败').click())
+  const clear = [...host.querySelectorAll<HTMLElement>('button')]
+    .find(b => (b.textContent ?? '').trim() === '显示全部')
+  expect(clear).toBeTruthy()
+  await act(async () => clear!.click())
+
+  expect(host.textContent).toContain('盘后管道')
+  expect(host.textContent).not.toContain('只显示')
+})
+
+it('筛选后 hero 仍报全量失败数（筛选只作用于列表，不改变判定）', async () => {
+  await act(async () => {
+    root.render(<TodayOpsTimeline rows={FILTER_ROWS()} onSelect={() => {}} />)
+  })
+  await act(async () => chipOf('失败').click())
+
+  // 判定说的是「今天要不要我管」，不随列表筛选漂移
+  expect(host.textContent).toContain('1 项失败')
+})
+
 
 it('今日无记录 → 空态提示', async () => {
   const text = await render([])
