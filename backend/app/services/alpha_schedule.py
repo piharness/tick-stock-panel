@@ -109,6 +109,19 @@ def schedule_claim(day: date) -> str:
     return f"alpha-{day.year}-{day.month:02d}"
 
 
+def gate(day: date, cfg: dict[str, Any]) -> str | None:
+    """今天该不该跑月度主动搜索：None = 该跑，否则返回门槛原因。
+
+    窗口是「本月 day 已到目标日」而不是「恰好等于那天」：29/30/31 在部分月份
+    不存在，等值判定会让那个月整月不跑。与 `run_scheduled_alpha_search` 同源。
+    """
+    if not cfg.get("enabled"):
+        return "disabled"
+    if day.day < cfg.get("alpha_search_day", 1):
+        return "day_mismatch"
+    return None
+
+
 def _beijing_today(now: datetime | None) -> date:
     from app.market_time import cn_today
 
@@ -130,12 +143,12 @@ def run_scheduled_alpha_search(
     from app.services import preferences
 
     cfg = preferences.get_alpha_search_schedule()
-    if not cfg["enabled"]:
-        return {"status": "disabled"}
-
     day = _beijing_today(now)
-    if day.day < cfg["alpha_search_day"]:
-        return {"status": "day_mismatch", "day": day.day, "target": cfg["alpha_search_day"]}
+    reason = gate(day, cfg)
+    if reason == "day_mismatch":
+        return {"status": reason, "day": day.day, "target": cfg["alpha_search_day"]}
+    if reason:
+        return {"status": reason}
 
     data_dir = Path(settings.data_dir)
     claim = schedule_claim(day)

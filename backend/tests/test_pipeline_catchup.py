@@ -117,20 +117,41 @@ def test_market_data_quiet_when_every_table_reached_today(tmp_path, monkeypatch)
     assert _verify(tmp_path) is True
 
 
-def test_market_data_fails_safe_when_the_audit_is_unavailable(tmp_path, monkeypatch):
-    """体检不可用（phase=unknown）→ 不判定为缺失，不跑付费管道。
+def test_market_data_neither_reruns_nor_lies_when_the_audit_is_unavailable(
+    tmp_path, monkeypatch
+):
+    """体检不可用（phase=unknown）→ 不跑付费管道，但**也不许**判成「行情已齐」。
 
-    与维护页的 fail-closed 相反, 是有意的: 页面要提示人去补, 定时任务不该替人做
-    「再跑一遍 33–73 分钟」这个决定。
+    旧契约是 `stale is None → verify True`（测试名 fails-safe），它把两件事合并在
+    一起：既挡住了「再跑一遍 33–73 分钟」的决定，也把「不知道」写成了「已齐」——
+    于是页面每天显示绿，而它恰恰是最该补跑的时候。两件事必须拆开：
+
+      - `verify` 回答「产物成立吗」：不知道就是不成立（False）；
+      - `due` 回答「该不该跑」：判不了就不跑（False + 原因）。
+
+    不跑管道的代价一分没变，多的只是页面不再替一个判不了的结论背书。
+    这与 `five_min_fill.is_filled`、`shortline_audit._verify` 是同一条纪律。
     """
+    from datetime import datetime
+
     monkeypatch.setattr(maintenance, "audit_snapshot", lambda **_k: None)
     monkeypatch.setattr(maintenance, "_active_job", lambda: None)
     monkeypatch.setattr(maintenance, "_last_job", lambda: None)
     maintenance.reset_cache()
     monkeypatch.setattr(daily_pipeline._prefs, "get_pipeline_regime_enabled", lambda: False)
     monkeypatch.setattr(reconcile, "market_daily_holes", lambda _d, _e: {})
+    monkeypatch.setattr(daily_pipeline, "cn_now", lambda: datetime(2026, 12, 11, 16, 0))
+    monkeypatch.setattr(daily_pipeline, "_skip_non_trading_day", lambda _label: False)
+    monkeypatch.setattr(
+        daily_pipeline._prefs, "get_pipeline_schedule", lambda: {"hour": 15, "minute": 35}
+    )
 
-    assert _verify(tmp_path) is True  # 判不了按已齐
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+    due, reason = item.due()
+
+    assert item.verify() is False, "判不了却写了「已齐」—— 页面会替它背书"
+    assert due is False, "判不了时不该拿 33–73 分钟的付费管道赌一个结论"
+    assert "判不了" in reason
 
 
 def test_market_data_needs_catchup_when_regime_behind(tmp_path, monkeypatch):

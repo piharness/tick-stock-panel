@@ -29,6 +29,20 @@ def daily_claim(day: date) -> str:
     return f"guardian-daily-{day.isoformat()}"
 
 
+def gate(day: date, config: dict[str, Any]) -> str | None:
+    """今天该不该跑守护：None = 该跑，否则返回门槛原因。
+
+    `run_daily_guardian` 与 reconciler 的 `lab` 判据共用这一份 —— 两处各写一遍
+    「enabled + 工作日」就是两份会漂的纪律，而 lab 的假绿正是这么来的
+    （判据侧根本没问「今天该跑吗」，只问了「守护是不是关着」）。
+    """
+    if not config.get("guardian_schedule_enabled"):
+        return "disabled"
+    if day.weekday() > 4:
+        return "weekday_mismatch"
+    return None
+
+
 def guardian_request(config: dict[str, Any]) -> dict[str, Any]:
     """调度/手动复验共用的 worker 请求体 (阈值来自守护偏好)。"""
     return {
@@ -62,11 +76,10 @@ def build_guardian_fingerprint(repo: Any) -> dict[str, Any]:
 def run_daily_guardian(app_state: Any, *, now: datetime | None = None) -> dict[str, Any]:
     """Check the daily gate and enqueue a guardian pass; never run synchronously."""
     config = preferences.get_guardian_schedule()
-    if not config["guardian_schedule_enabled"]:
-        return {"status": "disabled"}
     day = beijing_date(now)
-    if day.weekday() > 4:
-        return {"status": "weekday_mismatch"}
+    reason = gate(day, config)
+    if reason:
+        return {"status": reason}
 
     manager = getattr(app_state, "guardian_manager", None)
     repo = getattr(app_state, "repo", None)

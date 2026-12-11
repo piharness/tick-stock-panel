@@ -2883,18 +2883,28 @@ def _market_data_reconciler_item(repo, capset):
         now = cn_now()
         if (now.hour, now.minute) < (sched["hour"], sched["minute"]):
             return False, f"未到管道最早时刻 {sched['hour']:02d}:{sched['minute']:02d}"
+        # `_verify` 在判不了时返回 False（不判绿）。这里同步挡住，否则它会变成
+        # 「每 30 分钟重跑一遍 33–73 分钟的管道」—— 那不是自愈，是拿机器换一个
+        # 谁也证明不了的结论。判不了就如实说判不了。
+        try:
+            stale, detail = maintenance.market_status(data_dir)
+        except Exception as e:  # noqa: BLE001
+            return False, f"行情状态判定异常：{e}"
+        if stale is None:
+            return False, f"行情状态判不了（{detail or '体检不可用'}）"
         return True, ""
 
     def _verify() -> bool:
-        # 判不了(phase unknown)按已齐处理，与旧 catchup 同向：定时任务不替人做补跑决定。
+        # 判不了(phase unknown)判「不在」而不是「已齐」：旧实现 `stale is None →
+        # return True` 与 `five_min_fill` 修掉的是同一个形态 —— 体检脚本不可用时
+        # 页面显示「行情已齐」，而它恰恰是最该补跑的时候。不补跑由 `_due` 挡住
+        # （那里判不了就 not_due），所以这里是「不判绿」，不是「无谓重跑」。
         try:
             stale, _detail = maintenance.market_status(data_dir)
-        except Exception:  # noqa: BLE001 — 判定失败按已齐处理
-            return True
-        if stale is True:
+        except Exception:  # noqa: BLE001 — 判定失败 → 行情状态不可知
             return False
-        if stale is None:
-            return True  # 判不了按已齐
+        if stale is not False:
+            return False
         # regime 历史也是管道产出的下游产物，缺了同样要补跑。
         try:
             if _prefs.get_pipeline_regime_enabled():
@@ -2962,11 +2972,15 @@ def _shortline_audit_reconciler_item(repo):
     def _verify() -> bool:
         exp, _ = _expected_session_and_phase(data_dir)
         if exp is None:
-            return True
+            # 判不了目标日 → 判「不在」，不是「已完成」。`due()` 会给出
+            # 「交易日历不可用」，页面如实显示等待，而不是一条绿。
+            return False
         try:
             registered = {row.get("date") for row in svc.read_ledger(data_dir)}
-        except Exception:  # noqa: BLE001 — 台账读不了按已登记处理
-            return True
+        except Exception:  # noqa: BLE001 — 台账读不了 → 产物状态不可知
+            # 台账损坏时不能判绿：这与 `five_min_fill.is_filled` 修掉的是同一个形态
+            # （「判不了 → 按已满足」）。`produce` 本身幂等，重跑一次是安全的代价。
+            return False
         return exp in registered
 
     def _produce() -> bool:
@@ -2990,22 +3004,18 @@ def _lab_reconciler_item(repo):
 
     data_dir = repo.store.data_dir
 
-    def _chain_enabled() -> bool:
-        """三条链（周度挖掘 / 每日守护 / 月度主动搜索）里有没有一条开着。
+    def _plan() -> dict:
+        """今天该有的 lab claim —— 窗口判定复用 `lab_schedule` 的唯一一份。
 
-        全关时这一项**没有「该有的产物」**：旧实现 `verify()` 直接返回 True（守护关闭
-        时无 claim 可等），于是页面每天把「Lab 链」显示成「完成」——那是一条从来没跑
-        过、也没有东西可跑的假绿。现在改为「不适用」，`due()` 用原因说清楚。
+        旧实现的两种假绿都出在这里：`_chain_enabled()` 只看「有没有一条链开着」，
+        而 `_verify()` 在守护关闭时直接 `return True`（「本项只负责点火，无 claim
+        可等」）。当前生产配置正是「守护关、挖掘关、主动搜索开」，于是它每天都是
+        True —— 而且因为 `_tick_one` 先 verify、为真就不 produce，这条兜底从此不再
+        点火，`_run_lab_cycle` 存在的理由（管道被挡/软失败那天补守护）直接失效。
         """
-        from app.services import preferences
+        from app.services import lab_schedule
 
-        return bool(
-            preferences.get_guardian_schedule().get("guardian_schedule_enabled")
-            or preferences.get_mining_schedule().get("mining_schedule_enabled")
-            # 注意键名不是 `alpha_search_enabled`：getter 的返回结构里它是 `enabled`
-            # （入参/磁盘键名与返回结构不同名）。按磁盘键名 `.get()` 会静默拿到 None。
-            or preferences.get_alpha_search_schedule().get("enabled")
-        )
+        return lab_schedule.expected_claims(data_dir, cn_today())
 
     def _due() -> tuple[bool, str]:
         now = cn_now()
@@ -3018,25 +3028,24 @@ def _lab_reconciler_item(repo):
             return False, "休市"
         if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
             return False, "未到收盘定稿"
-        if not _chain_enabled():
-            return False, "Lab 三条链均未开启（挖掘 / 守护 / 主动搜索）"
+        plan = _plan()
+        if plan["indecisive"]:
+            return False, "Lab claim 状态判不了（不判绿、也不无谓重跑）"
+        if not plan["expected"]:
+            return False, "今日无 Lab 任务（周度/月度窗口未到，或三条链均未开启）"
+        if not plan["missing"]:
+            return False, "今日 Lab 任务已处理完"
         ready, reason = _market_ready(data_dir)
         if not ready:
             return False, reason
         return True, ""
 
     def _verify() -> bool:
-        from app.services.guardian_schedule import daily_claim
-
-        if not _chain_enabled():
-            return False  # 没有「该有」的产物 —— 不许把「没开启」读成「已完成」
-        if not _prefs.get_guardian_schedule().get("guardian_schedule_enabled"):
-            return True  # 守护关闭、但另有链在跑：本项只负责点火，无 claim 可等
-        state = _get_app_state()
-        store = getattr(getattr(state, "guardian_manager", None), "store", None) if state else None
-        if store is None:
-            return True  # 无守护存储，判不了按已跑
-        return store.get(daily_claim(cn_today())) is not None
+        plan = _plan()
+        # 「今天没有该有的」不是「已完成」：交给 `due()` 说清是哪一期没到。
+        if not plan["expected"] or plan["indecisive"]:
+            return False
+        return not plan["missing"]
 
     def _produce() -> bool:
         out = _run_lab_cycle(repo)
@@ -3393,6 +3402,53 @@ def _check_scheduler_alive(*, force: bool = False) -> None:
         report_scheduler_down(data_dir, str(health["error"]))
 
 
+def _reprobe_capabilities() -> None:
+    """周期性能力重探；同时充当自检的**第二只眼**。
+
+    ## 为什么自检必须有两个调用点
+
+    自检（`_check_scheduler_alive`）原本挂在 `reprobe_capabilities` 上，每小时
+    一次；后来挪进 reconciler 的 60s tick（巡检跑起来就是调度器活着的最强证据，
+    盲期从 ≤60 分钟降到 ≤5 分钟）。但 `reconciler_tick` **自己也在
+    `REQUIRED_SCHEDULER_JOBS` 里**：它被摘掉时 tick 不再触发 → 自检也不再触发
+    → 这条缺失永远没人发现。检测者不能只由被检测者充当。
+
+    所以两只眼互检，任一只活着就能发现另一只不在：
+      - tick 每 60s 查一次（覆盖其余 4 个绝对时刻任务与 reprobe 自身）；
+      - 本函数每小时查一次（覆盖 tick 自己缺失）。
+    两者都挂 = 调度器整体停摆，进程内已无法自证，由 `/health` 与外部探针兜底。
+
+    自检放在能力重探**之前**：重探要打网络，失败/慢都不该拖住「闹钟还在不在」。
+    """
+    _check_scheduler_alive()
+
+    from app.tickflow.policy import detect_capabilities, tier_label
+
+    app_state = _get_app_state()
+    if app_state is None:
+        return
+    try:
+        old = getattr(app_state, "capabilities", None)
+        old_n = len(old.all()) if old else -1
+        new_capset = detect_capabilities(force=True)
+        app_state.capabilities = new_capset
+        # 只换 app.state 是**半修**: FinancialScheduler 在启动时捕获的是 capset
+        # 引用, 它不会自己跟着 app.state 换。Key 续费后「全部同步」仍会被
+        # 调度器按旧档位拒掉 —— 正是设置页那条路径已修好的症状, 从这个入口
+        # 又能完整复现。推广义: 同一真相换新值时, 所有持旧引用的读者都要通知。
+        from app.api.settings import _sync_financial_scheduler_caps
+
+        _sync_financial_scheduler_caps(app_state, new_capset)
+        new_n = len(new_capset.all())
+        if old_n != new_n:
+            logger.warning(
+                "能力集变化: %d → %d capabilities (档位=%s)。Key 过期/续费或端点波动, "
+                "已热更新 app.state.capabilities 与财务调度器。", old_n, new_n, tier_label(),
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("周期能力重探失败(保留现有能力集): %s", e)
+
+
 def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOScheduler:
     """启动调度器。
 
@@ -3460,35 +3516,6 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。
     # 只热更新 app.state.capabilities(API 端点、盘后管道 run_pipeline_guarded 均读它);
     # 档位变化记 WARNING, 让「Key 失效」在日志/前端可见, 不再静默按旧档位打 403 端点。
-    def _reprobe_capabilities():
-        from app.tickflow.policy import detect_capabilities, tier_label
-        app_state = _get_app_state()
-        if app_state is None:
-            return
-        try:
-            old = getattr(app_state, "capabilities", None)
-            old_n = len(old.all()) if old else -1
-            new_capset = detect_capabilities(force=True)
-            app_state.capabilities = new_capset
-            # 只换 app.state 是**半修**: FinancialScheduler 在启动时捕获的是 capset
-            # 引用, 它不会自己跟着 app.state 换。Key 续费后「全部同步」仍会被
-            # 调度器按旧档位拒掉 —— 正是设置页那条路径已修好的症状, 从这个入口
-            # 又能完整复现。推广义: 同一真相换新值时, 所有持旧引用的读者都要通知。
-            from app.api.settings import _sync_financial_scheduler_caps
-
-            _sync_financial_scheduler_caps(app_state, new_capset)
-            new_n = len(new_capset.all())
-            if old_n != new_n:
-                logger.warning(
-                    "能力集变化: %d → %d capabilities (档位=%s)。Key 过期/续费或端点波动, "
-                    "已热更新 app.state.capabilities 与财务调度器。", old_n, new_n, tier_label(),
-                )
-        except Exception as e:  # noqa: BLE001
-            logger.warning("周期能力重探失败(保留现有能力集): %s", e)
-        # 「闹钟还在不在」不再搭在这条上：reconciler 的 tick 每 60 秒跑一次，
-        # 那里顺手自检（见 `_register_reconciler._tick`）。此前它挂在每小时一次
-        # 的能力重探上，缺一个 job 最长要盲一小时才留痕。
-
     scheduler.add_job(
         _reprobe_capabilities,
         trigger=IntervalTrigger(minutes=60),

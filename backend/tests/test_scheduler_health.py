@@ -159,3 +159,34 @@ def test_selfcheck_is_silent_when_healthy(tmp_path, no_dispatch, monkeypatch):
     dp._check_scheduler_alive(force=True)
 
     assert no_dispatch == []
+
+
+# ── 第二只眼: 自检不能只由被检测者自己触发 ────────────────────────────
+
+def test_reprobe_selfcheck_catches_a_vanished_reconciler(tmp_path, no_dispatch, monkeypatch):
+    """负控: `reconciler_tick` 被摘掉时，tick 自己不会跑 —— 必须由 reprobe 发现。
+
+    这是把自检从「每小时 reprobe」挪进「60s tick」时留下的洞：`reconciler_tick`
+    本身也在 `REQUIRED_SCHEDULER_JOBS` 里，它消失后 tick 不再触发，自检也就
+    永远不运行。检测者不能只由被检测者充当。
+    """
+    ids = [j for j in dp.REQUIRED_SCHEDULER_JOBS if j != dp.RECONCILER_JOB_ID]
+    state = SimpleNamespace(
+        scheduler=_FakeScheduler(ids),
+        repo=SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)),
+    )
+    monkeypatch.setattr(dp, "_app_state_ref", state)
+    # 能力重探要打网络: 这里只测「自检这一步有没有被接上」。
+    monkeypatch.setattr(
+        "app.tickflow.policy.detect_capabilities",
+        lambda **_k: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    # 清掉上一轮测试可能留下的节流窗口。
+    monkeypatch.setattr(dp, "_last_alive_check_at", 0.0)
+
+    dp._reprobe_capabilities()
+
+    assert no_dispatch, "reconciler 缺失，reprobe 那条路却没喊"
+    assert no_dispatch[0]["source"] == "scheduler"
+    assert dp.RECONCILER_JOB_ID in no_dispatch[0]["message"]
+

@@ -123,15 +123,28 @@ def schedule_claim(day: date) -> str:
     return f"weekly-{iso_year}-W{week:02d}"
 
 
+def gate(day: date, config: dict[str, Any]) -> str | None:
+    """今天该不该跑周度挖掘：None = 该跑，否则返回门槛原因。
+
+    窗口是 `[mining_schedule_weekday, 周五]`，不是「恰好等于挖掘日」：周五没跑成时
+    周一已经进入下一周，那一周的 claim 就补不回来了 —— 这条窗口语义必须与
+    `run_weekly_mining` 完全同源，否则 reconciler 会在「不该补」的日子来回点火。
+    """
+    if not config.get("mining_schedule_enabled"):
+        return "disabled"
+    weekday = day.weekday()
+    if weekday > 4 or weekday < config.get("mining_schedule_weekday", 4):
+        return "weekday_mismatch"
+    return None
+
+
 def run_weekly_mining(app_state: Any, *, now: datetime | None = None) -> dict[str, Any]:
     """Check the weekly gate and enqueue mining; never perform mining synchronously."""
     config = preferences.get_mining_schedule()
     day = beijing_date(now)
-    if not config["mining_schedule_enabled"]:
-        return {"status": "disabled"}
-    weekday = day.weekday()
-    if weekday > 4 or weekday < config["mining_schedule_weekday"]:
-        return {"status": "weekday_mismatch"}
+    reason = gate(day, config)
+    if reason:
+        return {"status": reason}
 
     manager = getattr(app_state, "mining_manager", None)
     repo = getattr(app_state, "repo", None)
