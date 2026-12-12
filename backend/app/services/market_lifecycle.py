@@ -230,8 +230,12 @@ class Lifecycle:
                 "drawdown": None,
                 "month_in_cycle": round(months, 1),
                 "gain_from_low": round(now_px / low_px - 1, 4),
+                "max_gain": None,
                 "progress": round(months / median_total, 3) if median_total else None,
                 "median_cycle_months": round(median_total, 1) if median_total else None,
+                "cycle_months_range": (
+                    [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
+                ),
             }
 
         top_i = raw[-1][0]
@@ -262,8 +266,74 @@ class Lifecycle:
             "drawdown": round(now_px / top_px - 1, 4),
             "month_in_cycle": round(from_low, 1),
             "gain_from_low": round(now_px / low_px - 1, 4),
+            "max_gain": round(top_px / low_px - 1, 4),
             "progress": round(progress, 3) if progress else None,
             "median_cycle_months": round(median_total, 1) if median_total else None,
+            "cycle_months_range": (
+                [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
+            ),
+        }
+
+    # ── 同位置之后 ──────────────────────────────────────────
+    def position_outlook(self, dd_band: float = 0.05, month_band: float = 2.0) -> dict | None:
+        """把「现在这个位置」翻译成分布，而不是一句格言。
+
+        条件：距最近高点的回撤落在当前值 ±5pp、距顶月数落在当前值 ±2 月。
+        把历史上所有满足条件的交易日记为命中，再按 60 个交易日去重（否则同一段
+        行情会连续贡献几十个样本，n 是假的），统计之后 20/60 个交易日的收益分布。
+
+        样本量在这类条件上天然很小（每次熊市只有几个月满足），所以返回 n，
+        并明确标注「重叠已去除、仍非独立」。
+        """
+        cur = self.current()
+        if not cur or cur["drawdown"] is None or cur["since_top_months"] is None:
+            return None
+        dd_c, mt_c = cur["drawdown"], cur["since_top_months"]
+        dd_lo, dd_hi = dd_c - dd_band, dd_c + dd_band
+        mt_lo, mt_hi = mt_c - month_band, mt_c + month_band
+
+        raw = _zigzag(self.close, self.threshold)
+        highs = [p for p in raw if p[1] == "H"]
+        if not highs:
+            return None
+
+        hits: list[int] = []
+        hp = 0
+        n = len(self.close)
+        for i in range(1, n - 60):
+            while hp + 1 < len(highs) and highs[hp + 1][0] <= i:
+                hp += 1
+            h = highs[hp]
+            if h[0] >= i:
+                continue
+            dd = self.close[i] / h[2] - 1
+            if not (dd_lo <= dd <= dd_hi):
+                continue
+            mt = self._months(self.dates[h[0]], self.dates[i])
+            if mt_lo <= mt <= mt_hi:
+                hits.append(i)
+
+        kept: list[int] = []
+        last = -10**9
+        for i in hits:
+            if i - last >= 60:
+                kept.append(i)
+                last = i
+        if not kept:
+            return None
+
+        f20 = np.array([self.close[i + 20] / self.close[i] - 1 for i in kept])
+        f60 = np.array([self.close[i + 60] / self.close[i] - 1 for i in kept])
+        return {
+            "window": {
+                "drawdown": [round(dd_lo, 3), round(dd_hi, 3)],
+                "since_top_months": [round(mt_lo, 1), round(mt_hi, 1)],
+            },
+            "n": len(kept),
+            "raw_hits": len(hits),
+            "fwd20": {"median": round(float(np.median(f20)), 4), "win": round(float((f20 > 0).mean()), 3)},
+            "fwd60": {"median": round(float(np.median(f60)), 4), "win": round(float((f60 > 0).mean()), 3)},
+            "samples": [self.dates[i] for i in kept[:20]],
         }
 
     # ── 阶段分布 ────────────────────────────────────────────
@@ -280,6 +350,8 @@ class Lifecycle:
                 "months_min": round(min(up_m), 1) if up_m else None,
                 "months_max": round(max(up_m), 1) if up_m else None,
                 "ret_median": round(float(np.median(ups)), 4) if ups else None,
+                "long_count": sum(1 for c in bulls if 23 <= c.up_months <= 33),
+                "short_count": sum(1 for c in bulls if c.up_months < 12),
             },
             "down": {
                 "months_median": round(float(np.median(dn_m)), 1) if dn_m else None,
@@ -294,9 +366,9 @@ class Lifecycle:
     def after_top(self) -> list[dict]:
         idx = {d: i for i, d in enumerate(self.dates)}
         out = []
-        for c in self.cycles:
-            if not c.full_bull:
-                continue
+        # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色；
+        # 早期 1996 那两轮（11 个月、8.6 个月）在图上也只是两根短线段，不承载信息。
+        for c in [x for x in self.cycles if x.full_bull][-6:]:
             i = idx.get(c.high.date)
             if i is None:
                 continue
@@ -357,9 +429,9 @@ class Lifecycle:
     def curves(self) -> list[dict]:
         idx = {d: i for i, d in enumerate(self.dates)}
         out = []
-        for c in self.cycles:
-            if not c.full_bull:
-                continue
+        # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色；
+        # 早期 1996 那两轮（11 个月、8.6 个月）在图上也只是两根短线段，不承载信息。
+        for c in [x for x in self.cycles if x.full_bull][-6:]:
             i0, i2 = idx.get(c.low.date), idx.get((c.next_low or c.high).date)
             if i0 is None or i2 is None or i2 <= i0:
                 continue
@@ -441,6 +513,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH", th
         "name": lc.name,
         "threshold": threshold,
         "current": cur,
+        "position": lc.position_outlook(),
+        "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
         "phase": lc.phase_profile(),
         "after_top": lc.after_top(),

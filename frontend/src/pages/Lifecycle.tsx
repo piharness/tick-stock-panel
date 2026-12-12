@@ -113,7 +113,7 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
               <td className="px-2 py-1.5 font-mono text-muted">{String(r.no).padStart(2, '0')}</td>
               <td className="px-2 py-1.5 font-mono tabular-nums">{r.low}<span className="ml-1 text-muted">{r.low_px.toFixed(0)}</span></td>
               <td className="px-2 py-1.5 indent-2 font-mono tabular-nums">{r.high}</td>
-              <td className="px-2 py-1.5 indent-4 font-mono tabular-nums text-muted">{r.next_low ?? '进行中'}</td>
+              <td className="px-2 py-1.5 indent-4 font-mono tabular-nums text-muted">{r.next_low}</td>
               <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.up_months.toFixed(0)}</td>
               <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r.up_ret))}>{signed(r.up_ret, 0)}</td>
               <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r.dn_ret))}>{signed(r.dn_ret, 0)}</td>
@@ -164,6 +164,16 @@ export function Lifecycle() {
           <Loader2 className="mb-2 h-5 w-5 animate-spin" />
           <div className="text-[11px]">读取轮回…</div>
         </div>
+      </PageFrame>
+    )
+  }
+
+  if (q.isError) {
+    return (
+      <PageFrame title="生命周期" eyebrow="生命周期 · 牛熊轮回 · 位置决定含义" width="full">
+        <Callout tone="danger" title="读取失败">
+          {String((q.error as Error)?.message ?? q.error)}
+        </Callout>
       </PageFrame>
     )
   }
@@ -220,7 +230,11 @@ export function Lifecycle() {
                   ? `距顶 ${cur.since_top_months?.toFixed(1)} 月 · 距底 ${cur.month_in_cycle.toFixed(0)} 月`
                   : `自 ${cur.low} 起`,
               },
-              { label: '距本轮低点', value: signed(cur.gain_from_low), tone: cur.gain_from_low >= 0 ? 'bull' : 'bear', sub: `${cur.low} ${cur.low_px.toFixed(0)} → ${cur.now_px.toFixed(0)}` },
+              {
+                label: '距本轮低点', value: signed(cur.gain_from_low),
+                tone: cur.gain_from_low >= 0 ? 'bull' : 'bear',
+                sub: `${cur.low} 起 · 最高 ${signed(cur.max_gain)}`,
+              },
               {
                 label: '距本轮高点', value: cur.drawdown == null ? '—' : signed(cur.drawdown),
                 tone: cur.drawdown == null ? 'muted' : cur.drawdown < 0 ? 'bear' : 'bull',
@@ -233,7 +247,9 @@ export function Lifecycle() {
               {
                 label: '寿命进度', value: progressPct,
                 tone: (cur.progress ?? 0) >= 1 ? 'warn' : 'neutral',
-                sub: (cur.progress ?? 0) >= 1 ? '已超过历史中位' : '相对历史中位',
+                sub: cur.cycle_months_range
+                  ? `历史区间 ${cur.cycle_months_range[0]}–${cur.cycle_months_range[1]} 个月`
+                  : '相对历史中位',
               },
             ]}
           />
@@ -323,6 +339,40 @@ export function Lifecycle() {
         </Panel>
       </div>
 
+      {d.position && (
+        <Panel
+          title="当前位置之后"
+          hint={`历史切片：回撤 ${pct(d.position.window.drawdown[0], 0)} ~ ${pct(d.position.window.drawdown[1], 0)}、距顶 ${d.position.window.since_top_months[0].toFixed(0)}~${d.position.window.since_top_months[1].toFixed(0)} 个月`}
+          className="mb-3"
+        >
+          <StatStrip
+            cols={3}
+            divider
+            items={[
+              {
+                label: '历史切片', value: `${d.position.n} 段`,
+                sub: `原始命中 ${d.position.raw_hits} 个交易日，按 60 日去重`,
+              },
+              {
+                label: '之后 20 日（中位）', value: signed(d.position.fwd20.median),
+                tone: d.position.fwd20.median < 0 ? 'bear' : 'bull',
+                sub: `上涨占比 ${pct(d.position.fwd20.win, 0)}`,
+              },
+              {
+                label: '之后 60 日（中位）', value: signed(d.position.fwd60.median),
+                tone: d.position.fwd60.median < 0 ? 'bear' : 'bull',
+                sub: `上涨占比 ${pct(d.position.fwd60.win, 0)}`,
+              },
+            ]}
+          />
+          <Callout className="mt-2" tone="warn">
+            只有 {d.position.n} 段，且集中在 {d.position.samples[0]?.slice(0, 4)}–{d.position.samples[d.position.samples.length - 1]?.slice(0, 4)}；
+            2015 年那种 7 个月跌 49% 的急熊根本不经过这个窗口（跌太快），所以它描述的是「慢熊中继」，
+            不是「所有顶部之后」。这是一张切片，不是概率承诺。
+          </Callout>
+        </Panel>
+      )}
+
       <Panel title="阶段分布与广度" icon={Compass} hint="n 是完整全面牛轮数，不是交易日" className="mb-3">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -352,7 +402,7 @@ export function Lifecycle() {
               <>
                 <div className="mt-1 flex items-baseline gap-2">
                   <span className="font-mono text-[18px] font-medium tabular-nums">{peer.current.phase_label}</span>
-                  <Badge tone={peer.current.phase === 'rally' ? 'ok' : 'warn'} variant="soft">{peer.current.cycle_no} 轮</Badge>
+                  <Badge tone={peer.current.phase === 'rally' ? 'ok' : 'warn'} variant="soft">{peer.current.phase === 'rally' ? '新周期' : '回落中'}</Badge>
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted">
                   {peer.current.phase === 'rally'
@@ -375,34 +425,35 @@ export function Lifecycle() {
         <Prose>
           <h3>位置决定含义</h3>
           <p>
-            同一根阴线，出现在周期第 3 个月是洗盘，出现在第 34 个月是转势。
-            形态本身不携带信息，<strong>它所在的位置携带信息</strong>。所以这张页面
-            一个字也不写「今天该买还是该卖」，它只标位置。
+            同一根阴线，在周期第 3 个月是洗盘，第 34 个月是转势。形态本身不携带信息，
+            <strong>它所在的位置携带信息</strong>。上面「当前位置之后」那 12 段切片就是这个说法的判据——
+            同类位置之后，20 个交易日里只有 {d.position ? pct(d.position.fwd20.win, 0) : '—'} 上涨。
           </p>
-          <h3>寿命是稳定的，路径不是</h3>
+          <h3>寿命是分布，不是常数</h3>
           <p>
-            涨 50% 以上的全面牛，上行段 {ph.up.months_min}–{ph.up.months_max} 个月，
-            中位 {ph.up.months_median} 个月。你知道它早晚结束，但不知道哪一天——
-            这就是为什么「位置」能给概率，不能给时点。
+            七轮全面牛的上行段从 {ph.up.months_min} 到 {ph.up.months_max} 个月（中位 {ph.up.months_median}）。
+            其中 {ph.up.long_count} 轮在 23~33 个月，{ph.up.short_count} 轮短于 12 个月。
+            说「牛市寿命稳定」只对了一半——稳定的是那 {ph.up.long_count} 轮，不是全部。
           </p>
         </Prose>
         <Prose>
-          <h3>涨速决定跌速</h3>
+          <h3>涨速与跌速同向，但只是弱相关</h3>
           <p>
-            快牛配急熊：+18.5%/月之后是 −5.7%/月。慢牛配慢熊：+1.6%/月之后是 −0.9%/月。
-            <strong>当前的斜率，已经写好了后面的斜率</strong>。这比任何指标都稳。
+            七轮的「上行速度 vs 下行速度」Spearman 是 −0.61、Pearson 只有 −0.27：方向对，解释力弱，
+            而且有明确反例——+11.5%/ 月的 2009 反弹之后只跌 −2.9%/ 月，+4.5%/ 月的 2001 之后却跌 −5.4%/ 月。
+            <strong>能说的是「快牛通常跌得急」，不能说「斜率已经写好」。</strong>
           </p>
-          <h3>分化是常态，不是异常</h3>
+          <h3>分化是常态，但轮次不可比</h3>
           <p>
-            {d.name} 回撤 {pct(cur?.drawdown)} 时，{peer?.name} 已经
-            {peer?.current?.phase === 'rally' ? `从 −${Math.abs((peer.last_cycle?.dn_ret ?? 0) * 100).toFixed(0)}% 的位置反弹` : '在另一段周期里'}。
-            用单一指数代表「市场」，是最常见的错误——本轮权重被托住、中小盘先出清，
-            两个指数处在生命周期的不同段。
+            {d.name} 回撤 {pct(cur?.drawdown)} 时，{peer?.name} 已从 −{Math.abs((peer?.last_cycle?.dn_ret ?? 0) * 100).toFixed(0)}% 的位置反弹
+            {peer?.current?.phase === 'rally' ? ` ${pct(peer.current.gain_from_low)}` : ''}。
+            但两者的周期起点差几个月（上证 {cur?.low}、{peer?.name} {peer?.current?.low ?? '—'}），
+            「第 {cur?.cycle_no} 轮」和「第 {peer?.current?.cycle_no} 轮」不是同一件事——轮次只能在同一个指数内部比较。
           </p>
         </Prose>
       </div>
       <div className="mt-4 flex items-center gap-2 text-[10px] text-muted">
-        <span>口径：收价 ZigZag({Math.round(d.threshold * 100)}%) · 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断</span>
+        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格与时间：成交量跨 30 年口径不可比，量能维度不在这里（见市场环境 / ETF 决策台）</span>
       </div>
     </PageFrame>
   )

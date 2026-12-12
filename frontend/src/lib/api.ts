@@ -969,8 +969,19 @@ export interface LifecycleCurrent {
   drawdown: number | null
   month_in_cycle: number
   gain_from_low: number
+  max_gain: number | null
   progress: number | null
   median_cycle_months: number | null
+  cycle_months_range: [number, number] | null
+}
+
+export interface LifecyclePosition {
+  window: { drawdown: [number, number]; since_top_months: [number, number] }
+  n: number
+  raw_hits: number
+  fwd20: { median: number; win: number }
+  fwd60: { median: number; win: number }
+  samples: string[]
 }
 
 export interface LifecycleAfterTop {
@@ -1005,7 +1016,7 @@ export interface LifecycleCurve {
 
 export interface LifecyclePhase {
   n: number
-  up: { months_median: number | null; months_min: number | null; months_max: number | null; ret_median: number | null }
+  up: { months_median: number | null; months_min: number | null; months_max: number | null; ret_median: number | null; long_count: number; short_count: number }
   down: {
     months_median: number | null; months_min: number | null; months_max: number | null
     ret_median: number | null; ret_worst: number | null
@@ -1027,6 +1038,8 @@ export interface LifecyclePayload {
   name: string
   threshold: number
   current: LifecycleCurrent
+  position: LifecyclePosition | null
+  price_basis: 'close'
   cycles: LifecycleCycleRow[]
   phase: LifecyclePhase
   after_top: LifecycleAfterTop[]
