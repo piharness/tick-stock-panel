@@ -215,6 +215,29 @@ def test_threshold_sweep_reports_where_the_current_cycle_starts():
     assert sweep["25"]["current_cycle_no"] == lc.position.cycle.no
 
 
+def test_precision_reports_zone_confirmation_and_votes():
+    """精度层：低点给区间、极值给确认状态、阈值给余量。"""
+    f = _frame(_two_bulls_then_decline())
+    lc = ml.Lifecycle("TEST", f, 0.25)
+    prec = ml.position_precision(lc, "TEST", f)
+    assert prec.zone is not None
+    assert prec.zone.start == lc.position.cycle.low.date
+    assert prec.zone.end >= prec.zone.start
+    assert prec.zone.months_from_zone_end <= prec.zone.months_from_low
+    assert prec.zone.days >= 1
+    assert prec.low_confirm is not None
+    assert prec.low_confirm["date"] > prec.zone.start
+    assert prec.low_confirm["lag_months"] >= 0
+    assert prec.total == len(ml.VOTE_THRESHOLDS)
+    assert 0 < prec.agree <= prec.total
+    # 阈值上限 = 上一轮出清段的深度；超过它，上一轮的顶就不再成立
+    prev = [c for c in lc.cycles if c.next_low and c.next_low.date == lc.position.cycle.low.date]
+    if prev:
+        assert prec.max_threshold == pytest.approx(abs(prev[0].dn_ret), abs=1e-4)
+    # 末尾极值是暂时补上的，必须标成未确认
+    assert prec.provisional is not None and prec.provisional["kind"] in ("high", "low")
+
+
 def test_cycle_legs_are_the_single_source_of_returns():
     lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
     c = lc.cycles[0]

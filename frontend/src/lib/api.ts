@@ -1096,6 +1096,29 @@ export interface LifecycleSpeedLinkage {
   pairs: { cycle_no: number; up_speed: number; dn_speed: number }[]
 }
 
+export interface LifecycleLowZone {
+  start: string
+  end: string
+  months_from_low: number
+  months_from_zone_end: number
+  days: number
+}
+
+export interface LifecyclePrecision {
+  /** 低点区间：确认前距最低收盘 2% 以内的日子。宽度就是「第几个月」的误差带。 */
+  zone: LifecycleLowZone | null
+  /** 低点被 25% 规则确认的那天（信息可得时间）。 */
+  low_confirm: { date: string; px: number; lag_months: number; need: number } | null
+  /** 当前锚点是不是 ZigZag 末尾那个未确认的极值。 */
+  provisional: { kind: 'high' | 'low'; date: string; px: number; confirm_px: number; distance: number } | null
+  /** 5 档阈值各自给出的起点。 */
+  votes: Record<string, string | null>
+  agree: number
+  total: number
+  /** 超过它，本轮低点就不再是轮回低点（会否认上一段熊）。 */
+  max_threshold: number | null
+}
+
 export interface LifecyclePayload {
   available: boolean
   reason?: string
@@ -1123,6 +1146,7 @@ export interface LifecyclePayload {
     current_cycle_no?: number; current_low?: string; current_months?: number
   }>
   speed_linkage: LifecycleSpeedLinkage
+  precision: LifecyclePrecision
   peer: LifecyclePeer | null
 }
 

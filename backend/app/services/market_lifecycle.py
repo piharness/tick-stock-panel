@@ -40,6 +40,10 @@ THRESHOLDS = (0.20, 0.25, 0.30)
 FULL_BULL_RET = 0.50
 FULL_BULL_MONTHS = 4.0
 HORIZONS = (1, 3, 6, 12)
+# 起点投票用的细网格。27.5 / 30 是关键：它们会决定「2021-2024 那段 −27% 算不算熊」。
+VOTE_THRESHOLDS = (0.20, 0.225, 0.25, 0.275, 0.30)
+# 低点区间容差：确认之前、距最低收盘 2% 以内的日子都算「同一个底」。
+ZONE_EPS = 0.02
 INDEX_NAME = {"000001.SH": "上证指数", "000905.SH": "中证500", "000300.SH": "沪深300"}
 
 _CACHE: dict[tuple, tuple[float, dict]] = {}
@@ -389,6 +393,163 @@ class PhaseProfile:
             },
             "vol_contract_median": self.vol_contract_median,
         }
+
+
+# ── 精度：区间、确认、阈值余量 ──────────────────────────────
+
+
+@dataclass(frozen=True)
+class LowZone:
+    """低点不是一个点。
+
+    确认之前、距最低收盘 ZONE_EPS 以内的交易日构成一个区间。区间宽度直接就是
+    「本轮第几个月」的误差带：上证 2024-02-05 ~ 2024-09-23 → 26.6~34.2 个月。
+    把月份精确到 34.2 是假精度；给区间才是这一层能提供的真精度。
+    """
+
+    start: str
+    end: str
+    months_from_low: float
+    months_from_zone_end: float
+    days: int
+
+    def to_dict(self) -> dict:
+        return {
+            "start": self.start,
+            "end": self.end,
+            "months_from_low": round(self.months_from_low, 1),
+            "months_from_zone_end": round(self.months_from_zone_end, 1),
+            "days": self.days,
+        }
+
+
+@dataclass
+class Precision:
+    """位置精度：不是更细的时钟，而是「这个数有多硬」。
+
+    - zone：低点的区间（误差带）
+    - low_confirm：低点被 25% 规则确认的那天（信息可得时间）
+    - provisional：当前锚点是不是 ZigZag 序列末尾那个**未确认**的极值
+    - votes：5 档阈值里有几档给出同一个起点
+    - max_threshold：超过它，本轮的低点就不再是轮回低点（会否认上一段熊）
+    """
+
+    zone: LowZone | None
+    low_confirm: dict | None
+    provisional: dict | None
+    votes: tuple[tuple[str, str | None], ...]
+    agree: int
+    max_threshold: float | None
+
+    @property
+    def total(self) -> int:
+        return len(self.votes)
+
+    def to_dict(self) -> dict:
+        return {
+            "zone": self.zone.to_dict() if self.zone else None,
+            "low_confirm": self.low_confirm,
+            "provisional": self.provisional,
+            "votes": {k: v for k, v in self.votes},
+            "agree": self.agree,
+            "total": self.total,
+            "max_threshold": self.max_threshold,
+        }
+
+
+def _low_zone(lc: "Lifecycle") -> tuple[LowZone | None, dict | None]:
+    pos = lc.position
+    if not pos:
+        return None, None
+    low = pos.cycle.low
+    thr = low.price * (1 + lc.threshold)
+    confirm_i = next(
+        (i for i in range(low.index + 1, len(lc.close)) if lc.close[i] >= thr),
+        None,
+    )
+    if confirm_i is None:
+        return None, None
+    band = [i for i in range(low.index, confirm_i) if lc.close[i] <= low.price * (1 + ZONE_EPS)]
+    if not band:
+        return None, None
+    end_i = band[-1]
+    zone = LowZone(
+        start=low.date,
+        end=lc.dates[end_i],
+        months_from_low=_months(low.date, lc.dates[-1]),
+        months_from_zone_end=_months(lc.dates[end_i], lc.dates[-1]),
+        days=len(band),
+    )
+    confirm = {
+        "date": lc.dates[confirm_i],
+        "px": round(float(lc.close[confirm_i]), 2),
+        "lag_months": round(_months(low.date, lc.dates[confirm_i]), 1),
+        "need": round(thr, 2),
+    }
+    return zone, confirm
+
+
+def _provisional_anchor(lc: "Lifecycle") -> dict | None:
+    """ZigZag 会在序列末尾无条件补一个极值 —— 它是「暂定」，不是已确认的转折。
+
+    当前（2026-12）最后一个是 H：高点 4243 要等收盘跌到 3182（−25%）才算确认，
+    现在 3629，所以「顶部后回落」这一步本身还是假设。
+    """
+    pos = lc.position
+    if not pos or not lc.pivots:
+        return None
+    last = lc.pivots[-1]
+    if pos.phase == "decline" and pos.cycle.high and pos.cycle.high.index == last.index:
+        px = pos.cycle.high.price
+        confirm_px = px * (1 - lc.threshold)
+        kind = "high"
+    elif pos.phase == "rally" and pos.cycle.low.index == last.index:
+        px = pos.cycle.low.price
+        confirm_px = px * (1 + lc.threshold)
+        kind = "low"
+    else:
+        return None
+    now = float(lc.close[-1])
+    return {
+        "kind": kind,
+        "date": last.date,
+        "px": round(px, 2),
+        "confirm_px": round(confirm_px, 2),
+        # 还要走多少才确认（负数 = 还需再跌）
+        "distance": round(confirm_px / now - 1, 4),
+    }
+
+
+def position_precision(lc: "Lifecycle", symbol: str, frame: pl.DataFrame) -> Precision:
+    """把「第几个月」翻译成「这个数有多硬」。
+
+    会额外构造 4 个 Lifecycle 做阈值投票（各约 10ms）；结果随 build 一起缓存 300s。
+    """
+    zone, confirm = _low_zone(lc)
+    low_date = lc.position.cycle.low.date if lc.position else None
+
+    votes: list[tuple[str, str | None]] = []
+    for thr in VOTE_THRESHOLDS:
+        other = lc if abs(lc.threshold - thr) < 1e-9 else Lifecycle(symbol, frame, thr)
+        votes.append((f"{thr * 100:g}", other.position.cycle.low.date if other.position else None))
+    agree = sum(1 for _, d in votes if d is not None and d == low_date)
+
+    # 本轮的低点是上一轮出清段打出来的。上一段跌幅若小于阈值，那个顶就不会成立，
+    # 这个低点也就不再是轮回低点 —— 所以「阈值余量」= 上一段熊的深度。
+    prev = next(
+        (c for c in lc.cycles if c.next_low and lc.position and c.next_low.date == lc.position.cycle.low.date),
+        None,
+    )
+    max_thr = round(abs(prev.dn_ret), 4) if prev and prev.dn_ret is not None else None
+
+    return Precision(
+        zone=zone,
+        low_confirm=confirm,
+        provisional=_provisional_anchor(lc),
+        votes=tuple(votes),
+        agree=agree,
+        max_threshold=max_thr,
+    )
 
 
 # ── 当前定位 ────────────────────────────────────────────────
@@ -1156,6 +1317,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "curves": lc.curves(),
         "thresholds": threshold_sweep(symbol, frame, existing=lc),
         "speed_linkage": lc.speed_linkage.to_dict(),
+        "precision": position_precision(lc, symbol, frame).to_dict(),
     }
 
     # 图谱只画最近 6 轮（色板 6 色），但统计用全部。把「没画的」显式列出来，

@@ -436,6 +436,55 @@ export function Lifecycle() {
       )}
 
       <Panel
+        title="位置精度"
+        hint="精度不是把月换成天：起点给区间、极值给确认状态、阈值给余量"
+        className="mb-3"
+      >
+        <StatStrip
+          cols={4}
+          divider
+          items={[
+            {
+              label: '起点区间',
+              value: d.precision.zone
+                ? `${d.precision.zone.months_from_zone_end.toFixed(0)}–${d.precision.zone.months_from_low.toFixed(0)} 月`
+                : '—',
+              sub: d.precision.zone
+                ? `${d.precision.zone.start} ~ ${d.precision.zone.end} · ${d.precision.zone.days} 个交易日贴住低点`
+                : '无',
+            },
+            {
+              label: '低点确认',
+              value: d.precision.low_confirm?.date ?? '—',
+              sub: d.precision.low_confirm
+                ? `低点后 ${d.precision.low_confirm.lag_months.toFixed(1)} 月 · 需收盘 ≥ ${d.precision.low_confirm.need.toFixed(0)}`
+                : '低点尚未被确认',
+            },
+            {
+              label: d.precision.provisional?.kind === 'low' ? '当前低点' : '当前高点',
+              value: d.precision.provisional ? '未确认' : '已确认',
+              tone: d.precision.provisional ? 'warn' : 'neutral',
+              sub: d.precision.provisional
+                ? `${d.precision.provisional.date} ${d.precision.provisional.px.toFixed(0)} · 需收盘 ${d.precision.provisional.kind === 'high' ? '≤' : '≥'} ${d.precision.provisional.confirm_px.toFixed(0)}（${d.precision.provisional.kind === 'high' ? '再跌' : '再涨'} ${Math.abs(d.precision.provisional.distance * 100).toFixed(1)}%）`
+                : '末尾极值已越过反转阈值',
+            },
+            {
+              label: '阈值投票',
+              value: `${d.precision.agree}/${d.precision.total}`,
+              tone: d.precision.agree === d.precision.total ? 'neutral' : 'warn',
+              sub: d.precision.max_threshold != null
+                ? `θ ≥ ${(d.precision.max_threshold * 100).toFixed(1)}% 会否认本轮熊，余量 ${((d.precision.max_threshold - d.threshold) * 100).toFixed(1)}pp`
+                : '无上一轮可比',
+            },
+          ]}
+        />
+        <div className="mt-2 text-[10px] text-muted">
+          低点确认滞后 {d.precision.low_confirm?.lag_months.toFixed(1) ?? '—'} 个月 ⇒「底部初起」在当时是不可知的；
+          当前极值未确认 ⇒「{cur?.phase_label ?? '当前阶段'}」仍是一个假设，不是既成事实。
+        </div>
+      </Panel>
+
+      <Panel
         title="生命周期图谱"
         icon={Waves}
         hint="横轴距低点月数 · 纵轴价格倍数（对数）· 每条到各自熊底为止 · 点图例或曲线选中同一轮"
