@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+/**
+ * ETF 生命周期页的结构测试 —— 只钉住三件容易回退的事：
+ *   1) 表格的标的数 == 后端给的 items（页面不做二次过滤，红利/银行的剔除在产出脚本里）；
+ *   2) 当前不是「上行」时，判定条必须说「今天不该止盈」，不能因为分布好看就放行；
+ *   3) 点任意一行能把 symbol 交给详情弹窗（每个标的都能点开）。
+ * 数据用构造 payload，不读 data/ 下的真实产物。
+ */
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { EtfLifecycle } from './EtfLifecycle'
+import type { EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
+
+function item(symbol: string, name: string, dist: number, state = 'bottom_forming'): EtfLifecycleItem {
+  return {
+    symbol, name, state,
+    state_label: state === 'bottom_forming' ? '底部形成' : state === 'uptrend' ? '上行' : '顶部形成',
+    since: '2026-11-30', age_days: 9, last: 1.0, day_chg: -0.01,
+    dist_from_low: dist, drawdown: -0.45, toward_pct: 0.2, stale: false, bars: 1200, first: '2021-01-01',
+  }
+}
+
+const ITEMS = [
+  item('159786.SZ', 'VRETF银华', 0.0334),
+  item('560990.SH', '科技先锋ETF中金', 0.0361),
+  item('512400.SH', '有色金属ETF南方', 0.0849),
+  item('510300.SH', '沪深300ETF', 0.28, 'top_forming'),
+]
+
+function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
+  return {
+    as_of: '2026-12-11',
+    generated_at: '2026-12-12T23:00:00',
+    coverage: { classified: 1361, fetched: 1208, computed: 4, insufficient: 517 },
+    market: {
+      sse: { symbol: '000001.SH', available: true, state: 'top_forming', label: '顶部形成', since: '2026-07-17', age_days: 99 },
+      nonferrous: { symbol: '000819.SH', available: true, state: 'bottom_forming', label: '底部形成', since: '2026-12-01', age_days: 8 },
+    },
+    distribution: { bottom_forming: 3, downtrend: 0, range: 0, top_forming: 1, uptrend: 0 },
+    states: { bottom_forming: '底部形成', downtrend: '下行', range: '区间', top_forming: '顶部形成', uptrend: '上行' },
+    takeprofit: {
+      as_of: '2024-01-01~2026-12-11', universe: '25 只主流股票类 ETF', cost_bp: 2,
+      grid: [{ x: 0.06, uptrend: 75.5, top_forming: -43.1, bottom_forming: -264.7, downtrend: -22.2 }],
+      rule: { state: 'uptrend', x: 0.06, bp: 75.5, t: 2.77, n: 132, note: '唯一稳健为正' },
+      caveat: '条件期望，不是收益承诺',
+    },
+    items: ITEMS,
+    caveats: ['距低点小＝反弹得少，不等于会涨'],
+    ...over,
+  }
+}
+
+let mockPayload: EtfLifecyclePayload | null = payload()
+vi.mock('@/lib/api', () => ({
+  api: { etfLifecycle: async () => mockPayload ?? payload() },
+}))
+
+// 详情弹窗是 lazy + echarts 重链，测试里换成可观察的替身，只验证「点了谁」。
+vi.mock('@/components/StockPreviewDialog', () => ({
+  StockPreviewDialog: ({ symbol, name }: { symbol: string | null; name?: string }) =>
+    symbol ? <div data-testid="preview" data-symbol={symbol}>{name}</div> : null,
+}))
+
+let host: HTMLDivElement
+let root: Root
+
+async function render() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  await act(async () => {
+    root.render(<QueryClientProvider client={client}><EtfLifecycle /></QueryClientProvider>)
+  })
+  await act(async () => { await Promise.resolve() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+}
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  mockPayload = payload()
+})
+
+it('表格渲染后端给的全部底部形成标的，不做事前二次过滤', async () => {
+  await render()
+  const rows = host.querySelectorAll('tbody tr')
+  expect(rows.length).toBe(3)
+  expect(host.textContent).toContain('VRETF银华')
+  expect(host.textContent).toContain('有色金属ETF南方')
+})
+
+it('当前不是上行时，判定条说「今天不该止盈」', async () => {
+  await render()
+  expect(host.textContent).toContain('今天不该止盈')
+  expect(host.textContent).not.toContain('今天允许止盈')
+})
+
+it('点任意一行把该标的交给详情弹窗', async () => {
+  await render()
+  const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('512400'))
+  expect(row).toBeTruthy()
+  await act(async () => { (row as HTMLElement).click() })
+  const preview = host.querySelector('[data-testid="preview"]')
+  expect(preview?.getAttribute('data-symbol')).toBe('512400.SH')
+})

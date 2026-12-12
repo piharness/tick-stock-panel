@@ -4788,6 +4788,8 @@ export const api = {
    *  否则「跌破 35%」就会有两个答案。 */
   etfWatch: () => request<EtfWatchPayload>('/api/etf-watch', { quiet: true }),
   etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
+  /** 股票型 ETF 生命周期快照：状态、距底部、五态止盈实测（analysis/etf_lifecycle.py 产出）。 */
+  etfLifecycle: () => request<EtfLifecyclePayload>('/api/etf-lifecycle', { quiet: true }),
   etfIntradayHoldings: () => request<EtfHoldingsPayload>('/api/etf-intraday/holdings', { quiet: true }),
   etfIntradayPrereg: () => request<EtfIntradayPrereg>('/api/etf-intraday/prereg', { quiet: true }),
   etfIntradayVol: () => request<EtfIvVol>('/api/etf-intraday/vol', { quiet: true }),
@@ -8780,6 +8782,55 @@ export interface EtfIvVol {
   state_ref: { n: number; median: number; p25: number; p75: number } | null
   hist_note: string
   limits: string[]
+}
+
+export interface EtfLifecycleIndexState {
+  symbol: string
+  available: boolean
+  state?: string
+  label?: string
+  since?: string | null
+  age_days?: number | null
+  last?: number
+  dist_from_low?: number | null
+  drawdown?: number | null
+  toward_pct?: number | null
+}
+
+export interface EtfLifecycleItem {
+  symbol: string
+  name: string
+  state: string
+  state_label: string
+  since: string | null
+  age_days: number | null
+  last: number
+  day_chg: number | null
+  dist_from_low: number
+  drawdown: number
+  toward_pct: number | null
+  stale: boolean
+  bars: number
+  first: string
+}
+
+export interface EtfLifecyclePayload {
+  as_of: string
+  generated_at: string
+  coverage: { classified: number; fetched: number; computed: number; insufficient: number }
+  market: { sse: EtfLifecycleIndexState; nonferrous: EtfLifecycleIndexState }
+  distribution: Record<string, number>
+  states: Record<string, string>
+  takeprofit: {
+    as_of: string
+    universe: string
+    cost_bp: number
+    grid: Array<{ x: number } & Record<string, number>>
+    rule: { state: string; x: number; bp: number; t: number; n: number; note: string }
+    caveat: string
+  }
+  items: EtfLifecycleItem[]
+  caveats: string[]
 }
 
 export interface EtfIntradayPayload {

@@ -27,7 +27,7 @@ from app.api import (
     definitions,
     etf_watch,
     etf_intraday,
-    etf_intraday,
+    etf_lifecycle,
     events,
     ext_data,
     ext_pages,
@@ -905,7 +905,7 @@ app.include_router(position_policies.router)
 app.include_router(position_art.router)
 app.include_router(etf_watch.router)
 app.include_router(etf_intraday.router)
-app.include_router(etf_intraday.router)
+app.include_router(etf_lifecycle.router)
 app.include_router(maintenance.router)
 app.include_router(data.router)
 app.include_router(ext_data.router)

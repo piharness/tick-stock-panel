@@ -307,6 +307,16 @@ export const IconEtf = make(
   </>,
 )
 
+/** ETF 生命周期 — 三层阶段阶梯 + 最低层的锚点（一批标的各在不同阶段，最低的那层最靠近底部） */
+export const IconEtfPhase = make(
+  <>
+    <path d="M4 5H20" />
+    <path d="M8 11H20" />
+    <path d="M12 17H20" />
+    <rect x="4.1" y="15.9" width="1.8" height="1.8" fill="currentColor" stroke="none" />
+  </>,
+)
+
 /** 问盘 — 对话气泡里的一根 K 线（问出去，回来的是一条带价格的判断） */
 export const IconAsk = make(
   <>
