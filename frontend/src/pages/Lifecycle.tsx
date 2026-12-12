@@ -17,9 +17,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
 import {
-  api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleCurve,
-  type LifecycleCurrent, type LifecycleCycleRow, type LifecyclePayload,
-  type LifecycleScenario, type LifecycleState, type LifecycleStateStats,
+  api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleBreadth,
+  type LifecycleCurrent, type LifecycleCurve, type LifecycleCycleRow,
+  type LifecyclePayload, type LifecycleScenario, type LifecycleState, type LifecycleStateStats,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
@@ -257,6 +257,33 @@ function AfterTopTable({
   )
 }
 
+function BreadthPanel({ b, indexName, indexDd }: { b: LifecycleBreadth; indexName: string; indexDd: number | null }) {
+  const gap = indexDd != null ? b.median_dd - indexDd : null
+  return (
+    <Panel
+      title="同一时刻的个股宽度"
+      hint={`${b.as_of} · 每只股票自己的 ${b.window_days} 日高点 · 剔除窗口内不足 ${b.min_rows} 行的新股`}
+      className="mb-3"
+    >
+      <StatStrip
+        cols={4}
+        divider
+        items={[
+          { label: '中位股距一年高点', value: signed(b.median_dd), tone: 'bear', sub: `n=${b.n} 只` },
+          { label: '已跌超 25%', value: pct(b.share_below_25, 0), tone: 'bear', sub: '按各自高点评，不是指数' },
+          { label: '仍在 −10% 内', value: pct(b.share_above_10, 0), tone: 'muted', sub: `${pct(b.share_mid, 0)} 在 −10%~−25%` },
+          { label: '与本页指数的差', value: gap == null ? '—' : pp(gap), tone: 'warn', sub: `${indexName} ${signed(indexDd)}` },
+        ]}
+      />
+      <div className="mt-2 text-[10px] leading-5 text-muted">
+        指数是市值加权，少数大票能把它拉成另一个样子——本页指数 {signed(indexDd)}，中位股 {signed(b.median_dd)}。
+        分板块中位：{Object.entries(b.boards).map(([k, v]) => `${k} ${signed(v.median_dd)}`).join(' · ')}。
+        这是每天算一次的截面统计（不连乘），所以没有「等权指数 21 年 42 倍」的偏置。
+      </div>
+    </Panel>
+  )
+}
+
 function StateStatsPanel({
   stats, labels, current,
 }: {
@@ -446,10 +473,12 @@ export function Lifecycle() {
   const qc = useQueryClient()
   // 阈值不是灵敏度，是「多大跌幅算一轮熊」。改它整页结论都会换。
   const [thr, setThr] = useState('25')
+  // 主口径：上证振幅被压缩（2 年波动 15% vs 中证500 25%），同样的 25% 阈值不是同一件事。
+  const [sym, setSym] = useState('000905.SH')
   const thrVal = Number(thr) / 100
   const q = useQuery({
-    queryKey: [...QK.lifecycle, thrVal],
-    queryFn: () => api.lifecycle(thrVal),
+    queryKey: [...QK.lifecycle, sym, thrVal],
+    queryFn: () => api.lifecycle({ symbol: sym, threshold: thrVal }),
     staleTime: 5 * 60 * 1000,
   })
   const d = q.data as LifecyclePayload | undefined
@@ -555,6 +584,18 @@ export function Lifecycle() {
         <div className="flex items-center gap-2">
           <Segmented
             size="sm"
+            value={sym}
+            onChange={setSym}
+            items={[
+              { key: '000001.SH', label: '上证' },
+              { key: '000300.SH', label: '沪深300' },
+              { key: '000905.SH', label: '中证500' },
+              { key: '000852.SH', label: '中证1000' },
+              { key: '399006.SZ', label: '创业板' },
+            ]}
+          />
+          <Segmented
+            size="sm"
             value={thr}
             onChange={setThr}
             items={['20', '22.5', '25', '27.5', '30'].map(k => ({ key: k, label: `${k}%` }))}
@@ -627,6 +668,10 @@ export function Lifecycle() {
             </Callout>
           )}
         </Panel>
+      )}
+
+      {d.breadth && cur && (
+        <BreadthPanel b={d.breadth} indexName={d.name} indexDd={cur.drawdown} />
       )}
 
       {d.state_stats && cur && (
