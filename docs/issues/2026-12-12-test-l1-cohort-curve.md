@@ -1,6 +1,6 @@
 # ISSUE-20261212-01 `test_l1_cohort_curve`：整段重复 + 未定义名 `CC` / `_load`
 
-**状态**：已修（提交 `54e0feb3` 之后的独立提交）
+**状态**：已修（提交 `088f74e3`；③④ 在 `21ced587`）
 **发现**：2026-12-12 全量回归（`pytest backend/tests --ignore=backend/tests/backtest`），该文件 6 条恒红，
 是剩余 50 条失败里最大的一簇「自伤」。
 **影响文件**：`backend/tests/test_l1_cohort_curve.py`

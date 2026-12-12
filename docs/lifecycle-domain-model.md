@@ -549,9 +549,11 @@ ZigZag(25%) 在 2024-05 的 +17% 处不确认顶，于是 9 月那次回踩被�
 
 - **5 指数 × 5 阈值 = 25 份 payload**，`Lifecycle` 池共享：`position_precision` 的
   5 档投票与 `threshold_sweep` 的 3 档扫描都从池里取（25 次构造 → 5 次），全量重算 **1.2s**。
-- **新鲜度只比 stat**：条目里存 `index_history/{symbol}.parquet` 的 `(mtime_ns, size)`，
-  与请求时的 stat 不等就整块作废、回落现场算。不取最新分区（挂载盘上 5000 次 stat）、
-  不算哈希（整文件读，比重算还贵）。
+- **新鲜度比三种 stat**：条目里存 `index_history/{symbol}.parquet` 的 `(mtime_ns, size)`、
+  对照指数的同一指纹、以及**口径代码**（`lifecycle_board.py` / `market_lifecycle.py`）的
+  指纹。任一不等就整块作废、回落现场算。第三个不是锦上添花：只比 parquet 时，
+  「改了逻辑、数据没变」会让面板带着旧口径服务到第二天。不取最新分区（挂载盘上
+  5000 次 stat）、不算哈希（整文件读，比重算还贵）。
 - **`breadth` 不进面板**：它跟着 `kline_daily_enriched` 的最新分区走，冻进面板会在第二天
   早上悄悄变成「昨天的宽度」。请求时注入（现在 14ms）。
 - **命中路径不构造任何 `Lifecycle`**（`test_board_hit_serves_from_disk_without_rebuilding`

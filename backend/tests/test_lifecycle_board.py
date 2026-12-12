@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 import numpy as np
@@ -99,6 +100,10 @@ def test_board_is_invalidated_when_the_parquet_changes(board_dir):
 def test_board_rejects_other_schema_versions(board_dir):
     lb.build(board_dir)
     path = lb.board_path(board_dir)
-    path.write_text(path.read_text(encoding="utf-8").replace('"version":1', '"version":0'), encoding="utf-8")
+    # 用 json 改写而不是字符串替换：版本号会变（v1→v2 加过 inputs.code），
+    # 写死 '"version":1' 的替换在升版当天就变成空操作，测试反而看不出东西。
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["version"] = lb.SCHEMA_VERSION + 1
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     lb._MEMO.clear()
     assert lb.load(board_dir) is None
