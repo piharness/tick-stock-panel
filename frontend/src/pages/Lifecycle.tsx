@@ -118,17 +118,13 @@ function LifecycleRailChart({
       animation: false,
       grid: { left: 48, right: 24, top: 20, bottom: 34 },
       tooltip: {
-        trigger: 'axis',
+        trigger: 'item',
         backgroundColor: ct.tooltipBg,
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
-        axisPointer: { type: 'line', lineStyle: { color: ct.crosshair } },
         formatter: (params: unknown) => {
-          const ps = params as Array<{ seriesName: string; value: [number, number] }>
-          return ps.slice(0, 9).map(p => {
-            if (p.seriesName === '现在') return `<b>现在</b>`
-            return `${p.seriesName}　距低 ${(p.value[1] * 100 - 100).toFixed(0)}%`
-          }).join('<br/>')
+          const p = params as { seriesName: string; value: [number, number]; marker?: string }
+          return `${p.marker ?? ''}${p.seriesName}<br/>　距低 ${(p.value[1] * 100 - 100).toFixed(0)}%`
         },
       },
       xAxis: {
@@ -161,6 +157,9 @@ function LifecycleRailChart({
           showSymbol: false,
           smooth: false,
           markLine: r.current ? { symbol: 'none', data: markLineData } : undefined,
+          // 选中某一轮时，被淡化的轮次 hover 也不弹 tooltip——否则轴型 tooltip
+          // 会把它再列出来，看起来像「隐藏没生效」。
+          tooltip: { show: active(r) },
           lineStyle: {
             width: (r.current || r.cycle_no === selected) ? 2.6 : 1.4,
             color: r.current ? fg : colors[i % colors.length],
@@ -200,7 +199,7 @@ function CycleTable({
         <thead>
           <tr className="text-[10px] tracking-[0.06em] text-muted">
             {['#', '低点', '高点', '下一低点', '上行(月)', '上行', '下行', '下行(月)', '速度%/月', '段内回撤', '放量', '缩量', '类型'].map(h => (
-              <th key={h} className={cn('whitespace-nowrap px-2 py-2 font-medium', h === '#' ? 'text-left' : 'text-right')}>{h}</th>
+              <th key={h} className={cn('whitespace-nowrap px-2 py-2 font-medium', ['#', '低点', '高点', '下一低点'].includes(h) ? 'text-left' : 'text-right')}>{h}</th>
             ))}
           </tr>
         </thead>
@@ -811,7 +810,7 @@ export function Lifecycle() {
                 <span className="font-mono tabular-nums">#{c.cycle_no}</span>
                 <span>{c.label}</span>
                 <span className="text-muted">
-                  {c.up_months}{c.dn_months != null ? `+${c.dn_months}` : ''}月
+                  {c.up_months.toFixed(0)}{c.dn_months != null ? `+${c.dn_months.toFixed(0)}` : ''}月
                 </span>
                 {c.current && <span className="text-accent">当前</span>}
               </button>
