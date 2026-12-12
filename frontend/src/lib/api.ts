@@ -1219,6 +1219,24 @@ export interface LifecycleScenarios {
   unit: 'cycle'
 }
 
+export interface LifecycleBreadthSummary {
+  n: number
+  median_dd: number
+  /** 距各自 250 日高点还在 −10% 以内。 */
+  share_above_10: number
+  /** −25% < dd ≤ −10%。 */
+  share_mid: number
+  /** dd ≤ −25%。 */
+  share_below_25: number
+}
+
+export interface LifecycleBreadth extends LifecycleBreadthSummary {
+  as_of: string
+  window_days: number
+  min_rows: number
+  boards: Record<string, LifecycleBreadthSummary>
+}
+
 export interface LifecyclePayload {
   available: boolean
   reason?: string
@@ -1259,6 +1277,8 @@ export interface LifecyclePayload {
   state?: LifecycleMarketState
   /** 状态的三张历史表：转移、停留（右删失）、每态前瞻收益。 */
   state_stats: LifecycleStateStats | null
+  /** 同一时刻的个股宽度：指数答不了「我的持仓」。 */
+  breadth: LifecycleBreadth | null
   /** 未来的几条出路 + 各自的证伪价。 */
   scenarios: LifecycleScenarios | null
   peer: LifecyclePeer | null
@@ -5641,8 +5661,13 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
-  lifecycle: (threshold?: number) =>
-    request<LifecyclePayload>(`/api/lifecycle${threshold != null ? `?threshold=${threshold}` : ''}`),
+  lifecycle: (opts?: { symbol?: string; threshold?: number }) => {
+    const p = new URLSearchParams()
+    if (opts?.symbol) p.set('symbol', opts.symbol)
+    if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
+    const qs = p.toString()
+    return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`)
+  },
   regimeLatest: () => request<{ row: RegimeRow | null }>('/api/regime/latest'),
   /** 参照系：各指标历史分位 + 同类日子的次日表现 */
   regimeContext: (window?: number) =>

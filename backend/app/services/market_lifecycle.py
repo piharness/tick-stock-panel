@@ -35,6 +35,8 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from app.services import market_breadth
+
 MONTH_DAYS = 30.4375
 DEFAULT_THRESHOLD = 0.25
 THRESHOLDS = (0.20, 0.25, 0.30)
@@ -61,7 +63,13 @@ STATE_LABELS = {
     "bottom_forming": "底部形成",
     "range": "区间",
 }
-INDEX_NAME = {"000001.SH": "上证指数", "000905.SH": "中证500", "000300.SH": "沪深300"}
+INDEX_NAME = {
+    "000001.SH": "上证指数",
+    "000300.SH": "沪深300",
+    "000905.SH": "中证500",
+    "000852.SH": "中证1000",
+    "399006.SZ": "创业板指",
+}
 
 _CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -1858,6 +1866,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "current": lc.position.to_dict(),
         "state": lc.state.to_dict(),
         "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
+        # 同一时刻的个股宽度：指数答不了「我的持仓」。按 enriched 最新分区缓存，一天一次。
+        "breadth": market_breadth.snapshot(data_dir),
         "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
