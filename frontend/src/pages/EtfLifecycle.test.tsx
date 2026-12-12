@@ -33,6 +33,7 @@ const ITEMS = [
   item('159786.SZ', 'VRETF银华', 0.0334, 'bottom_forming', { amount: 0.09e8, theme: 'VR' }),
   item('560990.SH', '科技先锋ETF中金', 0.0361, 'bottom_forming', { theme: '科技先锋' }),
   item('512400.SH', '有色金属ETF南方', 0.0849, 'bottom_forming', {
+    amount: 9e8,
     holdings: { codes: ['601899.SH', '603993.SH'], names: ['紫金矿业', '洛阳钼业'] },
   }),
   item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad' }),
@@ -120,6 +121,18 @@ it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接�
   expect(host.querySelector('[data-testid="preview"]')).toBeNull()
   expect(host.textContent).toContain('前十大重仓')
   expect(host.textContent).toContain('紫金矿业')
+})
+
+it('表头可排序：成交额首次点击按从大到小，再点翻转', async () => {
+  await render()
+  const head = Array.from(host.querySelectorAll('thead button')).find(b => b.textContent?.includes('成交额'))
+  expect(head).toBeTruthy()
+  const firstSymbol = () => host.querySelector('tbody tr td')?.textContent ?? ''
+  expect(firstSymbol()).toBe('159786.SZ')     // 默认按距低点升序
+  await act(async () => { (head as HTMLElement).click() })
+  expect(firstSymbol()).toBe('512400.SH')     // 成交额 9 亿最大
+  await act(async () => { (head as HTMLElement).click() })
+  expect(firstSymbol()).toBe('159786.SZ')     // 翻转为升序，0.09 亿最小
 })
 
 it('重仓股可点，打开的是个股 symbol', async () => {

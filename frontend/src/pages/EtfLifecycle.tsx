@@ -21,7 +21,9 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownRight, ExternalLink, Info, Loader2, RefreshCw } from 'lucide-react'
+import {
+  ArrowDownRight, ChevronDown, ChevronsUpDown, ChevronUp, ExternalLink, Info, Loader2, RefreshCw,
+} from 'lucide-react'
 import {
   api,
   type EtfLifecycleItem,
@@ -48,6 +50,13 @@ function tabFromHash(): TabKey {
   const h = window.location.hash.replace(/^#/, '')
   return TAB_HASHES[h] ?? 'bottom'
 }
+
+/** 表头排序：key 对应 items 字段；state 按五态顺序排而不是字典序。 */
+type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist_from_low' | 'drawdown' | 'day_chg'
+type SortDir = 'asc' | 'desc'
+const STATE_ORDER = ['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend']
+/** 首次点某列时的方向：金额/价格/涨幅默认从大到小，其余从「近到远」升序。 */
+const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc' }
 
 /** 五态是互斥类别，用 cat1–6；红绿只给价格。 */
 const STATE_TONE: Record<string, CatTone> = {
@@ -89,6 +98,35 @@ function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
   )
 }
 
+function Th({
+  k, label, align = 'left', sort, onSort,
+}: {
+  k: SortKey; label: string; align?: 'left' | 'right'
+  sort: { key: SortKey; dir: SortDir }
+  onSort: (k: SortKey) => void
+}) {
+  const active = sort.key === k
+  const Icon = !active ? ChevronsUpDown : sort.dir === 'asc' ? ChevronUp : ChevronDown
+  return (
+    <th
+      className={cn('py-2 font-normal', align === 'right' ? 'text-right' : 'text-left')}
+      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        onClick={() => onSort(k)}
+        className={cn(
+          'inline-flex items-center gap-1 rounded-chip px-1 py-0.5 transition-colors hover:text-foreground',
+          align === 'right' && 'flex-row-reverse',
+          active ? 'text-foreground' : 'text-secondary',
+        )}
+      >
+        {label}
+        <Icon className="h-3 w-3 shrink-0" strokeWidth={active ? 2.4 : 1.8} />
+      </button>
+    </th>
+  )
+}
+
 function Row({
   it, selected, onSelect,
 }: { it: EtfLifecycleItem; selected: boolean; onSelect: (it: EtfLifecycleItem) => void }) {
@@ -122,22 +160,27 @@ function Row({
 }
 
 function Table({
-  rows, selected, onSelect,
-}: { rows: EtfLifecycleItem[]; selected: string | null; onSelect: (it: EtfLifecycleItem) => void }) {
+  rows, selected, onSelect, sort, onSort,
+}: {
+  rows: EtfLifecycleItem[]; selected: string | null
+  onSelect: (it: EtfLifecycleItem) => void
+  sort: { key: SortKey; dir: SortDir }
+  onSort: (k: SortKey) => void
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse text-[11px]">
         <thead>
           <tr className="border-b border-border text-[10px] uppercase tracking-wider text-secondary">
-            <th className="py-2 pl-3 pr-2 text-left font-normal">代码</th>
-            <th className="px-2 py-2 text-left font-normal">名称</th>
-            <th className="px-2 py-2 text-left font-normal">主题</th>
-            <th className="px-2 py-2 text-left font-normal">状态</th>
-            <th className="px-2 py-2 text-right font-normal">收盘</th>
-            <th className="px-2 py-2 text-right font-normal">成交额</th>
-            <th className="px-2 py-2 text-right font-normal">距低点</th>
-            <th className="px-2 py-2 text-right font-normal">回撤</th>
-            <th className="py-2 pl-2 pr-3 text-right font-normal">今日</th>
+            <th className="py-2 pl-3 pr-2"><Th k="symbol" label="代码" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="name" label="名称" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="theme" label="主题" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="state" label="状态" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="last" label="收盘" align="right" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="amount" label="成交额" align="right" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="dist_from_low" label="距低点" align="right" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="drawdown" label="回撤" align="right" sort={sort} onSort={onSort} /></th>
+            <th className="py-2 pl-2 pr-3"><Th k="day_chg" label="今日" align="right" sort={sort} onSort={onSort} /></th>
           </tr>
         </thead>
         <tbody>
@@ -251,6 +294,7 @@ export function EtfLifecycle() {
   const [tab, setTab] = useState<TabKey>(tabFromHash)
   const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
   const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'dist_from_low', dir: 'asc' })
   const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
   const data: EtfLifecyclePayload | undefined = q.data
 
@@ -281,6 +325,31 @@ export function EtfLifecycle() {
     if (filter === 'all') return items
     return byState[key[filter]] ?? []
   }, [filter, items, byState])
+
+  const onSort = (k: SortKey) =>
+    setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
+
+  const sorted = useMemo(() => {
+    const mult = sort.dir === 'asc' ? 1 : -1
+    const arr = [...visible]
+    arr.sort((a, b) => {
+      if (sort.key === 'state') {
+        const d = STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
+        return (d || a.dist_from_low - b.dist_from_low) * mult
+      }
+      if (sort.key === 'symbol' || sort.key === 'name' || sort.key === 'theme') {
+        return a[sort.key].localeCompare(b[sort.key], 'zh-Hans-CN') * mult
+      }
+      const av = a[sort.key] as number | null
+      const bv = b[sort.key] as number | null
+      if (av == null && bv == null) return 0
+      if (av == null) return 1       // 缺值永远沉底，不随方向翻转
+      if (bv == null) return -1
+      return (av - bv) * mult
+    })
+    return arr
+  }, [visible, sort])
 
   const sse = data?.market.sse
   const canTakeProfit = sse?.state === 'uptrend'
@@ -356,8 +425,10 @@ export function EtfLifecycle() {
         {tab === 'bottom' && (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_292px]">
             <Panel
-              title={<>距本轮低点最近的股票型 ETF</>}
-              hint={<span className="font-mono">{visible.length} 只</span>}
+              title={<>{sort.key === 'dist_from_low' && sort.dir === 'asc'
+                ? '距本轮低点最近的股票型 ETF'
+                : '股票型 ETF · 按表头排序'}</>}
+              hint={<span className="font-mono">{sorted.length} 只</span>}
               flush
               className="overflow-hidden"
             >
@@ -367,8 +438,9 @@ export function EtfLifecycle() {
                   <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
                 </span>
               </div>
-              {visible.length
-                ? <Table rows={visible} selected={selected?.symbol ?? null} onSelect={setSelected} />
+              {sorted.length
+                ? <Table rows={sorted} selected={selected?.symbol ?? null} onSelect={setSelected}
+                    sort={sort} onSort={onSort} />
                 : <Empty text="这一档今天没有标的" />}
             </Panel>
 
