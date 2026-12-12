@@ -951,6 +951,8 @@ export interface LifecycleCycleRow {
   complete: boolean
   full_bull: boolean
   regime: 'quick' | 'slow' | 'rebound'
+  vol_expand: number | null
+  vol_contract: number | null
 }
 
 export interface LifecycleCurrent {
@@ -973,6 +975,9 @@ export interface LifecycleCurrent {
   progress: number | null
   median_cycle_months: number | null
   cycle_months_range: [number, number] | null
+  vol_now20: number | null
+  vol_vs_up: number | null
+  vol_vs_base: number | null
 }
 
 export interface LifecyclePosition {

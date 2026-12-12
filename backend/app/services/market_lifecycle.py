@@ -63,6 +63,10 @@ class Cycle:
     up_ret: float
     dn_months: float | None
     dn_ret: float | None
+    # 量能只用「同一轮内的比值」：1996 年上证日成交 1.3 亿、2026 年 500 亿，
+    # 绝对值差 380 倍，任何跨年比较都是在比市场规模，不是在比热度。
+    vol_expand: float | None = None   # 上行段日均量 / 上行前 60 日均量
+    vol_contract: float | None = None  # 下行段日均量 / 上行段日均量
 
     @property
     def complete(self) -> bool:
@@ -108,6 +112,8 @@ class Cycle:
             "complete": self.complete,
             "full_bull": self.full_bull,
             "regime": self.regime,
+            "vol_expand": round(self.vol_expand, 2) if self.vol_expand else None,
+            "vol_contract": round(self.vol_contract, 2) if self.vol_contract else None,
         }
 
 
@@ -161,6 +167,11 @@ class Lifecycle:
         self.threshold = threshold
         self.dates = [str(d)[:10] for d in frame["date"].to_list()]
         self.close = frame["close"].to_numpy().astype(float)
+        self.volume = (
+            frame["volume"].to_numpy().astype(float)
+            if "volume" in frame.columns
+            else np.full(len(self.dates), np.nan)
+        )
         self.cycles = self._build_cycles()
         self.last_index = len(self.dates) - 1
 
@@ -177,6 +188,10 @@ class Lifecycle:
             a, b, e = piv[k], piv[k + 1], piv[k + 2]
             if a.kind != "L" or b.kind != "H" or e.kind != "L":
                 continue
+            i0, i1, i2 = raw[k][0], raw[k + 1][0], raw[k + 2][0]
+            vol_up = self._seg_mean(i0, i1)
+            vol_dn = self._seg_mean(i1, i2)
+            vol_base = self._seg_mean(max(0, i0 - 60), i0 - 1) if i0 >= 20 else None
             out.append(
                 Cycle(
                     no=len(out) + 1,
@@ -187,9 +202,29 @@ class Lifecycle:
                     up_ret=b.price / a.price - 1,
                     dn_months=self._months(b.date, e.date),
                     dn_ret=e.price / b.price - 1,
+                    vol_expand=(vol_up / vol_base) if (vol_up and vol_base) else None,
+                    vol_contract=(vol_dn / vol_up) if (vol_dn and vol_up) else None,
                 )
             )
         return out
+
+    @staticmethod
+    def _round(x: float | None) -> float | None:
+        return round(x, 2) if x is not None else None
+
+    @staticmethod
+    def _ratio(a: float | None, b: float | None) -> float | None:
+        if not a or not b:
+            return None
+        return round(a / b, 2)
+
+    def _seg_mean(self, s: int, e: int) -> float | None:
+        """[s,e] 闭区间的日均成交量。None = 区间无效或全为 NaN。"""
+        if e < s:
+            return None
+        seg = self.volume[s : e + 1]
+        seg = seg[np.isfinite(seg)]
+        return float(seg.mean()) if seg.size else None
 
     # ── 当前定位 ────────────────────────────────────────────
     def current(self) -> dict | None:
@@ -236,6 +271,12 @@ class Lifecycle:
                 "cycle_months_range": (
                     [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
                 ),
+                "vol_now20": self._round(self._seg_mean(len(self.close) - 20, len(self.close) - 1)),
+                "vol_vs_up": None,
+                "vol_vs_base": self._ratio(
+                    self._seg_mean(len(self.close) - 20, len(self.close) - 1),
+                    self._seg_mean(max(0, raw[-1][0] - 60), raw[-1][0] - 1),
+                ),
             }
 
         top_i = raw[-1][0]
@@ -271,6 +312,15 @@ class Lifecycle:
             "median_cycle_months": round(median_total, 1) if median_total else None,
             "cycle_months_range": (
                 [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
+            ),
+            "vol_now20": self._round(self._seg_mean(len(self.close) - 20, len(self.close) - 1)),
+            "vol_vs_up": self._ratio(
+                self._seg_mean(top_i, len(self.close) - 1),
+                self._seg_mean(prev_low[0], top_i),
+            ),
+            "vol_vs_base": self._ratio(
+                self._seg_mean(len(self.close) - 20, len(self.close) - 1),
+                self._seg_mean(max(0, prev_low[0] - 60), prev_low[0] - 1),
             ),
         }
 

@@ -99,10 +99,10 @@ function LifecycleChart({ curves, height = 320 }: { curves: LifecycleCurve[]; he
 function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] border-collapse text-[11px]">
+      <table className="w-full min-w-[980px] border-collapse text-[11px]">
         <thead>
           <tr className="text-[10px] tracking-[0.06em] text-muted">
-            {['#', '低点', '高点', '下一低点', '上行(月)', '上行', '下行', '下行(月)', '速度%/月', '类型'].map(h => (
+            {['#', '低点', '高点', '下一低点', '上行(月)', '上行', '下行', '下行(月)', '速度%/月', '放量', '缩量', '类型'].map(h => (
               <th key={h} className={cn('whitespace-nowrap px-2 py-2 font-medium', h === '#' ? 'text-left' : 'text-right')}>{h}</th>
             ))}
           </tr>
@@ -121,6 +121,8 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
               <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted">
                 {r.up_speed.toFixed(1)} / {r.dn_speed == null ? '—' : r.dn_speed.toFixed(1)}
               </td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.vol_expand == null ? '—' : `${r.vol_expand.toFixed(2)}×`}</td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.vol_contract == null ? '—' : `${r.vol_contract.toFixed(2)}×`}</td>
               <td className="px-2 py-1.5 text-right">
                 {r.regime === 'quick' ? <Badge tone="warn" variant="soft">快牛</Badge>
                   : r.regime === 'slow' ? <Badge tone="neutral" variant="soft">慢牛</Badge>
@@ -129,7 +131,7 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
             </tr>
           ))}
           <tr className="border-t border-border/60">
-            <td className="px-2 py-1.5 font-mono text-muted" colSpan={10}>
+            <td className="px-2 py-1.5 font-mono text-muted" colSpan={12}>
               <span className="text-[10px]">数据至 {asOf}；类型按上行速度 ≥6%/月 判快牛，否则慢牛；上行 &lt;50% 记反弹，不参与寿命统计</span>
             </td>
           </tr>
@@ -193,6 +195,8 @@ export function Lifecycle() {
 
   const ph = d.phase
   const progressPct = cur?.progress != null ? `${(cur.progress * 100).toFixed(0)}%` : '—'
+  const contracts = d.cycles.filter(c => c.full_bull && c.vol_contract != null).map(c => c.vol_contract as number).sort((a, b) => a - b)
+  const medianContract = contracts.length ? contracts[Math.floor(contracts.length / 2)] : null
 
   return (
     <PageFrame
@@ -374,7 +378,7 @@ export function Lifecycle() {
       )}
 
       <Panel title="阶段分布与广度" icon={Compass} hint="n 是完整全面牛轮数，不是交易日" className="mb-3">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <Label>上行段</Label>
             <div className="mt-1 font-mono text-[18px] font-medium tabular-nums">{ph.up.months_median ?? '—'} 月</div>
@@ -384,6 +388,19 @@ export function Lifecycle() {
             <Label>出清段</Label>
             <div className="mt-1 font-mono text-[18px] font-medium tabular-nums text-bear">{ph.down.months_median ?? '—'} 月</div>
             <div className="mt-0.5 text-[10px] text-muted">区间 {ph.down.months_min ?? '—'}–{ph.down.months_max ?? '—'} 月 · 中位 {signed(ph.down.ret_median, 0)}</div>
+          </div>
+          <div>
+            <Label>量能 · 缩量比</Label>
+            <div className={cn('mt-1 font-mono text-[18px] font-medium tabular-nums',
+              (cur?.vol_vs_up ?? 0) > 1 ? 'text-warning' : 'text-foreground')}>
+              {cur?.vol_vs_up == null ? '—' : `${cur.vol_vs_up.toFixed(2)}×`}
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted">
+              下行段均量 / 上行段均量 · 历史中位 {medianContract == null ? '—' : `${medianContract.toFixed(2)}×`}
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted">
+              {cur?.vol_vs_base == null ? '近 20 日量能：—' : `近 20 日量能是起涨前的 ${cur.vol_vs_base.toFixed(2)}×`}
+            </div>
           </div>
           <div>
             <Label>阈值稳健</Label>

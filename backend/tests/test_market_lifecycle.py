@@ -105,3 +105,56 @@ def test_build_reads_parquet_and_returns_current(tmp_path: Path):
     assert payload["current"]["phase"] == "decline"
     assert payload["peer"] is None
     assert payload["cycles"][0]["full_bull"] is True
+
+
+def test_volume_ratios_use_same_cycle_only():
+    """量能只用同轮内比值：上行段 / 前 60 日、下行段 / 上行段。
+
+    绝对成交量跨年不可比（1996 年上证日成交 1.3 亿、2026 年 500 亿），
+    所以这两个比值是唯一能放进台账的量能口径。
+    """
+    prices = (
+        [100.0] * 60
+        + list(np.linspace(100, 90, 20))
+        + list(np.linspace(90, 180, 150))
+        + list(np.linspace(180, 130, 40))   # 跌 27.8% → 触发反转，形成完整一轮
+    )
+    vols = [100.0] * 80 + [300.0] * 150 + [150.0] * 40
+    lc = ml.Lifecycle(
+        "TEST",
+        pl.DataFrame({
+            "date": [date(2015, 1, 1) + timedelta(days=i) for i in range(len(prices))],
+            "close": prices,
+            "volume": vols,
+        }),
+        0.25,
+    )
+    assert len(lc.cycles) == 1
+    c = lc.cycles[0]
+    assert c.vol_expand is not None and abs(c.vol_expand - 3.0) < 0.05
+    assert c.vol_contract is not None and abs(c.vol_contract - 0.5) < 0.05
+
+
+def test_current_volume_uses_same_contract_as_history():
+    """当前「缩量比」必须与历史 Cycle.vol_contract 同口径（下行段均量 / 上行段均量），
+    否则拿「近 20 日」去比「整段下行」会得出相反的结论。"""
+    prices = (
+        [100.0] * 60
+        + list(np.linspace(100, 90, 20))
+        + list(np.linspace(90, 180, 150))
+        + list(np.linspace(180, 150, 30))   # 只跌 16.7%，未确认反转
+    )
+    vols = [100.0] * 80 + [300.0] * 150 + [150.0] * 30
+    lc = ml.Lifecycle(
+        "TEST",
+        pl.DataFrame({
+            "date": [date(2015, 1, 1) + timedelta(days=i) for i in range(len(prices))],
+            "close": prices,
+            "volume": vols,
+        }),
+        0.25,
+    )
+    cur = lc.current()
+    assert cur["phase"] == "decline"
+    assert cur["vol_vs_up"] is not None and abs(cur["vol_vs_up"] - 0.5) < 0.05
+    assert cur["vol_vs_base"] is not None and abs(cur["vol_vs_base"] - 1.5) < 0.05
