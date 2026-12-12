@@ -3470,6 +3470,69 @@ def _minute_completeness_reconciler_item(repo, capset):
     )
 
 
+#: /lifecycle 盘后预计算的兜底时刻。这份产物只有一个消费者（一个页面），
+#: 晚几分钟没有任何下游会等它，所以取「行情落盘之后」而不是卡收盘那一秒。
+_LIFECYCLE_BOARD_HM = (16, 10)
+
+
+def _lifecycle_board_reconciler_item(repo):
+    """`/lifecycle` 的 5 指数 × 5 阈值面板 —— 把「切一次阈值重算 8 遍」挪到盘后。
+
+    `verify` 读面板自己的 `as_of`：覆盖到最近交易日就算成品。**不读 parquet** ——
+    那是 5300 次 open，比它要省的那点时间还贵。
+    `due` 复用「行情已齐」：面板是从 index_history 算的，行情没齐时算出来的是昨天的
+    面板，第二天再被 stat 判过期，白跑一遍 2 秒 + 一次写盘。
+    `inputs` 是 6 个 index parquet 的 stat：面板是它们的纯函数（breadth 除外）。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import lifecycle_board as lb
+
+    data_dir = Path(repo.store.data_dir)
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _LIFECYCLE_BOARD_HM:
+            return False, "未到 16:10（行情落盘后）"
+        ok, why = _market_ready(data_dir)
+        if not ok:
+            return False, why or "行情未就绪"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        doc = lb.load(data_dir)
+        day = (doc or {}).get("as_of")
+        return bool(day and day >= exp)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            out = lb.build(data_dir)
+            if not _verify():
+                raise RuntimeError("生命周期面板未覆盖到最近交易日")
+            return out
+
+        return _run_tracked(
+            _job, "lifecycle_board", kind="lifecycle_board", source="lifecycle_board",
+        )
+
+    def _inputs():
+        return {sym: lb.file_stamp(data_dir, sym) or [0, 0] for sym in lb.BOARD_SYMBOLS}
+
+    return Item(
+        id="lifecycle_board", label="生命周期面板",
+        due=_due, verify=_verify, produce=_produce, inputs=_inputs,
+    )
+
+
 def _register_reconciler(scheduler, repo, capset=None):
     """注册收敛循环（每 TICK_SECONDS 一轮）。
 
@@ -3494,6 +3557,8 @@ def _register_reconciler(scheduler, repo, capset=None):
             _limit_up_pool_reconciler_item(repo),
             _depth_finalize_reconciler_item(repo),
             _market_data_reconciler_item(repo, capset),
+            # 只读 index_history 的页面缓存，排在行情之后就够；它自己不是任何人的上游。
+            _lifecycle_board_reconciler_item(repo),
             _slate_reconciler_item(repo),
             _five_min_fill_reconciler_item(repo),
             _minute_completeness_reconciler_item(repo, capset),

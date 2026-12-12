@@ -555,17 +555,21 @@ def _provisional_anchor(lc: Lifecycle) -> dict | None:
     }
 
 
-def position_precision(lc: Lifecycle, symbol: str, frame: pl.DataFrame) -> Precision:
+def position_precision(lc: Lifecycle, symbol: str, frame: pl.DataFrame,
+                       pool: dict[float, Lifecycle] | None = None) -> Precision:
     """把「第几个月」翻译成「这个数有多硬」。
 
-    会额外构造 4 个 Lifecycle 做阈值投票（各约 10ms）；结果随 build 一起缓存 300s。
+    会额外构造 4 个 Lifecycle 做阈值投票（各约 10ms）；`pool` 里有就直接取
+    （盘后预计算的 25 个组合共享同一个池）。结果随 build 一起缓存 300s。
     """
     zone, confirm = _low_zone(lc)
     low_date = lc.position.cycle.low.date if lc.position else None
 
     votes: list[tuple[str, str | None]] = []
     for thr in VOTE_THRESHOLDS:
-        other = lc if abs(lc.threshold - thr) < 1e-9 else Lifecycle(symbol, frame, thr, with_stats=False)
+        other = (pool or {}).get(thr) or (
+            lc if abs(lc.threshold - thr) < 1e-9 else Lifecycle(symbol, frame, thr, with_stats=False)
+        )
         votes.append((f"{thr * 100:g}", other.position.cycle.low.date if other.position else None))
     agree = sum(1 for _, d in votes if d is not None and d == low_date)
 
@@ -1856,11 +1860,18 @@ class Pair:
 # ── 阈值稳健性 ──────────────────────────────────────────────
 
 
-def threshold_sweep(symbol: str, frame: pl.DataFrame, existing: Lifecycle | None = None) -> dict:
-    """同一份数据换三档阈值：轮回数、全面牛数、牛市寿命中位。结论不该只活在一个阈值上。"""
+def threshold_sweep(symbol: str, frame: pl.DataFrame, existing: Lifecycle | None = None,
+                    pool: dict[float, Lifecycle] | None = None) -> dict:
+    """同一份数据换三档阈值：轮回数、全面牛数、牛市寿命中位。结论不该只活在一个阈值上。
+
+    `pool` 是盘后预计算共享的 `{threshold: Lifecycle}`：命中就不再各建一份。
+    """
     out = {}
     for thr in THRESHOLDS:
-        lc = existing if (existing and abs(existing.threshold - thr) < 1e-9) else Lifecycle(symbol, frame, thr, with_stats=False)
+        lc = (pool or {}).get(thr) or (
+            existing if (existing and abs(existing.threshold - thr) < 1e-9)
+            else Lifecycle(symbol, frame, thr, with_stats=False)
+        )
         bulls = [c for c in lc.cycles if c.full_bull and c.complete]
         months = [c.up_months for c in bulls]
         row: dict = {
@@ -1903,38 +1914,14 @@ def _resolve_peer(symbol: str, peer: str | None) -> str | None:
     return next((s for s in INDEX_NAME if s != symbol), None)
 
 
-def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.SH",
-          threshold: float = DEFAULT_THRESHOLD,
-          theta_up: float | None = None, theta_dn: float | None = None) -> dict:
-    peer = _resolve_peer(symbol, peer)
-    key = (str(data_dir), symbol, peer, threshold, theta_up, theta_dn)
-    now = time.time()
-    with _CACHE_LOCK:
-        hit = _CACHE.get(key)
-        if hit and now - hit[0] < _CACHE_TTL:
-            return hit[1]
+def _payload(data_dir: Path, lc: Lifecycle, frame: pl.DataFrame, symbol: str,
+             peer: str | None, pool: dict[float, "Lifecycle"] | None,
+             *, include_breadth: bool = True) -> dict:
+    """把一个已经构造好的 `Lifecycle` 摊成线上格式。
 
-    frame = _load(data_dir, symbol)
-    if frame is None or frame.height < 500:
-        return {
-            "available": False,
-            "reason": f"缺少 {symbol} 长历史日线：请把新浪日线落到 data/index_history/{symbol}.parquet",
-            "symbol": symbol,
-            "threshold": threshold,
-        }
-
-    lc = Lifecycle(symbol, frame, threshold, theta_up=theta_up, theta_dn=theta_dn)
-    if lc.position is None:
-        return {
-            "available": False,
-            "reason": "当前没有确认的方向（未触发反转阈值），处于区间状态",
-            "symbol": symbol,
-            "threshold": threshold,
-            "as_of": lc.dates[-1],
-            "state": lc.state.to_dict(),
-            "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
-        }
-
+    从 `build()` 里拆出来的唯一理由：盘后预计算要对**同一个指数的 5 个阈值**各摊一次，
+    而这 5 次共享同一批 `Lifecycle`（`pool`），不该各建一遍再扔掉。
+    """
     payload = {
         "available": True,
         "as_of": lc.dates[-1],
@@ -1942,7 +1929,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.
         "data_start": lc.dates[0],
         "symbol": symbol,
         "name": lc.name,
-        "threshold": threshold,
+        "threshold": lc.threshold,
         "theta_up": lc.theta_up,
         "theta_dn": lc.theta_dn,
         # 形成带 = 0.4θ。页面不重算这个比例，否则改后端常数时前端会静默分叉。
@@ -1953,7 +1940,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.
         "state": lc.state.to_dict(),
         "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
         # 同一时刻的个股宽度：指数答不了「我的持仓」。按 enriched 最新分区缓存，一天一次。
-        "breadth": market_breadth.snapshot(data_dir),
+        # 预计算面板里留 null：它随 enriched 分区变，不能跟 index parquet 一起冻住。
+        "breadth": market_breadth.snapshot(data_dir) if include_breadth else None,
         "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
@@ -1963,9 +1951,9 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.
         "after_top_stats": lc.after_top.stats(),
         "analogs": [h.to_dict() for h in lc.analogs.hits],
         "rails": lc.rails(),
-        "thresholds": threshold_sweep(symbol, frame, existing=lc),
+        "thresholds": threshold_sweep(symbol, frame, existing=lc, pool=pool),
         "speed_linkage": lc.speed_linkage.to_dict(),
-        "precision": position_precision(lc, symbol, frame).to_dict(),
+        "precision": position_precision(lc, symbol, frame, pool=pool).to_dict(),
     }
     board = scenario_board(lc)
     payload["scenarios"] = board.to_dict() if board else None
@@ -1977,10 +1965,66 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.
 
     pf = _load(data_dir, peer) if peer else None
     if pf is not None and pf.height > 500:
-        peer_lc = Lifecycle(peer, pf, threshold, theta_up=theta_up, theta_dn=theta_dn, with_stats=False)
+        peer_lc = Lifecycle(
+            peer, pf, lc.threshold, theta_up=lc.theta_up, theta_dn=lc.theta_dn, with_stats=False,
+        )
         payload["peer"] = Pair(lc, peer_lc).to_dict()
     else:
         payload["peer"] = None
+    return payload
+
+
+def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.SH",
+          threshold: float = DEFAULT_THRESHOLD,
+          theta_up: float | None = None, theta_dn: float | None = None,
+          *, pool: dict[float, "Lifecycle"] | None = None,
+          allow_board: bool = True) -> dict:
+    peer = _resolve_peer(symbol, peer)
+    key = (str(data_dir), symbol, peer, threshold, theta_up, theta_dn)
+    now = time.time()
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if hit and now - hit[0] < _CACHE_TTL:
+            return hit[1]
+
+    # 盘后预计算先看：命中就不读 parquet、不建任何 Lifecycle。只有在「对称 θ」时才可能
+    # 命中（面板只算对称的那 25 个组合），所以不对称请求照旧现场算。
+    if allow_board and theta_up is None and theta_dn is None:
+        from app.services import lifecycle_board
+
+        pre = lifecycle_board.lookup(data_dir, symbol, peer, threshold)
+        if pre is not None:
+            payload = dict(pre)
+            # breadth 不在面板里冻：它按 enriched 分区走，跟 index parquet 不同步。
+            payload["breadth"] = market_breadth.snapshot(data_dir)
+            with _CACHE_LOCK:
+                _CACHE[key] = (now, payload)
+            return payload
+
+    frame = _load(data_dir, symbol)
+    if frame is None or frame.height < 500:
+        return {
+            "available": False,
+            "reason": f"缺少 {symbol} 长历史日线：请把新浪日线落到 data/index_history/{symbol}.parquet",
+            "symbol": symbol,
+            "threshold": threshold,
+        }
+
+    lc = (pool or {}).get(threshold) or Lifecycle(
+        symbol, frame, threshold, theta_up=theta_up, theta_dn=theta_dn,
+    )
+    if lc.position is None:
+        return {
+            "available": False,
+            "reason": "当前没有确认的方向（未触发反转阈值），处于区间状态",
+            "symbol": symbol,
+            "threshold": threshold,
+            "as_of": lc.dates[-1],
+            "state": lc.state.to_dict(),
+            "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
+        }
+
+    payload = _payload(data_dir, lc, frame, symbol, peer, pool)
 
     with _CACHE_LOCK:
         _CACHE[key] = (now, payload)

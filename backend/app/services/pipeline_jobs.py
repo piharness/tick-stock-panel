@@ -69,6 +69,10 @@ ETF_DOMAIN = "etf"
 #: 涨停池产出的写域。只写 `data/limit_up_pool/`，不写行情 parquet、名单或 ETF 快照，
 #: 与 market / decision / etf 的写集都不相交 ⇒ 独立轻量域，不进 `_HEAVY_DOMAINS`。
 LIMIT_UP_POOL_DOMAIN = "limit_up_pool"
+#: /lifecycle 的盘后预计算面板。只写 `data/user_data/lifecycle_board.json`，
+#: 读 index_history / enriched，不写任何行情 parquet ⇒ 独立轻量域。
+#: 不能落到 market：那会让它排在 33–73 分钟的行情管道后面，而它只花 2 秒。
+LIFECYCLE_BOARD_DOMAIN = "lifecycle_board"
 
 _WRITE_DOMAINS: dict[str, str] = {
     "pipeline": MARKET_DOMAIN,
@@ -90,6 +94,7 @@ _WRITE_DOMAINS: dict[str, str] = {
     "etf_watch_settle_fills": ETF_DOMAIN,
     "etf_watch_settle": ETF_DOMAIN,
     "limit_up_pool": LIMIT_UP_POOL_DOMAIN,
+    "lifecycle_board": LIFECYCLE_BOARD_DOMAIN,
 }
 _DEFAULT_DOMAIN = MARKET_DOMAIN
 

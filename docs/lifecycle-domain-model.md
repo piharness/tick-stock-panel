@@ -533,3 +533,33 @@ ZigZag(25%) 在 2024-05 的 +17% 处不确认顶，于是 9 月那次回踩被�
 
 这样图谱从「历史路径堆叠」变成「现在在哪一段 + 下一道证伪线在哪」。横轴是进度不是
 月份，不同轮次时长不同这件事不再污染对比。
+
+---
+
+## 7 盘后预计算（2026-12-12）
+
+`GET /api/lifecycle` 的冷启原本是 **3.9–6.1s**。拆开看，两个完全不同的原因：
+
+| 原因 | 实测 | 修法 |
+| --- | --- | --- |
+| 宽度快照的 `latest_partition()` 用 `glob` + `Path.is_dir()` | 5300 个分区 × 一次 stat ≈ **5.1s**，而且**每次请求**都走一遍 | 换 `os.scandir`（readdir 自带类型）→ **14ms** |
+| 25 个 `(指数, 阈值)` 组合没有一个热的，每次现算 8 次 `Lifecycle` | 每次切换 ~0.3s + 上面的 5.1s | 盘后算成 `data/user_data/lifecycle_board.json` |
+
+面板（`app/services/lifecycle_board.py`）：
+
+- **5 指数 × 5 阈值 = 25 份 payload**，`Lifecycle` 池共享：`position_precision` 的
+  5 档投票与 `threshold_sweep` 的 3 档扫描都从池里取（25 次构造 → 5 次），全量重算 **1.2s**。
+- **新鲜度只比 stat**：条目里存 `index_history/{symbol}.parquet` 的 `(mtime_ns, size)`，
+  与请求时的 stat 不等就整块作废、回落现场算。不取最新分区（挂载盘上 5000 次 stat）、
+  不算哈希（整文件读，比重算还贵）。
+- **`breadth` 不进面板**：它跟着 `kline_daily_enriched` 的最新分区走，冻进面板会在第二天
+  早上悄悄变成「昨天的宽度」。请求时注入（现在 14ms）。
+- **命中路径不构造任何 `Lifecycle`**（`test_board_hit_serves_from_disk_without_rebuilding`
+  用会抛异常的打桩验证）。面板 payload 与现场算逐字节相同（`breadth` 除外），已对着
+  000905/0.25、000001/0.275、399006/0.30 三组核对。
+- 产出走 reconciler 的 `lifecycle_board` 项：`due` = 16:10 后 + 行情已齐，
+  `verify` = 面板 `as_of` ≥ 最近交易日，`inputs` = 6 个 index parquet 的 stat。
+  没有 cron —— 它只有一个消费者（一个页面），晚十分钟没有下游会等它。
+
+一条纪律：**面板是加速，不是来源**。任何 `lookup` 失败都必须能回落到 `build()` 的现场算，
+否则「缓存坏了」会变成「页面没数据」。

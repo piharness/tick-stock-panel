@@ -41,17 +41,21 @@ def _hm(scheduler, job_id: str) -> str:
 def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
     assert [item.id for item in rec.items] == [
-        "instruments", "limit_up_pool", "depth_finalize", "market_data", "daily_slate",
+        "instruments", "limit_up_pool", "depth_finalize", "market_data", "lifecycle_board",
+        "daily_slate",
         "five_min_fill", "minute_completeness",
         "etf_5min", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
     ]
     # 盘前维表最早（09:40 兜底），涨停池不依赖行情管道且页面要早看、排在行情管道前，
     # 盘口定稿（15:30）在行情管道（15:35）之前；行情管道仍是其余行情下游的最前一项。
+    # lifecycle_board 只读 index_history 的页面缓存，紧跟行情管道；它不是任何人的上游，
+    # 所以排在这里只是为了让「行情落盘 → 面板」这条读序一目了然。
     assert rec.items[0].id == "instruments"
     assert rec.items[1].id == "limit_up_pool"
     assert rec.items[2].id == "depth_finalize"
     assert rec.items[3].id == "market_data"
+    assert rec.items[4].id == "lifecycle_board"
     # ETF：扫描 → 决策台 → 账户投影。投影的 asof 取自决策台 latest.json，
     # 反过来排就是每天先失败一次（2026-12-09/12-10 各一条「账户未投影到当日」）。
     ids = [item.id for item in rec.items]

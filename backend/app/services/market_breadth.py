@@ -35,11 +35,19 @@ _MEMO: dict[str, dict] = {}
 
 
 def latest_partition(data_dir: Path) -> str | None:
+    """最新 `date=YYYY-MM-DD` 分区。**不要用 `glob` + `Path.is_dir()`**。
+
+    `glob` 返回的 `Path` 没有 d_type 缓存，`is_dir()` 每条都要一次 `stat`。容器里
+    `/app/data` 是 Windows bind mount，一次 stat ≈ 1ms，5300 个分区就是 **5.1 秒** ——
+    而它是 `snapshot()` 的第一个调用，每次请求都要走一遍，于是每次请求都付一次。
+    `os.scandir` 的 `is_dir()` 读的是 readdir 自带的类型，实测 13ms。
+    """
     root = Path(data_dir) / "kline_daily_enriched"
-    if not root.exists():
+    try:
+        names = [e.name for e in os.scandir(root) if e.name.startswith("date=") and e.is_dir()]
+    except OSError:
         return None
-    names = sorted(p.name for p in root.glob("date=*") if p.is_dir())
-    return names[-1].split("=", 1)[1] if names else None
+    return max(names).split("=", 1)[1] if names else None
 
 
 def _board(symbol: str) -> str:
