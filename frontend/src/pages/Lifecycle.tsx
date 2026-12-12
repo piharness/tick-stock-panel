@@ -18,7 +18,7 @@ import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
 import {
   api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleCurve,
-  type LifecycleCycleRow, type LifecyclePayload,
+  type LifecycleCycleRow, type LifecyclePayload, type LifecycleScenario,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
@@ -302,6 +302,72 @@ function AnalogList({
   )
 }
 
+function ScenarioCard({
+  s, topPx, total, selected, onSelect,
+}: {
+  s: LifecycleScenario
+  topPx: number
+  total: number
+  selected: number | null
+  onSelect: (n: number) => void
+}) {
+  const live = s.status === 'live'
+  const dead = s.status === 'dead'
+  // 停点区间：本档最浅与最深的历史出清价。证伪价就是最深那个。
+  const stopPx = topPx * (1 - s.ceiling)
+  const shallowPx = topPx * (1 - s.lo)
+  const range = Math.abs(shallowPx - stopPx) < 1
+    ? `${stopPx.toFixed(0)}`
+    : `${stopPx.toFixed(0)}–${shallowPx.toFixed(0)}`
+  return (
+    <div className={cn('rounded-card border p-3', live ? 'border-accent/50 bg-accent/[0.04]' : 'border-border/60', dead && 'opacity-55')}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[13px] font-medium">{s.label}</span>
+            <Badge tone={live ? 'accent' : 'neutral'} variant="soft">
+              {live ? '在场' : dead ? '已淘汰' : '待验证'}
+            </Badge>
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted">
+            {s.n}/{total} 轮的历史停点 · 中位 {s.median_months ?? '—'} 月
+            {s.months_min != null && s.months_max != null && s.months_max - s.months_min > 0.1
+              ? `（${s.months_min}–${s.months_max}）` : ''}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="font-mono text-[18px] font-medium tabular-nums">{s.share == null ? '—' : pct(s.share, 0)}</div>
+          <div className="text-[10px] text-muted">在场占比</div>
+        </div>
+      </div>
+
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <div>
+          <Label>历史停点</Label>
+          <div className="mt-0.5 font-mono text-[13px] tabular-nums">{range}</div>
+        </div>
+        <div>
+          <Label>中位时间窗</Label>
+          <div className={cn('mt-0.5 font-mono text-[13px] tabular-nums', s.deadline_passed && 'text-warning')}>
+            {s.deadline ? s.deadline.slice(0, 7) : '—'}
+            {s.deadline_passed && <span className="ml-1 text-[10px]">已过</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-2 border-t border-border/60 pt-1.5 text-[10px] leading-4">
+        <span className="text-muted">证伪：收盘 &lt; </span>
+        <span className="font-mono tabular-nums text-foreground">{s.kill_px.toFixed(0)}</span>
+        <span className="ml-1 font-mono tabular-nums text-bear">{signed(s.distance)}</span>
+        <span className="ml-1 text-muted">→ 本档结束，样本流向下一档</span>
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {s.members.map(n => <CycleNo key={n} no={n} active={selected === n} onSelect={onSelect} />)}
+      </div>
+    </div>
+  )
+}
+
 export function Lifecycle() {
   const qc = useQueryClient()
   // 阈值不是灵敏度，是「多大跌幅算一轮熊」。改它整页结论都会换。
@@ -379,7 +445,7 @@ export function Lifecycle() {
       width="full"
       title="生命周期"
       eyebrow="生命周期 · 牛熊轮回 · 位置决定含义"
-      subtitle="同一根 K 线，在周期第 3 个月和第 34 个月是两个信号。这里只回答：现在走到哪一段，历史上同段之后怎么走。"
+      subtitle="不做预测，只摆条件：现在站在哪一档、有哪几条出路、每条被什么收盘价判死。"
       meta={(
         <>
           <span className="font-mono tabular-nums">数据 {d.data_start} → {d.as_of}</span>
@@ -439,7 +505,20 @@ export function Lifecycle() {
               },
             ]}
           />
-          <Callout tone={cur.phase === 'decline' ? 'warn' : 'accent'} className="mt-3" title={cur.phase_label}>
+          <Callout
+            tone={cur.phase === 'decline' ? 'warn' : 'accent'}
+            className="mt-3"
+            title={(
+              <span className="inline-flex items-center gap-1.5">
+                {cur.phase_label}
+                {d.precision.provisional && (
+                  <Badge tone="warn" variant="soft">
+                    {d.precision.provisional.kind === 'high' ? '顶未确认' : '底未确认'}
+                  </Badge>
+                )}
+              </span>
+            )}
+          >
             {cur.phase === 'decline'
               ? `已从 ${cur.high} 的 ${cur.high_px?.toFixed(0)} 回落 ${pct(cur.drawdown)}，用了 ${cur.since_top_months?.toFixed(1)} 个月。
                  同类历史（${regimeLabel} · n=${grp?.n ?? ph.n}）的出清段 ${ref.months_min}–${ref.months_max} 个月、中位 ${signed(ref.ret_median, 0)}（最深 ${signed(ref.ret_worst, 0)}）——
@@ -458,56 +537,58 @@ export function Lifecycle() {
         </Panel>
       )}
 
-      <Panel
-        title="位置精度"
-        hint="精度不是把月换成天：起点给区间、极值给确认状态、阈值给余量"
-        className="mb-3"
-      >
-        <StatStrip
-          cols={4}
-          divider
-          items={[
-            {
-              label: '起点区间',
-              value: d.precision.zone
-                ? (d.precision.zone.start === d.precision.zone.end
-                  ? `${d.precision.zone.months_from_low.toFixed(0)} 月`
-                  : `${d.precision.zone.months_from_zone_end.toFixed(0)}–${d.precision.zone.months_from_low.toFixed(0)} 月`)
-                : '—',
-              sub: d.precision.zone
-                ? `${d.precision.zone.start}${d.precision.zone.start === d.precision.zone.end ? '' : ` ~ ${d.precision.zone.end}`} · ${d.precision.zone.days} 个交易日贴住低点`
-                : '无',
-            },
-            {
-              label: '低点确认',
-              value: d.precision.low_confirm?.date ?? '—',
-              sub: d.precision.low_confirm
-                ? `低点后 ${d.precision.low_confirm.lag_months.toFixed(1)} 月 · 需收盘 ≥ ${d.precision.low_confirm.need.toFixed(0)}`
-                : '低点尚未被确认',
-            },
-            {
-              label: d.precision.provisional?.kind === 'low' ? '当前低点' : '当前高点',
-              value: d.precision.provisional ? '未确认' : '已确认',
-              tone: d.precision.provisional ? 'warn' : 'neutral',
-              sub: d.precision.provisional
-                ? `${d.precision.provisional.date} ${d.precision.provisional.px.toFixed(0)} · 需收盘 ${d.precision.provisional.kind === 'high' ? '≤' : '≥'} ${d.precision.provisional.confirm_px.toFixed(0)}（${d.precision.provisional.kind === 'high' ? '再跌' : '再涨'} ${Math.abs(d.precision.provisional.distance * 100).toFixed(1)}%）`
-                : '末尾极值已越过反转阈值',
-            },
-            {
-              label: '阈值投票',
-              value: `${d.precision.agree}/${d.precision.total}`,
-              tone: d.precision.agree === d.precision.total ? 'neutral' : 'warn',
-              sub: d.precision.max_threshold != null
-                ? `θ ≥ ${(d.precision.max_threshold * 100).toFixed(1)}% 会否认本轮熊，余量 ${((d.precision.max_threshold - d.threshold) * 100).toFixed(1)}pp`
-                : '无上一轮可比',
-            },
-          ]}
-        />
-        <div className="mt-2 text-[10px] text-muted">
-          低点确认滞后 {d.precision.low_confirm?.lag_months.toFixed(1) ?? '—'} 个月 ⇒「底部初起」在当时是不可知的；
-          当前极值未确认 ⇒「{cur?.phase_label ?? '当前阶段'}」仍是一个假设，不是既成事实。
-        </div>
-      </Panel>
+      {!d.scenarios && (
+        <Callout tone="neutral" className="mb-3" title="出路板不适用">
+          当前没有一个可供分档的顶（{cur?.phase_label ?? '阶段未定'}）。「顶后回撤到哪一档」这个问题还没成立；
+          等这一轮走出高点、或换一个指数再看。
+        </Callout>
+      )}
+      {d.scenarios && (
+        <Panel
+          title="出路与证伪"
+          hint="每条假设只由一件事判死：收盘价是否穿过它的停点。占比按还在场的轮次重算，不是概率"
+          className="mb-3"
+        >
+          <div className="mb-2 text-[11px] leading-5 text-muted">
+            {d.scenarios.total} 轮全面牛见顶后，最终跌幅都超过 −
+            {(Math.min(...d.scenarios.rows.map(r => r.lo)) * 100).toFixed(0)}%；
+            现在回撤 <span className="font-mono tabular-nums text-foreground">{pct(d.scenarios.now_dd)}</span>，
+            站在 <span className="text-foreground">
+              {d.scenarios.rows.find(r => r.status === 'live')?.label ?? '—'}
+            </span> 这一档里。
+          </div>
+          <div className="grid gap-3 lg:grid-cols-3">
+            {d.scenarios.rows.map(r => (
+              <ScenarioCard
+                key={r.label}
+                s={r}
+                topPx={d.scenarios!.top_px}
+                total={d.scenarios!.total}
+                selected={sel}
+                onSelect={pick}
+              />
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-card border border-border/60 px-3 py-2">
+            <span className="text-[11px]">
+              反向上破 <span className="font-mono tabular-nums">{d.scenarios.next_up.px.toFixed(0)}</span>
+              <span className="ml-1 font-mono tabular-nums text-bull">{signed(d.scenarios.next_up.distance)}</span>
+              <span className="ml-1 text-muted">→ 熊未成立（{d.scenarios.total} 轮里 {d.scenarios.next_up.precedent} 轮见顶后没跌过 20%）</span>
+            </span>
+            {d.scenarios.next_down && (
+              <span className="text-[10px] text-muted">
+                最近的证伪点：向下 <span className="font-mono tabular-nums">{d.scenarios.next_down.kill_px.toFixed(0)}</span>
+                （<span className="font-mono tabular-nums">{signed(d.scenarios.next_down.distance)}</span>）·
+                只需要每日收盘，不需要新数据源
+              </span>
+            )}
+          </div>
+          <div className="mt-1.5 text-[10px] text-muted">
+            这三条路只由「收盘价 + 日期」判死。本地没有份额、资金流、估值，所以不把政策或资金当假设——
+            没有数据支撑的条件，写上去只会变成事后解释。
+          </div>
+        </Panel>
+      )}
 
       <Panel
         title="生命周期图谱"
@@ -593,6 +674,58 @@ export function Lifecycle() {
       >
         <CycleTable rows={d.cycles} asOf={d.as_of} selected={sel} onSelect={pick} />
       </Panel>
+
+      <Panel
+        title="位置精度"
+        hint="精度不是把月换成天：起点给区间、极值给确认状态、阈值给余量"
+        className="mb-3"
+      >
+        <StatStrip
+          cols={4}
+          divider
+          items={[
+            {
+              label: '起点区间',
+              value: d.precision.zone
+                ? (d.precision.zone.start === d.precision.zone.end
+                  ? `${d.precision.zone.months_from_low.toFixed(0)} 月`
+                  : `${d.precision.zone.months_from_zone_end.toFixed(0)}–${d.precision.zone.months_from_low.toFixed(0)} 月`)
+                : '—',
+              sub: d.precision.zone
+                ? `${d.precision.zone.start}${d.precision.zone.start === d.precision.zone.end ? '' : ` ~ ${d.precision.zone.end}`} · ${d.precision.zone.days} 个交易日贴住低点`
+                : '无',
+            },
+            {
+              label: '低点确认',
+              value: d.precision.low_confirm?.date ?? '—',
+              sub: d.precision.low_confirm
+                ? `低点后 ${d.precision.low_confirm.lag_months.toFixed(1)} 月 · 需收盘 ≥ ${d.precision.low_confirm.need.toFixed(0)}`
+                : '低点尚未被确认',
+            },
+            {
+              label: d.precision.provisional?.kind === 'low' ? '当前低点' : '当前高点',
+              value: d.precision.provisional ? '未确认' : '已确认',
+              tone: d.precision.provisional ? 'warn' : 'neutral',
+              sub: d.precision.provisional
+                ? `${d.precision.provisional.date} ${d.precision.provisional.px.toFixed(0)} · 需收盘 ${d.precision.provisional.kind === 'high' ? '≤' : '≥'} ${d.precision.provisional.confirm_px.toFixed(0)}（${d.precision.provisional.kind === 'high' ? '再跌' : '再涨'} ${Math.abs(d.precision.provisional.distance * 100).toFixed(1)}%）`
+                : '末尾极值已越过反转阈值',
+            },
+            {
+              label: '阈值投票',
+              value: `${d.precision.agree}/${d.precision.total}`,
+              tone: d.precision.agree === d.precision.total ? 'neutral' : 'warn',
+              sub: d.precision.max_threshold != null
+                ? `θ ≥ ${(d.precision.max_threshold * 100).toFixed(1)}% 会否认本轮熊，余量 ${((d.precision.max_threshold - d.threshold) * 100).toFixed(1)}pp`
+                : '无上一轮可比',
+            },
+          ]}
+        />
+        <div className="mt-2 text-[10px] text-muted">
+          低点确认滞后 {d.precision.low_confirm?.lag_months.toFixed(1) ?? '—'} 个月 ⇒「底部初起」在当时是不可知的；
+          当前极值未确认 ⇒「{cur?.phase_label ?? '当前阶段'}」仍是一个假设，不是既成事实。
+        </div>
+      </Panel>
+
 
       <div className="mb-3 grid gap-3 lg:grid-cols-2">
         <Panel title="顶部之后" hint={`采样单位：轮 · n=${d.after_top_stats.n}（不含当前）`} flush>

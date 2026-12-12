@@ -1119,6 +1119,41 @@ export interface LifecyclePrecision {
   max_threshold: number | null
 }
 
+export interface LifecycleScenario {
+  label: string
+  /** 本档最浅的历史停点（正数，0.27 = −27%）。 */
+  lo: number
+  floor: number
+  /** 本档最深的历史停点 = 证伪价。 */
+  ceiling: number
+  members: number[]
+  n: number
+  /** 还在场的轮次里，停在这一档的比例。不是概率。 */
+  share: number | null
+  kill_px: number
+  distance: number
+  median_months: number | null
+  months_min: number | null
+  months_max: number | null
+  deadline: string | null
+  deadline_passed: boolean
+  status: 'live' | 'pending' | 'dead'
+}
+
+export interface LifecycleScenarios {
+  top_date: string
+  top_px: number
+  now_px: number
+  now_dd: number
+  total: number
+  open_samples: number
+  rows: LifecycleScenario[]
+  next_down: LifecycleScenario | null
+  /** 反向上破前高 = 熊未成立。 */
+  next_up: { px: number; distance: number; precedent: number }
+  unit: 'cycle'
+}
+
 export interface LifecyclePayload {
   available: boolean
   reason?: string
@@ -1147,6 +1182,8 @@ export interface LifecyclePayload {
   }>
   speed_linkage: LifecycleSpeedLinkage
   precision: LifecyclePrecision
+  /** 未来的几条出路 + 各自的证伪价。 */
+  scenarios: LifecycleScenarios | null
   peer: LifecyclePeer | null
 }
 

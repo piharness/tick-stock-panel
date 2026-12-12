@@ -240,6 +240,24 @@ Lifecycle(symbol, frame, threshold)
 
 ---
 
+### 1.11 `Scenario` / `ScenarioBoard` — 出路与证伪
+
+这一页唯一面向未来的对象。它不预测，只做三件事：把历史停点排成阶梯、标出当前站在哪一档、
+给出让这一档失效的价格。
+
+- 分档边界取 **35% / 45%**（圆整数，方便读）；每档的**证伪价**取该档历史上最深的那次出清，
+  是数据不是参数：浅档 2889（−31.9%）、中档 2571（−39.4%）、深档 1189（−72.0%）。
+- `share` = 该档轮次 / 还在场的轮次，**不是概率**。当前 4/7、1/7、2/7 → 57% / 14% / 29%。
+- `status`：收盘穿过本档证伪价 → `dead`；回撤落在 (上一档证伪价, 本档证伪价] → `live`；
+  更深 → `pending`。穿过一档后样本自动流到下一档，占比按剩余轮次重算。
+- `deadline` = 顶日 + 该档成员出清月数的中位（浅档 2027-01、中档 2026-12、深档 2027-03）。
+  到期仍无底部确认，是**时间假设**失效，与价格证伪是两件事。
+- `next_up`：收盘重回 4243（前高）→ 熊未成立，7 轮里 **0 轮**先例。这条把「顶部假设」本身
+  也放到了台面上：整张板默认 2026-05-13 是顶。
+
+判断只需要**每日收盘 + 日期**。本地没有份额、资金流、估值，所以不把政策或资金写成假设——
+没有数据支撑的条件，事后只会变成解释。
+
 ## 2 不变量清单（构造时校验，不靠约定）
 
 1. `Pivot.price > 0`。
@@ -273,6 +291,7 @@ Lifecycle(symbol, frame, threshold)
 | `curve_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
 | `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
 | `precision` | `{zone, low_confirm, provisional, votes, max_threshold}` | 位置精度层（§1.10） |
+| `scenarios` | `{rows[{label, floor, ceiling, kill_px, share, status, deadline}], next_down, next_up}` | 出路与证伪（§1.11） |
 | `peer.divergence` | `{top_gap_months, dd_gap, ...}` | 广度对比 |
 
 一条纪律：**前端不再做任何跨行聚合**。看到 `Lifecycle.tsx` 里出现 `reduce/filter(...).length`

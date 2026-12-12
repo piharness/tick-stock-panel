@@ -26,10 +26,11 @@ from __future__ import annotations
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Literal
 
 import numpy as np
 import polars as pl
@@ -332,7 +333,7 @@ class Lifespan:
     months: tuple[float, ...]
 
     @classmethod
-    def of(cls, cycles: Sequence[Cycle]) -> "Lifespan":
+    def of(cls, cycles: Sequence[Cycle]) -> Lifespan:
         bulls = [c for c in cycles if c.full_bull and c.complete]
         return cls(tuple(c.no for c in bulls), tuple(round(c.months, 3) for c in bulls))
 
@@ -457,7 +458,7 @@ class Precision:
         }
 
 
-def _low_zone(lc: "Lifecycle") -> tuple[LowZone | None, dict | None]:
+def _low_zone(lc: Lifecycle) -> tuple[LowZone | None, dict | None]:
     pos = lc.position
     if not pos:
         return None, None
@@ -489,7 +490,7 @@ def _low_zone(lc: "Lifecycle") -> tuple[LowZone | None, dict | None]:
     return zone, confirm
 
 
-def _provisional_anchor(lc: "Lifecycle") -> dict | None:
+def _provisional_anchor(lc: Lifecycle) -> dict | None:
     """ZigZag 会在序列末尾无条件补一个极值 —— 它是「暂定」，不是已确认的转折。
 
     当前（2026-12）最后一个是 H：高点 4243 要等收盘跌到 3182（−25%）才算确认，
@@ -520,7 +521,7 @@ def _provisional_anchor(lc: "Lifecycle") -> dict | None:
     }
 
 
-def position_precision(lc: "Lifecycle", symbol: str, frame: pl.DataFrame) -> Precision:
+def position_precision(lc: Lifecycle, symbol: str, frame: pl.DataFrame) -> Precision:
     """把「第几个月」翻译成「这个数有多硬」。
 
     会额外构造 4 个 Lifecycle 做阈值投票（各约 10ms）；结果随 build 一起缓存 300s。
@@ -549,6 +550,170 @@ def position_precision(lc: "Lifecycle", symbol: str, frame: pl.DataFrame) -> Pre
         votes=tuple(votes),
         agree=agree,
         max_threshold=max_thr,
+    )
+
+
+# ── 出路与证伪 ──────────────────────────────────────────────
+
+# 档位边界取 35% / 45%：圆整数，方便读，不是拟合值。
+# 每档的**证伪价**不取边界，而取该档历史上最深的那次出清 —— 那是数据。
+# （曾经把 31.9% 手写成 0.319，浮点上比真实的 0.3192 小，把 2009 那轮错分到下一档。）
+BAND_CUTS = (0.35, 0.45)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """一条「跌到哪里停」的出路。
+
+    生存规则只有一条：**收盘价穿过本档最深的历史停点，这条就死**。
+    样本占比不是概率，是「还在场的历史轮次里，有几轮停在这一档」。
+    """
+
+    lo: float             # 本档最浅的历史停点
+    floor: float          # 上一档的证伪价（正数）
+    ceiling: float        # 本档最深的历史停点 = 证伪价
+    members: tuple[int, ...]
+    months: tuple[float, ...]
+    top_px: float
+    status: Literal["live", "pending", "dead"]
+    deadline: str | None
+
+    @property
+    def n(self) -> int:
+        return len(self.members)
+
+    @property
+    def label(self) -> str:
+        lo, hi = self.lo * 100, self.ceiling * 100
+        return f"止于 −{lo:.0f}%" if hi - lo < 0.5 else f"止于 −{lo:.0f}%~−{hi:.0f}%"
+
+    @property
+    def kill_px(self) -> float:
+        return self.top_px * (1 - self.ceiling)
+
+    @property
+    def median_months(self) -> float | None:
+        return round(float(np.median(self.months)), 1) if self.months else None
+
+    def to_dict(self, now_px: float, open_n: int, as_of: str) -> dict:
+        return {
+            "label": self.label,
+            "lo": round(self.lo, 4),
+            "floor": round(self.floor, 4),
+            "ceiling": round(self.ceiling, 4),
+            "members": list(self.members),
+            "n": self.n,
+            "share": round(self.n / open_n, 3) if open_n else None,
+            "kill_px": round(self.kill_px, 2),
+            "distance": round(self.kill_px / now_px - 1, 4),
+            "median_months": self.median_months,
+            "months_min": round(min(self.months), 1) if self.months else None,
+            "months_max": round(max(self.months), 1) if self.months else None,
+            "deadline": self.deadline,
+            "deadline_passed": bool(self.deadline and as_of > self.deadline),
+            "status": self.status,
+        }
+
+
+@dataclass
+class ScenarioBoard:
+    """未来的几条出路 + 各自被什么信息证伪。
+
+    这是这一页唯一面向未来的对象。它不预测，只做三件事：
+    把历史停点排成阶梯、标出当前站在哪一档、给出让这一档失效的价格。
+    """
+
+    top_date: str
+    top_px: float
+    now_px: float
+    now_dd: float
+    rows: tuple[Scenario, ...]
+    total: int
+    no_bear_precedent: int
+    as_of: str = ""
+
+    @property
+    def open_n(self) -> int:
+        return sum(r.n for r in self.rows if r.status != "dead")
+
+    def to_dict(self) -> dict:
+        rows = [r.to_dict(self.now_px, self.open_n, self.as_of) for r in self.rows]
+        below = [r for r in rows if r["status"] != "dead"]
+        next_down = min(below, key=lambda r: abs(r["distance"])) if below else None
+        up = round(self.top_px / self.now_px - 1, 4)
+        return {
+            "top_date": self.top_date,
+            "top_px": round(self.top_px, 2),
+            "now_px": round(self.now_px, 2),
+            "now_dd": round(self.now_dd, 4),
+            "total": self.total,
+            "open_samples": self.open_n,
+            "rows": rows,
+            "next_down": next_down,
+            "next_up": {"px": round(self.top_px, 2), "distance": up, "precedent": self.no_bear_precedent},
+            "unit": "cycle",
+        }
+
+
+def scenario_board(lc: Lifecycle) -> ScenarioBoard | None:
+    """按历史出清深度分档。当前档 = 回撤落在 (上一档证伪价, 本档证伪价] 的那一档。"""
+    pos = lc.position
+    if not pos or pos.cycle.high is None:
+        return None
+    bulls = [c for c in lc.cycles if c.full_bull and c.complete and c.dn_ret is not None]
+    if not bulls:
+        return None
+    top = pos.cycle.high
+    now = float(lc.close[-1])
+    dd = now / top.price - 1
+
+    cuts = (0.0, *BAND_CUTS, 1.0)
+    rows: list[Scenario] = []
+    floor = 0.0
+    for i in range(len(cuts) - 1):
+        lo, hi = cuts[i], cuts[i + 1]
+        members = tuple(c for c in bulls if lo < -c.dn_ret <= hi)
+        if not members:
+            continue
+        depths_i = [-c.dn_ret for c in members]
+        ceiling = max(depths_i)   # 该档最深的历史停点
+        months = tuple(c.dn_months for c in members if c.dn_months is not None)
+        if -dd > ceiling:
+            status = "dead"
+        elif -dd > floor:
+            status = "live"
+        else:
+            status = "pending"
+        deadline = None
+        if months:
+            med = float(np.median(months))
+            deadline = (
+                date.fromisoformat(top.date) + timedelta(days=round(med * MONTH_DAYS))
+            ).isoformat()
+        rows.append(
+            Scenario(
+                lo=min(depths_i),
+                floor=floor,
+                ceiling=ceiling,
+                members=tuple(c.no for c in members),
+                months=months,
+                top_px=top.price,
+                status=status,
+                deadline=deadline,
+            )
+        )
+        floor = ceiling
+
+    return ScenarioBoard(
+        top_date=top.date,
+        top_px=top.price,
+        now_px=now,
+        now_dd=dd,
+        rows=tuple(rows),
+        total=len(bulls),
+        # 「熊没发生」= 顶后没跌过 20%。7 轮里一次都没有。
+        no_bear_precedent=sum(1 for c in bulls if abs(c.dn_ret or 0) <= 0.20),
+        as_of=lc.dates[-1],
     )
 
 
@@ -968,6 +1133,20 @@ class Lifecycle:
         no = len(self.cycles) + 1
         last = piv[-1]
         if last.kind == "L":
+            if self.close[-1] / last.price - 1 < ZONE_EPS:
+                # 价格还没离开低点 2% 的带子：这不是「底部初起」，是「就在低点上」。
+                # 把它当新周期起点会得到「底部初起 +0.0%」——下跌段的任何一天都成立。
+                # 它仍属于上一根顶之后的那条出清段；只有真反弹（>2%）才按新周期读。
+                prev_high = next((p for p in reversed(piv[:-1]) if p.kind == "H"), None)
+                prev_low = next((p for p in reversed(piv[:-1]) if p.kind == "L"), None)
+                if prev_high is not None and prev_low is not None and prev_low.index < prev_high.index:
+                    base = self._seg_mean(max(0, prev_low.index - 60), prev_low.index - 1) if prev_low.index >= 20 else None
+                    return Cycle(
+                        no=no,
+                        up=self._leg("up", prev_low, prev_high, baseline=base),
+                        dn=self._leg("down", prev_high, None),
+                    )
+                return None
             base = self._seg_mean(max(0, last.index - 60), last.index - 1) if last.index >= 20 else None
             return Cycle(no=no, up=self._leg("up", last, None, baseline=base), dn=None)
         # 最后一个转折点是 H：向上找最近的低点作为本轮起点
@@ -1000,8 +1179,8 @@ class Lifecycle:
             if i is None:
                 continue
             fwd = {
-                m: (float(self.close[min(i + int(round(m * 21)), self.last_index)] / self.close[i] - 1)
-                    if i + int(round(m * 21)) <= self.last_index else None)
+                m: (float(self.close[min(i + round(m * 21), self.last_index)] / self.close[i] - 1)
+                    if i + round(m * 21) <= self.last_index else None)
                 for m in HORIZONS
             }
             rows.append(TopRow(
@@ -1013,8 +1192,8 @@ class Lifecycle:
         if pos and pos.cycle.high is not None:
             i = pos.cycle.high.index
             fwd = {
-                m: (float(self.close[min(i + int(round(m * 21)), self.last_index)] / self.close[i] - 1)
-                    if i + int(round(m * 21)) <= self.last_index else None)
+                m: (float(self.close[min(i + round(m * 21), self.last_index)] / self.close[i] - 1)
+                    if i + round(m * 21) <= self.last_index else None)
                 for m in HORIZONS
             }
             rows.append(TopRow(
@@ -1319,6 +1498,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "speed_linkage": lc.speed_linkage.to_dict(),
         "precision": position_precision(lc, symbol, frame).to_dict(),
     }
+    board = scenario_board(lc)
+    payload["scenarios"] = board.to_dict() if board else None
 
     # 图谱只画最近 6 轮（色板 6 色），但统计用全部。把「没画的」显式列出来，
     # 否则图例从 #2 开始，读者会以为 1996-01 那轮不存在。

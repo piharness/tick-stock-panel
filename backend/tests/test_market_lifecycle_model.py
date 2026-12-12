@@ -238,6 +238,39 @@ def test_precision_reports_zone_confirmation_and_votes():
     assert prec.provisional is not None and prec.provisional["kind"] in ("high", "low")
 
 
+def test_scenario_board_partitions_history_and_marks_the_live_band():
+    """出路板：历史轮次被分档且无重无漏；当前回撤必须落在唯一一个「在场」档。"""
+    f = _frame(_two_bulls_then_decline())
+    lc = ml.Lifecycle("TEST", f, 0.25)
+    board = ml.scenario_board(lc)
+    assert board is not None
+    d = board.to_dict()
+    assert sum(r["n"] for r in d["rows"]) == d["total"]
+    assert abs(sum(r["share"] for r in d["rows"]) - 1) < 1e-6
+    live = [r for r in d["rows"] if r["status"] == "live"]
+    assert len(live) == 1
+    assert live[0]["floor"] <= abs(d["now_dd"]) <= live[0]["ceiling"]
+    for r in d["rows"]:
+        assert r["kill_px"] == pytest.approx(d["top_px"] * (1 - r["ceiling"]), abs=0.02)
+        # 分档按深度升序，证伪价也必须单调下降
+        assert r["kill_px"] <= d["top_px"]
+    assert d["next_down"] is not None and d["next_down"]["status"] != "dead"
+    assert d["next_up"]["precedent"] == 0
+
+
+def test_unconfirmed_final_low_stays_inside_the_down_leg():
+    """序列末尾的最低点没有 +θ 反弹确认，就只是「至今最低」——
+    把它当新周期起点会得到「底部初起 +0.0%」，下跌过程中的每天都成立。"""
+    prices = [100.0] * 5 + list(np.linspace(100, 200, 100)) + list(np.linspace(200, 100, 120))
+    lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
+    pos = lc.position
+    assert pos is not None
+    assert pos.phase == "decline"
+    assert pos.month_in_cycle > 1
+    assert pos.cycle.high is not None and pos.cycle.dn is not None
+    assert pos.to_dict()["drawdown"] is not None and pos.to_dict()["drawdown"] < -0.4
+
+
 def test_cycle_legs_are_the_single_source_of_returns():
     lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
     c = lc.cycles[0]
