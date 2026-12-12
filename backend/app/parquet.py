@@ -1,6 +1,8 @@
 """Polars parquet helpers."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -52,10 +54,29 @@ def scan_parquet_compat(source: Any, **kwargs: Any) -> pl.LazyFrame:
 def scan_daily_parquet(source: Any, **kwargs: Any) -> pl.LazyFrame:
     kwargs.setdefault("schema", DAILY_STORAGE_SCHEMA)
     kwargs.setdefault("cast_options", pl.ScanCastOptions(integer_cast="allow-float"))
-    return scan_parquet_compat(source, **kwargs)
+    # kline_daily 的月分区同样带 manifest.json（金级三表一起铺开），同一个坑。
+    return scan_parquet_compat(_parquet_glob_if_dir(source), **kwargs)
+
+
+def _parquet_glob_if_dir(source: Any) -> Any:
+    """目录 → `<dir>/**/*.parquet`；列表 / glob 字符串 / 单文件原样透传。
+
+    金级分区目录里除了 `part.parquet` 还有 `manifest.json`（2026-12-03 起随产物落盘），
+    `pl.scan_parquet(目录)` 见到混合扩展名会直接抛
+    `directory contained paths with different file extensions` —— 于是所有「把目录交给
+    scan」的读方一起坏掉（L1 cohort 的全量 panel、回测矩阵各一条现场）。
+    manifest 是**自证**，不是数据；列清单只在 parquet footer 里。
+
+    只对**存在的目录**改写，不做逐文件 stat（挂载盘上那是 5000 次 RPC）。
+    """
+    if isinstance(source, (str, os.PathLike)):
+        path = Path(source)
+        if path.is_dir():
+            return str(path / "**" / "*.parquet")
+    return source
 
 
 def scan_enriched_parquet(source: Any, **kwargs: Any) -> pl.LazyFrame:
     kwargs.setdefault("schema", ENRICHED_STORAGE_SCHEMA)
     kwargs.setdefault("cast_options", pl.ScanCastOptions(integer_cast="allow-float"))
-    return scan_parquet_compat(source, **kwargs)
+    return scan_parquet_compat(_parquet_glob_if_dir(source), **kwargs)

@@ -730,8 +730,12 @@ def load_market_data_matrix_from_parquet(
         pa.schema([("date", pa.date32())]),
         flavor="hive",
     )
+    # 把目录直接交给 `pads.dataset()` 会把分区里的 `manifest.json`（2026-12-03 起随
+    # 产物落盘）也当成数据文件，schema 推导当场报 `Parquet magic bytes not found`。
+    # `exclude_invalid_files=True` 能绕过，但会把**真的损坏**的 part.parquet 一起吞掉，
+    # 那是静默丢数据；所以这里显式列文件，只认 part.parquet 与扁平布局的 *.parquet。
     dataset = pads.dataset(
-        str(root),
+        _matrix_parquet_files(root),
         format="parquet",
         partitioning=partitioning,
     )
@@ -1579,6 +1583,23 @@ def _partition_fingerprints(
             digest.update(int(stat.st_mtime_ns).to_bytes(8, "little", signed=False))
         result[partition_date.isoformat()] = digest.hexdigest()
     return result
+
+
+def _matrix_parquet_files(root: Path) -> list[str]:
+    """矩阵要读的 parquet 文件清单：日分区 `part.parquet` + 扁平布局的 `*.parquet`。
+
+    只读目录项、不逐文件 stat（挂载盘上 5300 次 stat ≈ 5s）；分区里除数据之外的东西
+    （`manifest.json` 这类自证文件）一律不列。
+    """
+    files: list[str] = []
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_dir():
+                if entry.name.startswith("date="):
+                    files.append(str(Path(entry.path) / "part.parquet"))
+            elif entry.name.endswith(".parquet"):
+                files.append(entry.path)
+    return sorted(files)
 
 
 def _partition_date_bounds(root: Path) -> tuple[date | None, date | None]:

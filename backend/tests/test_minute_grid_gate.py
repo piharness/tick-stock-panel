@@ -92,7 +92,11 @@ def test_phantom_1300_is_quarantined_not_stored(tmp_path, monkeypatch):
     assert written == 0
     assert stored.height == 2
     assert "13:00" not in {t.strftime("%H:%M") for t in stored["datetime"].dt.time()}
-    assert sorted(p.name for p in out.parent.iterdir()) == ["part.parquet"]
+    # 分区里只允许「数据 + 自证」两种文件：manifest.json 是金级资产随产物写的
+    # （2026-12-03 起），除此之外不许有隔离件、.tmp 或第二条数据文件。
+    names = {p.name for p in out.parent.iterdir()}
+    assert names <= {"part.parquet", "manifest.json"}, names
+    assert "part.parquet" in names
 
     files = _quarantine_files(tmp_path)
     assert len(files) == 1 and files[0].name.endswith("-postclose.json")

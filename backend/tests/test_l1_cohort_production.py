@@ -210,9 +210,21 @@ def test_candidates_calendar_is_not_the_panel(l1) -> None:
     裁剪后 panel 的最后一天恒等于 `as_of`。若用 `dates[-1]` 判断，非最新的
     as_of 会被写成 `entry_date=None`，而最新的 as_of 会永远报「次日未落盘」——
     两条都是把真实告警变成常量。
+
+    两端日期从**数据边界**取，不写死：原来把 `2026-11-13` 当成「最新分区」，
+    11-16 回补落盘后 `entry_date` 从 `None` 变成 `2026-11-16`，测试恒红。
+    那不是在测日历，是在测「有没有跟着数据改日期」。
     """
-    cases = {"2026-11-11": ("2026-11-12", False, True),
-             "2026-11-13": (None, True, False)}
+    from app.decision import bars
+
+    latest = bars.latest_session(DATA, bars.STOCK_ENRICHED)
+    assert latest is not None, "缺 enriched 分区，无法确定数据边界"
+    prev, _files = l1._window(DATA, latest, 2)   # 窗口 2 天 = [prev, latest]
+    assert prev < latest
+
+    # 上一交易日：次日已落盘 ⇒ entry_date=最新；且它自己不是最新分区
+    # 最新分区：没有次日 ⇒ entry_date=None + 「次日分区尚未落盘」
+    cases = {prev: (latest, False, True), latest: (None, True, False)}
     for as_of, (entry, next_warning, stale_warning) in cases.items():
         out = l1.candidates(DATA, as_of)
         assert out["entry_date"] == entry, (
