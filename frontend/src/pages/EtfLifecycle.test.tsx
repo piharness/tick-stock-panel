@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * ETF 生命周期页的结构测试 —— 只钉住四件容易回退的事：
- *   1) 表格的标的数 == 后端给的 items（页面不做二次过滤，红利/银行的剔除在产出脚本里）；
+ * ETF 生命周期页的结构测试 —— 只钉住五件容易回退的事：
+ *   1) 表格默认按流动性 ≥5000 万过滤（交易视图），切「全部」才见全集；
+ *      红利/银行/现金理财的剔除仍在产出脚本里，页面不做结构过滤；
  *   2) 当前不是「上行」时，判定条必须说「今天不该止盈」；
  *   3) 点行是「选中」而不是弹窗：右侧卡出位置读数与前十大重仓；
  *   4) 重仓股是第二个可点对象，点它打开的是个股（symbol 是股票代码）。
@@ -36,7 +37,7 @@ const ITEMS = [
     amount: 9e8,
     holdings: { codes: ['601899.SH', '603993.SH'], names: ['紫金矿业', '洛阳钼业'] },
   }),
-  item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad' }),
+  item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad', amount: 1.2e8 }),
 ]
 
 function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
@@ -98,13 +99,17 @@ afterEach(() => {
   mockPayload = payload()
 })
 
-it('表格渲染后端给的全部底部形成标的，并带主题/成交额/收盘价', async () => {
+it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', async () => {
   await render()
-  const rows = host.querySelectorAll('tbody tr')
-  expect(rows.length).toBe(3)
-  expect(host.textContent).toContain('VRETF银华')
+  // VRETF银华 900 万 < 5000 万：默认不可见
+  expect(host.textContent).not.toContain('VRETF银华')
+  expect(host.querySelectorAll('tbody tr').length).toBe(2)
   expect(host.textContent).toContain('有色金属')
   expect(host.textContent).toContain('2.80亿')
+  const all = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '全部' && b.closest('th') === null)
+  await act(async () => { (all as HTMLElement).click() })
+  expect(host.textContent).toContain('VRETF银华')
+  expect(host.querySelectorAll('tbody tr').length).toBe(3)
 })
 
 it('当前不是上行时，判定条说「今天不该止盈」', async () => {
@@ -128,11 +133,11 @@ it('表头可排序：成交额首次点击按从大到小，再点翻转', asyn
   const head = Array.from(host.querySelectorAll('thead button')).find(b => b.textContent?.includes('成交额'))
   expect(head).toBeTruthy()
   const firstSymbol = () => host.querySelector('tbody tr td')?.textContent ?? ''
-  expect(firstSymbol()).toBe('159786.SZ')     // 默认按距低点升序
+  expect(firstSymbol()).toBe('560990.SH')     // 默认池（≥5000万）按距低点升序
   await act(async () => { (head as HTMLElement).click() })
   expect(firstSymbol()).toBe('512400.SH')     // 成交额 9 亿最大
   await act(async () => { (head as HTMLElement).click() })
-  expect(firstSymbol()).toBe('159786.SZ')     // 翻转为升序，0.09 亿最小
+  expect(firstSymbol()).toBe('560990.SH')     // 翻转为升序，2.8 亿是池内最小
 })
 
 it('重仓股可点，打开的是个股 symbol', async () => {

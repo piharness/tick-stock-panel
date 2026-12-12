@@ -58,6 +58,16 @@ const STATE_ORDER = ['bottom_forming', 'downtrend', 'range', 'top_forming', 'upt
 /** 首次点某列时的方向：金额/价格/涨幅默认从大到小，其余从「近到远」升序。 */
 const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc' }
 
+/** 流动性档位。默认 ≥5000 万：单笔 60 万约占日成交 1.2%，限价单可接受；
+ *  低于这个量级的 ETF 价差常有 10–50bp，会击穿止盈研究 2bp 的成本假设。
+ *  无当日成交额（amount=null）视为「无法验证流动性」，同样排除 —— 判不了不写成已满足。 */
+const LIQ_TIERS = [
+  { key: '0', label: '全部' },
+  { key: '3e7', label: '≥3000万' },
+  { key: '5e7', label: '≥5000万' },
+  { key: '1e8', label: '≥1亿' },
+] as const
+
 /** 五态是互斥类别，用 cat1–6；红绿只给价格。 */
 const STATE_TONE: Record<string, CatTone> = {
   bottom_forming: 2, downtrend: 3, range: 6, top_forming: 4, uptrend: 1,
@@ -293,6 +303,8 @@ export function EtfLifecycle() {
   const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
   const [tab, setTab] = useState<TabKey>(tabFromHash)
   const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
+  /** 流动性下限（元）。0 = 不过滤。只作用于距底部这个交易视图；状态全景保持结构全集。 */
+  const [liq, setLiq] = useState(5e7)
   const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'dist_from_low', dir: 'asc' })
   const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
@@ -305,7 +317,18 @@ export function EtfLifecycle() {
   }, [])
 
   const items = data?.items ?? []
+  /** 交易视图的候选池：先过流动性，再分状态。counts、表格、右卡都用这一份。 */
+  const liquid = useMemo(() => (liq <= 0 ? items
+    : items.filter(it => it.amount != null && it.amount >= liq)), [items, liq])
   const byState = useMemo(() => {
+    const map: Record<string, EtfLifecycleItem[]> = {}
+    for (const it of liquid) (map[it.state] ??= []).push(it)
+    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
+    return map
+  }, [liquid])
+
+  /** 状态全景（结构视图）的代表标的：不受流动性筛选影响，与 distribution 同一口径。 */
+  const byStateAll = useMemo(() => {
     const map: Record<string, EtfLifecycleItem[]> = {}
     for (const it of items) (map[it.state] ??= []).push(it)
     for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
@@ -317,14 +340,18 @@ export function EtfLifecycle() {
     { key: 'down' as const, label: '下行', count: byState.downtrend?.length ?? 0 },
     { key: 'top' as const, label: '顶部形成', count: byState.top_forming?.length ?? 0 },
     { key: 'up' as const, label: '上行', count: byState.uptrend?.length ?? 0 },
-    { key: 'all' as const, label: '全部', count: items.length },
-  ], [byState, items.length])
+    { key: 'all' as const, label: '全部', count: liquid.length },
+  ], [byState, liquid.length])
+
+  const liqItems = useMemo(() => LIQ_TIERS.map(t => ({
+    key: t.key as string, label: t.label,
+  })), [])
 
   const visible = useMemo(() => {
     const key = { bottom: 'bottom_forming', down: 'downtrend', top: 'top_forming', up: 'uptrend' } as const
-    if (filter === 'all') return items
+    if (filter === 'all') return liquid
     return byState[key[filter]] ?? []
-  }, [filter, items, byState])
+  }, [filter, liquid, byState])
 
   const onSort = (k: SortKey) =>
     setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
@@ -434,14 +461,18 @@ export function EtfLifecycle() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
                 <Segmented items={segItems} value={filter} onChange={setFilter} size="sm" />
-                <span className="flex items-center gap-1 text-[10px] text-secondary">
-                  <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] text-secondary">成交额</span>
+                  <Segmented items={liqItems} value={String(liq)} onChange={v => setLiq(Number(v))} size="sm" />
+                  <span className="flex items-center gap-1 text-[10px] text-secondary">
+                    <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
+                  </span>
+                </div>
               </div>
               {sorted.length
                 ? <Table rows={sorted} selected={selected?.symbol ?? null} onSelect={setSelected}
                     sort={sort} onSort={onSort} />
-                : <Empty text="这一档今天没有标的" />}
+                : <Empty text={liq <= 0 ? '这一档今天没有标的' : '这一档没有达标流动性的标的'} />}
             </Panel>
 
             <aside className="lg:sticky lg:top-[calc(var(--tf-header-h)+16px)] lg:self-start">
@@ -465,7 +496,7 @@ export function EtfLifecycle() {
               {(['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend'] as const).map(k => {
                 const n = dist[k] ?? 0
                 const ratio = items.length ? n / items.length : 0
-                const top = (byState[k] ?? []).slice(0, 3)
+                const top = (byStateAll[k] ?? []).slice(0, 3)
                 return (
                   <div key={k} className="rounded-card border border-border bg-surface/70 p-3">
                     <div className="flex items-center justify-between">
