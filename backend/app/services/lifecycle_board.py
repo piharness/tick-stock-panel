@@ -40,8 +40,10 @@ BOARD_SYMBOLS: tuple[str, ...] = (
 )
 #: 页面顶栏能选的阈值（20 / 22.5 / 25 / 27.5 / 30）。
 BOARD_THRESHOLDS: tuple[float, ...] = (0.20, 0.225, 0.25, 0.275, 0.30)
-#: payload 结构变了就 +1，旧文件自动作废（不要靠 mtime 猜）。
-SCHEMA_VERSION = 1
+#: payload / 条目结构变了就 +1，旧文件自动作废（不要靠 mtime 猜）。
+#: v2：条目 `inputs` 增加 `code`（口径代码的 stat），否则「改了逻辑没改数据」时面板会
+#: 带着旧口径服务到第二天。
+SCHEMA_VERSION = 2
 
 _FILE_NAME = "lifecycle_board.json"
 _LOCK = threading.Lock()
@@ -73,6 +75,23 @@ def file_stamp(data_dir: Path, symbol: str) -> list[int] | None:
     except OSError:
         return None
     return [st.st_mtime_ns, st.st_size]
+
+
+def code_stamp() -> list[int]:
+    """口径代码的 stat 指纹：面板数字是这两个文件的函数，改代码就该整块作废。
+
+    只比 index parquet 时有一个盲区：**逻辑改了、数据没变**，面板会带着旧口径继续
+    服务到第二天（部署在盘中或盘前的窗口越长，越像「上次的结论还在这」）。两个 stat
+    换掉这个窗口，代价 2ms。
+    """
+    stamp: list[int] = []
+    for name in ("lifecycle_board.py", "market_lifecycle.py"):
+        try:
+            st = (Path(__file__).parent / name).stat()
+        except OSError:
+            return []
+        stamp.extend([st.st_mtime_ns, st.st_size])
+    return stamp
 
 
 def _memo_key(path: Path) -> tuple[str, int, int] | None:
@@ -117,6 +136,7 @@ def lookup(data_dir: Path, symbol: str, peer: str, threshold: float) -> dict | N
     want = {
         "symbol": file_stamp(data_dir, symbol),
         "peer": file_stamp(data_dir, peer),
+        "code": code_stamp(),
     }
     if any(v is None for v in want.values()) or entry.get("inputs") != want:
         return None
@@ -178,6 +198,7 @@ def build(data_dir: Path) -> dict:
                 "inputs": {
                     "symbol": file_stamp(Path(data_dir), symbol),
                     "peer": file_stamp(Path(data_dir), peer),
+                    "code": code_stamp(),
                 },
                 "payload": stored,
             }

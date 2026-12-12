@@ -1586,17 +1586,26 @@ def _partition_fingerprints(
 
 
 def _matrix_parquet_files(root: Path) -> list[str]:
-    """矩阵要读的 parquet 文件清单：日分区 `part.parquet` + 扁平布局的 `*.parquet`。
+    """矩阵要读的 parquet 文件清单：分区内**所有** `*.parquet` + 扁平布局的 `*.parquet`。
 
-    只读目录项、不逐文件 stat（挂载盘上 5300 次 stat ≈ 5s）；分区里除数据之外的东西
-    （`manifest.json` 这类自证文件）一律不列。
+    为什么不用 `pads.dataset(目录)`：金级分区里还有 `manifest.json`（2026-12-03 起随产物
+    落盘），pyarrow 会把它当数据文件，schema 推导当场报 `Parquet magic bytes not found`。
+
+    为什么也不写死 `part.parquet`：`kline_daily` 的月分区里是老格式
+    `part-stream-N.parquet`（实测 242 个分区没有 `part.parquet`）。写死名字会在换成
+    月表时**静默少读**那些分片——「少读一份」比「多读一份」危险得多。
+
+    逐分区 `os.scandir` 取全部 `.parquet`：5329 个分区实测 0.29s，比 pyarrow 自己
+    发现（1.7s）快，又保留了它的语义（多个分片 / 扁平布局都要）。
     """
     files: list[str] = []
     with os.scandir(root) as entries:
         for entry in entries:
             if entry.is_dir():
-                if entry.name.startswith("date="):
-                    files.append(str(Path(entry.path) / "part.parquet"))
+                if not entry.name.startswith("date="):
+                    continue
+                with os.scandir(entry.path) as parts:
+                    files.extend(p.path for p in parts if p.name.endswith(".parquet"))
             elif entry.name.endswith(".parquet"):
                 files.append(entry.path)
     return sorted(files)
