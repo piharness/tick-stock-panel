@@ -85,7 +85,13 @@ def repo(tmp_path: Path):
     _reset_caches()
 
 
-def _wait_until(pred, timeout: float = 3.0) -> bool:
+def _wait_until(pred, timeout: float = 5.0) -> bool:
+    """等后台线程做成一件事。
+
+    默认 5s 而不是 3s：这些都是「等另一个线程启动/落盘」的断言，全量回归时机器被
+    十几条任务压着，线程调度 3 秒不够（2026-12-12 现场）。谓词本身仍然必须成立，
+    放宽的只是「等多久」。
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if pred():
@@ -158,11 +164,15 @@ def test_expired_serves_stale_immediately_then_refreshes_in_background(repo, mon
 
     real = sector_rotation._compute
     gate = threading.Event()
+    entered = threading.Event()
     calls: list[int] = []
 
     def slow(repo_, data_dir_, args):
         calls.append(1)
-        assert gate.wait(3.0)
+        entered.set()
+        # 这里**不能断言**：线程里抛 AssertionError 只会在主线程看不见的地方炸，
+        # 而「3 秒内必须进到 _compute」在负载下本来就不保证。改成主线程等 entered。
+        gate.wait(10.0)
         return real(repo_, data_dir_, args)
 
     monkeypatch.setattr(sector_rotation, "_compute", slow)
@@ -175,6 +185,7 @@ def test_expired_serves_stale_immediately_then_refreshes_in_background(repo, mon
     assert elapsed < 0.2, "过期不是阻塞点：刷新必须在后台"
     assert stale["stale"] is True, "超过 TTL 的结论必须自报陈旧"
     assert _wait_until(lambda: len(calls) == 1), "旧值返回的同时要把刷新丢到后台"
+    assert entered.is_set(), "后台刷新必须真的进到 _compute（而不是被 gate 挡在门外）"
 
     gate.set()
     assert _wait_until(

@@ -413,12 +413,14 @@ def _replay_equity(
     })
 
     def run(slots: int, hold: int, ev_set: pd.DataFrame, capital: float):
-        pf.SLOTS, pf.HOLD = slots, hold
-        return LR.replay_joint(
-            ev_set, sessions, prices, sym_mat, div_r=bond_r, div_tgt=tgt, cash_r=cash_r,
-            use_div=True, start=start, allow_open=allow_open, entry_mode="close",
-            init=capital,
-        )
+        # 用上下文管理器改全局：跑完必须还原，否则同进程的后续调用方会继承 3 格/30 日
+        # （2026-12-12 实证：test_etf_prereg_forward 之后 test_etf_watch_portfolio 只开 3 格）。
+        with pf.use_slots(slots, hold):
+            return LR.replay_joint(
+                ev_set, sessions, prices, sym_mat, div_r=bond_r, div_tgt=tgt, cash_r=cash_r,
+                use_div=True, start=start, allow_open=allow_open, entry_mode="close",
+                init=capital,
+            )
 
     if config == "all20":
         res = run(SLOTS, HOLD_SAT, ev, init)

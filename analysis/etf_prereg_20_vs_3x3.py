@@ -87,10 +87,12 @@ def main() -> None:
     prices = X.price_frame(d, {str(s) for s in sym.stack().dropna().unique()} | {"511010.SH"})
 
     def _run(slots: int, hold: int, ev_set: pd.DataFrame, init: float, start_t) -> dict:
-        pf.SLOTS, pf.HOLD = slots, hold
-        return LR.replay_joint(ev_set, sessions, prices, sym, div_r=bond_r, div_tgt=tgt,
-                               cash_r=cash_r, use_div=True, start=start_t,
-                               allow_open=False, entry_mode="close", init=init)
+        # 复用 pf.use_slots：这两条臂（全 20 日 / 3+3）改的是模块全局，必须还原，
+        # 否则同进程后续调用方会继承 3 格（2026-12-12 test_etf_prereg_forward 现场）。
+        with pf.use_slots(slots, hold):
+            return LR.replay_joint(ev_set, sessions, prices, sym, div_r=bond_r, div_tgt=tgt,
+                                   cash_r=cash_r, use_div=True, start=start_t,
+                                   allow_open=False, entry_mode="close", init=init)
 
     def _entry_date(t) -> str | None:
         i = sess_pos.get(pd.Timestamp(t))

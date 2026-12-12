@@ -70,6 +70,22 @@ def _wait_cache_results(tmp_path, want_ids, timeout=8.0) -> dict:
     return (strategy_cache.read_cache(tmp_path) or {}).get("results") or {}
 
 
+def _wait_run_timings(tmp_path, want_ids, timeout=8.0) -> dict:
+    """等耗时落盘，别等缓存——两者不是同一时刻。
+
+    `run_all` 的后台收尾顺序是：逐策略增量写缓存 → 聚合写缓存 → `record_run_timings`。
+    所以「三只都在缓存里」成立时，timings 可能还没写。原来拿到缓存就立刻读 timings，
+    在慢盘/负载下必然读到空表（2026-12-12 全量回归里稳定复现）。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        timings = strategy_run_queue.load_run_timings(tmp_path)
+        if all(i in timings for i in want_ids):
+            return timings
+        time.sleep(0.05)
+    return strategy_run_queue.load_run_timings(tmp_path)
+
+
 @pytest.fixture()
 def fast_first_return(monkeypatch):
     monkeypatch.setattr(settings, "strategy_run_all_first_return_s", 0.4)
@@ -105,7 +121,7 @@ def test_run_all_returns_fast_first_then_background_fills_cache(
     assert all(r.get("computed_at") for r in results.values())
 
     # 耗时已记录 → 下次按耗时升序 (快策略先算)
-    timings = strategy_run_queue.load_run_timings(tmp_path)
+    timings = _wait_run_timings(tmp_path, ["fast_a", "fast_b", "slow_c"])
     assert set(timings) == {"fast_a", "fast_b", "slow_c"}
     assert timings["slow_c"] > timings["fast_a"]
 

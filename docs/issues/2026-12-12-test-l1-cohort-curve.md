@@ -50,10 +50,10 @@ pytest backend/tests/test_l1_cohort_curve.py  →  18 passed（原 12 passed / 6
 
 ## 5 相关后续（同一批全量回归里剩下的）
 
-| 编号 | 内容 | 位置 |
-| --- | --- | --- |
-| ③ | 研究脚本改 `etf_watch_portfolio` 的模块级常量不还原，污染后跑的测试 | `analysis/etf_prereg_forward.py:416` |
-| ④ | 两条时序测试：一条在 timings 落盘前就读它；一条 3s 等待在负载下超时 | `test_screener_run_all_progressive` / `test_sector_rotation_derived` |
+| 编号 | 内容 | 位置 | 状态 |
+| --- | --- | --- | --- |
+| ③ | 研究脚本改 `etf_watch_portfolio` 的模块级常量不还原，污染后跑的测试 | `analysis/etf_prereg_forward.py:416`、`etf_prereg_20_vs_3x3.py:90` | **已修**（2026-12-12）：`pf.use_slots()` 上下文管理器，退出还原 |
+| ④ | 两条时序测试：一条在 timings 落盘前就读它；一条在工作线程里用固定 3s 超时断言 | `test_screener_run_all_progressive` / `test_sector_rotation_derived` | **已修**：前者等 `record_run_timings` 真的落盘（`_wait_run_timings`）；后者改成工作线程置 `entered` 事件、主线程等待，`_wait_until` 默认 3s→5s |
 
 另有一条与本次无关的既有红：`test_matrix_etf_share_fields`（`change_pct` 字段解析，
 矩阵改动前后同一条消息）。

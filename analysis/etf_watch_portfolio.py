@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -43,6 +44,32 @@ HOLD = 20
 COST = 0.0006          # 每边 6bp
 SLOTS = 6
 INIT = 1_000_000.0
+
+
+@contextmanager
+def use_slots(slots: int, hold: int | None = None):
+    """临时改 `SLOTS` / `HOLD`，**退出时还原**。
+
+    这两个量是 `replay` 与 `etf_watch_leg2_rule.replay_joint` 在调用时读的模块全局，
+    研究脚本直接 `pf.SLOTS = 3` 就会泄漏给同进程的其它调用方。2026-12-12 现场：
+    `test_etf_prereg_forward` 跑完把 `SLOTS=3` 留在模块上，后面的
+    `test_etf_watch_portfolio::test_six_slots_never_uses_more_than_six_slots_of_capital`
+    只开了 3 格、成交从 6 笔变 3 笔——顺序不同结果就不同。
+
+    所以脚本里**不要再手写赋值**，用这个：
+
+        with pf.use_slots(3, HOLD_CORE):
+            ...
+    """
+    global SLOTS, HOLD
+    old = (SLOTS, HOLD)
+    SLOTS = int(slots)
+    if hold is not None:
+        HOLD = int(hold)
+    try:
+        yield
+    finally:
+        SLOTS, HOLD = old
 
 
 def vol20(px: pd.DataFrame) -> pd.Series:
