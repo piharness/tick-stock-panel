@@ -5527,7 +5527,8 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
-  lifecycle: () => request<LifecyclePayload>('/api/lifecycle'),
+  lifecycle: (threshold?: number) =>
+    request<LifecyclePayload>(`/api/lifecycle${threshold != null ? `?threshold=${threshold}` : ''}`),
   regimeLatest: () => request<{ row: RegimeRow | null }>('/api/regime/latest'),
   /** 参照系：各指标历史分位 + 同类日子的次日表现 */
   regimeContext: (window?: number) =>

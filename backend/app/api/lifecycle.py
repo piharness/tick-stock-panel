@@ -17,6 +17,12 @@ def lifecycle(
     request: Request,
     symbol: str = Query("000001.SH", description="主指数"),
     peer: str = Query("000905.SH", description="对照指数"),
+    threshold: float = Query(
+        market_lifecycle.DEFAULT_THRESHOLD,
+        ge=0.10,
+        le=0.50,
+        description="ZigZag 反转阈值。改它等于改「多大跌幅算一轮熊」，不只是改灵敏度",
+    ),
 ):
     data_dir = request.app.state.repo.store.data_dir
-    return market_lifecycle.build(data_dir, symbol=symbol, peer=peer)
+    return market_lifecycle.build(data_dir, symbol=symbol, peer=peer, threshold=threshold)

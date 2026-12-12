@@ -22,7 +22,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
-import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button } from '@/components/ui'
+import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented } from '@/components/ui'
 import { cn } from '@/lib/cn'
 
 const pct = (v: number | null | undefined, d = 1) =>
@@ -304,7 +304,14 @@ function AnalogList({
 
 export function Lifecycle() {
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: QK.lifecycle, queryFn: () => api.lifecycle(), staleTime: 5 * 60 * 1000 })
+  // 阈值不是灵敏度，是「多大跌幅算一轮熊」。改它整页结论都会换。
+  const [thr, setThr] = useState('25')
+  const thrVal = Number(thr) / 100
+  const q = useQuery({
+    queryKey: [...QK.lifecycle, thrVal],
+    queryFn: () => api.lifecycle(thrVal),
+    staleTime: 5 * 60 * 1000,
+  })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
 
@@ -385,9 +392,17 @@ export function Lifecycle() {
         </>
       )}
       actions={(
-        <Button icon={RefreshCw} variant="outline" onClick={() => { void qc.invalidateQueries({ queryKey: QK.lifecycle }) }}>
-          <span className={cn(q.isFetching && 'animate-pulse')}>刷新</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Segmented
+            size="sm"
+            value={thr}
+            onChange={setThr}
+            items={['20', '22.5', '25', '27.5', '30'].map(k => ({ key: k, label: `${k}%` }))}
+          />
+          <Button icon={RefreshCw} variant="outline" onClick={() => { void qc.invalidateQueries({ queryKey: QK.lifecycle }) }}>
+            <span className={cn(q.isFetching && 'animate-pulse')}>刷新</span>
+          </Button>
+        </div>
       )}
     >
       {cur && (
@@ -432,6 +447,14 @@ export function Lifecycle() {
               : `刚从 ${cur.low} 的 ${cur.low_px.toFixed(0)} 起涨 ${pct(cur.gain_from_low)}，仅 ${cur.month_in_cycle.toFixed(1)} 个月。
                  寿命进度 ${progressPct}：底部确认不等于底部安全。`}
           </Callout>
+          {(cur.progress ?? 0) > 2 && (
+            <Callout tone="warn" className="mt-2" title="这个阈值把两轮并成了一轮">
+              本轮已 {cur.month_in_cycle.toFixed(0)} 个月，是中位寿命的 {(cur.progress ?? 0).toFixed(1)} 倍；
+              因为上行段内那次 {pct(cur.up_max_dd)} 的回撤（{cur.up_max_dd_at}）低于当前
+              {Math.round(d.threshold * 100)}% 的确认线，它被当成牛市中的回调，而不是一轮熊。
+              历史上没有一轮牛市走过这么久——这个起点不是「更严格」，是「少了一次熊」。
+            </Callout>
+          )}
         </Panel>
       )}
 
@@ -447,10 +470,12 @@ export function Lifecycle() {
             {
               label: '起点区间',
               value: d.precision.zone
-                ? `${d.precision.zone.months_from_zone_end.toFixed(0)}–${d.precision.zone.months_from_low.toFixed(0)} 月`
+                ? (d.precision.zone.start === d.precision.zone.end
+                  ? `${d.precision.zone.months_from_low.toFixed(0)} 月`
+                  : `${d.precision.zone.months_from_zone_end.toFixed(0)}–${d.precision.zone.months_from_low.toFixed(0)} 月`)
                 : '—',
               sub: d.precision.zone
-                ? `${d.precision.zone.start} ~ ${d.precision.zone.end} · ${d.precision.zone.days} 个交易日贴住低点`
+                ? `${d.precision.zone.start}${d.precision.zone.start === d.precision.zone.end ? '' : ` ~ ${d.precision.zone.end}`} · ${d.precision.zone.days} 个交易日贴住低点`
                 : '无',
             },
             {
