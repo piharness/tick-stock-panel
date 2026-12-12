@@ -928,6 +928,114 @@ export interface RegimeContext {
   analogs: Record<string, RegimeContextAnalog>
 }
 
+export interface LifecyclePivotRow {
+  date: string
+  kind: 'L' | 'H'
+  price: number
+}
+
+export interface LifecycleCycleRow {
+  no: number
+  low: string
+  low_px: number
+  high: string
+  high_px: number
+  next_low: string | null
+  next_low_px: number | null
+  up_months: number
+  up_ret: number
+  dn_months: number | null
+  dn_ret: number | null
+  up_speed: number
+  dn_speed: number | null
+  complete: boolean
+  full_bull: boolean
+  regime: 'quick' | 'slow' | 'rebound'
+}
+
+export interface LifecycleCurrent {
+  cycle_no: number
+  phase: 'decline' | 'rally'
+  phase_label: string
+  low: string
+  low_px: number
+  high: string | null
+  high_px: number | null
+  now: string
+  now_px: number
+  up_months: number | null
+  up_ret: number | null
+  since_top_months: number | null
+  drawdown: number | null
+  month_in_cycle: number
+  gain_from_low: number
+  progress: number | null
+  median_cycle_months: number | null
+}
+
+export interface LifecycleAfterTop {
+  top: string
+  top_px: number
+  current?: boolean
+  t1: number | null
+  t3: number | null
+  t6: number | null
+  t12: number | null
+  to_bottom: number | null
+  bottom_months: number | null
+}
+
+export interface LifecycleAnalog {
+  top: string
+  up_months: number
+  up_ret: number
+  dn_ret: number
+  dn_months: number
+  score: number
+}
+
+export interface LifecycleCurve {
+  label: string
+  up: number
+  dn: number | null
+  current: boolean
+  t: number[]
+  m: number[]
+}
+
+export interface LifecyclePhase {
+  n: number
+  up: { months_median: number | null; months_min: number | null; months_max: number | null; ret_median: number | null }
+  down: {
+    months_median: number | null; months_min: number | null; months_max: number | null
+    ret_median: number | null; ret_worst: number | null
+  }
+}
+
+export interface LifecyclePeer {
+  name: string
+  current: LifecycleCurrent | null
+  last_cycle: LifecycleCycleRow | null
+  cycles: number
+}
+
+export interface LifecyclePayload {
+  available: boolean
+  reason?: string
+  as_of: string
+  symbol: string
+  name: string
+  threshold: number
+  current: LifecycleCurrent
+  cycles: LifecycleCycleRow[]
+  phase: LifecyclePhase
+  after_top: LifecycleAfterTop[]
+  analogs: LifecycleAnalog[]
+  curves: LifecycleCurve[]
+  thresholds: Record<string, { cycles: number; bulls: number; bull_months_median: number | null }>
+  peer: LifecyclePeer | null
+}
+
 export interface RegimeRow {
   date: string
   state: RegimeState
@@ -5305,6 +5413,7 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
+  lifecycle: () => request<LifecyclePayload>('/api/lifecycle'),
   regimeLatest: () => request<{ row: RegimeRow | null }>('/api/regime/latest'),
   /** 参照系：各指标历史分位 + 同类日子的次日表现 */
   regimeContext: (window?: number) =>

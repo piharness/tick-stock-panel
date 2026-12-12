@@ -34,17 +34,24 @@ def load(sym):
 
 
 def zigzag(c, thr=0.25):
+    """未定方向时同时跟最高与最低。只跟一个 ext 会让「从底部起涨」读成先跌后涨：
+    从 100 涨到 200 的过程里 ext 每天被抬高，c > ext*1.25 永远不成立。"""
     piv, trend, ext_i, ext = [], 0, 0, c[0]
+    lo = hi = float(c[0])
+    lo_i = hi_i = 0
     for i in range(1, len(c)):
         if trend == 0:
-            if c[i] > ext * (1 + thr):
+            if c[i] > lo * (1 + thr):
+                piv.append((lo_i, "L", lo))
                 trend, ext_i, ext = 1, i, c[i]
-                piv.append((0, "L", c[0]))
-            elif c[i] < ext * (1 - thr):
+            elif c[i] < hi * (1 - thr):
+                piv.append((hi_i, "H", hi))
                 trend, ext_i, ext = -1, i, c[i]
-                piv.append((0, "H", c[0]))
-            elif c[i] > ext:
-                ext, ext_i = c[i], i
+            else:
+                if c[i] < lo:
+                    lo, lo_i = c[i], i
+                if c[i] > hi:
+                    hi, hi_i = c[i], i
         elif trend == 1:
             if c[i] > ext:
                 ext, ext_i = c[i], i

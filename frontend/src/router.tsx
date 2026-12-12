@@ -24,6 +24,7 @@ const Indices = lazy(() => import('./pages/Indices').then(m => ({ default: m.Ind
 const Branding = lazy(() => import('./pages/Branding').then(m => ({ default: m.Branding })))
 const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
 const Regime = lazy(() => import('./pages/Regime').then(m => ({ default: m.Regime })))
+const Lifecycle = lazy(() => import('./pages/Lifecycle').then(m => ({ default: m.Lifecycle })))
 const Decision = lazy(() => import('./pages/Decision').then(m => ({ default: m.Decision })))
 // 2026-12-03 归档：/handbook 与 /library 并入 /etf-intraday，两个 lazy import 已移除。
 // 2026-12-03 归档：/common-sense（市场常识）整页删除，lazy import 已移除。
@@ -60,6 +61,7 @@ const CORE_ROUTE_PATHS = new Set([
   '/position-art',
   '/indices',
   '/regime',
+  '/lifecycle',
   '/branding',
   '/settings',
   '/dev',
@@ -169,6 +171,7 @@ export const router = createBrowserRouter([
       { path: 'data', element: <Data /> },
       { path: 'indices', element: <Indices /> },
     { path: 'regime', element: <Regime /> },
+    { path: 'lifecycle', element: <Lifecycle /> },
     { path: 'decisions', element: <Decision /> },
     // 2026-12-03 归档：两页并入 /etf-intraday，旧链接重定向到对应锚点。
     { path: 'handbook', element: <Navigate to="/etf-intraday#today" replace /> },

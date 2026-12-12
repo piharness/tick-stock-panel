@@ -151,6 +151,14 @@ export const IconRegime = make(
   </>,
 )
 
+/** 生命周期 — 一轮完整轮回的轮廓: 起涨、见顶、出清、再起 */
+export const IconLifecycle = make(
+  <>
+    <path d="M3 18.5L7 9.5L10.5 14L14.5 5L18 12.5L21 10" />
+    <rect x="13.6" y="12.6" width="1.8" height="1.8" fill="currentColor" stroke="none" />
+  </>,
+)
+
 /** 异动监控 — 取景角 + 感叹号 [!] */
 export const IconAlert = make(
   <>

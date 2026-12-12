@@ -1,0 +1,22 @@
+"""生命周期 API — 牛熊轮回的当前定位、阶段分布与可比历史。
+
+装配在 app.services.market_lifecycle（纯计算 + 300s 缓存），API 层只做参数与取值。
+数据缺失时返回 available=false 与补齐方法，不返回空壳冒充"没有周期"。
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Query, Request
+
+from app.services import market_lifecycle
+
+router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
+
+
+@router.get("")
+def lifecycle(
+    request: Request,
+    symbol: str = Query("000001.SH", description="主指数"),
+    peer: str = Query("000905.SH", description="对照指数"),
+):
+    data_dir = request.app.state.repo.store.data_dir
+    return market_lifecycle.build(data_dir, symbol=symbol, peer=peer)

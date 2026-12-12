@@ -66,6 +66,7 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/screener':       { kind: 'core', reason: '策略引擎 — 策略/评分/信号定义' },
   '/factors':        { kind: 'core', reason: '因子平台 — 因子检验与回测联动' },
   '/backtest':       { kind: 'core', reason: '回测引擎 — 矩阵回测与优化' },
+  '/lifecycle':      { kind: 'core', reason: '生命周期 — 牛熊轮回的当前定位、寿命分布与可比历史' },
   '/regime':         { kind: 'core', reason: '环境数据生产 — 回测/挖掘/归因共用的市场状态口径' },
   '/indices':        { kind: 'core', reason: '行情数据底座 — 指数日K/分时出口' },
   '/data':           { kind: 'core', reason: '数据底座 — 同步管道与数据源路由' },

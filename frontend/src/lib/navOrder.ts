@@ -10,7 +10,7 @@
  */
 export const CORE_NAV_PATHS = [
   '/', '/watchlist', '/screener', '/factors', '/backtest',
-  '/regime', '/indices', '/data', '/decisions',
+  '/regime', '/lifecycle', '/indices', '/data', '/decisions',
   '/chip',
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
@@ -37,6 +37,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/factors': '因子',
   '/backtest': '回测',
   '/regime': '市场环境',
+  '/lifecycle': '生命周期',
   '/indices': '指数',
   '/data': '数据',
   '/decisions': '决策账本',
@@ -61,7 +62,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
 export const DEFAULT_NAV_PATHS = [
   '/', '/watchlist', '/screener', '/factors', '/backtest',
   '/stock-analysis', '/limit-ladder', '/concept-analysis', '/industry-analysis', '/financials',
-  '/monitor', '/regime', '/abnormal', '/lots', '/paper', '/signals', '/review',
+  '/monitor', '/regime', '/lifecycle', '/abnormal', '/lots', '/paper', '/signals', '/review',
   '/indices', '/data',
   // 2026-11 新增 /decisions（决策账本）排在 /data 之后：它是每日复盘入口,
   // 但排在数据维护页之前会让「配置完数据」这条路径断开。位置与 Layout 声明一致。

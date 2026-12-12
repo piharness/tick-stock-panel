@@ -39,6 +39,7 @@ from app.api import (
     intraday,
     kline,
     lab,
+    lifecycle,
     lots,
     maintenance,
     market_recap,
@@ -889,6 +890,7 @@ app.include_router(definitions.router)
 app.include_router(mining.router)
 app.include_router(guardian.router)
 app.include_router(lab.router)
+app.include_router(lifecycle.router)
 app.include_router(intraday.router)
 app.include_router(indices.router)
 app.include_router(overview.router)

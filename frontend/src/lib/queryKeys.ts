@@ -210,6 +210,7 @@ export const QK = {
   positionArt:          (confirmDays: number) => ['position-art', confirmDays] as const,
   positionArtTail:      ['position-art-tail'] as const,
   regimeStates:         (days: number) => ['regime-states', days] as const,
+  lifecycle:            ['lifecycle'] as const,
   regimeCoverage:       ['regime-coverage'] as const,
   regimePhases:         (start?: string, end?: string) => ['regime-phases', start ?? '', end ?? ''] as const,
   regimeMainline:       (kind: string, start?: string, end?: string) => ['regime-mainline', kind, start ?? '', end ?? ''] as const,

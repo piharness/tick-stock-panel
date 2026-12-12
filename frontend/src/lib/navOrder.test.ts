@@ -27,9 +27,9 @@ import {
 // 2026-12-08 明确决策: /ai-qa（问盘）追加在 /etf-intraday 之后 —— 它是「随口问一句」的入口，
 //   不挤进每日固定动线（策略 → 因子 → 数据 → 决策），所以排在最后而不是中间。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(23)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(23)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(24)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(24)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -37,13 +37,16 @@ describe('navOrder: 迁移前默认排序基准', () => {
     expect(DEFAULT_NAV_PATHS[5]).toBe('/stock-analysis')
     expect(DEFAULT_NAV_PATHS[10]).toBe('/monitor')
     expect(DEFAULT_NAV_PATHS[11]).toBe('/regime')
-    expect(DEFAULT_NAV_PATHS[16]).toBe('/review')
-    expect(DEFAULT_NAV_PATHS[18]).toBe('/data')
-    expect(DEFAULT_NAV_PATHS[19]).toBe('/decisions')
+    // 2026-12-12: /lifecycle（生命周期）插在 /regime 之后 —— 环境回答「当下多热」，
+    // 生命周期回答「走到了哪一段」，两者相邻才构成完整的位置判断。
+    expect(DEFAULT_NAV_PATHS[12]).toBe('/lifecycle')
+    expect(DEFAULT_NAV_PATHS[17]).toBe('/review')
+    expect(DEFAULT_NAV_PATHS[19]).toBe('/data')
+    expect(DEFAULT_NAV_PATHS[20]).toBe('/decisions')
     // 2026-12-03: /handbook 与 /library 归档，同日删除 /common-sense、/battle、/case-lab；/chip 前移，同日删除 /narrative。
-    expect(DEFAULT_NAV_PATHS[20]).toBe('/chip')
-    expect(DEFAULT_NAV_PATHS[21]).toBe('/etf-intraday')
-    expect(DEFAULT_NAV_PATHS[22]).toBe('/ai-qa')
+    expect(DEFAULT_NAV_PATHS[21]).toBe('/chip')
+    expect(DEFAULT_NAV_PATHS[22]).toBe('/etf-intraday')
+    expect(DEFAULT_NAV_PATHS[23]).toBe('/ai-qa')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {
@@ -55,7 +58,7 @@ describe('navOrder: 迁移前默认排序基准', () => {
   })
 
   it('未知道径返回 Infinity, 排在已知路径之后', () => {
-    expect(defaultNavIndex('/data')).toBe(18)
+    expect(defaultNavIndex('/data')).toBe(19)
     expect(defaultNavIndex('/company/risk')).toBe(Number.POSITIVE_INFINITY)
     expect(defaultNavIndex('/analysis/custom1')).toBe(Number.POSITIVE_INFINITY)
   })
