@@ -213,7 +213,7 @@ Lifecycle(symbol, frame, threshold)
   └─ speed_linkage
 ```
 
-方法退化成语义查询（`curves()`），派生量全部在 `__init__` 完成。
+方法退化成语义查询（`rails()`），派生量全部在 `__init__` 完成。
 `threshold_robustness` 变成 `ThresholdSweep`，复用已经构造好的 `Lifecycle`（当前阈值那一档不再重算）。
 
 ### 1.9 `SpeedLinkage` — 「涨速决定跌速」也要有对象
@@ -359,7 +359,8 @@ Lifecycle(symbol, frame, threshold)
 | `cycles[].up_max_dd` | `number\|null` | 上行段内最大回撤 |
 | `speed_linkage` | `{n, spearman, pearson, fastest, mildest, pairs}` | 涨速→跌速 |
 | `data_start` | `string` | 纳入数据的首日（决定 n，也决定第一轮是否左截断） |
-| `curve_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
+| `rails` | `[{cycle_no, label, regime, current, up_ret, dn_ret, low_px, up_x/up_y, dn_x/dn_y}]` | 相归一化跑道：上行段压到 0→1、出清段 1→2（§6.3） |
+| `rails_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
 | `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
 | `state` | `{state, state_label, since, since_months, ref_date, ref_px, toward_px, back_px, age_days, age_pct, stale, stale_from, stale_after_days}` | 五态机（§1.12）；`state_label` 过期时写「区间」 |
 | `state_stats` | `{n_days, stale_pct, transitions[], dwell{}, fwd{}, baseline{}}` | 同一次重放的三张表（§1.13） |
@@ -437,7 +438,7 @@ ZigZag(25%) 在 2024-05 的 +17% 处不确认顶，于是 9 月那次回踩被�
 
 **5.5 图谱的视觉起点是 #2，不是数据起点。**
 图谱只画最近 6 轮（色板 6 色），所以图例从 1996-12 开始；#1（1996-01→1996-12，+142%）
-未画但仍在台账与统计里，由 `curve_omitted` 显式列出。
+未画但仍在台账与统计里，由 `rails_omitted` 显式列出。
 横轴/纵轴改为跟数据算（本轮 61 个月 → 66 个月；6.02× → 6.4×），不再写死 64 / 0.8~7。
 
 ---
@@ -472,3 +473,19 @@ ZigZag(25%) 在 2024-05 的 +17% 处不确认顶，于是 9 月那次回踩被�
   段数反降到 4.8/千日；滚动 σ 又会让 θ 时变、「25%=一轮熊」这个锚失效。
 - 快照按 `kline_daily_enriched` 最新分区缓存到 `data/user_data/`，一天算一次（约 1.2s）；
   任何失败返回 `null`，宽度坏掉不拖垮生命周期。
+
+**6.3 图谱：月份轴换成「段内进度」。**
+原来的图谱把每条周期按「距低点月数」铺在时间轴上。9 个月的快牛和 27 个月的慢牛，
+顶分别落在第 9 和第 27 个月——「顶之后第 6 个月」在不同轮次落在完全不同的相位，
+于是图里最该比的东西（顶、出清深度、出清速度）被时间轴抹平了。
+
+改成**相归一化的跑道**（`rails`）：上行段压到进度 [0,1]，出清段压到 [1,2]，
+所有轮的顶对齐在 x=1，出清深度按「距顶」可比；当前轮的出清段还没走完，画成
+一段短尾巴（不是进度），不假装「现在=到底」。图上再叠三样核心信息：
+
+- x=1 的「顶」参考线（结构）；
+- 当前轮末尾的「现在」点（位置）；
+- 「下一个证伪价」的水平虚线（预测假设，来自出路板 `next_down.kill_px`）。
+
+这样图谱从「历史路径堆叠」变成「现在在哪一段 + 下一道证伪线在哪」。横轴是进度不是
+月份，不同轮次时长不同这件事不再污染对比。

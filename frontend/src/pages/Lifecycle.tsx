@@ -18,8 +18,9 @@ import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
 import {
   api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleBreadth,
-  type LifecycleCurrent, type LifecycleCurve, type LifecycleCycleRow,
-  type LifecyclePayload, type LifecycleScenario, type LifecycleState, type LifecycleStateStats,
+  type LifecycleCurrent, type LifecycleCycleRow, type LifecyclePayload,
+  type LifecycleRail, type LifecycleScenario, type LifecycleScenarios,
+  type LifecycleState, type LifecycleStateStats,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
@@ -62,9 +63,16 @@ function CycleNo({ no, active, onSelect }: { no: number | null; active?: boolean
   )
 }
 
-function LifecycleChart({
-  curves, height = 320, selected, onSelect,
-}: { curves: LifecycleCurve[]; height?: number; selected: number | null; onSelect: (no: number) => void }) {
+function LifecycleRailChart({
+  rails, scenarios, currentLowPx, height = 340, selected, onSelect,
+}: {
+  rails: LifecycleRail[]
+  scenarios: LifecycleScenarios | null
+  currentLowPx: number | null
+  height?: number
+  selected: number | null
+  onSelect: (no: number) => void
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const inst = useRef<echarts.ECharts | null>(null)
   const ct = useChartTheme()
@@ -83,31 +91,57 @@ function LifecycleChart({
     if (!el || !inst.current) return
     const colors = SERIES_VARS.map(v => hsl(el, v))
     const fg = hsl(el, '--fg-primary', '#18181B')
-    const ordered = [...curves.filter(c => !c.current), ...curves.filter(c => c.current)]
-    const active = (c: LifecycleCurve) => selected == null || c.cycle_no === selected
-    // 坐标轴跟数据走，不写死：2026-12 最长一轮 61 个月，写死 64 只剩 3 个月余量，
-    // 再长一点尾巴就被静默裁掉。纵轴同理（2007 那轮 6.02×，写死 7 是运气）。
-    const maxT = Math.max(12, ...ordered.map(c => c.t[c.t.length - 1] ?? 0))
-    const xMax = Math.ceil((maxT + 4) / 6) * 6
-    const ms = ordered.flatMap(c => c.m)
-    const yMin = ms.length ? Math.max(0.5, Math.floor((Math.min(...ms) - 0.05) * 20) / 20) : 0.8
-    const yMax = ms.length ? Math.max(1.2, Math.ceil(Math.max(...ms) * 1.06 * 10) / 10) : 2
+    const ordered = [...rails.filter(r => !r.current), ...rails.filter(r => r.current)]
+    const active = (r: LifecycleRail) => selected == null || r.cycle_no === selected
+    const allY = ordered.flatMap(r => [...r.up_y, ...r.dn_y])
+    const yMin = allY.length ? Math.max(0.5, Math.floor(Math.min(...allY) * 20 - 1) / 20) : 0.8
+    const yMax = allY.length ? Math.max(1.2, Math.ceil(Math.max(...allY) * 1.06 * 10) / 10) : 2
+
+    const markLineData: Array<Record<string, unknown>> = [
+      {
+        xAxis: 1,
+        lineStyle: { color: ct.border, type: 'dashed', width: 1 },
+        label: { show: true, position: 'insideEndTop', formatter: '顶', color: ct.text, fontSize: 10 },
+      },
+    ]
+    if (scenarios?.next_down && currentLowPx) {
+      markLineData.push({
+        yAxis: scenarios.next_down.kill_px / currentLowPx,
+        lineStyle: { color: hsl(el, '--danger', '#DC2626'), type: 'dashed', width: 1, opacity: 0.7 },
+        label: {
+          show: true, position: 'insideEndBottom',
+          formatter: `证伪 ${scenarios.next_down.kill_px.toFixed(0)}`,
+          color: hsl(el, '--danger', '#DC2626'), fontSize: 10,
+        },
+      })
+    }
+
     inst.current.setOption({
       animation: false,
-      grid: { left: 44, right: 20, top: 16, bottom: 30 },
+      grid: { left: 48, right: 24, top: 20, bottom: 34 },
       tooltip: {
         trigger: 'axis',
         backgroundColor: ct.tooltipBg,
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.crosshair } },
+        formatter: (params: unknown) => {
+          const ps = params as Array<{ seriesName: string; value: [number, number] }>
+          return ps.slice(0, 9).map(p => {
+            if (p.seriesName === '现在') return `<b>现在</b>`
+            return `${p.seriesName}　距低 ${(p.value[1] * 100 - 100).toFixed(0)}%`
+          }).join('<br/>')
+        },
       },
       xAxis: {
-        type: 'value', min: 0, max: xMax,
-        axisLabel: { color: ct.text, fontSize: 10 },
+        type: 'value', min: 0, max: 2,
+        axisLabel: {
+          color: ct.text, fontSize: 10,
+          formatter: (v: number) => (v === 0 ? '起' : v === 1 ? '顶' : v === 2 ? '尽' : ''),
+        },
         axisLine: { lineStyle: { color: ct.border } },
         splitLine: { show: false },
-        name: '距周期低点（月）', nameLocation: 'middle', nameGap: 24,
+        name: '上行段 → 出清段（段内进度，不是月份）', nameLocation: 'middle', nameGap: 26,
         nameTextStyle: { color: ct.text, fontSize: 10 },
       },
       yAxis: {
@@ -115,29 +149,46 @@ function LifecycleChart({
         axisLabel: { color: ct.text, fontSize: 10, formatter: (v: number) => `${v}×` },
         splitLine: { lineStyle: { color: ct.grid } },
         axisLine: { show: false },
+        name: '距周期低点（倍）', nameLocation: 'end', nameGap: 8,
+        nameTextStyle: { color: ct.text, fontSize: 10 },
       },
-      series: ordered.map((c, i) => ({
-        type: 'line' as const,
-        name: `#${c.cycle_no} ${c.label}${c.current ? '（当前）' : ''}`,
-        data: c.t.map((t, j) => [t, c.m[j]]),
-        showSymbol: false,
-        smooth: false,
-        lineStyle: {
-          width: (c.current || c.cycle_no === selected) ? 2.6 : 1.4,
-          color: c.current ? fg : colors[i % colors.length],
-          opacity: active(c) ? 1 : 0.12,
+      series: [
+        ...ordered.map((r, i) => ({
+          type: 'line' as const,
+          name: `#${r.cycle_no} ${r.label} · ${r.regime === 'quick' ? '快牛' : r.regime === 'slow' ? '慢牛' : '反弹'}${r.current ? '（当前）' : ''}`,
+          data: [
+            ...r.up_x.map((x, j) => [x, r.up_y[j]] as [number, number]),
+            ...r.dn_x.map((x, j) => [x, r.dn_y[j]] as [number, number]),
+          ],
+          showSymbol: false,
+          smooth: false,
+          markLine: r.current ? { symbol: 'none', data: markLineData } : undefined,
+          lineStyle: {
+            width: (r.current || r.cycle_no === selected) ? 2.6 : 1.4,
+            color: r.current ? fg : colors[i % colors.length],
+            opacity: active(r) ? 1 : 0.1,
+          },
+          itemStyle: { color: r.current ? fg : colors[i % colors.length], opacity: active(r) ? 1 : 0.1 },
+          emphasis: { focus: 'series' as const },
+        })),
+        {
+          type: 'scatter' as const,
+          name: '现在',
+          silent: true,
+          data: ordered.filter(r => r.current).map(r => [r.dn_x[r.dn_x.length - 1], r.dn_y[r.dn_y.length - 1]]),
+          symbolSize: 9,
+          itemStyle: { color: fg, borderColor: ct.tooltipBg, borderWidth: 1.5 },
+          label: { show: true, position: 'right', formatter: '现在', color: ct.text, fontSize: 10 },
         },
-        itemStyle: { color: c.current ? fg : colors[i % colors.length], opacity: active(c) ? 1 : 0.12 },
-        emphasis: { focus: 'series' as const },
-      })),
+      ],
     }, true)
     inst.current.off('click')
     inst.current.on('click', (params: unknown) => {
       const idx = (params as { seriesIndex?: number }).seriesIndex
-      const c = idx == null ? null : ordered[idx]
-      if (c) onSelect(c.cycle_no)
+      const r = idx == null ? null : ordered[idx]
+      if (r) onSelect(r.cycle_no)
     })
-  }, [curves, ct, selected, onSelect])
+  }, [rails, scenarios, currentLowPx, ct, selected, onSelect])
 
   return <div ref={ref} style={{ height }} className="w-full" />
 }
@@ -558,10 +609,10 @@ export function Lifecycle() {
           : cur.state === 'bottom_forming'
             ? `从 ${cur.run_low?.toFixed(0)}（${cur.ref_date}）反弹 ${pct(cur.bounce)}，底部形成已 ${cur.since_months?.toFixed(1)} 个月；未到 ${Math.round(d.theta_up * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再涨 ${pct(Math.abs(cur.toward_distance ?? 0))}）——底未确认；跌破 ${cur.back_px?.toFixed(0)} 即回到下行。`
             : '没有确认的方向。'
-  const ordered = [...d.curves.filter(c => !c.current), ...d.curves.filter(c => c.current)]
+  const ordered = [...d.rails.filter(c => !c.current), ...d.rails.filter(c => c.current)]
   // 早期轮次（色板只画最近 6 轮）没有曲线：选中它们时图谱不该整体变暗，
   // 只在台账里高亮。图表聚焦只在「这一轮确实有曲线」时生效。
-  const chartSel = sel != null && d.curves.some(c => c.cycle_no === sel) ? sel : null
+  const chartSel = sel != null && d.rails.some(c => c.cycle_no === sel) ? sel : null
 
   return (
     <PageFrame
@@ -732,9 +783,9 @@ export function Lifecycle() {
       )}
 
       <Panel
-        title="生命周期图谱"
+        title="同一条跑道：所有轮回压到上行→出清"
         icon={Waves}
-        hint="横轴距低点月数 · 纵轴价格倍数（对数）· 每条到各自熊底为止 · 点图例或曲线选中同一轮"
+        hint="横轴是段内进度不是月份——不同轮次时长不同，只有把每段压到 0→1，顶才对齐、出清才可比 · 点图例或曲线选中同一轮"
         className="mb-3"
       >
         <div className="mb-2 flex flex-wrap gap-1.5">
@@ -766,12 +817,18 @@ export function Lifecycle() {
             )
           })}
         </div>
-        {(d.curve_omitted?.length ?? 0) > 0 && (
+        {(d.rails_omitted?.length ?? 0) > 0 && (
           <div className="mb-2 text-[10px] text-muted">
-            未画 {d.curve_omitted.map(n => `#${n}`).join('、')}（色板只有 6 色；统计仍含这些轮，见台账）
+            未画 {d.rails_omitted.map(n => `#${n}`).join('、')}（色板只有 6 色；统计仍含这些轮，见台账）
           </div>
         )}
-        <LifecycleChart curves={d.curves} selected={chartSel} onSelect={pick} />
+        <LifecycleRailChart
+          rails={d.rails}
+          scenarios={d.scenarios}
+          currentLowPx={cur?.low_px ?? null}
+          selected={chartSel}
+          onSelect={pick}
+        />
         {cur && cur.up_max_dd != null && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
             <span>

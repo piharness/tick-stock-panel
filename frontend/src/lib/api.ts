@@ -1099,15 +1099,21 @@ export interface LifecycleAnalog {
   score_parts: { months: number; ret: number; drawdown: number }
 }
 
-export interface LifecycleCurve {
+export interface LifecycleRail {
   label: string
   /** 与台账同一外键；当前轮也有编号。 */
   cycle_no: number
-  up: number
-  dn: number | null
+  regime: 'quick' | 'slow' | 'rebound'
   current: boolean
-  t: number[]
-  m: number[]
+  up_ret: number
+  dn_ret: number | null
+  low_px: number
+  /** 上行段压到进度 0..1，y = 收盘/周期低点。 */
+  up_x: number[]
+  up_y: number[]
+  /** 出清段压到进度 1..2（当前轮是 1..1.6 的「还在走」尾巴）。 */
+  dn_x: number[]
+  dn_y: number[]
 }
 
 export interface LifecyclePhase {
@@ -1264,9 +1270,9 @@ export interface LifecyclePayload {
   after_top: LifecycleAfterTop[]
   after_top_stats: LifecycleAfterTopStats
   analogs: LifecycleAnalog[]
-  curves: LifecycleCurve[]
+  rails: LifecycleRail[]
   /** 全面牛里没有画进图谱的轮次（色板 6 色）。 */
-  curve_omitted: number[]
+  rails_omitted: number[]
   thresholds: Record<string, {
     cycles: number; bulls: number; bull_months_median: number | null
     current_cycle_no?: number; current_low?: string; current_months?: number

@@ -1671,48 +1671,57 @@ class Lifecycle:
         """兼容旧接口：当前定位的投影。新代码直接用 `self.position`。"""
         return self.position.to_dict() if self.position else None
 
-    def curves(self) -> list[dict]:
-        """生命周期曲线。每条对应一个 Cycle.no，前端据此与台账联动。"""
-        out = []
+    def rails(self) -> list[dict]:
+        """相归一化的生命周期跑道：上行段压到进度 [0,1]，出清段压到 [1,2]。
+
+        为什么不能用月份对齐：9 个月的快牛和 27 个月的慢牛，顶分别落在第 9 和第 27 个月，
+        「顶之后第 6 个月」在不同轮次落在完全不同的相位；把每段压到进度 0→1，
+        顶才对齐、出清深度与形状才可比。每段最多 60 点，够画出形状。
+        """
+        out: list[dict] = []
         # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色。
         for c in [x for x in self.cycles if x.full_bull][-6:]:
-            end = c.next_low or c.high
-            if end is None:
+            if c.high is None or c.next_low is None or c.next_low.index <= c.high.index:
                 continue
-            i0, i2 = c.low.index, end.index
-            if i2 <= i0:
-                continue
-            out.append(
-                self._curve(self.dates[i0 : i2 + 1], self.close[i0 : i2 + 1],
-                            f"{c.low.date[:7]}→{end.date[:7]}", c.up_ret, c.dn_ret, False, c.no)
-            )
+            out.append(self._rail(c, c.low.index, c.high.index, c.next_low.index, False))
         pos = self.position
-        if pos and pos.cycle.up.complete:
-            i0 = pos.cycle.low.index
-            out.append(
-                self._curve(self.dates[i0:], self.close[i0:],
-                            f"{pos.cycle.low.date[:7]}→今", pos.cycle.up.ret,
-                            pos.cycle.dn.ret if pos.cycle.dn else None, True, pos.cycle.no)
-            )
+        if pos and pos.cycle.up.complete and pos.cycle.high is not None:
+            out.append(self._rail(pos.cycle, pos.cycle.low.index, pos.cycle.high.index,
+                                  self.last_index, True))
         return out
 
-    @staticmethod
-    def _curve(dates: list[str], px: np.ndarray, label: str, up: float,
-               dn: float | None, current: bool, cycle_no: int) -> dict:
-        # 时间轴必须走真实交易日日期：按索引累加自然日会跳过周末/假日，
-        # 把 27 个月的行情画成 19 个月。
-        t = np.array([_months(dates[0], d) for d in dates])
-        m = px / px[0]
-        step = max(1, len(t) // 120)
+    def _rail(self, c: Cycle, i0: int, i1: int, i2: int, current: bool) -> dict:
+        base = float(self.close[i0])
+        up_x, up_y = self._rail_leg(i0, i1, 0.0, 1.0, base)
+        # 当前出清段还没走完，不能压到进度 1（那等于把「现在」画成「到底了」）。
+        # 给它一个固定的短跨度（0.6），视觉上是一段「还在走」的尾巴，不是进度。
+        dn_span = 0.6 if current else 1.0
+        dn_x, dn_y = self._rail_leg(i1, i2, 1.0, dn_span, base)
         return {
-            "label": label,
-            "cycle_no": cycle_no,
-            "up": round(up, 4),
-            "dn": round(dn, 4) if dn is not None else None,
+            "cycle_no": c.no,
+            "label": f"{self.dates[i0][:7]}→{'今' if current else self.dates[i2][:7]}",
+            "regime": c.regime,
             "current": current,
-            "t": [round(float(v), 1) for v in t[::step]] + ([round(float(t[-1]), 1)] if (len(t) - 1) % step else []),
-            "m": [round(float(v), 4) for v in m[::step]] + ([round(float(m[-1]), 4)] if (len(m) - 1) % step else []),
+            "up_ret": round(c.up.ret, 4),
+            "dn_ret": _round(c.dn.ret, 4) if c.dn else None,
+            "low_px": round(base, 2),
+            "up_x": up_x,
+            "up_y": up_y,
+            "dn_x": dn_x,
+            "dn_y": dn_y,
         }
+
+    def _rail_leg(self, a: int, b: int, offset: float, span: float,
+                  base: float) -> tuple[list[float], list[float]]:
+        """把 [a,b] 这段收盘压成进度 offset..offset+span，y = 收盘/周期低点。"""
+        n = max(1, b - a)
+        step = max(1, n // 60)
+        idx = list(range(a, b + 1, step))
+        if idx[-1] != b:
+            idx.append(b)
+        xs = [round(offset + (i - a) / n * span, 4) for i in idx]
+        ys = [round(float(self.close[i]) / base, 4) for i in idx]
+        return xs, ys
 
 
 # ── 两个指数 ────────────────────────────────────────────────
@@ -1876,7 +1885,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "after_top": [r.to_dict() for r in lc.after_top.rows],
         "after_top_stats": lc.after_top.stats(),
         "analogs": [h.to_dict() for h in lc.analogs.hits],
-        "curves": lc.curves(),
+        "rails": lc.rails(),
         "thresholds": threshold_sweep(symbol, frame, existing=lc),
         "speed_linkage": lc.speed_linkage.to_dict(),
         "precision": position_precision(lc, symbol, frame).to_dict(),
@@ -1886,8 +1895,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
 
     # 图谱只画最近 6 轮（色板 6 色），但统计用全部。把「没画的」显式列出来，
     # 否则图例从 #2 开始，读者会以为 1996-01 那轮不存在。
-    drawn = {c["cycle_no"] for c in payload["curves"]}
-    payload["curve_omitted"] = [c.no for c in lc.cycles if c.full_bull and c.no not in drawn]
+    drawn = {r["cycle_no"] for r in payload["rails"]}
+    payload["rails_omitted"] = [c.no for c in lc.cycles if c.full_bull and c.no not in drawn]
 
     pf = _load(data_dir, peer)
     if pf is not None and pf.height > 500:

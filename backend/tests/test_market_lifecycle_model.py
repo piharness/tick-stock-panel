@@ -88,7 +88,7 @@ def test_zigzag_runs_once_per_lifecycle(monkeypatch):
 
     monkeypatch.setattr(ml, "_zigzag", counting)
     lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
-    lc.curves()
+    lc.rails()
     lc.current()
     lc.after_top.stats()
     # 改造前 _zigzag 在 _build_cycles / current / position_outlook / curves 各调一次
