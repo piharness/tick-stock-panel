@@ -16,7 +16,10 @@ router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
 def lifecycle(
     request: Request,
     symbol: str = Query("000001.SH", description="主指数"),
-    peer: str = Query("000905.SH", description="对照指数"),
+    peer: str = Query(
+        "000905.SH",
+        description="对照指数。与 symbol 相同时自动换一个——自己和自己比不叫分化",
+    ),
     threshold: float = Query(
         market_lifecycle.DEFAULT_THRESHOLD,
         ge=0.10,

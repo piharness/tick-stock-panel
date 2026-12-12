@@ -271,6 +271,46 @@ def test_unconfirmed_final_low_stays_inside_the_down_leg():
     assert pos.to_dict()["drawdown"] is not None and pos.to_dict()["drawdown"] < -0.4
 
 
+def test_unconfirmed_final_low_does_not_close_a_cycle():
+    """同一个末尾极值，也不能被当成「这一轮已经结束」。
+
+    2026-12-12 中证500 实测：旧代码把末尾暂定底当成终点，#13（2024-09-13→2026-06-30
+    →2026-11-26，−35.1%）与「当前第 14 轮」（同一个 L→H，至今 −28.2%）是同一段行情，
+    前者还进了 lifespan / phase / after_top / analogs / scenarios 的分母——等于拿现在
+    这轮熊当自己的历史样本；图谱上还会画出两条重叠的上行段。
+    """
+    prices = [100.0] * 5 + list(np.linspace(100, 200, 100)) + list(np.linspace(200, 100, 120))
+    lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
+    # 这一轮存在，但出清段没有 +θ 反弹确认 ⇒ 进行中，不算完成
+    assert len(lc.cycles) == 1
+    c = lc.cycles[0]
+    assert c.complete is False and c.next_low is None and c.dn is not None
+    # 当前轮复用它，不另起一个编号
+    assert lc.position is not None and lc.position.cycle.no == c.no
+    assert c.no not in lc.lifespan.members
+    assert all(r.cycle_no != c.no for r in lc.after_top.rows if not r.current)
+
+
+def test_peer_never_equals_the_lead_index():
+    """对照指数不能是主指数：自己和自己比，顶部差 0.0 个月、回撤差 0.0pp。
+    后端 peer 默认 000905.SH 与页面默认主指数相同，这条兜底就是为它准备的。"""
+    assert ml._resolve_peer("000905.SH", "000905.SH") == "000001.SH"
+    assert ml._resolve_peer("000001.SH", None) != "000001.SH"
+    assert ml._resolve_peer("000001.SH", "000905.SH") == "000905.SH"
+
+
+def test_speed_linkage_and_baseline_expose_their_own_fragility():
+    """n 只有 7：相关系数要能被「删一个点」检验，切片胜率要有全样本基线对照。"""
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    loo = lc.speed_linkage.leave_one_out()
+    if loo is not None:
+        assert -1 <= loo["min"] <= loo["max"] <= 1
+        assert loo["pivot"]["cycle_no"] in {c.no for c in lc.cycles}
+        assert loo["full"] == pytest.approx(lc.speed_linkage.to_dict()["pearson"], abs=0.01)
+    base = lc.state_stats.baseline["h20"]
+    assert base["n"] > 0 and base["win"] is not None and 0 <= base["win"] <= 1
+
+
 def test_five_states_split_on_forming_band_and_confirmation():
     """五态机的边界：10% 形成带、25% 确认、区间。
     旧模型在「−30% 后反弹 7%」时会误报「底部初起」，这里必须仍是下行。"""

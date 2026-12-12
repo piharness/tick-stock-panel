@@ -524,9 +524,13 @@ export function Lifecycle() {
   // 主口径：上证振幅被压缩（2 年波动 15% vs 中证500 25%），同样的 25% 阈值不是同一件事。
   const [sym, setSym] = useState('000905.SH')
   const thrVal = Number(thr) / 100
+  // 对照指数必须与主指数不同：后端 peer 默认也是 000905.SH，两处默认值一撞，
+  // 「广度」那块就变成自己和自己比（顶部相差 0.0 个月、回撤差 0.0pp），
+  // 而正文还写着「分化是常态」——那是拿空话冒充证据。
+  const peerSym = sym === '000001.SH' ? '000905.SH' : '000001.SH'
   const q = useQuery({
-    queryKey: [...QK.lifecycle, sym, thrVal],
-    queryFn: () => api.lifecycle({ symbol: sym, threshold: thrVal }),
+    queryKey: [...QK.lifecycle, sym, peerSym, thrVal],
+    queryFn: () => api.lifecycle({ symbol: sym, peer: peerSym, threshold: thrVal }),
     staleTime: 5 * 60 * 1000,
   })
   const d = q.data as LifecyclePayload | undefined
@@ -537,6 +541,18 @@ export function Lifecycle() {
   const afterTop = d?.after_top ?? []
   const pick = (n: number) => setSel(prev => (prev === n ? null : n))
 
+  // 顺序不能反：失败时 `d` 是 undefined，先判 `!d` 会让错误页永远走不到，
+  // 页面就停在「读取轮回…」上转圈——看起来像慢，实际是坏了。
+  if (q.isError) {
+    return (
+      <PageFrame title="生命周期" eyebrow="生命周期 · 牛熊轮回 · 位置决定含义" width="full">
+        <Callout tone="danger" title="读取失败">
+          {String((q.error as Error)?.message ?? q.error)}
+        </Callout>
+      </PageFrame>
+    )
+  }
+
   if (q.isLoading || !d) {
     return (
       <PageFrame title="生命周期" eyebrow="生命周期 · 牛熊轮回 · 位置决定含义" width="full">
@@ -544,16 +560,6 @@ export function Lifecycle() {
           <Loader2 className="mb-2 h-5 w-5 animate-spin" />
           <div className="text-[11px]">读取轮回…</div>
         </div>
-      </PageFrame>
-    )
-  }
-
-  if (q.isError) {
-    return (
-      <PageFrame title="生命周期" eyebrow="生命周期 · 牛熊轮回 · 位置决定含义" width="full">
-        <Callout tone="danger" title="读取失败">
-          {String((q.error as Error)?.message ?? q.error)}
-        </Callout>
       </PageFrame>
     )
   }
@@ -580,6 +586,11 @@ export function Lifecycle() {
   const ph = d.phase
   const span = d.lifespan
   const sl = d.speed_linkage
+  // 「位置之后」这张切片要和全样本基线并排看：60% 胜率在 n=5 上不是证据，
+  // 但只有把基线写出来，读者才知道差的是 5pp 还是 35pp。
+  const posSlice = d.position
+  const baseWin = d.state_stats?.baseline.h20.win ?? null
+  const posEdge = posSlice && baseWin != null ? posSlice.fwd20.win - baseWin : null
   const progressPct = cur?.progress != null ? `${(cur.progress * 100).toFixed(0)}%` : '—'
   // 同类样本：当前轮是慢牛，出清段的参照系只能是历史的慢牛，不能掺进
   // 1996-12 那种 15 天 −31% 的政策急跌（它会把「中位时长」压到 7.6 个月）。
@@ -773,7 +784,7 @@ export function Lifecycle() {
             )}
           </div>
           <div className="mt-1.5 text-[10px] text-muted">
-            这三条路只由「收盘价 + 日期」判死。本地没有份额、资金流、估值，所以不把政策或资金当假设——
+            这 {d.scenarios.rows.length} 条路只由「收盘价 + 日期」判死。本地没有份额、资金流、估值，所以不把政策或资金当假设——
             没有数据支撑的条件，写上去只会变成事后解释。
           </div>
         </Panel>
@@ -1087,8 +1098,19 @@ export function Lifecycle() {
           <h3>位置决定含义</h3>
           <p>
             同一根阴线，在周期第 3 个月是洗盘，第 34 个月是转势。形态本身不携带信息，
-            <strong>它所在的位置携带信息</strong>。上面「当前位置之后」那 {d.position?.n ?? 0} 段切片就是这个说法的判据——
-            同类位置之后，20 个交易日里只有 {d.position ? pct(d.position.fwd20.win, 0) : '—'} 上涨。
+            <strong>它所在的位置携带信息</strong>。
+            {posSlice && posEdge != null ? (
+              <>
+                「当前位置之后」那 {posSlice.n} 段切片是这个说法的判据——20 日后中位{' '}
+                {signed(posSlice.fwd20.median)}、上涨 {pct(posSlice.fwd20.win, 0)}；全样本基线{' '}
+                {signed(d.state_stats?.baseline.h20.median)}、{pct(baseWin, 0)}。
+                {posSlice.n >= 8 && Math.abs(posEdge) >= 0.1
+                  ? ` 差 ${pp(Math.abs(posEdge))}，但仍只是一张切片（60 日去重后 n=${posSlice.n}），
+                     不构成可交易证据。`
+                  : ` n 只有 ${posSlice.n}，这点差在样本上说不清——它支持「位置值得看」，
+                     不支持「位置已经给出收益」。`}
+              </>
+            ) : ' 当前没有可比的切片。'}
           </p>
           <h3>寿命是分布，不是常数</h3>
           <p>
@@ -1099,12 +1121,16 @@ export function Lifecycle() {
           </p>
         </Prose>
         <Prose>
-          <h3>涨速与跌速同向，但只是弱相关</h3>
+          <h3>涨速与跌速同向，强度是一个点说了算</h3>
           <p>
-            {sl.n} 轮的「上行速度 vs 下行速度」Spearman 是 {sl.spearman}、Pearson 只有 {sl.pearson}：方向对，解释力弱，
-            而且有明确反例——上行最快的 #{sl.fastest?.cycle_no}（+{sl.fastest?.up_speed}%/ 月）之后跌 {sl.fastest?.dn_speed}%/ 月，
-            而跌得最缓的 #{sl.mildest?.cycle_no} 之后只有 {sl.mildest?.dn_speed}%/ 月。
-            <strong>能说的是「快牛通常跌得急」，不能说「斜率已经写好」。</strong>
+            {sl.n} 轮的「上行速度 vs 下行速度」Spearman 是 {sl.spearman}、Pearson 是 {sl.pearson}——方向一致。
+            {sl.leave_one_out && (
+              <> 但 n={sl.n}：删掉一个点，Pearson 就在 {sl.leave_one_out.min} ~ {sl.leave_one_out.max} 之间；
+                去掉 #{sl.leave_one_out.pivot.cycle_no} 更是直接变成 {sl.leave_one_out.pivot.pearson}。</>
+            )}
+            两端也对得上：上行最快的 #{sl.fastest?.cycle_no}（+{sl.fastest?.up_speed}%/ 月）之后跌 {sl.fastest?.dn_speed}%/ 月，
+            而跌得最缓的 #{sl.mildest?.cycle_no}（上行只有 +{sl.mildest?.up_speed}%/ 月）之后只有 {sl.mildest?.dn_speed}%/ 月。
+            <strong>能说的是「快牛通常跌得急」，不能说「斜率已经写好」——后者要稳定性，这里没有。</strong>
           </p>
           <h3>分化是常态，但轮次不可比</h3>
           <p>

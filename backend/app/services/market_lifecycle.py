@@ -905,9 +905,13 @@ class StateStats:
         for h in (20, 60):
             f = np.full(n, np.nan)
             f[: n - h] = close[h:] / close[: n - h] - 1
+            finite = f[np.isfinite(f)]
             baseline[f"h{h}"] = {
                 "median": round(float(np.nanmedian(f)), 4),
-                "n": int(np.isfinite(f).sum()),
+                # 上涨占比做「对照基线」：一段 5 个样本的 60% 上涨，只有跟全样本比才知道
+                # 是不是噪音。没有基线，切片里的胜率就只是描述，容易被读成证据。
+                "win": round(float((finite > 0).mean()), 3) if finite.size else None,
+                "n": int(finite.size),
             }
             for st in STATE_ORDER:
                 m = (arr_states == st) & np.isfinite(f)
@@ -1196,14 +1200,49 @@ class SpeedLinkage:
     def n(self) -> int:
         return len(self.pairs)
 
+    @staticmethod
+    def _pearson(pairs: Sequence[tuple[int, float, float]]) -> float | None:
+        if len(pairs) < 3:
+            return None
+        up = np.array([p[1] for p in pairs], dtype=float)
+        dn = np.array([p[2] for p in pairs], dtype=float)
+        if up.std() == 0 or dn.std() == 0:
+            return None
+        return float(np.corrcoef(up, dn)[0, 1])
+
     def _corr(self) -> tuple[float | None, float | None]:
         if len(self.pairs) < 3:
             return None, None
         up = np.array([p[1] for p in self.pairs], dtype=float)
         dn = np.array([p[2] for p in self.pairs], dtype=float)
-        pearson = float(np.corrcoef(up, dn)[0, 1])
+        pearson = self._pearson(self.pairs)
         spearman = float(np.corrcoef(_rank(up), _rank(dn))[0, 1])
-        return round(spearman, 2), round(pearson, 2)
+        return round(spearman, 2), (round(pearson, 2) if pearson is not None else None)
+
+    def leave_one_out(self) -> dict | None:
+        """删一个点重算相关：n 只有 7 时，一个极值就能决定 r。
+
+        「快牛通常跌得急」的强度不是常数：中证500 的 Pearson −0.86 主要由 1996 那种
+        −129%/月 的极值贡献，删掉它 r 会掉到多少，才是这句话的真实分辨率。
+        """
+        full = self._pearson(self.pairs)
+        if full is None or len(self.pairs) < 4:
+            return None
+        vals: list[tuple[int, float]] = []
+        for i, p in enumerate(self.pairs):
+            r = self._pearson(self.pairs[:i] + self.pairs[i + 1:])
+            if r is not None:
+                vals.append((p[0], r))
+        if not vals:
+            return None
+        base = abs(full)
+        pivot = max(vals, key=lambda v: abs(abs(v[1]) - base))
+        return {
+            "full": round(full, 3),
+            "min": round(min(v for _, v in vals), 3),
+            "max": round(max(v for _, v in vals), 3),
+            "pivot": {"cycle_no": pivot[0], "pearson": round(pivot[1], 3)},
+        }
 
     def to_dict(self) -> dict:
         sp, pe = self._corr()
@@ -1216,6 +1255,8 @@ class SpeedLinkage:
             "fastest": {"cycle_no": fastest[0], "up_speed": round(fastest[1], 1), "dn_speed": round(fastest[2], 1)} if fastest else None,
             "mildest": {"cycle_no": mildest[0], "up_speed": round(mildest[1], 1), "dn_speed": round(mildest[2], 1)} if mildest else None,
             "pairs": [{"cycle_no": p[0], "up_speed": round(p[1], 1), "dn_speed": round(p[2], 1)} for p in self.pairs],
+            # n 只有 7：不留一验证，「强相关」就是一个点说了算的结论。
+            "leave_one_out": self.leave_one_out(),
         }
 
 
@@ -1372,12 +1413,19 @@ class Lifecycle:
             a, b, e = piv[k], piv[k + 1], piv[k + 2]
             if (a.kind, b.kind, e.kind) != ("L", "H", "L"):
                 continue
+            # 末尾那个 L 是 ZigZag 无条件补上的暂定极值（confirmed_index is None）：
+            # 它后面还没有 +θ 的反弹，这一轮**没结束**。所以出清段按「进行中」构造
+            # （end=None），而不是把暂定底当成终点。否则同一段 L→H 会造出两轮：
+            # 一轮「已完成」（底=至今最低，−35%）、一轮「当前」（至今 −28%），
+            # 前者还会进 lifespan / phase / after_top / analogs / scenarios 的分母——
+            # 等于拿现在这轮熊当自己的历史样本（2026-12-12 中证500 实测）。
+            done = e.confirmed_index is not None
             base = self._seg_mean(max(0, a.index - 60), a.index - 1) if a.index >= 20 else None
             out.append(
                 Cycle(
                     no=len(out) + 1,
                     up=self._leg("up", a, b, baseline=base),
-                    dn=self._leg("down", b, e),
+                    dn=self._leg("down", b, e) if done else self._leg("down", b, None),
                 )
             )
         return out
@@ -1387,6 +1435,9 @@ class Lifecycle:
 
         顶是 ZigZag 末尾补的那个极值（可能是暂定顶），底取它之前最近的低点。
         「价格在低点附近」不再被当成新周期起点 —— 那是状态机的事（downtrend）。
+
+        如果 `_assemble` 里已经为同一对 (底, 顶) 建了一个「出清段进行中」的 Cycle，
+        这里必须复用它，而不是再 +1：同一段行情不能既是「第 13 轮」又是「第 14 轮」。
         """
         piv = self.pivots
         if len(piv) < 2:
@@ -1398,6 +1449,11 @@ class Lifecycle:
         low = next((p for p in reversed(piv[:top_i]) if p.kind == "L"), None)
         if low is None:
             return None
+        if self.cycles:
+            last = self.cycles[-1]
+            if (not last.complete and last.up.start.date == low.date
+                    and last.high is not None and last.high.date == top.date):
+                return last
         base = self._seg_mean(max(0, low.index - 60), low.index - 1) if low.index >= 20 else None
         return Cycle(
             no=len(self.cycles) + 1,
@@ -1537,7 +1593,8 @@ class Lifecycle:
         rows: list[TopRow] = []
         # 统计用**全部**全面牛，不是绘图用的最近 6 轮：色板只有 6 个分类色是画图约束，
         # 让它决定样本会把 1996-12（唯一 T+6M 为正的一次）踢出分母，得出「六次全负」。
-        for c in [x for x in self.cycles if x.full_bull]:
+        # 必须 `complete`：末尾暂定底那一轮是「进行中」，它自己就是当前，不进历史。
+        for c in [x for x in self.cycles if x.full_bull and x.complete]:
             i = c.high.index if c.high else None  # type: ignore[union-attr]
             if i is None:
                 continue
@@ -1680,7 +1737,8 @@ class Lifecycle:
         """
         out: list[dict] = []
         # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色。
-        for c in [x for x in self.cycles if x.full_bull][-6:]:
+        # 「进行中」的那一轮由 pos.cycle 单独画，不能占历史色位（否则同一段上行画两遍）。
+        for c in [x for x in self.cycles if x.full_bull and x.complete][-6:]:
             if c.high is None or c.next_low is None or c.next_low.index <= c.high.index:
                 continue
             out.append(self._rail(c, c.low.index, c.high.index, c.next_low.index, False))
@@ -1833,9 +1891,22 @@ def _load(data_dir: Path, symbol: str) -> pl.DataFrame | None:
     return df.filter(pl.col("date").cast(pl.Date) >= pl.date(1996, 1, 1))
 
 
-def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
+def _resolve_peer(symbol: str, peer: str | None) -> str | None:
+    """对照指数不能就是主指数。
+
+    页面默认看中证500，而 API 的 peer 默认也是 000905.SH —— 两处默认值一撞，
+    「广度」那块就变成「中证500 与中证500 比」：顶部相差 0.0 个月、回撤差 0.0pp，
+    正文还写着「分化是常态」。自己和自己比不叫分化，所以这里兜底换一个指数。
+    """
+    if peer and peer != symbol:
+        return peer
+    return next((s for s in INDEX_NAME if s != symbol), None)
+
+
+def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.SH",
           threshold: float = DEFAULT_THRESHOLD,
           theta_up: float | None = None, theta_dn: float | None = None) -> dict:
+    peer = _resolve_peer(symbol, peer)
     key = (str(data_dir), symbol, peer, threshold, theta_up, theta_dn)
     now = time.time()
     with _CACHE_LOCK:
@@ -1904,7 +1975,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
     drawn = {r["cycle_no"] for r in payload["rails"]}
     payload["rails_omitted"] = [c.no for c in lc.cycles if c.full_bull and c.no not in drawn]
 
-    pf = _load(data_dir, peer)
+    pf = _load(data_dir, peer) if peer else None
     if pf is not None and pf.height > 500:
         peer_lc = Lifecycle(peer, pf, threshold, theta_up=theta_up, theta_dn=theta_dn, with_stats=False)
         payload["peer"] = Pair(lc, peer_lc).to_dict()

@@ -116,6 +116,31 @@ Cycle(no, up: Leg, dn: Leg | None)
 兼容：`up_months / up_ret / up_speed / dn_* / vol_expand / vol_contract` 保留为
 委托属性（`self.up.months` 等），旧测试与旧消费方零改动。
 
+#### 1.3.1 末尾那个暂定极值不结束一轮（2026-12-12 修）
+
+ZigZag 在序列末尾**无条件补一个极值**（`confirmed_index is None`）。旧代码把它当成
+`dn.end`，于是同一段 L→H 被造了两遍：
+
+| 对象 | 顶 | 底 | 回撤 | 状态 |
+| --- | --- | --- | --- | --- |
+| `cycles[12]` 第 13 轮 | 2026-06-30 | 2026-11-26 | −35.1% | `complete=True` |
+| `position` 第 14 轮 | 2026-06-30 | 至今 | −28.2% | 进行中 |
+
+后果不是「多一行」：第 13 轮进了 `lifespan`（n=7）、`phase.regimes.slow`（n=2 里的
+一个就是它）、`after_top`（作为历史样本）、`analogs`（**最像现在的历史轮就是现在**），
+连 `scenarios` 的分档成员里也有它；图谱上两条上行段重叠画了两遍。
+
+现在：末尾 L 未被 +θ 反弹确认 ⇒ 出清段按 `end=None` 构造（`complete=False`），
+`_current_cycle` **复用这一轮**而不是 `len(cycles)+1`。于是：
+
+- 台账只有一行 2026-06-30，`下一低点` 为 `—`，`position.cycle_no` 与它同号；
+- `lifespan` / `phase` / `analogs` / `scenarios` 全部只认 `full_bull and complete`；
+- `rails()` 只从 complete 的轮次里取 6 条色位，当前那一轮单独画。
+
+中证500 修后：全面牛 6 轮、`lifespan` 中位 21.3 月、慢牛出清段 **n=1**（36 月）。
+「n=1」不好看，但比「n=2，其中一个是现在这轮」诚实。
+
+
 ### 1.4 `Stage` + `PhaseProfile` + `Lifespan`
 
 `Stage` 不是「一组统计数字」，而是**持有成员的一段时间**：
@@ -200,6 +225,11 @@ Pair(lead: Lifecycle, peer: Lifecycle).divergence()
 能比的是同口径量：顶部日期差几个月、回撤差几个点、下行速度差多少。
 把「不可比」写进类型契约，比在页面脚注里提醒更可靠。
 
+**另一件事：对照指数不能等于主指数。** API 的 `peer` 默认是 `000905.SH`，页面默认
+主指数也是中证500——两处默认值一撞，`divergence` 全是 `0.0`，页面照旧写「分化是常态」。
+现在 `_resolve_peer()` 兜底换一个指数，前端也显式传 `peer`（不传就等于接受后端默认）。
+自己和自己比不是「没有分化」，是没有信息。
+
 ### 1.8 `Lifecycle` — 聚合根
 
 ```python
@@ -222,6 +252,11 @@ Lifecycle(symbol, frame, threshold)
 不该硬编码进 JSX。`SpeedLinkage(pairs)` 持有所有「上行速度 ↔ 下行速度」配对，
 自己算两种相关系数，并指出**上行最快**与**跌得最缓**的两轮——
 后者的存在就是「斜率没有写好」的反例。数字变了，散文跟着变。
+
+`leave_one_out()` 给同一批配对做删一重算，因为 n 只有 7：中证500 的 Pearson 是
+**−0.86**（看着很强），删掉 #1（−129%/月 那个极值）后掉到 **−0.22**；上证反过来，
+删掉 #1 从 −0.27 变成 −0.55。所以「快牛通常跌得急」的强度是**载体属性**，
+不是常数——页面的小标题不能再写死「只是弱相关」，那是在用一句话下两个相反的结论。
 
 ### 1.10 `Precision` — 「第几个月」有多硬
 
@@ -291,6 +326,9 @@ Lifecycle(symbol, frame, threshold)
 | `dwell` | 停留交易日；末段右删失，不计入中位 | 这个态通常活多久 |
 | `fwd` | 每态之后 20/60 日收益中位 + 全样本基线 | 状态有没有前瞻信息（描述，不是证据） |
 
+`baseline` 同时给 **median 和 win**：`position` 切片上的「5 段里 60% 上涨」只有跟
+全样本胜率（中证500 20 日 54.7%）并排看才知道是噪音；没有基线的胜率会被读成证据。
+
 - **不做事件归并**：归并是为了消抖，滞后已经消掉了（上证 top_forming 从日级 93 段
   降到 25 段、中位 44 个交易日）。留着归并只会让矩阵左右对不上（25 进 / 22 出）。
 - **停留分布是双峰的**（快失败的顶 20 天、慢派发的顶 400 天），所以「中位 ×k」不是尺度：
@@ -330,15 +368,21 @@ Lifecycle(symbol, frame, threshold)
 2. `Leg` 闭合时：`end.date > start.date`；`up` 必须是 `L→H`，`down` 必须是 `H→L`。
 3. `Leg` 进行中时：`end is None` 且 `as_of.kind == "now"`。
 4. `Cycle.dn is not None` ⇒ `dn.start` 就是 `up.end`（同一根顶点，不能是两次 ZigZag 的结果）。
-5. `Cycle.complete` ⇒ `dn.complete`；`Cycle.full_bull` 只在闭合轮上为真。
+5. `Cycle.complete` ⇒ `dn.complete`。**`full_bull` 只看上行段**（≥50% 且 ≥4 个月），
+   不代表这一轮走完了——末尾那一轮的出清段还在走时它也是 `True`。所以
+   「把一轮当历史样本」必须写 `full_bull and complete`，缺一个就会把当前这轮
+   算进 `after_top` / `analogs` / `lifespan`（§1.3.1）。
 6. `Stage.members ⊆ PhaseProfile.cycles`，且 `Stage` 的统计只由 `members` 产生。
 7. `Outlook.n` 与 `len(rows/hits)` 一致；`unit` 必须声明。
-8. `Pair` 只能比较 `Lead` 与 `peer` 的同口径量，不暴露跨指数 `cycle_no`。
+8. `Pair` 只能比较 `Lead` 与 `peer` 的同口径量，不暴露跨指数 `cycle_no`；且
+   `peer != lead`（自己和自己比，`divergence` 恒为 0）。
 9. `StatePoint` 序列必须因果：第 i 天只用 `confirmed_index ≤ i` 的极值；截断序列的
    末态必须等于全序列同一天（`test_replay_is_causal`）。
 10. 写进 API 的 `toward_px` / `back_px` 必须就是转移函数里的那两条线——只显示不生效
     等于两个真相（§1.12 的第一版）。
 11. `stale` 只改 `state_label`，不改 `state`；机器判断读 `state`，人读标签。
+12. 末尾暂定极值（`confirmed_index is None`）不得作为 `Leg.end`：它只能让那一轮
+    变成「进行中」，不能让它「已完成」（`test_unconfirmed_final_low_does_not_close_a_cycle`）。
 
 ---
 
@@ -357,13 +401,13 @@ Lifecycle(symbol, frame, threshold)
 | `analogs[].cycle_no` / `analogs[].score_parts` | | 分数可分解 |
 | `position.unit` | `"day"` | 采样单位 |
 | `cycles[].up_max_dd` | `number\|null` | 上行段内最大回撤 |
-| `speed_linkage` | `{n, spearman, pearson, fastest, mildest, pairs}` | 涨速→跌速 |
+| `speed_linkage` | `{n, spearman, pearson, fastest, mildest, pairs, leave_one_out}` | 涨速→跌速；`leave_one_out` = 删一重算的 r 区间与最要紧的那个点 |
 | `data_start` | `string` | 纳入数据的首日（决定 n，也决定第一轮是否左截断） |
 | `rails` | `[{cycle_no, label, regime, current, up_ret, dn_ret, low_px, up_x/up_y, dn_x/dn_y}]` | 相归一化跑道：上行段压到 0→1、出清段 1→2（§6.3） |
 | `rails_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
 | `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
 | `state` | `{state, state_label, since, since_months, ref_date, ref_px, toward_px, back_px, age_days, age_pct, stale, stale_from, stale_after_days}` | 五态机（§1.12）；`state_label` 过期时写「区间」 |
-| `state_stats` | `{n_days, stale_pct, transitions[], dwell{}, fwd{}, baseline{}}` | 同一次重放的三张表（§1.13） |
+| `state_stats` | `{n_days, stale_pct, transitions[], dwell{}, fwd{}, baseline{median,win,n}}` | 同一次重放的三张表（§1.13） |
 | `breadth` | `{as_of, n, window_days, median_dd, share_above_10, share_mid, share_below_25, boards{}}` | 同一时刻的个股宽度（§6.2） |
 | `theta_up` / `theta_dn` / `band_up` / `band_dn` | `number` | 顶底确认阈值与形成带；页面不重算 0.4 |
 | `state_labels` | `Record<state, string>` | 五态文案的唯一来源 |

@@ -1009,7 +1009,7 @@ export interface LifecycleStateStats {
   transitions: LifecycleStateTransition[]
   dwell: Record<string, LifecycleStateDwell>
   fwd: Record<string, Record<'h20' | 'h60', { median: number | null; mean: number | null; n: number }>>
-  baseline: Record<'h20' | 'h60', { median: number | null; n: number }>
+  baseline: Record<'h20' | 'h60', { median: number | null; win: number | null; n: number }>
   current: {
     state: LifecycleState
     age_days: number
@@ -1171,6 +1171,11 @@ export interface LifecycleSpeedLinkage {
   fastest: { cycle_no: number; up_speed: number; dn_speed: number } | null
   mildest: { cycle_no: number; up_speed: number; dn_speed: number } | null
   pairs: { cycle_no: number; up_speed: number; dn_speed: number }[]
+  /** 留一验证：n 只有 7，一个极值就能决定 r。null = 样本不足。 */
+  leave_one_out: {
+    full: number; min: number; max: number
+    pivot: { cycle_no: number; pearson: number }
+  } | null
 }
 
 export interface LifecycleLowZone {
@@ -5673,9 +5678,12 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
-  lifecycle: (opts?: { symbol?: string; threshold?: number }) => {
+  lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number }) => {
     const p = new URLSearchParams()
     if (opts?.symbol) p.set('symbol', opts.symbol)
+    // 对照指数必须显式传：后端默认 peer 是 000905.SH，与页面默认主指数相同，
+    // 不传就等于「中证500 与中证500 比」。
+    if (opts?.peer) p.set('peer', opts.peer)
     if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
     const qs = p.toString()
     return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`)
