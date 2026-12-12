@@ -140,7 +140,8 @@ def main(sym="000001.SH", peer="000905.SH"):
     print("|---|---:|---:|---:|---:|---:|---:|")
     tops = [x for x in cycles if x["up_ret"] >= 0.50]
     for x in tops:
-        i1 = np.searchsorted(dates, np.datetime64(x["high"])) - 1
+        # side="right"-1 才落在顶部当天；默认 side 已经是该日，再 -1 会变成前一日
+        i1 = np.searchsorted(dates, np.datetime64(x["high"]), side="right") - 1
         row = [x["high"]]
         for m in (1, 3, 6, 12):
             j = i1 + int(round(m * 21))
@@ -154,7 +155,8 @@ def main(sym="000001.SH", peer="000905.SH"):
     print("| 顶 | 上涨月 | 顶部后3月跌幅 | 下跌月 | 下跌幅度 | 下跌速度%/月 |")
     print("|---|---:|---:|---:|---:|---:|")
     for x in tops:
-        i1 = np.searchsorted(dates, np.datetime64(x["high"])) - 1
+        # side="right"-1 才落在顶部当天；默认 side 已经是该日，再 -1 会变成前一日
+        i1 = np.searchsorted(dates, np.datetime64(x["high"]), side="right") - 1
         j = i1 + 63
         d3 = c[min(j, len(c) - 1)] / c[i1] - 1
         print(f"| {x['high']} | {x['up_m']:.0f} | {d3:+.0%} | {x['dn_m']:.0f} | {x['dn_ret']:+.0%} | {x['dn_speed']:+.1f} |")

@@ -1,21 +1,23 @@
-"""生命周期 — 牛熊轮回的领域模型、阶段统计与当前定位。
+"""生命周期 — 牛熊轮回的领域模型。
 
-面向对象的分层（不是"多建几个 dataclass"，而是每一层只回答一个问题）:
+对象图（详见 docs/lifecycle-domain-model.md）:
 
-    Pivot    一根转折点：哪天、什么价、是低还是高。
-    Cycle    一个 L→H→L 轮回：自己算时长、幅度、速度、类型。它知道
-             「这是不是一轮全面牛」「这是快牛还是慢牛」，不让调用方去猜。
-    Phase    把多轮聚合成阶段分布（上行 / 顶部后 / 出清），负责回答
-             「这个阶段通常多久、多深」，而不是列一堆数字。
-    Lifecycle 一个指数的全部轮回 + 当前定位 + 可比历史。它是唯一知道
-             「现在处在生命周期第几个月、像历史上哪一轮」的对象。
-    Peer     另一个指数在同一时点的位置。广度：不是所有指数同步，
-             上证与中证500 可以一个在熊市中段、一个刚见底。
+    Pivot        值对象：哪天 / 什么价 / 低还是高 / 在序列第几位。
+    Leg          一段单边行程（up|down）。上行与下行只差一个 kind，其余口径相同，
+                 所以它是**一个**类而不是 Cycle 上的两组字段。end=None 表示还在走。
+    Cycle        一个 L→H→L 轮回 = up + dn。自己回答「是否全面牛」「快牛慢牛」「寿命几个月」。
+    Stage        一个阶段在历史上的分布。它**持有成员轮次**，不是一组孤立的统计量。
+    Lifespan     全面牛总时长的分布（progress 的分母，唯一来源）。
+    PhaseProfile 聚合：n / up:Stage / down:Stage / 缩量比中位。
+    Position     当前所在：持有当前 Cycle，输出「第几个月、离底/顶多远、走到几成」。
+    Outlook      三种「之后怎么走」的共同基类，强制声明采样单位（cycle|day）。
+                 AfterTop / Analogs / PositionSlice 是它的三种采样。
+    Pair         两个指数同一时点。只比同口径量，拒绝跨指数对齐 cycle_no。
+    Lifecycle    聚合根。构造期把上面全部算完，方法只做查询。
 
 口径:
     - 转折点用 ZigZag(25%) 在收盘价上找。阈值是「确认一个方向」的最小幅度，
-      不是预测参数；20% / 25% / 30% 三档的轮回数一并返回，供读者判断结论
-      是否依赖阈值。
+      不是预测参数；20% / 25% / 30% 三档的轮回数一并返回。
     - 「全面牛」= 上行 >= 50% 且 >= 4 个月。其余上行段算反弹，不参与寿命统计。
     - 任何"平均"都带 n。n <= 7 时不给置信区间 —— 6 个数的平均不是统计推断。
 """
@@ -23,10 +25,11 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass, field
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Sequence
 
 import numpy as np
 import polars as pl
@@ -43,78 +46,614 @@ _CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 300.0
 
+Kind = Literal["L", "H", "now"]
+LegKind = Literal["up", "down"]
+
+
+def _months(a: str, b: str) -> float:
+    """两个 ISO 日期之间的月数。全模块唯一的时间换算点。"""
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days / MONTH_DAYS
+
+
+def _round(x: float | None, digits: int = 2) -> float | None:
+    return round(x, digits) if x is not None else None
+
+
+def _ratio(a: float | None, b: float | None) -> float | None:
+    return round(a / b, 2) if a and b else None
+
+
+def _rank(x: np.ndarray) -> np.ndarray:
+    """平均秩（Spearman 用）。并列取均值，否则 argsort 会给出任意次序。"""
+    order = np.argsort(x, kind="mergesort")
+    ranks = np.empty(len(x), dtype=float)
+    ranks[order] = np.arange(len(x), dtype=float)
+    # 处理并列：相同值的秩取平均
+    _, inv, counts = np.unique(x, return_inverse=True, return_counts=True)
+    if (counts > 1).any():
+        sums = np.zeros(len(counts))
+        np.add.at(sums, inv, ranks)
+        ranks = (sums / counts)[inv]
+    return ranks
+
+
+# ── 值对象 ──────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class Pivot:
+    """一根转折点。index 是它在原始序列里的位置，所有切片查询靠它，不再反查日期字典。"""
+
     date: str
-    kind: Literal["L", "H"]
+    kind: Kind
     price: float
+    index: int
+
+    def __post_init__(self) -> None:
+        if not self.price > 0:
+            raise ValueError(f"Pivot 价格必须为正：{self.date} {self.price}")
+        if self.index < 0:
+            raise ValueError(f"Pivot 位置不能为负：{self.index}")
+
+    def to_dict(self) -> dict:
+        return {"date": self.date, "kind": self.kind, "price": round(self.price, 2)}
+
+
+@dataclass(frozen=True)
+class Leg:
+    """一段单边行程。上行/下行是同一种东西，只差 kind。
+
+    end=None 表示还在走（as_of 是最后一根收盘）——「顶部后回落中」这条腿没有终点，
+    改造前无法表达，只能在 current() 里手工拼 dict。
+    """
+
+    kind: LegKind
+    start: Pivot
+    end: Pivot | None
+    as_of: Pivot
+    vol: float | None = None          # 段内日均成交量
+    baseline_vol: float | None = None  # 对照均量（上行段用「起涨前 60 日」）
+    path_dd: float | None = None       # 段内最大回撤（相对段内前高）
+
+    def __post_init__(self) -> None:
+        if self.end is None:
+            if self.as_of.kind != "now":
+                raise ValueError("进行中的腿必须把 as_of 标成 now")
+        else:
+            if self.as_of.date != self.end.date:
+                raise ValueError("闭合的腿 as_of 必须等于终点")
+            if self.end.date <= self.start.date:
+                raise ValueError(f"腿的终点必须晚于起点：{self.start.date} → {self.end.date}")
+            expect = ("L", "H") if self.kind == "up" else ("H", "L")
+            got = (self.start.kind, self.end.kind)
+            if got != expect:
+                raise ValueError(f"{self.kind} 腿的端点必须是 {expect[0]}→{expect[1]}，得到 {got}")
+
+    # ── 派生量：只在这里算，Cycle/Position 不许重写一遍 ──
+    @property
+    def complete(self) -> bool:
+        return self.end is not None
+
+    @property
+    def months(self) -> float:
+        end = self.end or self.as_of
+        return _months(self.start.date, end.date)
+
+    @property
+    def end_price(self) -> float:
+        return (self.end or self.as_of).price
+
+    @property
+    def ret(self) -> float:
+        return self.end_price / self.start.price - 1
+
+    @property
+    def speed(self) -> float | None:
+        """%/月。口径与历史台账一致：不设最短时长门槛——
+        1996-12 那次 15 天 −31% 就是 −62%/月，去掉它会让速度配对从 7 轮变 6 轮。"""
+        if self.months <= 0:
+            return None
+        return self.ret / self.months * 100
+
+    @property
+    def vol_ratio(self) -> float | None:
+        return _ratio(_round(self.vol), _round(self.baseline_vol))
+
+
+# ── 轮回 ────────────────────────────────────────────────────
 
 
 @dataclass
 class Cycle:
-    """一个 L→H→L 轮回。所有派生量都在这里算，不让上层重复推导。"""
+    """一个 L→H→L 轮回 = 上行段 + 出清段。
+
+    `no` 是全页外键：台账行、曲线、顶部之后、可比历史、阶段成员都用它引用同一轮。
+    旧字段（up_months / up_ret / ...）保留为委托属性，旧测试与旧消费方零改动。
+    """
 
     no: int
-    low: Pivot
-    high: Pivot
-    next_low: Pivot | None
-    up_months: float
-    up_ret: float
-    dn_months: float | None
-    dn_ret: float | None
-    # 量能只用「同一轮内的比值」：1996 年上证日成交 1.3 亿、2026 年 500 亿，
-    # 绝对值差 380 倍，任何跨年比较都是在比市场规模，不是在比热度。
-    vol_expand: float | None = None   # 上行段日均量 / 上行前 60 日均量
-    vol_contract: float | None = None  # 下行段日均量 / 上行段日均量
+    up: Leg
+    dn: Leg | None = None
+
+    def __post_init__(self) -> None:
+        if self.dn is not None and self.dn.start != self.up.end:
+            raise ValueError(f"第 {self.no} 轮的出清段起点必须是上行段终点（同一根顶）")
+
+    # ── 端点 ──
+    @property
+    def low(self) -> Pivot:
+        return self.up.start
 
     @property
+    def high(self) -> Pivot | None:
+        return self.up.end
+
+    @property
+    def next_low(self) -> Pivot | None:
+        return self.dn.end if self.dn else None
+
+    # ── 寿命 / 类型 ──
+    @property
     def complete(self) -> bool:
-        return self.next_low is not None
+        return self.dn is not None and self.dn.complete
+
+    @property
+    def months(self) -> float:
+        """本轮已走过的月数（含进行中的出清段）。"""
+        return self.up.months + (self.dn.months if self.dn else 0.0)
 
     @property
     def full_bull(self) -> bool:
-        """全面牛：涨够 50%、走够 4 个月。低于这个尺度的上行是反弹，不是轮回。"""
-        return self.up_ret >= FULL_BULL_RET and self.up_months >= FULL_BULL_MONTHS
-
-    @property
-    def up_speed(self) -> float:
-        """上行速度，%/月。它决定了之后下跌的速度——这是本页最重要的一条配对。"""
-        return self.up_ret / self.up_months * 100 if self.up_months > 0 else 0.0
-
-    @property
-    def dn_speed(self) -> float | None:
-        if self.dn_months is None or self.dn_months <= 0 or self.dn_ret is None:
-            return None
-        return self.dn_ret / self.dn_months * 100
+        """全面牛：涨够 50%、走够 4 个月。上行段必须闭合——
+        还在走的反弹不能因为「到今天已涨 60%」就被算成一轮牛市。"""
+        return self.up.complete and self.up.ret >= FULL_BULL_RET and self.up.months >= FULL_BULL_MONTHS
 
     @property
     def regime(self) -> str:
         if not self.full_bull:
             return "rebound"
-        return "quick" if self.up_speed >= 6 else "slow"
+        return "quick" if (self.up.speed or 0) >= 6 else "slow"
+
+    # ── 段（唯一来源） ──
+    @property
+    def up_months(self) -> float:
+        return self.up.months
+
+    @property
+    def up_ret(self) -> float:
+        return self.up.ret
+
+    @property
+    def up_speed(self) -> float:
+        return self.up.speed or 0.0
+
+    @property
+    def dn_months(self) -> float | None:
+        return self.dn.months if self.dn else None
+
+    @property
+    def dn_ret(self) -> float | None:
+        return self.dn.ret if self.dn else None
+
+    @property
+    def dn_speed(self) -> float | None:
+        return self.dn.speed if self.dn else None
+
+    # ── 量能：只用同一轮内的比值（跨年绝对量差 380 倍，比的是市场规模） ──
+    @property
+    def vol_expand(self) -> float | None:
+        return self.up.vol_ratio
+
+    @property
+    def vol_contract(self) -> float | None:
+        if not self.dn or not self.up.vol or not self.dn.vol:
+            return None
+        return _round(self.dn.vol / self.up.vol)
 
     def to_dict(self) -> dict:
         return {
             "no": self.no,
             "low": self.low.date,
             "low_px": round(self.low.price, 2),
-            "high": self.high.date,
-            "high_px": round(self.high.price, 2),
+            "high": self.high.date if self.high else None,
+            "high_px": round(self.high.price, 2) if self.high else None,
             "next_low": self.next_low.date if self.next_low else None,
             "next_low_px": round(self.next_low.price, 2) if self.next_low else None,
             "up_months": round(self.up_months, 1),
             "up_ret": round(self.up_ret, 4),
-            "dn_months": round(self.dn_months, 1) if self.dn_months is not None else None,
-            "dn_ret": round(self.dn_ret, 4) if self.dn_ret is not None else None,
+            "dn_months": _round(self.dn_months, 1),
+            "dn_ret": _round(self.dn_ret, 4),
             "up_speed": round(self.up_speed, 2),
-            "dn_speed": round(self.dn_speed, 2) if self.dn_speed is not None else None,
+            "dn_speed": _round(self.dn_speed, 2),
             "complete": self.complete,
             "full_bull": self.full_bull,
             "regime": self.regime,
-            "vol_expand": round(self.vol_expand, 2) if self.vol_expand else None,
-            "vol_contract": round(self.vol_contract, 2) if self.vol_contract else None,
+            "vol_expand": _round(self.vol_expand),
+            "vol_contract": _round(self.vol_contract),
+            "up_max_dd": _round(self.up.path_dd, 4),
         }
+
+
+# ── 阶段与寿命 ──────────────────────────────────────────────
+
+
+@dataclass
+class Stage:
+    """一个阶段在历史上的分布。
+
+    members 不是装饰：页面上「中位 27 个月」旁边要能列出是哪 7 轮贡献的，
+    否则 n=7 只是一个数字，读者无法核对。
+    """
+
+    kind: LegKind
+    members: tuple[Cycle, ...]
+
+    def __post_init__(self) -> None:
+        self.months_t = tuple(c.up.months if self.kind == "up" else (c.dn.months if c.dn else 0.0) for c in self.members)
+        self.rets_t = tuple(c.up_ret if self.kind == "up" else (c.dn_ret or 0.0) for c in self.members)
+
+    @property
+    def n(self) -> int:
+        return len(self.members)
+
+    def _med(self, xs: Sequence[float]) -> float | None:
+        return round(float(np.median(xs)), 1) if xs else None
+
+    def stats(self) -> dict:
+        m, r = self.months_t, self.rets_t
+        out = {
+            "months_median": self._med(m),
+            "months_min": round(min(m), 1) if m else None,
+            "months_max": round(max(m), 1) if m else None,
+            "ret_median": round(float(np.median(r)), 4) if r else None,
+        }
+        if self.kind == "up":
+            out["long_count"] = sum(1 for x in m if 23 <= x <= 33)
+            out["short_count"] = sum(1 for x in m if x < 12)
+        else:
+            out["ret_worst"] = round(min(r), 4) if r else None
+        return out
+
+    def to_dict(self) -> dict:
+        return {**self.stats(), "members": [c.no for c in self.members]}
+
+
+@dataclass(frozen=True)
+class Lifespan:
+    """全面牛总时长（上行+出清）的分布。progress 的分母唯一来源。"""
+
+    members: tuple[int, ...]
+    months: tuple[float, ...]
+
+    @classmethod
+    def of(cls, cycles: Sequence[Cycle]) -> "Lifespan":
+        bulls = [c for c in cycles if c.full_bull and c.complete]
+        return cls(tuple(c.no for c in bulls), tuple(round(c.months, 3) for c in bulls))
+
+    @property
+    def n(self) -> int:
+        return len(self.months)
+
+    @property
+    def median(self) -> float | None:
+        return float(np.median(self.months)) if self.months else None
+
+    def to_dict(self) -> dict:
+        return {
+            "n": self.n,
+            "median": round(self.median, 1) if self.median is not None else None,
+            "min": round(min(self.months), 1) if self.months else None,
+            "max": round(max(self.months), 1) if self.months else None,
+            "members": list(self.members),
+        }
+
+
+@dataclass
+class PhaseProfile:
+    """阶段聚合。up / down 各自持有成员，统计只由成员产生。"""
+
+    cycles: tuple[Cycle, ...]
+
+    def __post_init__(self) -> None:
+        bulls = tuple(c for c in self.cycles if c.full_bull and c.complete)
+        self.bulls = bulls
+        self.up = Stage("up", bulls)
+        self.down = Stage("down", bulls)
+        # 按类型分组：快牛的出清段与慢牛的不是同一批样本。当前轮是慢牛时，
+        # 「历史出清段多久多深」必须用同类做分母，否则拿 0.5 个月的政策急跌
+        # 去当中位数，会得出「时间已走完」的反向结论。
+        self.regimes = {
+            r: {"up": Stage("up", tuple(c for c in bulls if c.regime == r)),
+                "down": Stage("down", tuple(c for c in bulls if c.regime == r))}
+            for r in ("quick", "slow")
+        }
+        contracts = sorted(c.vol_contract for c in bulls if c.vol_contract is not None)
+        self.vol_contract_median = (
+            round(contracts[len(contracts) // 2], 2) if contracts else None
+        )
+
+    @property
+    def n(self) -> int:
+        return len(self.bulls)
+
+    def to_dict(self) -> dict:
+        return {
+            "n": self.n,
+            "up": self.up.to_dict(),
+            "down": self.down.to_dict(),
+            "regimes": {
+                r: {"n": g["down"].n, "up": g["up"].to_dict(), "down": g["down"].to_dict()}
+                for r, g in self.regimes.items()
+            },
+            "vol_contract_median": self.vol_contract_median,
+        }
+
+
+# ── 当前定位 ────────────────────────────────────────────────
+
+
+@dataclass
+class Position:
+    """当前所在。持有当前 Cycle，不另存一份 low/high/now —— 那些都在腿上。"""
+
+    cycle: Cycle
+    lifespan: Lifespan
+    pre_low_vol: float | None = None   # 起涨前 60 日均量
+    now_vol20: float | None = None
+
+    @property
+    def phase(self) -> Literal["rally", "decline"]:
+        return "rally" if self.cycle.dn is None else "decline"
+
+    @property
+    def phase_label(self) -> str:
+        return "底部初起" if self.phase == "rally" else "顶部后回落"
+
+    @property
+    def now(self) -> Pivot:
+        return (self.cycle.dn or self.cycle.up).as_of
+
+    @property
+    def month_in_cycle(self) -> float:
+        return self.cycle.months
+
+    @property
+    def progress(self) -> float | None:
+        med = self.lifespan.median
+        return round(self.month_in_cycle / med, 3) if med else None
+
+    def to_dict(self) -> dict:
+        c = self.cycle
+        up, dn = c.up, c.dn
+        rise = up.complete
+        return {
+            "cycle_no": c.no,
+            "phase": self.phase,
+            "phase_label": self.phase_label,
+            "regime": c.regime,
+            "low": up.start.date,
+            "low_px": round(up.start.price, 2),
+            "high": up.end.date if up.end else None,
+            "high_px": round(up.end.price, 2) if up.end else None,
+            "now": self.now.date,
+            "now_px": round(self.now.price, 2),
+            "up_months": round(up.months, 1) if rise else None,
+            "up_ret": round(up.ret, 4) if rise else None,
+            "since_top_months": round(dn.months, 1) if dn else None,
+            "drawdown": round(dn.ret, 4) if dn else None,
+            "month_in_cycle": round(self.month_in_cycle, 1),
+            "gain_from_low": round(self.now.price / up.start.price - 1, 4),
+            "max_gain": round(up.ret, 4) if rise else None,
+            "progress": self.progress,
+            "median_cycle_months": round(self.lifespan.median, 1) if self.lifespan.median else None,
+            "cycle_months_range": (
+                [round(min(self.lifespan.months), 1), round(max(self.lifespan.months), 1)]
+                if self.lifespan.months else None
+            ),
+            "vol_now20": _round(self.now_vol20),
+            "vol_vs_up": _ratio(dn.vol, up.vol) if dn else None,
+            "vol_vs_base": _ratio(self.now_vol20, self.pre_low_vol),
+        }
+
+
+# ── 之后怎么走：一个基类，三种采样 ──────────────────────────
+
+
+class Outlook(ABC):
+    """「同位置之后怎么走」。
+
+    这一页最容易犯的错是**采样单位错了**：把 250 个重叠交易日当成 250 个样本。
+    所以每个子类必须声明 unit，页面照 unit 渲染「n=12 段」还是「n=7 轮」。
+    """
+
+    unit: Literal["cycle", "day"]
+
+    @property
+    @abstractmethod
+    def n(self) -> int: ...
+
+    @abstractmethod
+    def to_dict(self) -> dict: ...
+
+
+@dataclass(frozen=True)
+class TopRow:
+    """一个顶部之后 T+N 月的实际走势。cycle_no 让它与台账是同一批对象。"""
+
+    cycle_no: int
+    top: str
+    top_px: float
+    fwd: dict[int, float | None]
+    to_bottom: float | None
+    bottom_months: float | None
+    current: bool = False
+
+    def to_dict(self) -> dict:
+        out = {
+            "cycle_no": self.cycle_no,
+            "top": self.top,
+            "top_px": self.top_px,
+            "to_bottom": _round(self.to_bottom, 4),
+            "bottom_months": _round(self.bottom_months, 1),
+        }
+        for h in HORIZONS:
+            out[f"t{h}"] = _round(self.fwd.get(h), 4)
+        if self.current:
+            out["current"] = True
+        return out
+
+
+@dataclass
+class AfterTop(Outlook):
+    """顶部之后的路径。均值与负例数在域内算完，前端不再 reduce。"""
+
+    rows: tuple[TopRow, ...]
+    unit = "cycle"
+
+    @property
+    def n(self) -> int:
+        return len([r for r in self.rows if not r.current])
+
+    def stats(self) -> dict:
+        hist = [r for r in self.rows if not r.current]
+        avg: dict[str, float | None] = {}
+        avail: dict[str, int] = {}
+        for h in HORIZONS:
+            xs = [r.fwd[h] for r in hist if r.fwd.get(h) is not None]
+            avg[f"t{h}"] = round(float(np.mean(xs)), 4) if xs else None
+            avail[f"t{h}"] = len(xs)
+        t6 = [r.fwd[6] for r in hist if r.fwd.get(6) is not None]
+        return {
+            "n": len(hist),
+            "avg": avg,
+            "available": avail,
+            "neg6": sum(1 for v in t6 if v < 0),
+            "n6": len(t6),
+        }
+
+    def to_dict(self) -> dict:
+        return {"rows": [r.to_dict() for r in self.rows], "stats": self.stats(), "unit": self.unit}
+
+
+@dataclass(frozen=True)
+class AnalogHit:
+    """一轮可比历史。分数可分解：`score == sum(parts)`，读者能反驳权重。"""
+
+    cycle_no: int
+    top: str
+    up_months: float
+    up_ret: float
+    dn_ret: float
+    dn_months: float
+    parts: dict[str, float]
+
+    @property
+    def score(self) -> float:
+        return round(sum(self.parts.values()), 3)
+
+    def to_dict(self) -> dict:
+        return {
+            "cycle_no": self.cycle_no,
+            "top": self.top,
+            "up_months": round(self.up_months, 1),
+            "up_ret": round(self.up_ret, 4),
+            "dn_ret": round(self.dn_ret, 4),
+            "dn_months": round(self.dn_months, 1),
+            "score": self.score,
+            "score_parts": {k: round(v, 4) for k, v in self.parts.items()},
+        }
+
+
+@dataclass
+class Analogs(Outlook):
+    hits: tuple[AnalogHit, ...]
+    unit = "cycle"
+
+    @property
+    def n(self) -> int:
+        return len(self.hits)
+
+    def to_dict(self) -> dict:
+        return {"rows": [h.to_dict() for h in self.hits], "unit": self.unit}
+
+
+@dataclass(frozen=True)
+class SliceHit:
+    date: str
+    fwd20: float
+    fwd60: float
+
+
+@dataclass
+class PositionSlice(Outlook):
+    """同回撤 / 同距顶的历史交易日，按 60 日去重。采样单位是「段」，不是「天」。"""
+
+    window: dict
+    raw_hits: int
+    hits: tuple[SliceHit, ...]
+    unit = "day"
+
+    @property
+    def n(self) -> int:
+        return len(self.hits)
+
+    def _dist(self, attr: str) -> dict:
+        xs = np.array([getattr(h, attr) for h in self.hits])
+        return {
+            "median": round(float(np.median(xs)), 4),
+            "win": round(float((xs > 0).mean()), 3),
+        }
+
+    def to_dict(self) -> dict:
+        return {
+            "window": self.window,
+            "n": self.n,
+            "raw_hits": self.raw_hits,
+            "fwd20": self._dist("fwd20"),
+            "fwd60": self._dist("fwd60"),
+            "samples": [h.date for h in self.hits[:20]],
+            "unit": self.unit,
+        }
+
+
+@dataclass(frozen=True)
+class SpeedLinkage:
+    """「涨速决定跌速」的配对关系。
+
+    页面上原来写死 Spearman −0.61 / Pearson −0.27；现在由数据算，
+    并且指出「上行最快」与「跌得最缓」的两轮 —— 后者的存在就是斜率没写好的反例。
+    """
+
+    pairs: tuple[tuple[int, float, float], ...]  # (no, up_speed, dn_speed)
+
+    @property
+    def n(self) -> int:
+        return len(self.pairs)
+
+    def _corr(self) -> tuple[float | None, float | None]:
+        if len(self.pairs) < 3:
+            return None, None
+        up = np.array([p[1] for p in self.pairs], dtype=float)
+        dn = np.array([p[2] for p in self.pairs], dtype=float)
+        pearson = float(np.corrcoef(up, dn)[0, 1])
+        spearman = float(np.corrcoef(_rank(up), _rank(dn))[0, 1])
+        return round(spearman, 2), round(pearson, 2)
+
+    def to_dict(self) -> dict:
+        sp, pe = self._corr()
+        fastest = max(self.pairs, key=lambda p: p[1]) if self.pairs else None
+        mildest = max(self.pairs, key=lambda p: p[2]) if self.pairs else None
+        return {
+            "n": self.n,
+            "spearman": sp,
+            "pearson": pe,
+            "fastest": {"cycle_no": fastest[0], "up_speed": round(fastest[1], 1), "dn_speed": round(fastest[2], 1)} if fastest else None,
+            "mildest": {"cycle_no": mildest[0], "up_speed": round(mildest[1], 1), "dn_speed": round(mildest[2], 1)} if mildest else None,
+            "pairs": [{"cycle_no": p[0], "up_speed": round(p[1], 1), "dn_speed": round(p[2], 1)} for p in self.pairs],
+        }
+
+
+# ── ZigZag ─────────────────────────────────────────────────
 
 
 def _zigzag(close: np.ndarray, thr: float) -> list[tuple[int, str, float]]:
@@ -158,8 +697,19 @@ def _zigzag(close: np.ndarray, thr: float) -> list[tuple[int, str, float]]:
     return piv
 
 
+def _excursion(prices: np.ndarray) -> float | None:
+    """段内最大回撤（相对段内前高）。用来回答「这轮牛市走得顺不顺」。"""
+    if prices.size < 2:
+        return None
+    peak = np.maximum.accumulate(prices)
+    return float(np.min(prices / peak - 1))
+
+
+# ── 聚合根 ─────────────────────────────────────────────────
+
+
 class Lifecycle:
-    """一个指数的完整生命周期。构造后自动完成切分，其余方法只做查询。"""
+    """一个指数的完整生命周期。构造期算完，方法只做查询。"""
 
     def __init__(self, symbol: str, frame: pl.DataFrame, threshold: float = DEFAULT_THRESHOLD):
         self.symbol = symbol
@@ -172,51 +722,22 @@ class Lifecycle:
             if "volume" in frame.columns
             else np.full(len(self.dates), np.nan)
         )
-        self.cycles = self._build_cycles()
         self.last_index = len(self.dates) - 1
 
-    def _months(self, a: str, b: str) -> float:
-        d0 = date.fromisoformat(a)
-        d1 = date.fromisoformat(b)
-        return (d1 - d0).days / MONTH_DAYS
+        self.pivots = self._find_pivots()       # ZigZag 只跑这一次
+        self.cycles = self._assemble()          # 由 pivots 组装，不回头重算
+        self.lifespan = Lifespan.of(self.cycles)
+        self.position = self._locate()          # 当前 Cycle
+        self.profile = PhaseProfile(tuple(self.cycles))
+        self.speed_linkage = self._link_speeds()
+        # 三种「之后怎么走」一次算完，彼此引用同一批 Cycle
+        self.after_top = self._after_top()
+        self.analogs = self._analogs()
+        self.position_slice = self._position_slice()
 
-    def _build_cycles(self) -> list[Cycle]:
-        raw = _zigzag(self.close, self.threshold)
-        piv = [Pivot(self.dates[i], k, p) for i, k, p in raw]
-        out: list[Cycle] = []
-        for k in range(len(piv) - 2):
-            a, b, e = piv[k], piv[k + 1], piv[k + 2]
-            if a.kind != "L" or b.kind != "H" or e.kind != "L":
-                continue
-            i0, i1, i2 = raw[k][0], raw[k + 1][0], raw[k + 2][0]
-            vol_up = self._seg_mean(i0, i1)
-            vol_dn = self._seg_mean(i1, i2)
-            vol_base = self._seg_mean(max(0, i0 - 60), i0 - 1) if i0 >= 20 else None
-            out.append(
-                Cycle(
-                    no=len(out) + 1,
-                    low=a,
-                    high=b,
-                    next_low=e,
-                    up_months=self._months(a.date, b.date),
-                    up_ret=b.price / a.price - 1,
-                    dn_months=self._months(b.date, e.date),
-                    dn_ret=e.price / b.price - 1,
-                    vol_expand=(vol_up / vol_base) if (vol_up and vol_base) else None,
-                    vol_contract=(vol_dn / vol_up) if (vol_dn and vol_up) else None,
-                )
-            )
-        return out
-
-    @staticmethod
-    def _round(x: float | None) -> float | None:
-        return round(x, 2) if x is not None else None
-
-    @staticmethod
-    def _ratio(a: float | None, b: float | None) -> float | None:
-        if not a or not b:
-            return None
-        return round(a / b, 2)
+    # ── 构造 ──
+    def _find_pivots(self) -> list[Pivot]:
+        return [Pivot(self.dates[i], k, p, i) for i, k, p in _zigzag(self.close, self.threshold)]
 
     def _seg_mean(self, s: int, e: int) -> float | None:
         """[s,e] 闭区间的日均成交量。None = 区间无效或全为 NaN。"""
@@ -226,124 +747,149 @@ class Lifecycle:
         seg = seg[np.isfinite(seg)]
         return float(seg.mean()) if seg.size else None
 
-    # ── 当前定位 ────────────────────────────────────────────
-    def current(self) -> dict | None:
-        """当前处在生命周期的哪一段。
+    def _leg(self, kind: LegKind, start: Pivot, end: Pivot | None, baseline: float | None = None) -> Leg:
+        as_of = end or Pivot(self.dates[-1], "now", float(self.close[-1]), self.last_index)
+        stop = (end or as_of).index
+        vol = self._seg_mean(start.index, stop)
+        return Leg(
+            kind=kind,
+            start=start,
+            end=end,
+            as_of=as_of,
+            vol=vol,
+            baseline_vol=baseline,
+            path_dd=_excursion(self.close[start.index : stop + 1]),
+        )
 
-        两种形态都要能回答，否则「刚见底」的指数会被当成「没有周期」：
-          decline: 最后一个转折点是 H —— 顶部后回落中
-          rally:   最后一个转折点是 L —— 底部刚确认，新一轮上行中
-        """
-        # 不要求 cycles 非空：L→H 之后还没走出下一个 L 时，cycles 是 0，
-        # 但那正是「顶部后回落中」最该被回答的时刻。
-        raw = _zigzag(self.close, self.threshold)
-        if len(raw) < 2:
+    def _assemble(self) -> list[Cycle]:
+        piv = self.pivots
+        out: list[Cycle] = []
+        for k in range(len(piv) - 2):
+            a, b, e = piv[k], piv[k + 1], piv[k + 2]
+            if (a.kind, b.kind, e.kind) != ("L", "H", "L"):
+                continue
+            base = self._seg_mean(max(0, a.index - 60), a.index - 1) if a.index >= 20 else None
+            out.append(
+                Cycle(
+                    no=len(out) + 1,
+                    up=self._leg("up", a, b, baseline=base),
+                    dn=self._leg("down", b, e),
+                )
+            )
+        return out
+
+    def _current_cycle(self) -> Cycle | None:
+        """当前这一轮（不在 self.cycles 里：它还没走完 L→H→L）。"""
+        piv = self.pivots
+        if len(piv) < 2:
             return None
-
-        now_date = self.dates[-1]
-        now_px = float(self.close[-1])
-        bulls = [c for c in self.cycles if c.full_bull]
-        total_months = [c.up_months + (c.dn_months or 0) for c in bulls if c.complete]
-        median_total = float(np.median(total_months)) if total_months else None
-
-        if raw[-1][1] == "L":
-            low_date, low_px = self.dates[raw[-1][0]], raw[-1][2]
-            months = self._months(low_date, now_date)
-            return {
-                "cycle_no": len(self.cycles) + 1,
-                "phase": "rally",
-                "phase_label": "底部初起",
-                "low": low_date,
-                "low_px": round(low_px, 2),
-                "high": None,
-                "high_px": None,
-                "now": now_date,
-                "now_px": round(now_px, 2),
-                "up_months": None,
-                "up_ret": None,
-                "since_top_months": None,
-                "drawdown": None,
-                "month_in_cycle": round(months, 1),
-                "gain_from_low": round(now_px / low_px - 1, 4),
-                "max_gain": None,
-                "progress": round(months / median_total, 3) if median_total else None,
-                "median_cycle_months": round(median_total, 1) if median_total else None,
-                "cycle_months_range": (
-                    [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
-                ),
-                "vol_now20": self._round(self._seg_mean(len(self.close) - 20, len(self.close) - 1)),
-                "vol_vs_up": None,
-                "vol_vs_base": self._ratio(
-                    self._seg_mean(len(self.close) - 20, len(self.close) - 1),
-                    self._seg_mean(max(0, raw[-1][0] - 60), raw[-1][0] - 1),
-                ),
-            }
-
-        top_i = raw[-1][0]
-        prev_low = next((p for p in reversed(raw[:-1]) if p[1] == "L"), None)
+        no = len(self.cycles) + 1
+        last = piv[-1]
+        if last.kind == "L":
+            base = self._seg_mean(max(0, last.index - 60), last.index - 1) if last.index >= 20 else None
+            return Cycle(no=no, up=self._leg("up", last, None, baseline=base), dn=None)
+        # 最后一个转折点是 H：向上找最近的低点作为本轮起点
+        prev_low = next((p for p in reversed(piv[:-1]) if p.kind == "L"), None)
         if prev_low is None:
             return None
+        base = self._seg_mean(max(0, prev_low.index - 60), prev_low.index - 1) if prev_low.index >= 20 else None
+        up = self._leg("up", prev_low, last, baseline=base)
+        return Cycle(no=no, up=up, dn=self._leg("down", last, None))
 
-        low_date = self.dates[prev_low[0]]
-        top_date = self.dates[top_i]
-        low_px, top_px = prev_low[2], raw[-1][2]
-        from_low = self._months(low_date, now_date)
-        from_top = self._months(top_date, now_date)
-        progress = (from_low / median_total) if median_total else None
+    def _locate(self) -> Position | None:
+        cur = self._current_cycle()
+        if cur is None:
+            return None
+        low_i = cur.low.index
+        return Position(
+            cycle=cur,
+            lifespan=self.lifespan,
+            pre_low_vol=self._seg_mean(max(0, low_i - 60), low_i - 1) if low_i >= 20 else None,
+            now_vol20=self._seg_mean(self.last_index - 19, self.last_index),
+        )
 
-        return {
-            "cycle_no": len(self.cycles) + 1,
-            "phase": "decline",
-            "phase_label": "顶部后回落",
-            "low": low_date,
-            "low_px": round(low_px, 2),
-            "high": top_date,
-            "high_px": round(top_px, 2),
-            "now": now_date,
-            "now_px": round(now_px, 2),
-            "up_months": round(self._months(low_date, top_date), 1),
-            "up_ret": round(top_px / low_px - 1, 4),
-            "since_top_months": round(from_top, 1),
-            "drawdown": round(now_px / top_px - 1, 4),
-            "month_in_cycle": round(from_low, 1),
-            "gain_from_low": round(now_px / low_px - 1, 4),
-            "max_gain": round(top_px / low_px - 1, 4),
-            "progress": round(progress, 3) if progress else None,
-            "median_cycle_months": round(median_total, 1) if median_total else None,
-            "cycle_months_range": (
-                [round(min(total_months), 1), round(max(total_months), 1)] if total_months else None
-            ),
-            "vol_now20": self._round(self._seg_mean(len(self.close) - 20, len(self.close) - 1)),
-            "vol_vs_up": self._ratio(
-                self._seg_mean(top_i, len(self.close) - 1),
-                self._seg_mean(prev_low[0], top_i),
-            ),
-            "vol_vs_base": self._ratio(
-                self._seg_mean(len(self.close) - 20, len(self.close) - 1),
-                self._seg_mean(max(0, prev_low[0] - 60), prev_low[0] - 1),
-            ),
-        }
+    # ── 三种「之后」 ──
+    def _after_top(self) -> AfterTop:
+        rows: list[TopRow] = []
+        # 统计用**全部**全面牛，不是绘图用的最近 6 轮：色板只有 6 个分类色是画图约束，
+        # 让它决定样本会把 1996-12（唯一 T+6M 为正的一次）踢出分母，得出「六次全负」。
+        for c in [x for x in self.cycles if x.full_bull]:
+            i = c.high.index if c.high else None  # type: ignore[union-attr]
+            if i is None:
+                continue
+            fwd = {
+                m: (float(self.close[min(i + int(round(m * 21)), self.last_index)] / self.close[i] - 1)
+                    if i + int(round(m * 21)) <= self.last_index else None)
+                for m in HORIZONS
+            }
+            rows.append(TopRow(
+                cycle_no=c.no, top=c.high.date, top_px=round(c.high.price, 2),  # type: ignore[union-attr]
+                fwd=fwd, to_bottom=c.dn_ret, bottom_months=c.dn_months,
+            ))
 
-    # ── 同位置之后 ──────────────────────────────────────────
-    def position_outlook(self, dd_band: float = 0.05, month_band: float = 2.0) -> dict | None:
+        pos = self.position
+        if pos and pos.cycle.high is not None:
+            i = pos.cycle.high.index
+            fwd = {
+                m: (float(self.close[min(i + int(round(m * 21)), self.last_index)] / self.close[i] - 1)
+                    if i + int(round(m * 21)) <= self.last_index else None)
+                for m in HORIZONS
+            }
+            rows.append(TopRow(
+                cycle_no=pos.cycle.no, top=pos.cycle.high.date,
+                top_px=round(pos.cycle.high.price, 2), fwd=fwd,
+                to_bottom=None, bottom_months=pos.cycle.dn.months if pos.cycle.dn else None,
+                current=True,
+            ))
+        return AfterTop(tuple(rows))
+
+    def _analogs(self, limit: int = 4) -> Analogs:
+        """按「上行月数 / 上行幅度 / 当前回撤」找最像的历史轮。
+
+        时间差以「年」为单位：4.6 月与 27 月的距离不该是 |4.6-27|/27=0.83，
+        那会让 1997 年的 5 个月暴涨看起来和 27 个月的慢牛只差 0.8。
+        """
+        pos = self.position
+        if not pos or not pos.cycle.up.complete:
+            return Analogs(())
+        up_m, up_r = pos.cycle.up.months, pos.cycle.up.ret
+        dd = pos.cycle.dn.ret if pos.cycle.dn else 0.0
+        hits = []
+        for c in self.cycles:
+            if not c.full_bull or not c.complete:
+                continue
+            parts = {
+                "months": abs(c.up.months - up_m) / 12.0 * 0.5,
+                "ret": abs(c.up.ret - up_r) * 0.3,
+                "drawdown": abs(abs(c.dn_ret or 0) - abs(dd)) * 0.2,
+            }
+            hits.append(AnalogHit(
+                cycle_no=c.no, top=c.high.date,  # type: ignore[union-attr]
+                up_months=c.up.months, up_ret=c.up.ret,
+                dn_ret=c.dn_ret or 0.0, dn_months=c.dn_months or 0.0,
+                parts={k: round(v, 4) for k, v in parts.items()},
+            ))
+        hits.sort(key=lambda h: h.score)
+        return Analogs(tuple(hits[:limit]))
+
+    def _position_slice(self, dd_band: float = 0.05, month_band: float = 2.0) -> PositionSlice | None:
         """把「现在这个位置」翻译成分布，而不是一句格言。
 
         条件：距最近高点的回撤落在当前值 ±5pp、距顶月数落在当前值 ±2 月。
-        把历史上所有满足条件的交易日记为命中，再按 60 个交易日去重（否则同一段
-        行情会连续贡献几十个样本，n 是假的），统计之后 20/60 个交易日的收益分布。
-
-        样本量在这类条件上天然很小（每次熊市只有几个月满足），所以返回 n，
-        并明确标注「重叠已去除、仍非独立」。
+        历史命中按 60 个交易日去重（否则同一段行情贡献几十个样本，n 是假的）。
         """
-        cur = self.current()
-        if not cur or cur["drawdown"] is None or cur["since_top_months"] is None:
+        pos = self.position
+        if not pos or pos.cycle.dn is None or pos.cycle.high is None:
             return None
-        dd_c, mt_c = cur["drawdown"], cur["since_top_months"]
+        # 窗口必须建在**页面上展示的那两个坐标**上（回撤 −14.5%、距顶 7.0 月），
+        # 不是全精度值。否则「切片条件」与「读者看到的当前位置」差一天，
+        # 边界样本会翻转（2026-12-12 实测：全精度会从 n=12/17% 变成 n=12/25%）。
+        dd_c = round(pos.cycle.dn.ret, 4)
+        mt_c = round(pos.cycle.dn.months, 1)
         dd_lo, dd_hi = dd_c - dd_band, dd_c + dd_band
         mt_lo, mt_hi = mt_c - month_band, mt_c + month_band
 
-        raw = _zigzag(self.close, self.threshold)
-        highs = [p for p in raw if p[1] == "H"]
+        highs = [p for p in self.pivots if p.kind == "H"]
         if not highs:
             return None
 
@@ -351,15 +897,15 @@ class Lifecycle:
         hp = 0
         n = len(self.close)
         for i in range(1, n - 60):
-            while hp + 1 < len(highs) and highs[hp + 1][0] <= i:
+            while hp + 1 < len(highs) and highs[hp + 1].index <= i:
                 hp += 1
             h = highs[hp]
-            if h[0] >= i:
+            if h.index >= i:
                 continue
-            dd = self.close[i] / h[2] - 1
+            dd = self.close[i] / h.price - 1
             if not (dd_lo <= dd <= dd_hi):
                 continue
-            mt = self._months(self.dates[h[0]], self.dates[i])
+            mt = _months(h.date, self.dates[i])
             if mt_lo <= mt <= mt_hi:
                 hits.append(i)
 
@@ -372,137 +918,71 @@ class Lifecycle:
         if not kept:
             return None
 
-        f20 = np.array([self.close[i + 20] / self.close[i] - 1 for i in kept])
-        f60 = np.array([self.close[i + 60] / self.close[i] - 1 for i in kept])
-        return {
-            "window": {
+        return PositionSlice(
+            window={
                 "drawdown": [round(dd_lo, 3), round(dd_hi, 3)],
                 "since_top_months": [round(mt_lo, 1), round(mt_hi, 1)],
             },
-            "n": len(kept),
-            "raw_hits": len(hits),
-            "fwd20": {"median": round(float(np.median(f20)), 4), "win": round(float((f20 > 0).mean()), 3)},
-            "fwd60": {"median": round(float(np.median(f60)), 4), "win": round(float((f60 > 0).mean()), 3)},
-            "samples": [self.dates[i] for i in kept[:20]],
-        }
+            raw_hits=len(hits),
+            hits=tuple(
+                SliceHit(
+                    date=self.dates[i],
+                    fwd20=float(self.close[i + 20] / self.close[i] - 1),
+                    fwd60=float(self.close[i + 60] / self.close[i] - 1),
+                )
+                for i in kept
+            ),
+        )
 
-    # ── 阶段分布 ────────────────────────────────────────────
-    def phase_profile(self) -> dict:
-        bulls = [c for c in self.cycles if c.full_bull and c.complete]
-        ups = [c.up_ret for c in bulls]
-        dns = [c.dn_ret for c in bulls]
-        up_m = [c.up_months for c in bulls]
-        dn_m = [c.dn_months for c in bulls]
-        return {
-            "n": len(bulls),
-            "up": {
-                "months_median": round(float(np.median(up_m)), 1) if up_m else None,
-                "months_min": round(min(up_m), 1) if up_m else None,
-                "months_max": round(max(up_m), 1) if up_m else None,
-                "ret_median": round(float(np.median(ups)), 4) if ups else None,
-                "long_count": sum(1 for c in bulls if 23 <= c.up_months <= 33),
-                "short_count": sum(1 for c in bulls if c.up_months < 12),
-            },
-            "down": {
-                "months_median": round(float(np.median(dn_m)), 1) if dn_m else None,
-                "months_min": round(min(dn_m), 1) if dn_m else None,
-                "months_max": round(max(dn_m), 1) if dn_m else None,
-                "ret_median": round(float(np.median(dns)), 4) if dns else None,
-                "ret_worst": round(min(dns), 4) if dns else None,
-            },
-        }
+    def _link_speeds(self) -> SpeedLinkage:
+        pairs = tuple(
+            (c.no, c.up_speed, c.dn_speed)
+            for c in self.cycles
+            if c.full_bull and c.complete and c.up_speed is not None and c.dn_speed is not None
+        )
+        return SpeedLinkage(pairs)
 
-    # ── 顶部之后 ────────────────────────────────────────────
-    def after_top(self) -> list[dict]:
-        idx = {d: i for i, d in enumerate(self.dates)}
-        out = []
-        # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色；
-        # 早期 1996 那两轮（11 个月、8.6 个月）在图上也只是两根短线段，不承载信息。
-        for c in [x for x in self.cycles if x.full_bull][-6:]:
-            i = idx.get(c.high.date)
-            if i is None:
-                continue
-            row = {"top": c.high.date, "top_px": round(c.high.price, 2)}
-            for m in HORIZONS:
-                j = i + int(round(m * 21))
-                row[f"t{m}"] = round(float(self.close[min(j, self.last_index)] / self.close[i] - 1), 4) if j <= self.last_index else None
-            row["to_bottom"] = round(c.dn_ret, 4) if c.dn_ret is not None else None
-            row["bottom_months"] = round(c.dn_months, 1) if c.dn_months is not None else None
-            out.append(row)
+    # ── 查询 ──
+    def current(self) -> dict | None:
+        """兼容旧接口：当前定位的投影。新代码直接用 `self.position`。"""
+        return self.position.to_dict() if self.position else None
 
-        cur = self.current()
-        if cur:
-            i = idx.get(cur["high"])
-            if i is not None:
-                row = {"top": cur["high"], "top_px": cur["high_px"], "current": True}
-                for m in HORIZONS:
-                    j = i + int(round(m * 21))
-                    row[f"t{m}"] = round(float(self.close[min(j, self.last_index)] / self.close[i] - 1), 4) if j <= self.last_index else None
-                row["to_bottom"] = None
-                row["bottom_months"] = cur["since_top_months"]
-                out.append(row)
-        return out
-
-    # ── 可比历史 ────────────────────────────────────────────
-    def analogs(self, limit: int = 4) -> list[dict]:
-        """按「上行月数 / 上行幅度 / 当前回撤」三件事找最像的历史周期。
-
-        这不是预测，是把「同样走完 20 多个月的牛市、现在回撤十几个点」的
-        历史样本摆出来，让读者看到分布，而不是一个点估计。
-        """
-        cur = self.current()
-        if not cur or cur["up_months"] is None or cur["up_ret"] is None or cur["drawdown"] is None:
-            return []
-        out = []
-        for c in self.cycles:
-            if not c.full_bull or not c.complete:
-                continue
-            # 时间差以「年」为单位计，不用相对百分比：4.6 月与 27 月的距离
-            # 不该是 |4.6-27|/27=0.83，那会让 1997 年的 5 个月暴涨看起来和
-            # 27 个月的慢牛只差 0.8；换成月差/12 后两者的距离直接拉开。
-            d_up_m = abs(c.up_months - cur["up_months"]) / 12.0
-            d_up_r = abs(c.up_ret - cur["up_ret"])
-            d_dd = abs(abs(c.dn_ret or 0) - abs(cur["drawdown"]))
-            score = d_up_m * 0.5 + d_up_r * 0.3 + d_dd * 0.2
-            out.append({
-                "top": c.high.date,
-                "up_months": round(c.up_months, 1),
-                "up_ret": round(c.up_ret, 4),
-                "dn_ret": round(c.dn_ret or 0, 4),
-                "dn_months": round(c.dn_months or 0, 1),
-                "score": round(float(score), 3),
-            })
-        out.sort(key=lambda r: r["score"])
-        return out[:limit]
-
-    # ── 绘图 ────────────────────────────────────────────────
     def curves(self) -> list[dict]:
-        idx = {d: i for i, d in enumerate(self.dates)}
+        """生命周期曲线。每条对应一个 Cycle.no，前端据此与台账联动。"""
         out = []
-        # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色；
-        # 早期 1996 那两轮（11 个月、8.6 个月）在图上也只是两根短线段，不承载信息。
+        # 只画最近 6 轮全面牛 + 当前：色板只有 6 个分类色，第 7 条会与第 1 条撞色。
         for c in [x for x in self.cycles if x.full_bull][-6:]:
-            i0, i2 = idx.get(c.low.date), idx.get((c.next_low or c.high).date)
-            if i0 is None or i2 is None or i2 <= i0:
+            end = c.next_low or c.high
+            if end is None:
                 continue
-            out.append(self._curve(self.dates[i0 : i2 + 1], self.close[i0 : i2 + 1],
-                                   f"{c.low.date[:7]}→{(c.next_low or c.high).date[:7]}",
-                                   c.up_ret, c.dn_ret, False))
-        cur = self.current()
-        if cur:
-            i0 = idx.get(cur["low"])
-            if i0 is not None:
-                out.append(self._curve(self.dates[i0:], self.close[i0:],
-                                       f"{cur['low'][:7]}→今", cur["up_ret"], cur["drawdown"], True))
+            i0, i2 = c.low.index, end.index
+            if i2 <= i0:
+                continue
+            out.append(
+                self._curve(self.dates[i0 : i2 + 1], self.close[i0 : i2 + 1],
+                            f"{c.low.date[:7]}→{end.date[:7]}", c.up_ret, c.dn_ret, False, c.no)
+            )
+        pos = self.position
+        if pos and pos.cycle.up.complete:
+            i0 = pos.cycle.low.index
+            out.append(
+                self._curve(self.dates[i0:], self.close[i0:],
+                            f"{pos.cycle.low.date[:7]}→今", pos.cycle.up.ret,
+                            pos.cycle.dn.ret if pos.cycle.dn else None, True, pos.cycle.no)
+            )
         return out
 
     @staticmethod
-    def _curve(dates: list[str], px: np.ndarray, label: str, up: float, dn: float | None, current: bool) -> dict:
-        t = np.array([(date.fromisoformat(d) - date.fromisoformat(dates[0])).days / MONTH_DAYS for d in dates])
+    def _curve(dates: list[str], px: np.ndarray, label: str, up: float,
+               dn: float | None, current: bool, cycle_no: int) -> dict:
+        # 时间轴必须走真实交易日日期：按索引累加自然日会跳过周末/假日，
+        # 把 27 个月的行情画成 19 个月。
+        t = np.array([_months(dates[0], d) for d in dates])
         m = px / px[0]
         step = max(1, len(t) // 120)
         return {
             "label": label,
+            "cycle_no": cycle_no,
             "up": round(up, 4),
             "dn": round(dn, 4) if dn is not None else None,
             "current": current,
@@ -511,11 +991,79 @@ class Lifecycle:
         }
 
 
-def threshold_robustness(symbol: str, frame: pl.DataFrame) -> dict:
+# ── 两个指数 ────────────────────────────────────────────────
+
+
+class Pair:
+    """两个指数在同一时点的位置。
+
+    故意不提供 cycle_no 的对齐：上证 2024-02 起、中证500 2024-09 起，
+    「第 11 轮」和「第 2 轮」不是同一件事。能比的是同口径量：
+    顶部日期差几个月、回撤差几个点、下行速度差多少。把「不可比」写进契约，
+    比在页面脚注里提醒可靠。
+    """
+
+    def __init__(self, lead: Lifecycle, peer: Lifecycle):
+        self.lead = lead
+        self.peer = peer
+
+    def _top(self, lc: Lifecycle) -> Pivot | None:
+        pos = lc.position
+        if pos and pos.cycle.high:
+            return pos.cycle.high
+        last = lc.cycles[-1] if lc.cycles else None
+        return last.high if last else None
+
+    def _dd(self, lc: Lifecycle) -> float | None:
+        pos = lc.position
+        if pos and pos.cycle.dn:
+            return pos.cycle.dn.ret
+        last = lc.cycles[-1] if lc.cycles else None
+        return last.dn_ret if last else None
+
+    def _dn_speed(self, lc: Lifecycle) -> float | None:
+        pos = lc.position
+        if pos and pos.cycle.dn:
+            return pos.cycle.dn.speed
+        last = lc.cycles[-1] if lc.cycles else None
+        return last.dn_speed if last else None
+
+    def divergence(self) -> dict:
+        lt, pt = self._top(self.lead), self._top(self.peer)
+        top_gap = round(_months(lt.date, pt.date), 1) if lt and pt else None
+        dd_l, dd_p = self._dd(self.lead), self._dd(self.peer)
+        sp_l, sp_p = self._dn_speed(self.lead), self._dn_speed(self.peer)
+        settled_l = bool(self.lead.position and self.lead.position.phase == "rally")
+        settled_p = bool(self.peer.position and self.peer.position.phase == "rally")
+        return {
+            "top_gap_months": top_gap,
+            "dd_gap": round(dd_l - dd_p, 4) if dd_l is not None and dd_p is not None else None,
+            "dn_speed_gap": round(sp_l - sp_p, 2) if sp_l is not None and sp_p is not None else None,
+            "lead_settled": settled_l,
+            "peer_settled": settled_p,
+        }
+
+    def to_dict(self) -> dict:
+        pos = self.peer.position
+        last = self.peer.cycles[-1] if self.peer.cycles else None
+        return {
+            "name": self.peer.name,
+            "symbol": self.peer.symbol,
+            "current": pos.to_dict() if pos else None,
+            "last_cycle": last.to_dict() if last else None,
+            "cycles": len(self.peer.cycles),
+            "divergence": self.divergence(),
+        }
+
+
+# ── 阈值稳健性 ──────────────────────────────────────────────
+
+
+def threshold_sweep(symbol: str, frame: pl.DataFrame, existing: Lifecycle | None = None) -> dict:
     """同一份数据换三档阈值：轮回数、全面牛数、牛市寿命中位。结论不该只活在一个阈值上。"""
     out = {}
     for thr in THRESHOLDS:
-        lc = Lifecycle(symbol, frame, thr)
+        lc = existing if (existing and abs(existing.threshold - thr) < 1e-9) else Lifecycle(symbol, frame, thr)
         bulls = [c for c in lc.cycles if c.full_bull and c.complete]
         months = [c.up_months for c in bulls]
         out[f"{int(thr * 100)}"] = {
@@ -524,6 +1072,9 @@ def threshold_robustness(symbol: str, frame: pl.DataFrame) -> dict:
             "bull_months_median": round(float(np.median(months)), 1) if months else None,
         }
     return out
+
+
+# ── 装配 ────────────────────────────────────────────────────
 
 
 def _load(data_dir: Path, symbol: str) -> pl.DataFrame | None:
@@ -535,7 +1086,8 @@ def _load(data_dir: Path, symbol: str) -> pl.DataFrame | None:
     return df.filter(pl.col("date").cast(pl.Date) >= pl.date(1996, 1, 1))
 
 
-def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH", threshold: float = DEFAULT_THRESHOLD) -> dict:
+def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
+          threshold: float = DEFAULT_THRESHOLD) -> dict:
     key = (str(data_dir), symbol, peer, threshold)
     now = time.time()
     with _CACHE_LOCK:
@@ -552,9 +1104,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH", th
         }
 
     lc = Lifecycle(symbol, frame, threshold)
-    cur = lc.current()
-    if cur is None:
-        return {"available": False, "reason": "当前不在可识别的周期内（最后一个转折点不是高点）", "symbol": symbol}
+    if lc.position is None:
+        return {"available": False, "reason": "当前不在可识别的周期内（转折点不足两个）", "symbol": symbol}
 
     payload = {
         "available": True,
@@ -562,26 +1113,24 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH", th
         "symbol": symbol,
         "name": lc.name,
         "threshold": threshold,
-        "current": cur,
-        "position": lc.position_outlook(),
+        "current": lc.position.to_dict(),
+        "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
-        "phase": lc.phase_profile(),
-        "after_top": lc.after_top(),
-        "analogs": lc.analogs(),
+        "phase": lc.profile.to_dict(),
+        "lifespan": lc.lifespan.to_dict(),
+        "after_top": [r.to_dict() for r in lc.after_top.rows],
+        "after_top_stats": lc.after_top.stats(),
+        "analogs": [h.to_dict() for h in lc.analogs.hits],
         "curves": lc.curves(),
-        "thresholds": threshold_robustness(symbol, frame),
+        "thresholds": threshold_sweep(symbol, frame, existing=lc),
+        "speed_linkage": lc.speed_linkage.to_dict(),
     }
 
     pf = _load(data_dir, peer)
     if pf is not None and pf.height > 500:
-        pl_lc = Lifecycle(peer, pf, threshold)
-        payload["peer"] = {
-            "name": pl_lc.name,
-            "current": pl_lc.current(),
-            "last_cycle": pl_lc.cycles[-1].to_dict() if pl_lc.cycles else None,
-            "cycles": len(pl_lc.cycles),
-        }
+        peer_lc = Lifecycle(peer, pf, threshold)
+        payload["peer"] = Pair(lc, peer_lc).to_dict()
     else:
         payload["peer"] = None
 

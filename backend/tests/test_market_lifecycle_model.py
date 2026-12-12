@@ -1,0 +1,188 @@
+"""生命周期域的对象图：不变量与关联。
+
+这批测试不重复「切分对不对」（在 test_market_lifecycle.py），只回答两个问题：
+  1. 非法对象能不能被构造出来（不变量）；
+  2. 页面上并列的几张表是不是在说同一批轮次（关联）。
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import polars as pl
+import pytest
+
+from app.services import market_lifecycle as ml
+
+
+def _frame(prices: list[float], vols: list[float] | None = None) -> pl.DataFrame:
+    d0 = date(2015, 1, 1)
+    data = {"date": [d0 + timedelta(days=i) for i in range(len(prices))], "close": prices}
+    if vols:
+        data["volume"] = vols
+    return pl.DataFrame(data)
+
+
+def _two_bulls_then_decline() -> list[float]:
+    """两轮完整全面牛 + 当前一轮回撤中（回撤不足 25%，不确认新低）。
+
+    100 → 200（400 天）→ 120（150 天）→ 190（250 天）→ 140（90 天，−26% 收尾）
+    → 180（200 天）→ 160（60 天，−11%，进行中的出清段）。
+    """
+    return (
+        [100.0] * 10
+        + list(np.linspace(100, 200, 400))
+        + list(np.linspace(200, 120, 150))
+        + list(np.linspace(120, 190, 250))
+        + list(np.linspace(190, 140, 90))
+        + list(np.linspace(140, 180, 200))
+        + list(np.linspace(180, 160, 60))
+    )
+
+
+# ── 不变量 ────────────────────────────────────────────────
+
+
+def test_pivot_rejects_non_positive_price():
+    with pytest.raises(ValueError):
+        ml.Pivot("2020-01-01", "L", 0.0, 0)
+
+
+def test_leg_rejects_reversed_endpoints():
+    low = ml.Pivot("2020-01-01", "L", 100.0, 0)
+    high = ml.Pivot("2020-06-01", "H", 200.0, 10)
+    # up 腿必须是 L→H；把 H 当起点就该在构造时炸，而不是画出一条向上的「下跌段」
+    with pytest.raises(ValueError):
+        ml.Leg(kind="up", start=high, end=low, as_of=low)
+
+
+def test_leg_rejects_short_span():
+    a = ml.Pivot("2020-01-01", "L", 100.0, 0)
+    b = ml.Pivot("2020-01-01", "H", 200.0, 0)
+    with pytest.raises(ValueError):
+        ml.Leg(kind="up", start=a, end=b, as_of=b)
+
+
+def test_cycle_rejects_detached_down_leg():
+    low = ml.Pivot("2020-01-01", "L", 100.0, 0)
+    high = ml.Pivot("2020-06-01", "H", 200.0, 10)
+    other_high = ml.Pivot("2020-06-02", "H", 201.0, 11)
+    low2 = ml.Pivot("2020-09-01", "L", 150.0, 20)
+    up = ml.Leg(kind="up", start=low, end=high, as_of=high)
+    dn = ml.Leg(kind="down", start=other_high, end=low2, as_of=low2)
+    # 出清段必须从上行段那根顶出发（同一根顶，不是第二次 ZigZag 的结果）
+    with pytest.raises(ValueError):
+        ml.Cycle(no=1, up=up, dn=dn)
+
+
+# ── 构造期只跑一次 ZigZag ─────────────────────────────────
+
+
+def test_zigzag_runs_once_per_lifecycle(monkeypatch):
+    calls = {"n": 0}
+    real = ml._zigzag
+
+    def counting(close, thr):
+        calls["n"] += 1
+        return real(close, thr)
+
+    monkeypatch.setattr(ml, "_zigzag", counting)
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    lc.curves()
+    lc.current()
+    lc.after_top.stats()
+    # 改造前 _zigzag 在 _build_cycles / current / position_outlook / curves 各调一次
+    assert calls["n"] == 1
+
+
+# ── 关联：几张表指向同一批轮次 ────────────────────────────
+
+
+def test_stage_members_are_the_population_it_summarises():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    prof = lc.profile
+    assert prof.n == 2
+    assert prof.up.members == prof.down.members == prof.bulls
+    assert {c.no for c in prof.up.members} <= {c.no for c in lc.cycles}
+    # 统计只由成员产生
+    assert prof.up.stats()["months_median"] == round(
+        float(np.median([c.up.months for c in prof.bulls])), 1
+    )
+
+
+def test_after_top_rows_reference_real_cycles_and_carry_stats():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    known = {c.no for c in lc.cycles}
+    rows = lc.after_top.rows
+    assert rows
+    for r in rows:
+        assert r.cycle_no in known or r.current
+    stats = lc.after_top.stats()
+    assert stats["n"] == lc.after_top.n == len([r for r in rows if not r.current])
+    assert set(stats["avg"]) == {f"t{h}" for h in ml.HORIZONS}
+    # 均值必须等于成员的实际均值，而不是另一个样本
+    hist = [r for r in rows if not r.current]
+    for h in ml.HORIZONS:
+        xs = [r.fwd[h] for r in hist if r.fwd.get(h) is not None]
+        if xs:
+            assert stats["avg"][f"t{h}"] == round(float(np.mean(xs)), 4)
+
+
+def test_analog_score_is_the_sum_of_its_parts():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    hits = lc.analogs.hits
+    assert hits
+    for h in hits:
+        assert h.cycle_no in {c.no for c in lc.cycles}
+        assert set(h.parts) == {"months", "ret", "drawdown"}
+        assert h.score == pytest.approx(sum(h.parts.values()), abs=1e-3)
+    # 排序键就是分数，不能是另一套
+    assert [h.score for h in hits] == sorted(h.score for h in hits)
+
+
+def test_outlooks_declare_their_sampling_unit():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    assert lc.after_top.unit == lc.analogs.unit == "cycle"
+    assert lc.after_top.n == len([r for r in lc.after_top.rows if not r.current])
+    assert lc.analogs.n == len(lc.analogs.hits)
+    if lc.position_slice is not None:
+        assert lc.position_slice.unit == "day"
+        assert lc.position_slice.n == len(lc.position_slice.hits)
+        # 去重后样本不可能多于原始命中
+        assert lc.position_slice.n <= lc.position_slice.raw_hits
+
+
+def test_position_progress_divides_by_lifespan_median():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    pos, span = lc.position, lc.lifespan
+    assert pos is not None
+    assert span.n == 2 and span.median
+    assert pos.month_in_cycle == pytest.approx(
+        pos.cycle.up.months + (pos.cycle.dn.months if pos.cycle.dn else 0), abs=1e-9
+    )
+    assert pos.progress == pytest.approx(pos.month_in_cycle / span.median, abs=1e-3)
+
+
+def test_regime_groups_partition_the_bulls():
+    """快牛与慢牛的出清段不是同一批样本。分组必须无重无漏地覆盖全部全面牛，
+    否则「同类历史」的分母会悄悄换人。"""
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    prof = lc.profile
+    quick = prof.regimes["quick"]["down"]
+    slow = prof.regimes["slow"]["down"]
+    assert quick.n + slow.n == prof.n
+    assert {c.no for c in quick.members} | {c.no for c in slow.members} == {c.no for c in prof.bulls}
+    assert {c.no for c in quick.members} & {c.no for c in slow.members} == set()
+    for c in quick.members:
+        assert c.regime == "quick"
+    assert lc.position is not None
+    assert lc.position.to_dict()["regime"] in ("quick", "slow", "rebound")
+
+
+def test_cycle_legs_are_the_single_source_of_returns():
+    lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
+    c = lc.cycles[0]
+    assert c.up_ret == c.up.ret
+    assert c.up_months == c.up.months
+    assert c.dn_ret == c.dn.ret
+    assert c.months == pytest.approx(c.up.months + c.dn.months)

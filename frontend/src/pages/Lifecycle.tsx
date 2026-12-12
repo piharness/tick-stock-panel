@@ -1,21 +1,24 @@
 /**
  * 生命周期 — 牛熊轮回的位置、寿命与之后。
  *
- * 这一页只回答三个问题，其余全部删掉：
+ * 这一页只回答三个问题：
  *   1) 现在走到生命周期的第几个月、从哪来、到哪去（位置）
  *   2) 历史上同样位置之后怎么走（不是预测，是分布）
- *   3) 哪些东西在变、哪些东西不变（哲学）
+ *   3) 哪些东西在变、哪些东西不变（结构）
  *
- * 口径全部来自后端 app/services/market_lifecycle.py：ZigZag(25%) 切轮回，
- * 「全面牛」= 上行 >=50% 且 >=4 个月。前端不做任何判定，只负责把
- * 「位置 / 分布 / 不变量」三件事排开。
+ * 口径全部来自后端 app/services/market_lifecycle.py 的对象图：
+ *   Pivot → Leg → Cycle → Stage / Lifespan / Outlook / Position
+ * 前端不做任何跨行聚合（均值、中位、负例数都在域内算完），只负责把同一批
+ * 轮次用 `cycle_no` 并排摆开：台账行、曲线、顶部之后、可比历史、阶段成员
+ * 指向的是同一个 Cycle。
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
 import {
-  api, type LifecycleCycleRow, type LifecycleCurve, type LifecyclePayload,
+  api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleCurve,
+  type LifecycleCycleRow, type LifecyclePayload,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
@@ -26,6 +29,8 @@ const pct = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(d)}%`
 const signed = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`
+const pp = (v: number | null | undefined) =>
+  v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(1)}pp`
 const tone = (v: number | null | undefined) =>
   v == null ? 'text-muted' : v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground'
 
@@ -36,7 +41,29 @@ function hsl(el: HTMLElement, name: string, fallback = '#888') {
 
 const SERIES_VARS = ['--cat-1', '--cat-2', '--cat-3', '--cat-4', '--cat-5', '--cat-6']
 
-function LifecycleChart({ curves, height = 320 }: { curves: LifecycleCurve[]; height?: number }) {
+/** 全页唯一外键的视觉形式：轮次号。点它就把图谱和台账切到同一轮。 */
+function CycleNo({ no, active, onSelect }: { no: number | null; active?: boolean; onSelect?: (n: number) => void }) {
+  if (no == null) return <span className="text-muted">—</span>
+  const text = `#${no}`
+  if (!onSelect) return <span className="font-mono tabular-nums text-muted">{text}</span>
+  return (
+    <button
+      type="button"
+      onClick={e => { e.stopPropagation(); onSelect(no) }}
+      aria-pressed={active}
+      className={cn(
+        'rounded-chip px-1 font-mono text-[10px] tabular-nums transition-colors',
+        active ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-elevated hover:text-foreground',
+      )}
+    >
+      {text}
+    </button>
+  )
+}
+
+function LifecycleChart({
+  curves, height = 320, selected, onSelect,
+}: { curves: LifecycleCurve[]; height?: number; selected: number | null; onSelect: (no: number) => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const inst = useRef<echarts.ECharts | null>(null)
   const ct = useChartTheme()
@@ -56,6 +83,7 @@ function LifecycleChart({ curves, height = 320 }: { curves: LifecycleCurve[]; he
     const colors = SERIES_VARS.map(v => hsl(el, v))
     const fg = hsl(el, '--fg-primary', '#18181B')
     const ordered = [...curves.filter(c => !c.current), ...curves.filter(c => c.current)]
+    const active = (c: LifecycleCurve) => selected == null || c.cycle_no === selected
     inst.current.setOption({
       animation: false,
       grid: { left: 44, right: 20, top: 16, bottom: 30 },
@@ -82,36 +110,59 @@ function LifecycleChart({ curves, height = 320 }: { curves: LifecycleCurve[]; he
       },
       series: ordered.map((c, i) => ({
         type: 'line' as const,
-        name: c.current ? `${c.label}（当前）` : c.label,
+        name: `#${c.cycle_no} ${c.label}${c.current ? '（当前）' : ''}`,
         data: c.t.map((t, j) => [t, c.m[j]]),
         showSymbol: false,
         smooth: false,
-        lineStyle: { width: c.current ? 2.6 : 1.4, color: c.current ? fg : colors[i % colors.length] },
-        itemStyle: { color: c.current ? fg : colors[i % colors.length] },
+        lineStyle: {
+          width: (c.current || c.cycle_no === selected) ? 2.6 : 1.4,
+          color: c.current ? fg : colors[i % colors.length],
+          opacity: active(c) ? 1 : 0.12,
+        },
+        itemStyle: { color: c.current ? fg : colors[i % colors.length], opacity: active(c) ? 1 : 0.12 },
         emphasis: { focus: 'series' as const },
       })),
     }, true)
-  }, [curves, ct])
+    inst.current.off('click')
+    inst.current.on('click', (params: unknown) => {
+      const idx = (params as { seriesIndex?: number }).seriesIndex
+      const c = idx == null ? null : ordered[idx]
+      if (c) onSelect(c.cycle_no)
+    })
+  }, [curves, ct, selected, onSelect])
 
   return <div ref={ref} style={{ height }} className="w-full" />
 }
 
-function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string }) {
+function CycleTable({
+  rows, asOf, selected, onSelect,
+}: { rows: LifecycleCycleRow[]; asOf: string; selected: number | null; onSelect: (n: number) => void }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[980px] border-collapse text-[11px]">
+      <table className="w-full min-w-[1080px] border-collapse text-[11px]">
         <thead>
           <tr className="text-[10px] tracking-[0.06em] text-muted">
-            {['#', '低点', '高点', '下一低点', '上行(月)', '上行', '下行', '下行(月)', '速度%/月', '放量', '缩量', '类型'].map(h => (
+            {['#', '低点', '高点', '下一低点', '上行(月)', '上行', '下行', '下行(月)', '速度%/月', '段内回撤', '放量', '缩量', '类型'].map(h => (
               <th key={h} className={cn('whitespace-nowrap px-2 py-2 font-medium', h === '#' ? 'text-left' : 'text-right')}>{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map(r => (
-            <tr key={r.no} className={cn('border-t border-border/60', !r.complete && 'bg-elevated/40')}>
-              <td className="px-2 py-1.5 font-mono text-muted">{String(r.no).padStart(2, '0')}</td>
-              <td className="px-2 py-1.5 font-mono tabular-nums">{r.low}<span className="ml-1 text-muted">{r.low_px.toFixed(0)}</span></td>
+            <tr
+              key={r.no}
+              onClick={() => onSelect(r.no)}
+              aria-selected={selected === r.no}
+              className={cn(
+                'cursor-pointer border-t border-border/60 transition-colors hover:bg-elevated/50',
+                !r.complete && 'bg-elevated/40',
+                selected === r.no && 'bg-accent/[0.07]',
+              )}
+            >
+              <td className={cn('px-2 py-1.5 font-mono', selected === r.no ? 'font-medium text-accent' : 'text-muted')}>
+                {String(r.no).padStart(2, '0')}
+              </td>
+              <td className="px-2 py-1.5 font-mono tabular-nums">{r.low}<span className="ml-2 text-muted">{r.low_px.toFixed(0)}</span></td>
               <td className="px-2 py-1.5 indent-2 font-mono tabular-nums">{r.high}</td>
               <td className="px-2 py-1.5 indent-4 font-mono tabular-nums text-muted">{r.next_low}</td>
               <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.up_months.toFixed(0)}</td>
@@ -121,6 +172,7 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
               <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted">
                 {r.up_speed.toFixed(1)} / {r.dn_speed == null ? '—' : r.dn_speed.toFixed(1)}
               </td>
+              <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r.up_max_dd))}>{signed(r.up_max_dd, 0)}</td>
               <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.vol_expand == null ? '—' : `${r.vol_expand.toFixed(2)}×`}</td>
               <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.vol_contract == null ? '—' : `${r.vol_contract.toFixed(2)}×`}</td>
               <td className="px-2 py-1.5 text-right">
@@ -131,8 +183,11 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
             </tr>
           ))}
           <tr className="border-t border-border/60">
-            <td className="px-2 py-1.5 font-mono text-muted" colSpan={12}>
-              <span className="text-[10px]">数据至 {asOf}；类型按上行速度 ≥6%/月 判快牛，否则慢牛；上行 &lt;50% 记反弹，不参与寿命统计</span>
+            <td className="px-2 py-1.5 font-mono text-muted" colSpan={13}>
+              <span className="text-[10px]">
+                数据至 {asOf}；类型按上行速度 ≥6%/月 判快牛，否则慢牛；上行 &lt;50% 记反弹，不参与寿命统计。
+                点任意行把图谱切到同一轮（轮次号 {rows.length} 条是全页外键）
+              </span>
             </td>
           </tr>
         </tbody>
@@ -141,23 +196,115 @@ function CycleTable({ rows, asOf }: { rows: LifecycleCycleRow[]; asOf: string })
   )
 }
 
+function AfterTopTable({
+  rows, stats, selected, onSelect,
+}: {
+  rows: LifecycleAfterTop[]
+  stats: LifecyclePayload['after_top_stats']
+  selected: number | null
+  onSelect: (n: number) => void
+}) {
+  return (
+    <table className="w-full border-collapse text-[11px]">
+      <thead>
+        <tr className="text-[10px] tracking-[0.06em] text-muted">
+          {['轮次', '顶部', 'T+1月', 'T+3月', 'T+6月', 'T+12月', '到下一底', '底部月数'].map(h => (
+            <th key={h} className={cn('px-2 py-2 font-medium', h === '轮次' || h === '顶部' ? 'text-left' : 'text-right')}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(r => (
+          <tr
+            key={r.top}
+            onClick={() => onSelect(r.cycle_no)}
+            className={cn(
+              'cursor-pointer border-t border-border/60 transition-colors hover:bg-elevated/50',
+              r.current && 'bg-elevated/50',
+              selected === r.cycle_no && 'bg-accent/[0.07]',
+            )}
+          >
+            <td className="px-2 py-1.5"><CycleNo no={r.cycle_no} active={selected === r.cycle_no} onSelect={onSelect} /></td>
+            <td className="px-2 py-1.5 font-mono tabular-nums">
+              {r.top}{r.current && <Badge className="ml-1.5" tone="accent" variant="soft">当前</Badge>}
+            </td>
+            {(['t1', 't3', 't6', 't12'] as const).map(k => (
+              <td key={k} className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r[k]))}>{signed(r[k])}</td>
+            ))}
+            <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r.to_bottom))}>{signed(r.to_bottom, 0)}</td>
+            <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted">{r.bottom_months == null ? '—' : r.bottom_months.toFixed(0)}</td>
+          </tr>
+        ))}
+        <tr className="border-t border-border/60 bg-elevated/30">
+          <td className="px-2 py-1.5 text-[10px] text-muted" colSpan={2}>历史均值（不含当前）· n={stats.n}</td>
+          {(['t1', 't3', 't6', 't12'] as const).map(k => (
+            <td key={k} className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(stats.avg[k]))}>{signed(stats.avg[k])}</td>
+          ))}
+          <td colSpan={2} className="px-2 py-1.5 text-right text-[10px] text-muted">
+            T+6M {stats.neg6}/{stats.n6} 次为负
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+function AnalogList({
+  rows, selected, onSelect,
+}: { rows: LifecycleAnalog[]; selected: number | null; onSelect: (n: number) => void }) {
+  if (!rows.length) return <div className="text-[11px] text-muted">当前不在可比的出清段。</div>
+  return (
+    <>
+      <ul className="divide-y divide-border/60">
+        {rows.map((a, i) => (
+          <li
+            key={a.top}
+            onClick={() => onSelect(a.cycle_no)}
+            className={cn(
+              'cursor-pointer py-2 transition-colors first:pt-0 last:pb-0 hover:bg-elevated/40',
+              selected === a.cycle_no && 'bg-accent/[0.07]',
+            )}
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-mono text-[11px] tabular-nums text-muted">{String(i + 1).padStart(2, '0')}</span>
+                  <CycleNo no={a.cycle_no} active={selected === a.cycle_no} onSelect={onSelect} />
+                  <span className="text-[11px]">顶部 {a.top}</span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted">
+                  上行 {a.up_months.toFixed(0)} 月 / {signed(a.up_ret, 0)} · 之后 {a.dn_months.toFixed(0)} 月
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-muted">
+                  差 {a.score.toFixed(2)} = 月 {a.score_parts.months.toFixed(2)} + 幅 {a.score_parts.ret.toFixed(2)} + 回撤 {a.score_parts.drawdown.toFixed(2)}
+                </div>
+              </div>
+              <div className={cn('shrink-0 font-mono text-[13px] font-medium tabular-nums', tone(a.dn_ret))}>
+                {signed(a.dn_ret, 0)}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Callout className="mt-2" tone="neutral">
+        最像的是 #{rows[0].cycle_no}（{rows[0].top}）：上行 {rows[0].up_months.toFixed(0)} 个月、{signed(rows[0].up_ret, 0)}，
+        之后 {rows[0].dn_months.toFixed(0)} 个月 {signed(rows[0].dn_ret, 0)}。
+        这不是预测，是把同位置的样本摆出来——n 只有 {rows.length}。
+      </Callout>
+    </>
+  )
+}
+
 export function Lifecycle() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: QK.lifecycle, queryFn: () => api.lifecycle(), staleTime: 5 * 60 * 1000 })
   const d = q.data as LifecyclePayload | undefined
+  const [sel, setSel] = useState<number | null>(null)
 
   const cur = d?.current
   const peer = d?.peer
   const afterTop = d?.after_top ?? []
-
-  const afterRows = useMemo(() => {
-    const hist = afterTop.filter(r => !r.current)
-    const avg = (k: 't1' | 't3' | 't6' | 't12') => {
-      const xs = hist.map(r => r[k]).filter((v): v is number => v != null)
-      return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null
-    }
-    return { avg1: avg('t1'), avg3: avg('t3'), avg6: avg('t6'), avg12: avg('t12'), hist, neg6: hist.filter(r => (r.t6 ?? 0) < 0).length }
-  }, [afterTop])
+  const pick = (n: number) => setSel(prev => (prev === n ? null : n))
 
   if (q.isLoading || !d) {
     return (
@@ -194,9 +341,24 @@ export function Lifecycle() {
   }
 
   const ph = d.phase
+  const span = d.lifespan
+  const sl = d.speed_linkage
   const progressPct = cur?.progress != null ? `${(cur.progress * 100).toFixed(0)}%` : '—'
-  const contracts = d.cycles.filter(c => c.full_bull && c.vol_contract != null).map(c => c.vol_contract as number).sort((a, b) => a - b)
-  const medianContract = contracts.length ? contracts[Math.floor(contracts.length / 2)] : null
+  // 同类样本：当前轮是慢牛，出清段的参照系只能是历史的慢牛，不能掺进
+  // 1996-12 那种 15 天 −31% 的政策急跌（它会把「中位时长」压到 7.6 个月）。
+  const grp = cur && cur.regime !== 'rebound' ? ph.regimes[cur.regime] : null
+  const ref = grp ? grp.down : ph.down
+  const depthVsMedian = cur?.drawdown != null && ref.ret_median
+    ? cur.drawdown / ref.ret_median
+    : null
+  const timeVsMedian = cur?.since_top_months != null && ref.months_median
+    ? cur.since_top_months / ref.months_median
+    : null
+  const regimeLabel = cur?.regime === 'quick' ? '快牛' : cur?.regime === 'slow' ? '慢牛' : '反弹'
+  const ordered = [...d.curves.filter(c => !c.current), ...d.curves.filter(c => c.current)]
+  // 早期轮次（色板只画最近 6 轮）没有曲线：选中它们时图谱不该整体变暗，
+  // 只在台账里高亮。图表聚焦只在「这一轮确实有曲线」时生效。
+  const chartSel = sel != null && d.curves.some(c => c.cycle_no === sel) ? sel : null
 
   return (
     <PageFrame
@@ -245,101 +407,81 @@ export function Lifecycle() {
                 sub: cur.high ? `${cur.high} ${cur.high_px?.toFixed(0)}` : '尚无高点',
               },
               {
-                label: '历史中位寿命', value: cur.median_cycle_months == null ? '—' : `${cur.median_cycle_months.toFixed(0)} 个月`,
-                sub: `全面牛 ${ph.n} 轮的总时长中位`,
+                label: '历史中位寿命', value: span.median == null ? '—' : `${span.median.toFixed(0)} 个月`,
+                sub: `n=${span.n} 轮的 TOTAL 中位（上+下）`,
               },
               {
                 label: '寿命进度', value: progressPct,
                 tone: (cur.progress ?? 0) >= 1 ? 'warn' : 'neutral',
-                sub: cur.cycle_months_range
-                  ? `历史区间 ${cur.cycle_months_range[0]}–${cur.cycle_months_range[1]} 个月`
-                  : '相对历史中位',
+                sub: span.min != null ? `历史区间 ${span.min}–${span.max} 个月` : '相对历史中位',
               },
             ]}
           />
           <Callout tone={cur.phase === 'decline' ? 'warn' : 'accent'} className="mt-3" title={cur.phase_label}>
             {cur.phase === 'decline'
-              ? `已从 ${cur.high} 的 ${cur.high_px?.toFixed(0)} 回落 ${pct(cur.drawdown)}，用 ${cur.since_top_months?.toFixed(1)} 个月。按历史慢熊剧本（−27%~−31%、11~29 个月），幅度过半、时间三分之一。`
-              : `刚从 ${cur.low} 的 ${cur.low_px.toFixed(0)} 起涨 ${pct(cur.gain_from_low)}，仅 ${cur.month_in_cycle.toFixed(1)} 个月。底部确认不等于底部安全，历史见底后 3 个月仍有回踩。`}
+              ? `已从 ${cur.high} 的 ${cur.high_px?.toFixed(0)} 回落 ${pct(cur.drawdown)}，用了 ${cur.since_top_months?.toFixed(1)} 个月。
+                 同类历史（${regimeLabel} · n=${grp?.n ?? ph.n}）的出清段 ${ref.months_min}–${ref.months_max} 个月、中位 ${signed(ref.ret_median, 0)}（最深 ${signed(ref.ret_worst, 0)}）——
+                 当前走了中位跌幅的 ${pct(depthVsMedian, 0)}、中位时长的 ${pct(timeVsMedian, 0)}。`
+              : `刚从 ${cur.low} 的 ${cur.low_px.toFixed(0)} 起涨 ${pct(cur.gain_from_low)}，仅 ${cur.month_in_cycle.toFixed(1)} 个月。
+                 寿命进度 ${progressPct}：底部确认不等于底部安全。`}
           </Callout>
         </Panel>
       )}
 
-      <Panel title="生命周期图谱" icon={Waves} hint="横轴距低点月数 · 纵轴价格倍数（对数）· 每条到各自熊底为止" className="mb-3">
-        <div className="mb-2 flex flex-wrap gap-3 text-[10px] text-muted">
-          {[...d.curves.filter(c => !c.current), ...d.curves.filter(c => c.current)].map((c, i) => (
-            <span key={c.label} className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-[2px] w-4" style={{ background: c.current ? 'hsl(var(--fg-primary))' : `hsl(var(${SERIES_VARS[i % SERIES_VARS.length]}))` }} />
-              {c.label}{c.current ? '（当前）' : ''}
-            </span>
-          ))}
+      <Panel
+        title="生命周期图谱"
+        icon={Waves}
+        hint="横轴距低点月数 · 纵轴价格倍数（对数）· 每条到各自熊底为止 · 点图例或曲线选中同一轮"
+        className="mb-3"
+      >
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {ordered.map((c, i) => {
+            const on = sel == null || sel === c.cycle_no
+            return (
+              <button
+                key={c.cycle_no}
+                type="button"
+                onClick={() => pick(c.cycle_no)}
+                aria-pressed={sel === c.cycle_no}
+                title={`#${c.cycle_no} ${c.label}`}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-chip border px-1.5 py-0.5 text-[10px] transition-colors',
+                  sel === c.cycle_no
+                    ? 'border-accent/40 bg-accent/10 text-foreground'
+                    : 'border-transparent text-muted hover:bg-elevated',
+                  !on && 'opacity-40',
+                )}
+              >
+                <span
+                  className="inline-block h-[2px] w-4"
+                  style={{ background: c.current ? 'hsl(var(--fg-primary))' : `hsl(var(${SERIES_VARS[i % SERIES_VARS.length]}))` }}
+                />
+                <span className="font-mono tabular-nums">#{c.cycle_no}</span>
+                <span>{c.label}</span>
+                {c.current && <span className="text-accent">当前</span>}
+              </button>
+            )
+          })}
         </div>
-        <LifecycleChart curves={d.curves} />
+        <LifecycleChart curves={d.curves} selected={chartSel} onSelect={pick} />
       </Panel>
 
-      <Panel title="轮次台账" hint="L→H→L 为一轮；「反弹」不参与寿命统计" flush className="mb-3">
-        <CycleTable rows={d.cycles} asOf={d.as_of} />
+      <Panel
+        title="轮次台账"
+        hint="L→H→L 为一轮；「反弹」不参与寿命统计 · 段内回撤 = 上行段自己的最大回撤"
+        flush
+        className="mb-3"
+      >
+        <CycleTable rows={d.cycles} asOf={d.as_of} selected={sel} onSelect={pick} />
       </Panel>
 
       <div className="mb-3 grid gap-3 lg:grid-cols-2">
-        <Panel title="顶部之后" hint="从顶部收盘算 · 当前最右" flush>
-          <table className="w-full border-collapse text-[11px]">
-            <thead>
-              <tr className="text-[10px] tracking-[0.06em] text-muted">
-                {['顶部', 'T+1月', 'T+3月', 'T+6月', 'T+12月', '到下一底', '底部月数'].map(h => (
-                  <th key={h} className={cn('px-2 py-2 font-medium', h === '顶部' ? 'text-left' : 'text-right')}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {afterTop.map(r => (
-                <tr key={r.top} className={cn('border-t border-border/60', r.current && 'bg-elevated/50')}>
-                  <td className="px-2 py-1.5 font-mono tabular-nums">{r.top}</td>
-                  {(['t1', 't3', 't6', 't12'] as const).map(k => (
-                    <td key={k} className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r[k]))}>{signed(r[k])}</td>
-                  ))}
-                  <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(r.to_bottom))}>{signed(r.to_bottom, 0)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted">{r.bottom_months == null ? '—' : r.bottom_months.toFixed(0)}</td>
-                </tr>
-              ))}
-              <tr className="border-t border-border/60 bg-elevated/30">
-                <td className="px-2 py-1.5 text-[10px] text-muted">历史均值（不含当前）</td>
-                <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(afterRows.avg1))}>{signed(afterRows.avg1)}</td>
-                <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(afterRows.avg3))}>{signed(afterRows.avg3)}</td>
-                <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(afterRows.avg6))}>{signed(afterRows.avg6)}</td>
-                <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(afterRows.avg12))}>{signed(afterRows.avg12)}</td>
-                <td colSpan={2} className="px-2 py-1.5 text-right text-[10px] text-muted">
-                  T+6M {afterRows.neg6}/{afterRows.hist.length} 次为负
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <Panel title="顶部之后" hint={`采样单位：轮 · n=${d.after_top_stats.n}（不含当前）`} flush>
+          <AfterTopTable rows={afterTop} stats={d.after_top_stats} selected={sel} onSelect={pick} />
         </Panel>
 
-        <Panel title="可比历史" hint="按上行月数 0.5 / 上行幅度 0.3 / 当前回撤 0.2 排序">
-          <ul className="divide-y divide-border/60">
-            {d.analogs.map((a, i) => (
-              <li key={a.top} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-[11px] tabular-nums">{String(i + 1).padStart(2, '0')}</span>
-                    <span className="text-[11px]">顶部 {a.top}</span>
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-muted">
-                    上行 {a.up_months.toFixed(0)} 月 / {signed(a.up_ret, 0)} · 之后 {a.dn_months.toFixed(0)} 月
-                  </div>
-                </div>
-                <div className={cn('shrink-0 font-mono text-[13px] font-medium tabular-nums', tone(a.dn_ret))}>
-                  {signed(a.dn_ret, 0)}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <Callout className="mt-2" tone="neutral">
-            最像的是 {d.analogs[0]?.top}：上行 {d.analogs[0]?.up_months.toFixed(0)} 个月、{signed(d.analogs[0]?.up_ret, 0)}，
-            之后 {d.analogs[0]?.dn_months.toFixed(0)} 个月 {signed(d.analogs[0]?.dn_ret, 0)}。
-            这不是预测，是把同位置的样本摆出来——n 只有 {d.analogs.length}。
-          </Callout>
+        <Panel title="可比历史" hint="按上行月数 0.5 / 上行幅度 0.3 / 当前回撤 0.2 排序 · 分数可分解" >
+          <AnalogList rows={d.analogs} selected={sel} onSelect={pick} />
         </Panel>
       </div>
 
@@ -354,7 +496,7 @@ export function Lifecycle() {
             divider
             items={[
               {
-                label: '历史切片', value: `${d.position.n} 段`,
+                label: `历史切片（${d.position.unit === 'day' ? '段' : '轮'}）`, value: `${d.position.n} 段`,
                 sub: `原始命中 ${d.position.raw_hits} 个交易日，按 60 日去重`,
               },
               {
@@ -372,22 +514,29 @@ export function Lifecycle() {
           <Callout className="mt-2" tone="warn">
             只有 {d.position.n} 段，且集中在 {d.position.samples[0]?.slice(0, 4)}–{d.position.samples[d.position.samples.length - 1]?.slice(0, 4)}；
             2015 年那种 7 个月跌 49% 的急熊根本不经过这个窗口（跌太快），所以它描述的是「慢熊中继」，
-            不是「所有顶部之后」。这是一张切片，不是概率承诺。
+            不是「所有顶部之后」。{d.position.raw_hits} 个原始命中去重成 {d.position.n} 段——
+            这是一张切片，不是概率承诺。
           </Callout>
         </Panel>
       )}
 
-      <Panel title="阶段分布与广度" icon={Compass} hint="n 是完整全面牛轮数，不是交易日" className="mb-3">
+      <Panel title="阶段分布与广度" icon={Compass} hint={`n=${ph.n} 是完整全面牛轮数；每格下面列出的就是贡献这些数字的轮次`} className="mb-3">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <Label>上行段</Label>
             <div className="mt-1 font-mono text-[18px] font-medium tabular-nums">{ph.up.months_median ?? '—'} 月</div>
             <div className="mt-0.5 text-[10px] text-muted">区间 {ph.up.months_min ?? '—'}–{ph.up.months_max ?? '—'} 月 · 中位涨幅 {signed(ph.up.ret_median, 0)}</div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {ph.up.members.map(n => <CycleNo key={n} no={n} active={sel === n} onSelect={pick} />)}
+            </div>
           </div>
           <div>
             <Label>出清段</Label>
-            <div className="mt-1 font-mono text-[18px] font-medium tabular-nums text-bear">{ph.down.months_median ?? '—'} 月</div>
+            <div className="mt-1 font-mono text-[18px] font-medium tabular-nums">{ph.down.months_median ?? '—'} 月</div>
             <div className="mt-0.5 text-[10px] text-muted">区间 {ph.down.months_min ?? '—'}–{ph.down.months_max ?? '—'} 月 · 中位 {signed(ph.down.ret_median, 0)}</div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {ph.down.members.map(n => <CycleNo key={n} no={n} active={sel === n} onSelect={pick} />)}
+            </div>
           </div>
           <div>
             <Label>量能 · 缩量比</Label>
@@ -396,7 +545,7 @@ export function Lifecycle() {
               {cur?.vol_vs_up == null ? '—' : `${cur.vol_vs_up.toFixed(2)}×`}
             </div>
             <div className="mt-0.5 text-[10px] text-muted">
-              下行段均量 / 上行段均量 · 历史中位 {medianContract == null ? '—' : `${medianContract.toFixed(2)}×`}
+              下行段均量 / 上行段均量 · 历史中位 {ph.vol_contract_median == null ? '—' : `${ph.vol_contract_median.toFixed(2)}×`}
             </div>
             <div className="mt-0.5 text-[10px] text-muted">
               {cur?.vol_vs_base == null ? '近 20 日量能：—' : `近 20 日量能是起涨前的 ${cur.vol_vs_base.toFixed(2)}×`}
@@ -419,12 +568,23 @@ export function Lifecycle() {
               <>
                 <div className="mt-1 flex items-baseline gap-2">
                   <span className="font-mono text-[18px] font-medium tabular-nums">{peer.current.phase_label}</span>
-                  <Badge tone={peer.current.phase === 'rally' ? 'ok' : 'warn'} variant="soft">{peer.current.phase === 'rally' ? '新周期' : '回落中'}</Badge>
+                  <Badge tone={peer.current.phase === 'rally' ? 'ok' : 'warn'} variant="soft">
+                    {peer.current.phase === 'rally' ? '已出清' : '回落中'}
+                  </Badge>
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted">
                   {peer.current.phase === 'rally'
                     ? `自 ${peer.current.low} ${peer.current.low_px.toFixed(0)} 起 ${signed(peer.current.gain_from_low)} / ${peer.current.month_in_cycle.toFixed(1)} 月`
                     : `距顶 ${signed(peer.current.drawdown)} / ${peer.current.since_top_months?.toFixed(1)} 月`}
+                </div>
+                <div className="mt-1 space-y-0.5 text-[10px] text-muted">
+                  <div>顶比 {d.name} {peer.divergence.top_gap_months == null ? '—' : `${peer.divergence.top_gap_months > 0 ? '晚' : '早'} ${Math.abs(peer.divergence.top_gap_months).toFixed(1)} 月`}</div>
+                  <div>
+                    回撤{peer.divergence.dd_gap == null ? '—'
+                      : peer.divergence.dd_gap >= 0
+                        ? `比 ${d.name} 深 ${pp(peer.divergence.dd_gap)}`
+                        : `比 ${d.name} 浅 ${pp(-peer.divergence.dd_gap)}`}
+                  </div>
                 </div>
               </>
             ) : <div className="mt-1 text-[11px] text-muted">无数据</div>}
@@ -432,6 +592,28 @@ export function Lifecycle() {
               <div className="mt-1 text-[10px] text-muted">
                 上一轮：{peer.last_cycle.up_months.toFixed(0)} 月 {signed(peer.last_cycle.up_ret, 0)} → {peer.last_cycle.dn_months?.toFixed(0)} 月 {signed(peer.last_cycle.dn_ret, 0)}
               </div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px]">
+            <Label>速度配对</Label>
+            <span className="font-mono tabular-nums text-muted">n={sl.n}</span>
+            <span className="text-muted">Spearman <span className="font-mono tabular-nums text-foreground">{sl.spearman ?? '—'}</span></span>
+            <span className="text-muted">Pearson <span className="font-mono tabular-nums text-foreground">{sl.pearson ?? '—'}</span></span>
+            {sl.fastest && (
+              <span className="text-muted">
+                上行最快 <CycleNo no={sl.fastest.cycle_no} active={sel === sl.fastest.cycle_no} onSelect={pick} />
+                <span className="font-mono tabular-nums"> +{sl.fastest.up_speed.toFixed(1)}%/月</span> → 之后
+                <span className="font-mono tabular-nums text-bear"> {sl.fastest.dn_speed.toFixed(1)}%/月</span>
+              </span>
+            )}
+            {sl.mildest && (
+              <span className="text-muted">
+                跌得最缓 <CycleNo no={sl.mildest.cycle_no} active={sel === sl.mildest.cycle_no} onSelect={pick} />
+                <span className="font-mono tabular-nums"> 之后 {sl.mildest.dn_speed.toFixed(1)}%/月</span>
+              </span>
             )}
           </div>
         </div>
@@ -443,34 +625,38 @@ export function Lifecycle() {
           <h3>位置决定含义</h3>
           <p>
             同一根阴线，在周期第 3 个月是洗盘，第 34 个月是转势。形态本身不携带信息，
-            <strong>它所在的位置携带信息</strong>。上面「当前位置之后」那 12 段切片就是这个说法的判据——
+            <strong>它所在的位置携带信息</strong>。上面「当前位置之后」那 {d.position?.n ?? 0} 段切片就是这个说法的判据——
             同类位置之后，20 个交易日里只有 {d.position ? pct(d.position.fwd20.win, 0) : '—'} 上涨。
           </p>
           <h3>寿命是分布，不是常数</h3>
           <p>
-            七轮全面牛的上行段从 {ph.up.months_min} 到 {ph.up.months_max} 个月（中位 {ph.up.months_median}）。
+            {ph.n} 轮全面牛的上行段从 {ph.up.months_min} 到 {ph.up.months_max} 个月（中位 {ph.up.months_median}）。
             其中 {ph.up.long_count} 轮在 23~33 个月，{ph.up.short_count} 轮短于 12 个月。
             说「牛市寿命稳定」只对了一半——稳定的是那 {ph.up.long_count} 轮，不是全部。
+            连总时长也是分布：{span.min}–{span.max} 个月，中位 {span.median}。
           </p>
         </Prose>
         <Prose>
           <h3>涨速与跌速同向，但只是弱相关</h3>
           <p>
-            七轮的「上行速度 vs 下行速度」Spearman 是 −0.61、Pearson 只有 −0.27：方向对，解释力弱，
-            而且有明确反例——+11.5%/ 月的 2009 反弹之后只跌 −2.9%/ 月，+4.5%/ 月的 2001 之后却跌 −5.4%/ 月。
+            {sl.n} 轮的「上行速度 vs 下行速度」Spearman 是 {sl.spearman}、Pearson 只有 {sl.pearson}：方向对，解释力弱，
+            而且有明确反例——上行最快的 #{sl.fastest?.cycle_no}（+{sl.fastest?.up_speed}%/ 月）之后跌 {sl.fastest?.dn_speed}%/ 月，
+            而跌得最缓的 #{sl.mildest?.cycle_no} 之后只有 {sl.mildest?.dn_speed}%/ 月。
             <strong>能说的是「快牛通常跌得急」，不能说「斜率已经写好」。</strong>
           </p>
           <h3>分化是常态，但轮次不可比</h3>
           <p>
-            {d.name} 回撤 {pct(cur?.drawdown)} 时，{peer?.name} 已从 −{Math.abs((peer?.last_cycle?.dn_ret ?? 0) * 100).toFixed(0)}% 的位置反弹
-            {peer?.current?.phase === 'rally' ? ` ${pct(peer.current.gain_from_low)}` : ''}。
-            但两者的周期起点差几个月（上证 {cur?.low}、{peer?.name} {peer?.current?.low ?? '—'}），
-            「第 {cur?.cycle_no} 轮」和「第 {peer?.current?.cycle_no} 轮」不是同一件事——轮次只能在同一个指数内部比较。
+            {d.name} 回撤 {pct(cur?.drawdown)} 时，{peer?.name ?? '对照指数'} 已
+            {peer?.current?.phase === 'rally' ? `出清并从 ${peer.current.low} 反弹 ${pct(peer.current.gain_from_low)}` : `回撤 ${pct(peer?.current?.drawdown)}`}。
+            两者顶部相差 {peer?.divergence.top_gap_months == null ? '—' : `${Math.abs(peer.divergence.top_gap_months).toFixed(1)} 个月`}，
+            回撤相差 {pp(Math.abs(peer?.divergence.dd_gap ?? 0))}。但周期起点不同，
+            「第 {cur?.cycle_no} 轮」和「第 {peer?.current?.cycle_no} 轮」不是同一件事——
+            轮次只能在同一个指数内部比较，所以这里只比月数与回撤，不对齐轮次号。
           </p>
         </Prose>
       </div>
-      <div className="mt-4 flex items-center gap-2 text-[10px] text-muted">
-        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格与时间：成交量跨 30 年口径不可比，量能维度不在这里（见市场环境 / ETF 决策台）</span>
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted">
+        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比，资金流维度见市场环境 / ETF 决策台</span>
       </div>
     </PageFrame>
   )

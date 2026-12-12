@@ -953,12 +953,16 @@ export interface LifecycleCycleRow {
   regime: 'quick' | 'slow' | 'rebound'
   vol_expand: number | null
   vol_contract: number | null
+  /** 上行段内最大回撤：这轮牛市走得顺不顺。 */
+  up_max_dd: number | null
 }
 
 export interface LifecycleCurrent {
   cycle_no: number
   phase: 'decline' | 'rally'
   phase_label: string
+  /** 本轮类型：当前轮是慢牛，出清段就该拿历史的慢牛分组做分母。 */
+  regime: 'quick' | 'slow' | 'rebound'
   low: string
   low_px: number
   high: string | null
@@ -987,9 +991,13 @@ export interface LifecyclePosition {
   fwd20: { median: number; win: number }
   fwd60: { median: number; win: number }
   samples: string[]
+  /** 采样单位：按 60 交易日去重后的「段」，不是「天」。 */
+  unit: 'day'
 }
 
 export interface LifecycleAfterTop {
+  /** 与轮次台账同一外键。 */
+  cycle_no: number
   top: string
   top_px: number
   current?: boolean
@@ -1001,17 +1009,30 @@ export interface LifecycleAfterTop {
   bottom_months: number | null
 }
 
+export interface LifecycleAfterTopStats {
+  n: number
+  avg: { t1: number | null; t3: number | null; t6: number | null; t12: number | null }
+  available: { t1: number; t3: number; t6: number; t12: number }
+  neg6: number
+  n6: number
+}
+
 export interface LifecycleAnalog {
+  cycle_no: number
   top: string
   up_months: number
   up_ret: number
   dn_ret: number
   dn_months: number
   score: number
+  /** 分数可分解：score ≈ months + ret + drawdown（权重 0.5 / 0.3 / 0.2）。 */
+  score_parts: { months: number; ret: number; drawdown: number }
 }
 
 export interface LifecycleCurve {
   label: string
+  /** 与台账同一外键；当前轮也有编号。 */
+  cycle_no: number
   up: number
   dn: number | null
   current: boolean
@@ -1021,18 +1042,53 @@ export interface LifecycleCurve {
 
 export interface LifecyclePhase {
   n: number
-  up: { months_median: number | null; months_min: number | null; months_max: number | null; ret_median: number | null; long_count: number; short_count: number }
+  up: {
+    months_median: number | null; months_min: number | null; months_max: number | null
+    ret_median: number | null; long_count: number; short_count: number
+    /** 贡献这些统计的轮次。 */
+    members: number[]
+  }
   down: {
     months_median: number | null; months_min: number | null; months_max: number | null
     ret_median: number | null; ret_worst: number | null
+    members: number[]
   }
+  vol_contract_median: number | null
+  /** 按轮次类型分组：快牛与慢牛的出清段不是同一批样本。 */
+  regimes: Record<'quick' | 'slow', { n: number; up: LifecyclePhase['up']; down: LifecyclePhase['down'] }>
 }
 
 export interface LifecyclePeer {
   name: string
+  symbol: string
   current: LifecycleCurrent | null
   last_cycle: LifecycleCycleRow | null
   cycles: number
+  /** 只比同口径量；不提供跨指数 cycle_no 对齐。 */
+  divergence: {
+    top_gap_months: number | null
+    dd_gap: number | null
+    dn_speed_gap: number | null
+    lead_settled: boolean
+    peer_settled: boolean
+  }
+}
+
+export interface LifecycleLifespan {
+  n: number
+  median: number | null
+  min: number | null
+  max: number | null
+  members: number[]
+}
+
+export interface LifecycleSpeedLinkage {
+  n: number
+  spearman: number | null
+  pearson: number | null
+  fastest: { cycle_no: number; up_speed: number; dn_speed: number } | null
+  mildest: { cycle_no: number; up_speed: number; dn_speed: number } | null
+  pairs: { cycle_no: number; up_speed: number; dn_speed: number }[]
 }
 
 export interface LifecyclePayload {
@@ -1047,10 +1103,14 @@ export interface LifecyclePayload {
   price_basis: 'close'
   cycles: LifecycleCycleRow[]
   phase: LifecyclePhase
+  /** 全面牛总时长的分布（progress 的分母）。 */
+  lifespan: LifecycleLifespan
   after_top: LifecycleAfterTop[]
+  after_top_stats: LifecycleAfterTopStats
   analogs: LifecycleAnalog[]
   curves: LifecycleCurve[]
   thresholds: Record<string, { cycles: number; bulls: number; bull_months_median: number | null }>
+  speed_linkage: LifecycleSpeedLinkage
   peer: LifecyclePeer | null
 }
 
