@@ -1705,6 +1705,12 @@ class Lifecycle:
             "up_ret": round(c.up.ret, 4),
             "dn_ret": _round(c.dn.ret, 4) if c.dn else None,
             "low_px": round(base, 2),
+            # 时间不画在横轴，但也不丢：起止日期 + 每段时长一并带回，图表与图例都靠它。
+            "start_date": self.dates[i0],
+            "top_date": self.dates[i1],
+            "end_date": None if current else self.dates[i2],
+            "up_months": round(c.up.months, 1),
+            "dn_months": round(c.dn.months, 1) if c.dn else None,
             "up_x": up_x,
             "up_y": up_y,
             "dn_x": dn_x,

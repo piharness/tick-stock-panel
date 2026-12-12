@@ -98,11 +98,9 @@ function LifecycleRailChart({
     const yMax = allY.length ? Math.max(1.2, Math.ceil(Math.max(...allY) * 1.06 * 10) / 10) : 2
 
     const markLineData: Array<Record<string, unknown>> = [
-      {
-        xAxis: 1,
-        lineStyle: { color: ct.border, type: 'dashed', width: 1 },
-        label: { show: true, position: 'insideEndTop', formatter: '顶', color: ct.text, fontSize: 10 },
-      },
+      // 顶的竖线只有线、不写字——x 轴刻度上已经有「顶」，再标一次会叠字；
+      // 不显式关掉 label，ECharts 会画一个默认的「1」浮在线上。
+      { xAxis: 1, lineStyle: { color: ct.border, type: 'dashed', width: 1 }, label: { show: false } },
     ]
     if (scenarios?.next_down && currentLowPx) {
       markLineData.push({
@@ -155,7 +153,7 @@ function LifecycleRailChart({
       series: [
         ...ordered.map((r, i) => ({
           type: 'line' as const,
-          name: `#${r.cycle_no} ${r.label} · ${r.regime === 'quick' ? '快牛' : r.regime === 'slow' ? '慢牛' : '反弹'}${r.current ? '（当前）' : ''}`,
+          name: `#${r.cycle_no} ${r.label} · ${r.regime === 'quick' ? '快牛' : r.regime === 'slow' ? '慢牛' : '反弹'} · 上${r.up_months}月 下${r.current ? '未完' : r.dn_months != null ? `${r.dn_months}月` : '—'}${r.current ? '（当前）' : ''}`,
           data: [
             ...r.up_x.map((x, j) => [x, r.up_y[j]] as [number, number]),
             ...r.dn_x.map((x, j) => [x, r.dn_y[j]] as [number, number]),
@@ -812,6 +810,9 @@ export function Lifecycle() {
                 />
                 <span className="font-mono tabular-nums">#{c.cycle_no}</span>
                 <span>{c.label}</span>
+                <span className="text-muted">
+                  {c.up_months}{c.dn_months != null ? `+${c.dn_months}` : ''}月
+                </span>
                 {c.current && <span className="text-accent">当前</span>}
               </button>
             )

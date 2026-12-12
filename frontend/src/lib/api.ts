@@ -1108,6 +1108,12 @@ export interface LifecycleRail {
   up_ret: number
   dn_ret: number | null
   low_px: number
+  /** 时间不画横轴，但图例/tooltip 要靠它不丢。 */
+  start_date: string
+  top_date: string
+  end_date: string | null
+  up_months: number
+  dn_months: number | null
   /** 上行段压到进度 0..1，y = 收盘/周期低点。 */
   up_x: number[]
   up_y: number[]
