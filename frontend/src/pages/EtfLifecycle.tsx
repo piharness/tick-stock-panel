@@ -52,11 +52,11 @@ function tabFromHash(): TabKey {
 }
 
 /** 表头排序：key 对应 items 字段；state 按五态顺序排而不是字典序。 */
-type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist_from_low' | 'drawdown' | 'day_chg'
+type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist_from_low' | 'drawdown' | 'excess_60d' | 'day_chg'
 type SortDir = 'asc' | 'desc'
 const STATE_ORDER = ['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend']
 /** 首次点某列时的方向：金额/价格/涨幅默认从大到小，其余从「近到远」升序。 */
-const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc' }
+const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc', excess_60d: 'desc' }
 
 /** 流动性档位。默认 ≥5000 万：单笔 60 万约占日成交 1.2%，限价单可接受；
  *  低于这个量级的 ETF 价差常有 10–50bp，会击穿止盈研究 2bp 的成本假设。
@@ -162,6 +162,10 @@ function Row({
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{money(it.amount)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{signed(it.dist_from_low)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{signed(it.drawdown)}</td>
+      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary" title="60 日收益 − 上证同期；百分位为全市场截面排名">
+        {signed(it.excess_60d)}
+        {it.rs_pct != null && <span className="ml-1 text-[9px] opacity-70">#{Math.round(it.rs_pct * 100)}</span>}
+      </td>
       <td className={cn('py-1.5 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums', tone(it.day_chg))}>
         {signed(it.day_chg)}
       </td>
@@ -179,7 +183,7 @@ function Table({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-[11px]">
+      <table className="w-full min-w-[800px] border-collapse text-[11px]">
         <thead>
           <tr className="border-b border-border text-[10px] uppercase tracking-wider text-secondary">
             <th className="py-2 pl-3 pr-2"><Th k="symbol" label="代码" sort={sort} onSort={onSort} /></th>
@@ -190,6 +194,7 @@ function Table({
             <th className="px-2 py-2"><Th k="amount" label="成交额" align="right" sort={sort} onSort={onSort} /></th>
             <th className="px-2 py-2"><Th k="dist_from_low" label="距低点" align="right" sort={sort} onSort={onSort} /></th>
             <th className="px-2 py-2"><Th k="drawdown" label="回撤" align="right" sort={sort} onSort={onSort} /></th>
+            <th className="px-2 py-2"><Th k="excess_60d" label="超大盘" align="right" sort={sort} onSort={onSort} /></th>
             <th className="py-2 pl-2 pr-3"><Th k="day_chg" label="今日" align="right" sort={sort} onSort={onSort} /></th>
           </tr>
         </thead>

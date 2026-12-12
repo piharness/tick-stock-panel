@@ -24,6 +24,7 @@ function item(
     state_label: state === 'bottom_forming' ? '底部形成' : state === 'uptrend' ? '上行' : '顶部形成',
     since: '2026-11-30', age_days: 9, last: 1.0, day_chg: -0.01,
     amount: 2.8e8, theme: '有色金属', category: 'sector',
+    ret_60d: -0.08, excess_60d: 0.0, rs_pct: 0.5,
     dist_from_low: dist, drawdown: -0.45, toward_pct: 0.2,
     holdings: null, stale: false, bars: 1200, first: '2021-01-01',
     ...extra,
@@ -31,7 +32,7 @@ function item(
 }
 
 const ITEMS = [
-  item('159786.SZ', 'VRETF银华', 0.0334, 'bottom_forming', { amount: 0.09e8, theme: 'VR' }),
+  item('159786.SZ', 'VRETF银华', 0.0334, 'bottom_forming', { amount: 0.09e8, theme: 'VR', excess_60d: -0.12, rs_pct: 0.05 }),
   item('560990.SH', '科技先锋ETF中金', 0.0361, 'bottom_forming', { theme: '科技先锋' }),
   item('512400.SH', '有色金属ETF南方', 0.0849, 'bottom_forming', {
     amount: 9e8,
@@ -58,6 +59,7 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
       caveat: '条件期望，不是收益承诺',
     },
     holdings_meta: { source: '天天基金 pingzhongdata', built_at: '2026-12-12 23:40:00', covered: 186 },
+    benchmark: { symbol: '000001.SH', window: '60 交易日', ret_60d: -0.078 },
     items: ITEMS,
     caveats: ['距低点小＝反弹得少，不等于会涨'],
     ...over,
@@ -110,6 +112,14 @@ it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', a
   await act(async () => { (all as HTMLElement).click() })
   expect(host.textContent).toContain('VRETF银华')
   expect(host.querySelectorAll('tbody tr').length).toBe(3)
+})
+
+it('超大盘列渲染 60 日超额与截面百分位', async () => {
+  await render()
+  expect(host.textContent).toContain('超大盘')
+  // 512400 fixture：rs_pct 0.5 → #50；159786 被流动性过滤，看不到它的 -12%
+  expect(host.textContent).toContain('#50')
+  expect(host.textContent).not.toContain('#5\n')
 })
 
 it('当前不是上行时，判定条说「今天不该止盈」', async () => {

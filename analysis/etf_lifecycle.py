@@ -95,6 +95,19 @@ def _classify() -> pl.DataFrame:
     return df.filter(keep).select(["symbol", "name"])
 
 
+def _benchmark_ret_60d(window: int = 60) -> float | None:
+    """上证近 window 个交易日收益，作为全市场相对强弱的基准。"""
+    try:
+        fr = _load(Path("data"), "000001.SH")
+    except Exception:  # noqa: BLE001
+        fr = None
+    if fr is None or fr.height < window + 1:
+        return None
+    closes = fr.sort("date")["close"].to_list()
+    base = closes[-1 - window]
+    return closes[-1] / base - 1 if base > 0 else None
+
+
 def _index_state(symbol: str, fallback_frame: pl.DataFrame | None = None) -> dict:
     frame = fallback_frame if fallback_frame is not None else _load(Path("data"), symbol)
     if frame is None or frame.height < 500:
@@ -163,7 +176,10 @@ def main() -> None:
         if not st.run_low or not st.run_high:
             continue
         prev = float(lc.close[-2]) if len(lc.close) > 1 else now
+        # 60 日收益：与上证同一窗口，用于截面相对强弱（rs_pct 在全量出来后再算）
+        r60 = (now / float(lc.close[-1 - 60]) - 1) if len(lc.close) > 60 else None
         items.append({
+            "ret_60d": round(r60, 4) if r60 is not None else None,
             "symbol": sym,
             "name": meta.filter(pl.col("symbol") == sym)["name"][0],
             "state": st.state,
@@ -210,6 +226,19 @@ def main() -> None:
         it["category"] = category_of(it["theme"])
         h = holdings.get(it["symbol"])
         it["holdings"] = ({"codes": h.get("codes", []), "names": h.get("names", [])} if h else None)
+
+    # 相对强弱：60 日收益 − 上证同期，截面百分位（0=最弱，1=最强）。上证缺数据时两列都留空。
+    bench_60d = _benchmark_ret_60d()
+    for r in items:
+        r["excess_60d"] = (round(r["ret_60d"] - bench_60d, 4)
+                           if r.get("ret_60d") is not None and bench_60d is not None else None)
+    ranked = sorted([r for r in items if r["excess_60d"] is not None], key=lambda r: r["excess_60d"])
+    n = len(ranked)
+    for i, r in enumerate(ranked):
+        r["rs_pct"] = round(i / (n - 1), 3) if n > 1 else 0.5
+    for r in items:
+        r.setdefault("rs_pct", None)
+
     items.sort(key=lambda r: (STATE_ORDER.index(r["state"]) if r["state"] in STATE_ORDER else 9,
                               r["dist_from_low"]))
     dist = {k: sum(1 for i in items if i["state"] == k) for k in STATE_ORDER}
@@ -223,6 +252,7 @@ def main() -> None:
             "computed": len(items),
             "insufficient": short,
         },
+        "benchmark": {"symbol": "000001.SH", "window": "60 交易日", "ret_60d": _benchmark_ret_60d()},
         "market": {
             "sse": _index_state("000001.SH"),
             "nonferrous": _index_state("000819.SH", _nonferrous_index()),

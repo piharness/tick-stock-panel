@@ -8807,6 +8807,12 @@ export interface EtfLifecycleItem {
   last: number
   /** 当日成交额（元，官方 enriched 当日分区） */
   amount: number | null
+  /** 近 60 交易日收益（自身不复权收盘） */
+  ret_60d: number | null
+  /** 60 日收益 − 上证同期 */
+  excess_60d: number | null
+  /** 超额的截面百分位：0=全市场最弱，1=最强 */
+  rs_pct: number | null
   /** 从基金简称剥掉管理人后缀后的标的主题，如「有色金属」「沪深300」 */
   theme: string
   /** broad=宽基指数，sector=行业/主题 */
@@ -8839,6 +8845,8 @@ export interface EtfLifecyclePayload {
   }
   /** 前十大重仓的抓取来源与覆盖（与 ETf 决策台共用 holdings.json） */
   holdings_meta: { source: string | null; built_at: string | null; covered: number }
+  /** 相对强弱基准：上证近 60 交易日收益 */
+  benchmark: { symbol: string; window: string; ret_60d: number | null }
   items: EtfLifecycleItem[]
   caveats: string[]
 }
