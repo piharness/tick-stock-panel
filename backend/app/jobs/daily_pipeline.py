@@ -3510,8 +3510,14 @@ def _lifecycle_board_reconciler_item(repo):
         if exp is None:
             return False
         doc = lb.load(data_dir)
-        day = (doc or {}).get("as_of")
-        return bool(day and day >= exp)
+        if not doc:
+            return False
+        day = doc.get("as_of")
+        if not (day and day >= exp):
+            return False
+        # 面板还要是**这套代码**算的：改了口径而没重建的话，它会在当天剩下的时间里
+        # 带着旧结论服务（parquet 没变，stat 判不出来）。这里让 verify 直接为假。
+        return doc.get("code") == lb.code_stamp()
 
     def _produce() -> bool:
         def _job(on_progress=None):

@@ -149,6 +149,8 @@ def write(data_dir: Path, entries: dict[str, dict], as_of: str | None) -> Path:
         "version": SCHEMA_VERSION,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "as_of": as_of,
+        # 顶层也记一份代码指纹：reconciler 的 verify 用它判断「面板是不是这套代码算的」。
+        "code": code_stamp(),
         "symbols": list(BOARD_SYMBOLS),
         "thresholds": list(BOARD_THRESHOLDS),
         "boards": entries,
