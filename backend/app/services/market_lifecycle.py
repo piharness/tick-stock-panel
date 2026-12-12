@@ -45,6 +45,15 @@ HORIZONS = (1, 3, 6, 12)
 VOTE_THRESHOLDS = (0.20, 0.225, 0.25, 0.275, 0.30)
 # 低点区间容差：确认之前、距最低收盘 2% 以内的日子都算「同一个底」。
 ZONE_EPS = 0.02
+# 「形成中」带宽：距运行极值 10% 以内算原趋势，超过才算下一状态。
+FORMING_BAND = 0.10
+STATE_LABELS = {
+    "uptrend": "上行",
+    "top_forming": "顶部形成",
+    "downtrend": "下行",
+    "bottom_forming": "底部形成",
+    "range": "区间",
+}
 INDEX_NAME = {"000001.SH": "上证指数", "000905.SH": "中证500", "000300.SH": "沪深300"}
 
 _CACHE: dict[tuple, tuple[float, dict]] = {}
@@ -108,7 +117,7 @@ class Pivot:
 class Leg:
     """一段单边行程。上行/下行是同一种东西，只差 kind。
 
-    end=None 表示还在走（as_of 是最后一根收盘）——「顶部后回落中」这条腿没有终点，
+    end=None 表示还在走（as_of 是最后一根收盘）——「形成中」的腿没有终点，
     改造前无法表达，只能在 current() 里手工拼 dict。
     """
 
@@ -491,25 +500,25 @@ def _low_zone(lc: Lifecycle) -> tuple[LowZone | None, dict | None]:
 
 
 def _provisional_anchor(lc: Lifecycle) -> dict | None:
-    """ZigZag 会在序列末尾无条件补一个极值 —— 它是「暂定」，不是已确认的转折。
+    """序列末尾那个极值是「暂定」的：要等 θ 的反向行程才算确认。
 
-    当前（2026-12）最后一个是 H：高点 4243 要等收盘跌到 3182（−25%）才算确认，
-    现在 3629，所以「顶部后回落」这一步本身还是假设。
+    上行 / 顶部形成：锚点是暂定高，收盘 ≤ 高×(1−θ) 才确认顶；
+    下行 / 底部形成：锚点是暂定低，收盘 ≥ 低×(1+θ) 才确认底。
     """
-    pos = lc.position
-    if not pos or not lc.pivots:
-        return None
-    last = lc.pivots[-1]
-    if pos.phase == "decline" and pos.cycle.high and pos.cycle.high.index == last.index:
-        px = pos.cycle.high.price
-        confirm_px = px * (1 - lc.threshold)
+    st = lc.state
+    if st.state in ("uptrend", "top_forming"):
+        px = st.run_high
+        confirm_px = px * (1 - lc.threshold) if px else None
         kind = "high"
-    elif pos.phase == "rally" and pos.cycle.low.index == last.index:
-        px = pos.cycle.low.price
-        confirm_px = px * (1 + lc.threshold)
+    elif st.state in ("downtrend", "bottom_forming"):
+        px = st.run_low
+        confirm_px = px * (1 + lc.threshold) if px else None
         kind = "low"
     else:
         return None
+    if px is None or confirm_px is None:
+        return None
+    last = lc.pivots[-1]
     now = float(lc.close[-1])
     return {
         "kind": kind,
@@ -720,22 +729,54 @@ def scenario_board(lc: Lifecycle) -> ScenarioBoard | None:
 # ── 当前定位 ────────────────────────────────────────────────
 
 
+State = Literal["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
+
+
+@dataclass(frozen=True)
+class MarketState:
+    """五态：上行 / 顶部形成 / 下行 / 底部形成 / 区间。
+
+    与旧的两态（rally/decline）的区别：
+      - 旧状态说的是「价格在运行极值的哪一侧」，跌 30% 后反弹 7% 就会被读成「新周期」；
+      - 这里说的是「趋势是否已被反向行程确认」，形成中 ≠ 已转换。
+    转移只用两件事：距运行极值的距离（10% 形成带、θ 确认）与方向。
+    """
+
+    state: State
+    label: str
+    since: str | None
+    since_months: float | None
+    run_high: float | None
+    run_low: float | None
+    drawdown: float | None
+    bounce: float | None
+    toward_px: float | None   # 进入下一状态的收盘价
+    back_px: float | None     # 退回上一状态的收盘价（形成中才有）
+
+    def to_dict(self) -> dict:
+        return {
+            "state": self.state,
+            "state_label": self.label,
+            "since": self.since,
+            "since_months": _round(self.since_months, 1),
+            "run_high": _round(self.run_high),
+            "run_low": _round(self.run_low),
+            "drawdown": _round(self.drawdown, 4),
+            "bounce": _round(self.bounce, 4),
+            "toward_px": _round(self.toward_px),
+            "back_px": _round(self.back_px),
+        }
+
+
 @dataclass
 class Position:
     """当前所在。持有当前 Cycle，不另存一份 low/high/now —— 那些都在腿上。"""
 
     cycle: Cycle
+    state: MarketState
     lifespan: Lifespan
     pre_low_vol: float | None = None   # 起涨前 60 日均量
     now_vol20: float | None = None
-
-    @property
-    def phase(self) -> Literal["rally", "decline"]:
-        return "rally" if self.cycle.dn is None else "decline"
-
-    @property
-    def phase_label(self) -> str:
-        return "底部初起" if self.phase == "rally" else "顶部后回落"
 
     @property
     def now(self) -> Pivot:
@@ -756,9 +797,16 @@ class Position:
         rise = up.complete
         return {
             "cycle_no": c.no,
-            "phase": self.phase,
-            "phase_label": self.phase_label,
             "regime": c.regime,
+            **self.state.to_dict(),
+            "toward_distance": (
+                round(self.state.toward_px / self.now.price - 1, 4)
+                if self.state.toward_px is not None else None
+            ),
+            "back_distance": (
+                round(self.state.back_px / self.now.price - 1, 4)
+                if self.state.back_px is not None else None
+            ),
             "low": up.start.date,
             "low_px": round(up.start.price, 2),
             "high": up.end.date if up.end else None,
@@ -1071,6 +1119,7 @@ class Lifecycle:
         self.pivots = self._find_pivots()       # ZigZag 只跑这一次
         self.cycles = self._assemble()          # 由 pivots 组装，不回头重算
         self.lifespan = Lifespan.of(self.cycles)
+        self.state = self._state()              # 五态机（不依赖 Position）
         self.position = self._locate()          # 当前 Cycle
         self.profile = PhaseProfile(tuple(self.cycles))
         self.speed_linkage = self._link_speeds()
@@ -1126,36 +1175,58 @@ class Lifecycle:
         return out
 
     def _current_cycle(self) -> Cycle | None:
-        """当前这一轮（不在 self.cycles 里：它还没走完 L→H→L）。"""
+        """当前这一轮：最近一根顶 + 它之前的底；顶之后是进行中的出清段。
+
+        顶是 ZigZag 末尾补的那个极值（可能是暂定顶），底取它之前最近的低点。
+        「价格在低点附近」不再被当成新周期起点 —— 那是状态机的事（downtrend）。
+        """
         piv = self.pivots
         if len(piv) < 2:
             return None
-        no = len(self.cycles) + 1
-        last = piv[-1]
-        if last.kind == "L":
-            if self.close[-1] / last.price - 1 < ZONE_EPS:
-                # 价格还没离开低点 2% 的带子：这不是「底部初起」，是「就在低点上」。
-                # 把它当新周期起点会得到「底部初起 +0.0%」——下跌段的任何一天都成立。
-                # 它仍属于上一根顶之后的那条出清段；只有真反弹（>2%）才按新周期读。
-                prev_high = next((p for p in reversed(piv[:-1]) if p.kind == "H"), None)
-                prev_low = next((p for p in reversed(piv[:-1]) if p.kind == "L"), None)
-                if prev_high is not None and prev_low is not None and prev_low.index < prev_high.index:
-                    base = self._seg_mean(max(0, prev_low.index - 60), prev_low.index - 1) if prev_low.index >= 20 else None
-                    return Cycle(
-                        no=no,
-                        up=self._leg("up", prev_low, prev_high, baseline=base),
-                        dn=self._leg("down", prev_high, None),
-                    )
-                return None
-            base = self._seg_mean(max(0, last.index - 60), last.index - 1) if last.index >= 20 else None
-            return Cycle(no=no, up=self._leg("up", last, None, baseline=base), dn=None)
-        # 最后一个转折点是 H：向上找最近的低点作为本轮起点
-        prev_low = next((p for p in reversed(piv[:-1]) if p.kind == "L"), None)
-        if prev_low is None:
+        top_i = next((i for i in range(len(piv) - 1, -1, -1) if piv[i].kind == "H"), None)
+        if top_i is None:
             return None
-        base = self._seg_mean(max(0, prev_low.index - 60), prev_low.index - 1) if prev_low.index >= 20 else None
-        up = self._leg("up", prev_low, last, baseline=base)
-        return Cycle(no=no, up=up, dn=self._leg("down", last, None))
+        top = piv[top_i]
+        low = next((p for p in reversed(piv[:top_i]) if p.kind == "L"), None)
+        if low is None:
+            return None
+        base = self._seg_mean(max(0, low.index - 60), low.index - 1) if low.index >= 20 else None
+        return Cycle(
+            no=len(self.cycles) + 1,
+            up=self._leg("up", low, top, baseline=base),
+            dn=self._leg("down", top, None),
+        )
+
+    def _state(self) -> MarketState:
+        piv = self.pivots
+        now = float(self.close[-1])
+        if len(piv) < 2:
+            return MarketState("range", STATE_LABELS["range"], None, None, None, None, None, None, None, None)
+        last, prev = piv[-1], piv[-2]
+        thr = self.threshold
+        if last.kind == "H":
+            high = last.price
+            low = prev.price if prev.kind == "L" else None
+            dd = now / high - 1
+            bounce = None   # bounce 是出清段概念，上行段不填
+            if dd <= -FORMING_BAND:
+                return MarketState("top_forming", STATE_LABELS["top_forming"], last.date,
+                                   _months(last.date, self.dates[-1]), high, low, dd, bounce,
+                                   high * (1 - thr), high)
+            return MarketState("uptrend", STATE_LABELS["uptrend"], prev.date,
+                               _months(prev.date, self.dates[-1]), high, low, dd, bounce,
+                               high * (1 - FORMING_BAND), None)
+        low = last.price
+        high = prev.price if prev.kind == "H" else None
+        bounce = now / low - 1
+        dd = now / high - 1 if high else None
+        if bounce >= FORMING_BAND:
+            return MarketState("bottom_forming", STATE_LABELS["bottom_forming"], last.date,
+                               _months(last.date, self.dates[-1]), high, low, dd, bounce,
+                               low * (1 + thr), low)
+        return MarketState("downtrend", STATE_LABELS["downtrend"], prev.date,
+                           _months(prev.date, self.dates[-1]), high, low, dd, bounce,
+                           low * (1 + FORMING_BAND), None)
 
     def _locate(self) -> Position | None:
         cur = self._current_cycle()
@@ -1164,6 +1235,7 @@ class Lifecycle:
         low_i = cur.low.index
         return Position(
             cycle=cur,
+            state=self.state,
             lifespan=self.lifespan,
             pre_low_vol=self._seg_mean(max(0, low_i - 60), low_i - 1) if low_i >= 20 else None,
             now_vol20=self._seg_mean(self.last_index - 19, self.last_index),
@@ -1394,8 +1466,8 @@ class Pair:
         top_gap = round(_months(lt.date, pt.date), 1) if lt and pt else None
         dd_l, dd_p = self._dd(self.lead), self._dd(self.peer)
         sp_l, sp_p = self._dn_speed(self.lead), self._dn_speed(self.peer)
-        settled_l = bool(self.lead.position and self.lead.position.phase == "rally")
-        settled_p = bool(self.peer.position and self.peer.position.phase == "rally")
+        settled_l = self.lead.state.state in ("bottom_forming", "uptrend")
+        settled_p = self.peer.state.state in ("bottom_forming", "uptrend")
         return {
             "top_gap_months": top_gap,
             "dd_gap": round(dd_l - dd_p, 4) if dd_l is not None and dd_p is not None else None,
@@ -1470,11 +1542,19 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
             "available": False,
             "reason": f"缺少 {symbol} 长历史日线：请把新浪日线落到 data/index_history/{symbol}.parquet",
             "symbol": symbol,
+            "threshold": threshold,
         }
 
     lc = Lifecycle(symbol, frame, threshold)
     if lc.position is None:
-        return {"available": False, "reason": "当前不在可识别的周期内（转折点不足两个）", "symbol": symbol}
+        return {
+            "available": False,
+            "reason": "当前没有确认的方向（未触发反转阈值），处于区间状态",
+            "symbol": symbol,
+            "threshold": threshold,
+            "as_of": lc.dates[-1],
+            "state": lc.state.to_dict(),
+        }
 
     payload = {
         "available": True,
@@ -1485,6 +1565,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "name": lc.name,
         "threshold": threshold,
         "current": lc.position.to_dict(),
+        "state": lc.state.to_dict(),
         "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],

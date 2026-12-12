@@ -168,8 +168,8 @@ class Outlook(ABC):
 
 ### 1.6 `Position` — 当前定位
 
-`Position` **持有当前 `Cycle`**（rally 时只有一条进行中的上行腿，decline 时上行腿已闭合、
-下行腿进行中），不再另存一份 `low/high/now` 字段：
+`Position` **持有当前 `Cycle`**（最近一根顶 + 它之前的底；顶之后是进行中的出清段）
+与一个五态 `MarketState`，不再另存一份 `low/high/now` 字段：
 
 | 输出 | 来源 |
 | --- | --- |
@@ -182,7 +182,7 @@ class Outlook(ABC):
 | `progress` | `elapsed / lifespan.median` |
 | `up_max_dd / up_max_dd_at / up_retest_gap` | 上行段内最深回踩、日期、低点距起点多远（起点质量） |
 
-`phase` 由结构决定，不由参数决定：`dn is None → rally`，否则 `decline`。
+`state` 由「价距运行极值多远 + 方向」决定，不由调用方传参；见 §1.12。
 
 ### 1.7 `Pair` — 广度不是「再跑一次 build」
 
@@ -240,6 +240,27 @@ Lifecycle(symbol, frame, threshold)
 
 ---
 
+### 1.12 `MarketState` — 五态机（2026-12-12）
+
+旧的两态 `rally/decline` 说的是「价格在运行极值的哪一侧」，不是「周期走到哪一段」。
+实测反例：跌 30% 后反弹 7%，旧模型判「底部初起」；跌 45% 后反弹 12%，也判「底部初起」。
+现在换成五态，**形成中 ≠ 已转换**：
+
+| 状态 | 判据 | 进入下一态 | 退回 |
+| --- | --- | --- | --- |
+| 上行 `uptrend` | 底确认，回撤 < 10% | 回撤 10% → 顶部形成 | — |
+| 顶部形成 `top_forming` | 回撤 ≥ 10%、< θ | 回撤 θ → 下行 | 收复前高 → 上行 |
+| 下行 `downtrend` | 顶确认，反弹 < 10% | 反弹 10% → 底部形成 | — |
+| 底部形成 `bottom_forming` | 反弹 ≥ 10%、< θ | 反弹 θ → 上行 | 跌破前低 → 下行 |
+| 区间 `range` | 没有任何 θ 反向行程 | 任一方向触发 | — |
+
+- 每态带 `toward_px` / `back_px`：进下一态、退回上一态的收盘价，页面直接显示距离。
+- 顶底确认仍共用同一个 θ（构造参数）。**不对称 θ 是下一步**：它需要第二条 pivot 序列，
+  否则状态机会领先于轮回台账，两个真相打架。
+- `range` 不再返回「数据缺失」，而是一个状态：没有方向，就没有「第几个月」。
+- 实测（上证 25%）：`top_forming`，距顶 −14.5%、since 2026-05-13、再跌 12.3% 到下行的 3182；
+  30% 时仍是 `top_forming`（确认线 2970）；10% 时是 `downtrend`（顶已确认）。
+
 ### 1.11 `Scenario` / `ScenarioBoard` — 出路与证伪
 
 这一页唯一面向未来的对象。它不预测，只做三件事：把历史停点排成阶梯、标出当前站在哪一档、
@@ -290,6 +311,7 @@ Lifecycle(symbol, frame, threshold)
 | `data_start` | `string` | 纳入数据的首日（决定 n，也决定第一轮是否左截断） |
 | `curve_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
 | `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
+| `state` | `{state, state_label, since, toward_px, back_px}` | 五态机（§1.12），`range` 时也可能有 |
 | `precision` | `{zone, low_confirm, provisional, votes, max_threshold}` | 位置精度层（§1.10） |
 | `scenarios` | `{rows[{label, floor, ceiling, kill_px, share, status, deadline}], next_down, next_up}` | 出路与证伪（§1.11） |
 | `peer.divergence` | `{top_gap_months, dd_gap, ...}` | 广度对比 |

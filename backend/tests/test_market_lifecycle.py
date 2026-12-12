@@ -46,26 +46,28 @@ def test_zigzag_cuts_one_complete_cycle():
     assert c.up_speed > 0
 
 
-def test_current_is_decline_when_last_pivot_is_high():
-    # 在顶部之后只跌 6%（未触发 25% 反转）→ 最后一个 pivot 仍是 H
+def test_pullback_under_10pct_stays_uptrend():
+    # 只跌 6%：既没到 10% 的形成带，也没到 25% 的顶确认 → 仍在上行
     prices = [100.0] * 10 + list(np.linspace(100, 200, 150)) + list(np.linspace(200, 188, 12))
     lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
     cur = lc.current()
     assert cur is not None
-    assert cur["phase"] == "decline"
+    assert cur["state"] == "uptrend" and cur["state_label"] == "上行"
     assert cur["high_px"] > cur["now_px"]
     assert cur["drawdown"] < 0
+    assert cur["back_px"] is None
 
 
-def test_current_is_rally_when_last_pivot_is_low():
-    # 顶部之后跌 45%（确认反转）→ 最后一个 pivot 是 L，新一轮从底起
+def test_bounce_over_10pct_is_bottom_forming_not_a_new_cycle():
+    # 跌 45% 后反弹 13.6%：底未确认（25%），只能算「底部形成」，不是新周期
     prices = [100.0] * 10 + list(np.linspace(100, 200, 150)) + list(np.linspace(200, 110, 90)) + list(np.linspace(110, 125, 15))
     lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
     cur = lc.current()
     assert cur is not None
-    assert cur["phase"] == "rally"
-    assert cur["high"] is None
-    assert cur["gain_from_low"] > 0
+    assert cur["state"] == "bottom_forming" and cur["state_label"] == "底部形成"
+    assert cur["high"] is not None and cur["drawdown"] < -0.3
+    assert cur["bounce"] is not None and cur["bounce"] > 0.1
+    assert cur["back_px"] is not None and cur["toward_px"] > cur["now_px"]
 
 
 def test_threshold_changes_cycle_count_not_direction():
@@ -102,7 +104,7 @@ def test_build_reads_parquet_and_returns_current(tmp_path: Path):
     ml._CACHE.clear()
     payload = ml.build(tmp_path, symbol="000001.SH", peer="000905.SH")
     assert payload["available"] is True
-    assert payload["current"]["phase"] == "decline"
+    assert payload["current"]["state"] == "uptrend"
     assert payload["peer"] is None
     assert payload["cycles"][0]["full_bull"] is True
 
@@ -155,6 +157,6 @@ def test_current_volume_uses_same_contract_as_history():
         0.25,
     )
     cur = lc.current()
-    assert cur["phase"] == "decline"
+    assert cur["state"] == "top_forming"
     assert cur["vol_vs_up"] is not None and abs(cur["vol_vs_up"] - 0.5) < 0.05
     assert cur["vol_vs_base"] is not None and abs(cur["vol_vs_base"] - 1.5) < 0.05

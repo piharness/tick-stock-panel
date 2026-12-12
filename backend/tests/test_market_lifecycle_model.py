@@ -265,10 +265,45 @@ def test_unconfirmed_final_low_stays_inside_the_down_leg():
     lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
     pos = lc.position
     assert pos is not None
-    assert pos.phase == "decline"
+    assert pos.state.state == "downtrend"
     assert pos.month_in_cycle > 1
     assert pos.cycle.high is not None and pos.cycle.dn is not None
     assert pos.to_dict()["drawdown"] is not None and pos.to_dict()["drawdown"] < -0.4
+
+
+def test_five_states_split_on_forming_band_and_confirmation():
+    """五态机的边界：10% 形成带、25% 确认、区间。
+    旧模型在「−30% 后反弹 7%」时会误报「底部初起」，这里必须仍是下行。"""
+    base = [100.0] * 20 + list(np.linspace(100, 200, 200))
+    cases = {
+        "uptrend": base + list(np.linspace(200, 188, 12)),        # −6%
+        "top_forming": base + list(np.linspace(200, 170, 40)),    # −15%
+        "downtrend": base + list(np.linspace(200, 140, 80)),      # −30% 停在低点
+        "bottom_forming": base + list(np.linspace(200, 110, 120)) + list(np.linspace(110, 123, 14)),
+    }
+    for want, prices in cases.items():
+        lc = ml.Lifecycle("T", _frame(prices), 0.25)
+        assert lc.state.state == want, (want, lc.state.state)
+    bounce7 = base + list(np.linspace(200, 140, 80)) + list(np.linspace(140, 150, 10))
+    assert ml.Lifecycle("T", _frame(bounce7), 0.25).state.state == "downtrend"
+
+
+def test_state_transition_prices_point_at_next_and_back():
+    base = [100.0] * 20 + list(np.linspace(100, 200, 200))
+    top = ml.Lifecycle("T", _frame(base + list(np.linspace(200, 170, 40))), 0.25).state
+    assert top.state == "top_forming"
+    assert top.toward_px == pytest.approx(top.run_high * 0.75, rel=1e-6)  # θ=25% 确认顶
+    assert top.back_px == pytest.approx(top.run_high, rel=1e-6)          # 新高 → 退回上行
+    down = ml.Lifecycle("T", _frame(base + list(np.linspace(200, 140, 80))), 0.25).state
+    assert down.state == "downtrend" and down.back_px is None
+    assert down.toward_px == pytest.approx(down.run_low * 1.10, rel=1e-6)  # +10% 进底部形成
+
+
+def test_range_is_a_state_not_missing_data():
+    prices = [100 + 10 * np.sin(i / 20) for i in range(1200)]
+    lc = ml.Lifecycle("T", _frame(prices), 0.25)
+    assert lc.position is None
+    assert lc.state.state == "range" and lc.state.label == "区间"
 
 
 def test_cycle_legs_are_the_single_source_of_returns():

@@ -957,12 +957,30 @@ export interface LifecycleCycleRow {
   up_max_dd: number | null
 }
 
-export interface LifecycleCurrent {
+export type LifecycleState = 'uptrend' | 'top_forming' | 'downtrend' | 'bottom_forming' | 'range'
+
+export interface LifecycleMarketState {
+  state: LifecycleState
+  state_label: string
+  /** 当前状态的起点：上行/下行取确认极值，形成中取运行极值。 */
+  since: string | null
+  since_months: number | null
+  run_high: number | null
+  run_low: number | null
+  drawdown: number | null
+  bounce: number | null
+  /** 进入下一状态的收盘价。 */
+  toward_px: number | null
+  /** 退回上一状态的收盘价（只有形成中才有）。 */
+  back_px: number | null
+}
+
+export interface LifecycleCurrent extends LifecycleMarketState {
   cycle_no: number
-  phase: 'decline' | 'rally'
-  phase_label: string
   /** 本轮类型：当前轮是慢牛，出清段就该拿历史的慢牛分组做分母。 */
   regime: 'quick' | 'slow' | 'rebound'
+  toward_distance: number | null
+  back_distance: number | null
   low: string
   low_px: number
   high: string | null
@@ -1182,6 +1200,8 @@ export interface LifecyclePayload {
   }>
   speed_linkage: LifecycleSpeedLinkage
   precision: LifecyclePrecision
+  /** 五态机；range 时可能没有 current。 */
+  state?: LifecycleMarketState
   /** 未来的几条出路 + 各自的证伪价。 */
   scenarios: LifecycleScenarios | null
   peer: LifecyclePeer | null

@@ -408,13 +408,19 @@ export function Lifecycle() {
   }
 
   if (!d.available) {
+    const isRange = d.state?.state === 'range'
     return (
       <PageFrame title="生命周期" eyebrow="生命周期 · 牛熊轮回 · 位置决定含义" width="full">
-        <Callout tone="warn" title="长历史数据缺失">
-          {d.reason ?? '缺少指数长历史日线。'}
-          <div className="mt-1 font-mono text-[10px] text-muted">
-            需要 data/index_history/{d.symbol}.parquet（新浪日线，1996 起）
-          </div>
+        <Callout tone={isRange ? 'neutral' : 'warn'} title={isRange ? '区间：没有确认的方向' : '长历史数据缺失'}>
+          {isRange
+            ? `收盘价没有从任一极值反向走出 ${Math.round((d.threshold ?? 0.25) * 100)}%，五态机判定为「区间」。
+               这不是数据缺失：区间本身就是一个状态，没有方向就没有「第几个月」。`
+            : (d.reason ?? '缺少指数长历史日线。')}
+          {!isRange && (
+            <div className="mt-1 font-mono text-[10px] text-muted">
+              需要 data/index_history/{d.symbol}.parquet（新浪日线，1996 起）
+            </div>
+          )}
         </Callout>
       </PageFrame>
     )
@@ -435,6 +441,17 @@ export function Lifecycle() {
     ? cur.since_top_months / ref.months_median
     : null
   const regimeLabel = cur?.regime === 'quick' ? '快牛' : cur?.regime === 'slow' ? '慢牛' : '反弹'
+  // 五态机：形成中不是已转换，文字必须跟着状态走，不能再用「顶部后回落」一句到底。
+  const bearRef = `同类历史（${regimeLabel} · n=${grp?.n ?? ph.n}）的出清段 ${ref.months_min}–${ref.months_max} 个月、中位 ${signed(ref.ret_median, 0)}（最深 ${signed(ref.ret_worst, 0)}）；当前走了中位跌幅的 ${pct(depthVsMedian, 0)}、中位时长的 ${pct(timeVsMedian, 0)}。`
+  const stateText = !cur ? '' : cur.state === 'uptrend'
+    ? `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；回撤 ${pct(cur.drawdown)} 还没到 10%，趋势未破，顶也没确认。`
+    : cur.state === 'top_forming'
+      ? `从 ${cur.run_high?.toFixed(0)} 回落 ${pct(cur.drawdown)}，已 ${cur.since_months?.toFixed(1)} 个月；未到 ${Math.round(d.threshold * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再跌 ${pct(cur.toward_distance)}）——顶未确认，仍算上行段内的回撤。${bearRef}`
+      : cur.state === 'downtrend'
+        ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，${cur.since_months?.toFixed(1)} 个月；低点 ${cur.run_low?.toFixed(0)}（距现价 ${pct(cur.bounce)}）。反弹 10% 以内仍算下行，过 ${cur.toward_px?.toFixed(0)} 才进底部形成。${bearRef}`
+        : cur.state === 'bottom_forming'
+          ? `从 ${cur.run_low?.toFixed(0)} 反弹 ${pct(cur.bounce)}，未到 ${Math.round(d.threshold * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再涨 ${pct(cur.toward_distance)}）——底未确认，仍在出清段内；跌破 ${cur.back_px?.toFixed(0)} 即回到下行。`
+          : '没有确认的方向。'
   const ordered = [...d.curves.filter(c => !c.current), ...d.curves.filter(c => c.current)]
   // 早期轮次（色板只画最近 6 轮）没有曲线：选中它们时图谱不该整体变暗，
   // 只在台账里高亮。图表聚焦只在「这一轮确实有曲线」时生效。
@@ -480,9 +497,7 @@ export function Lifecycle() {
               {
                 label: `当前 · 第 ${cur.cycle_no} 轮`,
                 value: `${cur.month_in_cycle.toFixed(0)} 个月`,
-                sub: cur.phase === 'decline'
-                  ? `距顶 ${cur.since_top_months?.toFixed(1)} 月 · 距底 ${cur.month_in_cycle.toFixed(0)} 月`
-                  : `自 ${cur.low} 起`,
+                sub: `距顶 ${cur.since_top_months?.toFixed(1) ?? '—'} 月 · 距底 ${cur.month_in_cycle.toFixed(0)} 月`,
               },
               {
                 label: '距本轮低点', value: signed(cur.gain_from_low),
@@ -506,11 +521,11 @@ export function Lifecycle() {
             ]}
           />
           <Callout
-            tone={cur.phase === 'decline' ? 'warn' : 'accent'}
+            tone={cur.state === 'top_forming' || cur.state === 'downtrend' ? 'warn' : 'accent'}
             className="mt-3"
             title={(
               <span className="inline-flex items-center gap-1.5">
-                {cur.phase_label}
+                {cur.state_label}
                 {d.precision.provisional && (
                   <Badge tone="warn" variant="soft">
                     {d.precision.provisional.kind === 'high' ? '顶未确认' : '底未确认'}
@@ -519,12 +534,7 @@ export function Lifecycle() {
               </span>
             )}
           >
-            {cur.phase === 'decline'
-              ? `已从 ${cur.high} 的 ${cur.high_px?.toFixed(0)} 回落 ${pct(cur.drawdown)}，用了 ${cur.since_top_months?.toFixed(1)} 个月。
-                 同类历史（${regimeLabel} · n=${grp?.n ?? ph.n}）的出清段 ${ref.months_min}–${ref.months_max} 个月、中位 ${signed(ref.ret_median, 0)}（最深 ${signed(ref.ret_worst, 0)}）——
-                 当前走了中位跌幅的 ${pct(depthVsMedian, 0)}、中位时长的 ${pct(timeVsMedian, 0)}。`
-              : `刚从 ${cur.low} 的 ${cur.low_px.toFixed(0)} 起涨 ${pct(cur.gain_from_low)}，仅 ${cur.month_in_cycle.toFixed(1)} 个月。
-                 寿命进度 ${progressPct}：底部确认不等于底部安全。`}
+            {stateText}
           </Callout>
           {(cur.progress ?? 0) > 2 && (
             <Callout tone="warn" className="mt-2" title="这个阈值把两轮并成了一轮">
@@ -539,7 +549,7 @@ export function Lifecycle() {
 
       {!d.scenarios && (
         <Callout tone="neutral" className="mb-3" title="出路板不适用">
-          当前没有一个可供分档的顶（{cur?.phase_label ?? '阶段未定'}）。「顶后回撤到哪一档」这个问题还没成立；
+          当前没有一个可供分档的顶（{cur?.state_label ?? '阶段未定'}）。「顶后回撤到哪一档」这个问题还没成立；
           等这一轮走出高点、或换一个指数再看。
         </Callout>
       )}
@@ -721,8 +731,8 @@ export function Lifecycle() {
           ]}
         />
         <div className="mt-2 text-[10px] text-muted">
-          低点确认滞后 {d.precision.low_confirm?.lag_months.toFixed(1) ?? '—'} 个月 ⇒「底部初起」在当时是不可知的；
-          当前极值未确认 ⇒「{cur?.phase_label ?? '当前阶段'}」仍是一个假设，不是既成事实。
+          低点确认滞后 {d.precision.low_confirm?.lag_months.toFixed(1) ?? '—'} 个月 ⇒「底部形成」在当时是不可知的；
+          当前极值未确认 ⇒「{cur?.state_label ?? '当前阶段'}」仍是一个假设，不是既成事实。
         </div>
       </Panel>
 
@@ -828,14 +838,17 @@ export function Lifecycle() {
             {peer?.current ? (
               <>
                 <div className="mt-1 flex items-baseline gap-2">
-                  <span className="font-mono text-[18px] font-medium tabular-nums">{peer.current.phase_label}</span>
-                  <Badge tone={peer.current.phase === 'rally' ? 'ok' : 'warn'} variant="soft">
-                    {peer.current.phase === 'rally' ? '已出清' : '回落中'}
+                  <span className="font-mono text-[18px] font-medium tabular-nums">{peer.current.state_label}</span>
+                  <Badge
+                    tone={peer.current.state === 'bottom_forming' || peer.current.state === 'uptrend' ? 'ok' : 'warn'}
+                    variant="soft"
+                  >
+                    {peer.current.state === 'bottom_forming' || peer.current.state === 'uptrend' ? '已出清' : '回落中'}
                   </Badge>
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted">
-                  {peer.current.phase === 'rally'
-                    ? `自 ${peer.current.low} ${peer.current.low_px.toFixed(0)} 起 ${signed(peer.current.gain_from_low)} / ${peer.current.month_in_cycle.toFixed(1)} 月`
+                  {peer.current.state === 'bottom_forming' || peer.current.state === 'uptrend'
+                    ? `自 ${peer.current.run_low ?? peer.current.low} 起 ${signed(peer.current.bounce)} / ${peer.current.month_in_cycle.toFixed(1)} 月`
                     : `距顶 ${signed(peer.current.drawdown)} / ${peer.current.since_top_months?.toFixed(1)} 月`}
                 </div>
                 <div className="mt-1 space-y-0.5 text-[10px] text-muted">
@@ -908,7 +921,9 @@ export function Lifecycle() {
           <h3>分化是常态，但轮次不可比</h3>
           <p>
             {d.name} 回撤 {pct(cur?.drawdown)} 时，{peer?.name ?? '对照指数'} 已
-            {peer?.current?.phase === 'rally' ? `出清并从 ${peer.current.low} 反弹 ${pct(peer.current.gain_from_low)}` : `回撤 ${pct(peer?.current?.drawdown)}`}。
+            {peer?.current && (peer.current.state === 'bottom_forming' || peer.current.state === 'uptrend')
+              ? `出清并从 ${peer.current.run_low ?? peer.current.low} 反弹 ${pct(peer.current.bounce)}`
+              : `回撤 ${pct(peer?.current?.drawdown)}`}。
             两者顶部相差 {peer?.divergence.top_gap_months == null ? '—' : `${Math.abs(peer.divergence.top_gap_months).toFixed(1)} 个月`}，
             回撤相差 {pp(Math.abs(peer?.divergence.dd_gap ?? 0))}。但周期起点不同，
             「第 {cur?.cycle_no} 轮」和「第 {peer?.current?.cycle_no} 轮」不是同一件事——
