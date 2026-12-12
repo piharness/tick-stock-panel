@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
- * ETF 生命周期页的结构测试 —— 只钉住三件容易回退的事：
+ * ETF 生命周期页的结构测试 —— 只钉住四件容易回退的事：
  *   1) 表格的标的数 == 后端给的 items（页面不做二次过滤，红利/银行的剔除在产出脚本里）；
- *   2) 当前不是「上行」时，判定条必须说「今天不该止盈」，不能因为分布好看就放行；
- *   3) 点任意一行能把 symbol 交给详情弹窗（每个标的都能点开）。
+ *   2) 当前不是「上行」时，判定条必须说「今天不该止盈」；
+ *   3) 点行是「选中」而不是弹窗：右侧卡出位置读数与前十大重仓；
+ *   4) 重仓股是第二个可点对象，点它打开的是个股（symbol 是股票代码）。
  * 数据用构造 payload，不读 data/ 下的真实产物。
  */
 import { act } from 'react'
@@ -13,20 +14,28 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EtfLifecycle } from './EtfLifecycle'
 import type { EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
 
-function item(symbol: string, name: string, dist: number, state = 'bottom_forming'): EtfLifecycleItem {
+function item(
+  symbol: string, name: string, dist: number, state = 'bottom_forming',
+  extra: Partial<EtfLifecycleItem> = {},
+): EtfLifecycleItem {
   return {
     symbol, name, state,
     state_label: state === 'bottom_forming' ? '底部形成' : state === 'uptrend' ? '上行' : '顶部形成',
     since: '2026-11-30', age_days: 9, last: 1.0, day_chg: -0.01,
-    dist_from_low: dist, drawdown: -0.45, toward_pct: 0.2, stale: false, bars: 1200, first: '2021-01-01',
+    amount: 2.8e8, theme: '有色金属', category: 'sector',
+    dist_from_low: dist, drawdown: -0.45, toward_pct: 0.2,
+    holdings: null, stale: false, bars: 1200, first: '2021-01-01',
+    ...extra,
   }
 }
 
 const ITEMS = [
-  item('159786.SZ', 'VRETF银华', 0.0334),
-  item('560990.SH', '科技先锋ETF中金', 0.0361),
-  item('512400.SH', '有色金属ETF南方', 0.0849),
-  item('510300.SH', '沪深300ETF', 0.28, 'top_forming'),
+  item('159786.SZ', 'VRETF银华', 0.0334, 'bottom_forming', { amount: 0.09e8, theme: 'VR' }),
+  item('560990.SH', '科技先锋ETF中金', 0.0361, 'bottom_forming', { theme: '科技先锋' }),
+  item('512400.SH', '有色金属ETF南方', 0.0849, 'bottom_forming', {
+    holdings: { codes: ['601899.SH', '603993.SH'], names: ['紫金矿业', '洛阳钼业'] },
+  }),
+  item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad' }),
 ]
 
 function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
@@ -46,6 +55,7 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
       rule: { state: 'uptrend', x: 0.06, bp: 75.5, t: 2.77, n: 132, note: '唯一稳健为正' },
       caveat: '条件期望，不是收益承诺',
     },
+    holdings_meta: { source: '天天基金 pingzhongdata', built_at: '2026-12-12 23:40:00', covered: 186 },
     items: ITEMS,
     caveats: ['距低点小＝反弹得少，不等于会涨'],
     ...over,
@@ -87,12 +97,13 @@ afterEach(() => {
   mockPayload = payload()
 })
 
-it('表格渲染后端给的全部底部形成标的，不做事前二次过滤', async () => {
+it('表格渲染后端给的全部底部形成标的，并带主题/成交额/收盘价', async () => {
   await render()
   const rows = host.querySelectorAll('tbody tr')
   expect(rows.length).toBe(3)
   expect(host.textContent).toContain('VRETF银华')
-  expect(host.textContent).toContain('有色金属ETF南方')
+  expect(host.textContent).toContain('有色金属')
+  expect(host.textContent).toContain('2.80亿')
 })
 
 it('当前不是上行时，判定条说「今天不该止盈」', async () => {
@@ -101,11 +112,22 @@ it('当前不是上行时，判定条说「今天不该止盈」', async () => {
   expect(host.textContent).not.toContain('今天允许止盈')
 })
 
-it('点任意一行把该标的交给详情弹窗', async () => {
+it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接弹窗', async () => {
   await render()
   const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('512400'))
   expect(row).toBeTruthy()
   await act(async () => { (row as HTMLElement).click() })
-  const preview = host.querySelector('[data-testid="preview"]')
-  expect(preview?.getAttribute('data-symbol')).toBe('512400.SH')
+  expect(host.querySelector('[data-testid="preview"]')).toBeNull()
+  expect(host.textContent).toContain('前十大重仓')
+  expect(host.textContent).toContain('紫金矿业')
+})
+
+it('重仓股可点，打开的是个股 symbol', async () => {
+  await render()
+  const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('512400'))
+  await act(async () => { (row as HTMLElement).click() })
+  const stock = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('紫金矿业'))
+  expect(stock).toBeTruthy()
+  await act(async () => { (stock as HTMLElement).click() })
+  expect(host.querySelector('[data-testid="preview"]')?.getAttribute('data-symbol')).toBe('601899.SH')
 })

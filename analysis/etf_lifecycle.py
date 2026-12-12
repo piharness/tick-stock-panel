@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -54,6 +55,37 @@ TAKEPROFIT = {
              "note": "唯一在两个独立样本里都稳健为正的档位；5% 只有 +32.9bp、t=1.76，不够稳"},
     "caveat": "只止盈不止损时胜率天然偏高，这里给的是 bp/笔与 t 值；信号是条件期望，不是收益承诺",
 }
+
+
+# 管理人后缀：从名称尾部剥离（长的在前，避免「工银」先截掉「工银瑞信」）
+MANAGERS = sorted([
+    "华泰柏瑞", "易方达", "南方", "华夏", "嘉实", "富国", "银华", "招商", "博时", "工银瑞信",
+    "工银", "国泰", "天弘", "鹏华", "汇添富", "广发", "景顺长城", "景顺", "平安", "中金",
+    "华安", "华宝", "西部利得", "东财", "国联安", "浦银安盛", "浦银", "建信", "华富",
+    "方正富邦", "泰康", "万家", "汇安", "民生加银", "中银", "兴业", "兴证全球", "华商",
+    "前海开源", "诺安", "融通", "大成", "中欧", "交银施罗德", "申万菱信", "中信保诚",
+    "国投瑞银", "长城", "长信", "永赢", "鑫元", "红土创新", "摩根", "华泰紫金", "国寿安保",
+    "西部", "泰达宏利", "九泰", "金鹰", "中海", "新华", "东吴", "德邦", "国金", "华润元大",
+], key=len, reverse=True)
+
+BROAD = re.compile(
+    r"沪深300|中证500|中证1000|中证2000|中证A50|中证A500|上证50|上证180|上证380|"
+    r"创业板|科创50|科创100|科创200|科创综指|深证100|深300|深证50|A50|A500|北证50|双创|MSCI"
+)
+
+
+def theme_of(name: str) -> str:
+    """从基金简称提取主题：剥掉 ETF/LOF/指数 与管理人后缀，剩下的就是标的主题。"""
+    s = re.sub(r"(ETF|etf|LOF|lof|基金|指数)", "", name).strip("·- ")
+    for m in MANAGERS:
+        if s.endswith(m):
+            s = s[: -len(m)].strip("·- ")
+            break
+    return s or name
+
+
+def category_of(theme: str) -> str:
+    return "broad" if BROAD.search(theme) else "sector"
 
 
 def _classify() -> pl.DataFrame:
@@ -150,8 +182,37 @@ def main() -> None:
 
     items.sort(key=lambda r: (STATE_ORDER.index(r["state"]) if r["state"] in STATE_ORDER else 9,
                               r["dist_from_low"]))
+
+    as_of = raw["date"].max()
+    # 当日成交额：官方 enriched 当日分区（金额单位=元）；缺该日则留空
+    amount_map: dict[str, float] = {}
+    snap = Path(f"data/kline_etf_enriched/date={as_of}/part.parquet")
+    if snap.exists():
+        amt = pl.read_parquet(snap).select(["symbol", "amount"]).filter(pl.col("amount").is_not_null())
+        amount_map = dict(zip(amt["symbol"].to_list(), amt["amount"].to_list()))
+
+    # 前十大重仓：复用 etf_intraday 的产出（不重抓），键是 ETF symbol
+    holdings: dict[str, dict] = {}
+    holdings_meta = {"source": None, "built_at": None, "covered": 0}
+    hp = Path("data/etf_intraday/holdings.json")
+    if hp.exists():
+        try:
+            hj = json.loads(hp.read_text(encoding="utf-8"))
+            holdings = hj.get("items", {}) or {}
+            holdings_meta = {"source": hj.get("source"), "built_at": hj.get("built_at"),
+                             "covered": len(holdings)}
+        except json.JSONDecodeError:
+            pass
+
+    for it in items:
+        it["amount"] = amount_map.get(it["symbol"])
+        it["theme"] = theme_of(it["name"])
+        it["category"] = category_of(it["theme"])
+        h = holdings.get(it["symbol"])
+        it["holdings"] = ({"codes": h.get("codes", []), "names": h.get("names", [])} if h else None)
+    items.sort(key=lambda r: (STATE_ORDER.index(r["state"]) if r["state"] in STATE_ORDER else 9,
+                              r["dist_from_low"]))
     dist = {k: sum(1 for i in items if i["state"] == k) for k in STATE_ORDER}
-    as_of = max((i["first"] for i in items), default="") and raw["date"].max()
 
     payload = {
         "as_of": as_of,
@@ -169,6 +230,7 @@ def main() -> None:
         "distribution": dist,
         "states": {k: STATE_LABELS[k] for k in STATE_ORDER},
         "takeprofit": TAKEPROFIT,
+        "holdings_meta": holdings_meta,
         "items": items,
         "caveats": [
             "状态按每只 ETF 自身不复权收盘价计算（θ=25%），除息跳空小于阈值，不影响 25% 级反转判定",

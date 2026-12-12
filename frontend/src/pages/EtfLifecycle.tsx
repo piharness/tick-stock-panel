@@ -2,24 +2,26 @@
  * ETF 生命周期 —— 全市场股票型 ETF 处在哪个阶段、谁离底部最近、现在该不该止盈。
  *
  * 这一页只回答三个问题，顺序就是提问顺序：
- *   1) 谁离底部最近（距本轮低点升序）；
+ *   1) 谁离底部最近（距本轮低点升序，带主题/成交额/收盘价，选中即出重仓股）；
  *   2) 五态各有多少、代表人物是谁（标签不分好坏，位置才分远近）；
  *   3) 当前阶段该不该做日内止盈（五态 × 阈值的实测收益）。
  *
  * 口径全部由 `analysis/etf_lifecycle.py` 算完落盘，页面只读 `/api/etf-lifecycle`：
  *   - 状态：每只 ETF 自身不复权收盘价跑 Lifecycle（θ=25%），confirmed_index 因果重放；
  *   - 距底部 = 收盘 / 本轮低点 − 1；距确认 = toward_px / 收盘 − 1；
+ *   - 成交额：官方 enriched 当日分区；主题：基金简称剥掉管理人后缀；
  *   - 止盈收益 = 卖在阈值 vs 当日收盘，扣双边 2bp（2024-01~2026-12，25 只主流 ETF）。
  *
- * 三条不要改回去：
+ * 四条不要改回去：
  *   1) 状态用 CatBadge（互斥类别），不用涨跌红绿 —— 红绿只给价格；
- *   2) 「距底部小」不等于会涨，页面必须把这句话写在表头附近，不能只写在文末；
- *   3) 底部形成是会被同一波反弹批量点亮的（2026-11-27/30 共 275 只），
- *      所以分布条旁要标出批量日期，避免读者把标签读成独立信号。
+ *   2) 「距底部小」不等于会涨，这句话必须写在表头，不能只写在文末；
+ *   3) 点行是「选中」不是「弹窗」：右侧卡同时承载位置读数与前十大重仓，
+ *      权重股才是第二个可点对象（它打开个股 K 线）；一次点击只做一件事；
+ *   4) 重仓股只写「前十大、按占比降序」—— 数据源不给权重数值，写占比就是编。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownRight, Info, Loader2, RefreshCw } from 'lucide-react'
+import { ArrowDownRight, ExternalLink, Info, Loader2, RefreshCw } from 'lucide-react'
 import {
   api,
   type EtfLifecycleItem,
@@ -54,6 +56,13 @@ const STATE_TONE: Record<string, CatTone> = {
 
 const signed = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`
+const price = (v: number | null | undefined) =>
+  v == null || Number.isNaN(v) ? '—' : v < 10 ? v.toFixed(3) : v.toFixed(2)
+/** 成交额：≥1 亿走「亿」，否则「万」；入参单位是元。 */
+const money = (v: number | null | undefined) => {
+  if (v == null || Number.isNaN(v)) return '—'
+  return v >= 1e8 ? `${(v / 1e8).toFixed(2)}亿` : `${Math.round(v / 1e4)}万`
+}
 const tone = (v: number | null | undefined) =>
   v == null ? 'text-secondary' : v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground'
 
@@ -71,9 +80,7 @@ function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
       <div className="text-[10px] uppercase tracking-wider text-secondary">{label}</div>
       <div className="mt-1 flex items-baseline gap-2">
         <CatBadge tone={STATE_TONE[s.state ?? ''] ?? 6}>{s.label}</CatBadge>
-        <span className="font-mono text-[10px] text-secondary">
-          {s.since ?? '—'} · {s.age_days ?? '—'} 天
-        </span>
+        <span className="font-mono text-[10px] text-secondary">{s.since ?? '—'} · {s.age_days ?? '—'} 天</span>
       </div>
       <div className="mt-1 font-mono text-[10px] tabular-nums text-secondary">
         距低点 {signed(s.dist_from_low)} · 回撤 {signed(s.drawdown)}
@@ -83,28 +90,30 @@ function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
 }
 
 function Row({
-  it, onPick,
-}: { it: EtfLifecycleItem; onPick: (it: EtfLifecycleItem) => void }) {
+  it, selected, onSelect,
+}: { it: EtfLifecycleItem; selected: boolean; onSelect: (it: EtfLifecycleItem) => void }) {
   return (
     <tr
-      onClick={() => onPick(it)}
-      className="cursor-pointer border-b border-border/60 transition-colors hover:bg-elevated"
+      onClick={() => onSelect(it)}
+      className={cn(
+        'cursor-pointer border-b border-border/60 transition-colors hover:bg-elevated',
+        selected && 'bg-accent/[0.06]',
+      )}
     >
-      <td className="py-1.5 pl-3 pr-2 font-mono text-[11px] tabular-nums text-secondary">{it.symbol}</td>
+      <td className={cn('py-1.5 pl-3 pr-2 font-mono text-[11px] tabular-nums',
+        selected ? 'text-accent' : 'text-secondary')}>{it.symbol}</td>
       <td className="px-2 py-1.5 text-[11px] text-foreground">{it.name}</td>
+      <td className="px-2 py-1.5 text-[11px]">
+        {it.theme}
+        {it.category === 'broad' && <span className="ml-1 text-[10px] text-secondary">宽基</span>}
+      </td>
       <td className="px-2 py-1.5">
         <CatBadge tone={STATE_TONE[it.state] ?? 6}>{it.state_label}</CatBadge>
       </td>
+      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{price(it.last)}</td>
+      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{money(it.amount)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{signed(it.dist_from_low)}</td>
-      <td className={cn('px-2 py-1.5 text-right font-mono text-[11px] tabular-nums', 'text-secondary')}>
-        {signed(it.drawdown)}
-      </td>
-      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">
-        {signed(it.toward_pct)}
-      </td>
-      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">
-        {it.age_days ?? '—'}
-      </td>
+      <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{signed(it.drawdown)}</td>
       <td className={cn('py-1.5 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums', tone(it.day_chg))}>
         {signed(it.day_chg)}
       </td>
@@ -112,27 +121,124 @@ function Row({
   )
 }
 
-function Table({ rows, onPick }: { rows: EtfLifecycleItem[]; onPick: (it: EtfLifecycleItem) => void }) {
+function Table({
+  rows, selected, onSelect,
+}: { rows: EtfLifecycleItem[]; selected: string | null; onSelect: (it: EtfLifecycleItem) => void }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[11px]">
+      <table className="w-full min-w-[720px] border-collapse text-[11px]">
         <thead>
           <tr className="border-b border-border text-[10px] uppercase tracking-wider text-secondary">
             <th className="py-2 pl-3 pr-2 text-left font-normal">代码</th>
             <th className="px-2 py-2 text-left font-normal">名称</th>
+            <th className="px-2 py-2 text-left font-normal">主题</th>
             <th className="px-2 py-2 text-left font-normal">状态</th>
-            <th className="px-2 py-2 text-right font-normal">距本轮低点</th>
-            <th className="px-2 py-2 text-right font-normal">距本轮高点</th>
-            <th className="px-2 py-2 text-right font-normal">距确认还需</th>
-            <th className="px-2 py-2 text-right font-normal">状态天数</th>
+            <th className="px-2 py-2 text-right font-normal">收盘</th>
+            <th className="px-2 py-2 text-right font-normal">成交额</th>
+            <th className="px-2 py-2 text-right font-normal">距低点</th>
+            <th className="px-2 py-2 text-right font-normal">回撤</th>
             <th className="py-2 pl-2 pr-3 text-right font-normal">今日</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(it => <Row key={it.symbol} it={it} onPick={onPick} />)}
+          {rows.map(it => (
+            <Row key={it.symbol} it={it} selected={selected === it.symbol} onSelect={onSelect} />
+          ))}
         </tbody>
       </table>
     </div>
+  )
+}
+
+function Figures({ it }: { it: EtfLifecycleItem }) {
+  const cells = [
+    { k: '收盘', v: price(it.last), cls: '' },
+    { k: '成交额', v: money(it.amount), cls: '' },
+    { k: '今日', v: signed(it.day_chg), cls: tone(it.day_chg) },
+    { k: '距本轮低点', v: signed(it.dist_from_low), cls: '' },
+    { k: '距本轮高点', v: signed(it.drawdown), cls: '' },
+    { k: '距确认还需', v: signed(it.toward_pct), cls: '' },
+  ]
+  return (
+    <div className="grid grid-cols-3 gap-x-2 gap-y-2">
+      {cells.map(c => (
+        <div key={c.k}>
+          <div className="text-[10px] tracking-wide text-secondary">{c.k}</div>
+          <div className={cn('mt-0.5 font-mono text-[12px] tabular-nums', c.cls)}>{c.v}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 选中卡：位置读数 + 前十大重仓。重仓股行可点 → 打开个股 K 线。 */
+function DetailCard({
+  it, holdingsMeta, onOpen, onPickStock,
+}: {
+  it: EtfLifecycleItem | null
+  holdingsMeta: EtfLifecyclePayload['holdings_meta']
+  onOpen: (it: EtfLifecycleItem) => void
+  onPickStock: (symbol: string, name: string) => void
+}) {
+  if (!it) {
+    return (
+      <Panel title="选中标的" hint={<span className="font-mono text-[10px]">点左侧任意一行</span>}>
+        <p className="px-3 py-6 text-[11px] leading-relaxed text-secondary">
+          选中后这里显示它的位置读数与前十大重仓股；重仓股可以继续点开看 K 线。
+        </p>
+      </Panel>
+    )
+  }
+  const hs = it.holdings
+  return (
+    <Panel
+      title={<span className="truncate">{it.name}</span>}
+      hint={<span className="font-mono text-[10px]">{it.symbol}</span>}
+      actions={
+        <Button variant="ghost" size="sm" icon={ExternalLink} onClick={() => onOpen(it)}>
+          K 线
+        </Button>
+      }
+    >
+      <div className="space-y-3 px-3 pb-3">
+        <div className="flex items-center gap-2">
+          <CatBadge tone={STATE_TONE[it.state] ?? 6}>{it.state_label}</CatBadge>
+          <span className="font-mono text-[10px] text-secondary">{it.since ?? '—'} · {it.age_days ?? '—'} 天</span>
+          <span className="ml-auto truncate text-[10px] text-secondary">{it.theme}</span>
+        </div>
+
+        <Figures it={it} />
+
+        <div className="border-t border-border pt-2">
+          <div className="mb-1 flex items-baseline justify-between">
+            <span className="text-[10px] uppercase tracking-wider text-secondary">前十大重仓</span>
+            <span className="text-[10px] text-secondary">按占比降序</span>
+          </div>
+          {hs?.codes?.length ? (
+            <ol className="space-y-0.5">
+              {hs.codes.map((code, i) => (
+                <li key={code}>
+                  <button
+                    onClick={() => onPickStock(code, hs.names[i] ?? code)}
+                    className="flex w-full items-center gap-2 rounded-chip px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-elevated"
+                  >
+                    <span className="w-4 shrink-0 font-mono text-[10px] tabular-nums text-secondary">{i + 1}</span>
+                    <span className="truncate text-foreground">{hs.names[i] ?? code}</span>
+                    <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-secondary">{code}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="py-2 text-[11px] text-secondary">暂无重仓数据（该标的未在已抓取清单内）</p>
+          )}
+          <p className="mt-2 text-[10px] leading-relaxed text-secondary">
+            来源：{holdingsMeta.source ?? '—'}；抓取 {holdingsMeta.built_at ?? '—'}，覆盖 {holdingsMeta.covered} 只。
+            数据源只给前十大、不给权重数值。
+          </p>
+        </div>
+      </div>
+    </Panel>
   )
 }
 
@@ -144,6 +250,7 @@ export function EtfLifecycle() {
   const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
   const [tab, setTab] = useState<TabKey>(tabFromHash)
   const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
+  const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
   const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
   const data: EtfLifecyclePayload | undefined = q.data
 
@@ -247,20 +354,33 @@ export function EtfLifecycle() {
         </div>
 
         {tab === 'bottom' && (
-          <Panel
-            title={<>距本轮低点最近的股票型 ETF</>}
-            hint={<span className="font-mono">{visible.length} 只</span>}
-            flush
-            className="overflow-hidden"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <Segmented items={segItems} value={filter} onChange={setFilter} size="sm" />
-              <span className="flex items-center gap-1 text-[10px] text-secondary">
-                <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨；点任意行看 K 线
-              </span>
-            </div>
-            {visible.length ? <Table rows={visible} onPick={setPreview} /> : <Empty text="这一档今天没有标的" />}
-          </Panel>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_292px]">
+            <Panel
+              title={<>距本轮低点最近的股票型 ETF</>}
+              hint={<span className="font-mono">{visible.length} 只</span>}
+              flush
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+                <Segmented items={segItems} value={filter} onChange={setFilter} size="sm" />
+                <span className="flex items-center gap-1 text-[10px] text-secondary">
+                  <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
+                </span>
+              </div>
+              {visible.length
+                ? <Table rows={visible} selected={selected?.symbol ?? null} onSelect={setSelected} />
+                : <Empty text="这一档今天没有标的" />}
+            </Panel>
+
+            <aside className="lg:sticky lg:top-[calc(var(--tf-header-h)+16px)] lg:self-start">
+              <DetailCard
+                it={selected}
+                holdingsMeta={data.holdings_meta}
+                onOpen={it => setPreview({ symbol: it.symbol, name: it.name })}
+                onPickStock={(symbol, name) => setPreview({ symbol, name })}
+              />
+            </aside>
+          </div>
         )}
 
         {tab === 'all' && (
