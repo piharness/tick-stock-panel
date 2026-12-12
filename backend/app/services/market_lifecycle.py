@@ -114,6 +114,8 @@ class Leg:
     vol: float | None = None          # 段内日均成交量
     baseline_vol: float | None = None  # 对照均量（上行段用「起涨前 60 日」）
     path_dd: float | None = None       # 段内最大回撤（相对段内前高）
+    path_dd_at: str | None = None      # 最深回撤发生的那一天
+    path_dd_px: float | None = None    # 最深回撤那天的收盘
 
     def __post_init__(self) -> None:
         if self.end is None:
@@ -453,6 +455,15 @@ class Position:
             "vol_now20": _round(self.now_vol20),
             "vol_vs_up": _ratio(dn.vol, up.vol) if dn else None,
             "vol_vs_base": _ratio(self.now_vol20, self.pre_low_vol),
+            # 起点质量：上行段内最深回撤、发生在哪天、那天离起点多远。
+            # 回踩低点贴住起点 = 双底，意味着「第几个月」本身是可争的。
+            "up_max_dd": round(up.path_dd, 4) if up.path_dd is not None else None,
+            "up_max_dd_at": up.path_dd_at,
+            "up_max_dd_px": _round(up.path_dd_px),
+            "up_retest_gap": (
+                round(up.path_dd_px / up.start.price - 1, 4)
+                if up.path_dd_px is not None else None
+            ),
         }
 
 
@@ -697,12 +708,19 @@ def _zigzag(close: np.ndarray, thr: float) -> list[tuple[int, str, float]]:
     return piv
 
 
-def _excursion(prices: np.ndarray) -> float | None:
-    """段内最大回撤（相对段内前高）。用来回答「这轮牛市走得顺不顺」。"""
+def _excursion(prices: np.ndarray) -> tuple[float | None, int | None, float | None]:
+    """段内最大回撤及其发生位置。
+
+    只给深度不够：回撤低点离起点多近，决定了「起点」是不是一个双底。
+    当前轮（2024-02-05 起）段内最深回撤 −14.7%，低点在 2024-09-13，
+    收盘只比起点高 0.07%——起点换到 2024-09，寿命就从 27 个月变成 20 个月。
+    """
     if prices.size < 2:
-        return None
+        return None, None, None
     peak = np.maximum.accumulate(prices)
-    return float(np.min(prices / peak - 1))
+    dd = prices / peak - 1
+    i = int(np.argmin(dd))
+    return float(dd[i]), i, float(prices[i])
 
 
 # ── 聚合根 ─────────────────────────────────────────────────
@@ -751,6 +769,7 @@ class Lifecycle:
         as_of = end or Pivot(self.dates[-1], "now", float(self.close[-1]), self.last_index)
         stop = (end or as_of).index
         vol = self._seg_mean(start.index, stop)
+        dd, off, px = _excursion(self.close[start.index : stop + 1])
         return Leg(
             kind=kind,
             start=start,
@@ -758,7 +777,9 @@ class Lifecycle:
             as_of=as_of,
             vol=vol,
             baseline_vol=baseline,
-            path_dd=_excursion(self.close[start.index : stop + 1]),
+            path_dd=dd,
+            path_dd_at=self.dates[start.index + off] if off is not None else None,
+            path_dd_px=px,
         )
 
     def _assemble(self) -> list[Cycle]:
@@ -1066,11 +1087,19 @@ def threshold_sweep(symbol: str, frame: pl.DataFrame, existing: Lifecycle | None
         lc = existing if (existing and abs(existing.threshold - thr) < 1e-9) else Lifecycle(symbol, frame, thr)
         bulls = [c for c in lc.cycles if c.full_bull and c.complete]
         months = [c.up_months for c in bulls]
-        out[f"{int(thr * 100)}"] = {
+        row: dict = {
             "cycles": len(lc.cycles),
             "bulls": len(bulls),
             "bull_months_median": round(float(np.median(months)), 1) if months else None,
         }
+        # 当前轮起点也会随阈值变：25% 下是 2024-02（第 12 轮），30% 下直接并进
+        # 2019-01 那轮（第 10 轮、95 个月）。「现在第几个月」不是阈值的独立结论。
+        pos = lc.position
+        if pos:
+            row["current_cycle_no"] = pos.cycle.no
+            row["current_low"] = pos.cycle.low.date
+            row["current_months"] = round(pos.month_in_cycle, 1)
+        out[f"{int(thr * 100)}"] = row
     return out
 
 
@@ -1110,6 +1139,8 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
     payload = {
         "available": True,
         "as_of": lc.dates[-1],
+        # 数据起点决定 n：1990-12~1995-12 被剔除，第一个 L 是序列首段极值（左截断）。
+        "data_start": lc.dates[0],
         "symbol": symbol,
         "name": lc.name,
         "threshold": threshold,
@@ -1126,6 +1157,11 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "thresholds": threshold_sweep(symbol, frame, existing=lc),
         "speed_linkage": lc.speed_linkage.to_dict(),
     }
+
+    # 图谱只画最近 6 轮（色板 6 色），但统计用全部。把「没画的」显式列出来，
+    # 否则图例从 #2 开始，读者会以为 1996-01 那轮不存在。
+    drawn = {c["cycle_no"] for c in payload["curves"]}
+    payload["curve_omitted"] = [c.no for c in lc.cycles if c.full_bull and c.no not in drawn]
 
     pf = _load(data_dir, peer)
     if pf is not None and pf.height > 500:

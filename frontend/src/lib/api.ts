@@ -982,6 +982,11 @@ export interface LifecycleCurrent {
   vol_now20: number | null
   vol_vs_up: number | null
   vol_vs_base: number | null
+  /** 上行段内最深回撤与它发生的位置：回踩低点贴住起点 ⇒ 起点是双底，月份可争。 */
+  up_max_dd: number | null
+  up_max_dd_at: string | null
+  up_max_dd_px: number | null
+  up_retest_gap: number | null
 }
 
 export interface LifecyclePosition {
@@ -1095,6 +1100,8 @@ export interface LifecyclePayload {
   available: boolean
   reason?: string
   as_of: string
+  /** 被纳入的那一段数据的第一天。它决定 n，也决定第一个轮回是否左截断。 */
+  data_start: string
   symbol: string
   name: string
   threshold: number
@@ -1109,7 +1116,12 @@ export interface LifecyclePayload {
   after_top_stats: LifecycleAfterTopStats
   analogs: LifecycleAnalog[]
   curves: LifecycleCurve[]
-  thresholds: Record<string, { cycles: number; bulls: number; bull_months_median: number | null }>
+  /** 全面牛里没有画进图谱的轮次（色板 6 色）。 */
+  curve_omitted: number[]
+  thresholds: Record<string, {
+    cycles: number; bulls: number; bull_months_median: number | null
+    current_cycle_no?: number; current_low?: string; current_months?: number
+  }>
   speed_linkage: LifecycleSpeedLinkage
   peer: LifecyclePeer | null
 }

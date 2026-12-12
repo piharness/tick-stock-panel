@@ -84,6 +84,13 @@ function LifecycleChart({
     const fg = hsl(el, '--fg-primary', '#18181B')
     const ordered = [...curves.filter(c => !c.current), ...curves.filter(c => c.current)]
     const active = (c: LifecycleCurve) => selected == null || c.cycle_no === selected
+    // 坐标轴跟数据走，不写死：2026-12 最长一轮 61 个月，写死 64 只剩 3 个月余量，
+    // 再长一点尾巴就被静默裁掉。纵轴同理（2007 那轮 6.02×，写死 7 是运气）。
+    const maxT = Math.max(12, ...ordered.map(c => c.t[c.t.length - 1] ?? 0))
+    const xMax = Math.ceil((maxT + 4) / 6) * 6
+    const ms = ordered.flatMap(c => c.m)
+    const yMin = ms.length ? Math.max(0.5, Math.floor((Math.min(...ms) - 0.05) * 20) / 20) : 0.8
+    const yMax = ms.length ? Math.max(1.2, Math.ceil(Math.max(...ms) * 1.06 * 10) / 10) : 2
     inst.current.setOption({
       animation: false,
       grid: { left: 44, right: 20, top: 16, bottom: 30 },
@@ -95,7 +102,7 @@ function LifecycleChart({
         axisPointer: { type: 'line', lineStyle: { color: ct.crosshair } },
       },
       xAxis: {
-        type: 'value', min: 0, max: 64,
+        type: 'value', min: 0, max: xMax,
         axisLabel: { color: ct.text, fontSize: 10 },
         axisLine: { lineStyle: { color: ct.border } },
         splitLine: { show: false },
@@ -103,7 +110,7 @@ function LifecycleChart({
         nameTextStyle: { color: ct.text, fontSize: 10 },
       },
       yAxis: {
-        type: 'log', min: 0.8, max: 7,
+        type: 'log', min: yMin, max: yMax,
         axisLabel: { color: ct.text, fontSize: 10, formatter: (v: number) => `${v}×` },
         splitLine: { lineStyle: { color: ct.grid } },
         axisLine: { show: false },
@@ -368,7 +375,7 @@ export function Lifecycle() {
       subtitle="同一根 K 线，在周期第 3 个月和第 34 个月是两个信号。这里只回答：现在走到哪一段，历史上同段之后怎么走。"
       meta={(
         <>
-          <span className="font-mono tabular-nums">数据 {d.as_of}</span>
+          <span className="font-mono tabular-nums">数据 {d.data_start} → {d.as_of}</span>
           <span aria-hidden className="text-border">·</span>
           <span className="font-mono tabular-nums">{d.name}</span>
           <span aria-hidden className="text-border">·</span>
@@ -463,7 +470,45 @@ export function Lifecycle() {
             )
           })}
         </div>
+        {(d.curve_omitted?.length ?? 0) > 0 && (
+          <div className="mb-2 text-[10px] text-muted">
+            未画 {d.curve_omitted.map(n => `#${n}`).join('、')}（色板只有 6 色；统计仍含这些轮，见台账）
+          </div>
+        )}
         <LifecycleChart curves={d.curves} selected={chartSel} onSelect={pick} />
+        {cur && cur.up_max_dd != null && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
+            <span>
+              当前轮起点 <span className="font-mono tabular-nums text-foreground">{cur.low}</span>
+              <span className="ml-2 font-mono tabular-nums">{cur.low_px.toFixed(0)}</span>
+            </span>
+            <span aria-hidden className="text-border">·</span>
+            <span>
+              上行段内最深回踩 <span className="font-mono tabular-nums text-bear">{signed(cur.up_max_dd)}</span>
+              （<span className="font-mono tabular-nums">{cur.up_max_dd_at}</span>
+              <span className="ml-2 font-mono tabular-nums">{cur.up_max_dd_px?.toFixed(0)}</span>）
+            </span>
+            <span aria-hidden className="text-border">·</span>
+            <span>
+              回踩低点距起点
+              <span className={cn('ml-1 font-mono tabular-nums',
+                (cur.up_retest_gap ?? 1) >= 0 && (cur.up_retest_gap ?? 1) < 0.02 ? 'text-warning' : 'text-foreground')}>
+                {signed(cur.up_retest_gap, 2)}
+              </span>
+            </span>
+            {(cur.up_retest_gap ?? 1) >= 0 && (cur.up_retest_gap ?? 1) < 0.02 && (() => {
+              const shift = ((Date.parse(cur.up_max_dd_at ?? '') - Date.parse(cur.low)) / 86400000) / 30.4375
+              return (
+                <span className="text-warning">
+                  双底：起点若后移到 {cur.up_max_dd_at?.slice(0, 7)}，
+                  {cur.up_months != null
+                    ? `上行段 ${cur.up_months.toFixed(0)} 个月 → ${(cur.up_months - shift).toFixed(0)} 个月`
+                    : `本轮少 ${shift.toFixed(0)} 个月`}
+                </span>
+              )
+            })()}
+          </div>
+        )}
       </Panel>
 
       <Panel
@@ -559,6 +604,15 @@ export function Lifecycle() {
                   <span className="text-muted">{k}%</span>
                   <span>{v.cycles} 轮 / 牛 {v.bulls} 轮 / 中位 {v.bull_months_median ?? '—'} 月</span>
                 </div>
+              ))}
+            </div>
+            <div className="mt-1 text-[10px] text-muted">
+              当前轮起点
+              {Object.entries(d.thresholds).map(([k, v]) => (
+                <span key={k} className="ml-1 font-mono tabular-nums">
+                  {k}% {v.current_low?.slice(0, 7) ?? '—'}
+                  <span className="text-muted/70">（{v.current_months?.toFixed(0) ?? '—'}月）</span>
+                </span>
               ))}
             </div>
           </div>

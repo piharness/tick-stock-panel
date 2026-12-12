@@ -86,6 +86,8 @@ Leg(kind, start: Pivot, end: Pivot | None, as_of: Pivot, vol, baseline_vol, path
 
 - `end is None` ⇒ 进行中，`as_of` 是最后一根收盘；`complete` 是 `end is not None`。
 - 派生：`months / ret / speed / vol_ratio`。
+- 段内回撤不只给深度，还给位置：`path_dd / path_dd_at / path_dd_px`。
+  「回踩低点离起点多近」决定了起点是不是双底——这比深度本身更能说明起点可争。
 - 不变量：`end` 存在时端点类型必须与 `kind` 匹配（up 是 L→H，down 是 H→L），
   日期必须递增。写错方向在构造时炸，而不是在页面上画出一条向上的「下跌段」。
 
@@ -178,6 +180,7 @@ class Outlook(ABC):
 | `vol_vs_up` | `dn.vol / up.vol`（与历史 `vol_contract` 同口径） |
 | `vol_vs_base` | 近 20 日均量 / 起涨前 60 日均量 |
 | `progress` | `elapsed / lifespan.median` |
+| `up_max_dd / up_max_dd_at / up_retest_gap` | 上行段内最深回踩、日期、低点距起点多远（起点质量） |
 
 `phase` 由结构决定，不由参数决定：`dn is None → rally`，否则 `decline`。
 
@@ -250,6 +253,9 @@ Lifecycle(symbol, frame, threshold)
 | `position.unit` | `"day"` | 采样单位 |
 | `cycles[].up_max_dd` | `number\|null` | 上行段内最大回撤 |
 | `speed_linkage` | `{n, spearman, pearson, fastest, mildest, pairs}` | 涨速→跌速 |
+| `data_start` | `string` | 纳入数据的首日（决定 n，也决定第一轮是否左截断） |
+| `curve_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
+| `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
 | `peer.divergence` | `{top_gap_months, dd_gap, ...}` | 广度对比 |
 
 一条纪律：**前端不再做任何跨行聚合**。看到 `Lifecycle.tsx` 里出现 `reduce/filter(...).length`
@@ -266,3 +272,39 @@ Lifecycle(symbol, frame, threshold)
     `analogs[].score == sum(parts)`；
   - 幂等：`Lifecycle` 构造期只调用一次 ZigZag（打桩计数）；
   - 单位：三个 `Outlook` 的 `unit` 分别是 cycle/cycle/day，且 `n` 与行数一致。
+
+---
+
+## 5 起点审视（2026-12-12）
+
+三个「起点」必须分开看，混在一起就会把「低点在哪」当成「数据从哪来」。
+
+**5.1 每条曲线的 0 月 = 各自的低点。**
+合理，也是唯一能让 34 个月和 7 个月可比的口径。代价是低点只有事后才知道——
+「底部确认」发生在价格离开低点 25% 之后，页面上的「第几个月」是从低点倒推的。
+
+**5.2 当前轮的起点是一次双底，不是一次干净的底。**
+2024-02-05 收盘 2702.18，2024-09-13 收盘 2704.09，只差 **1.91 点（+0.07%）**。
+ZigZag(25%) 在 2024-05 的 +17% 处不确认顶，于是 9 月那次回踩被吞进上行段，
+上行段内最深回撤 **−14.73%**。
+
+后果：「27.2 个月慢牛、寿命进度 110%」依赖这 1.91 点的胜负。起点若取 2024-09，
+上行段只有 **20 个月**（不是 27.2），寿命进度从 110% 掉到 **87%**，而「23~33 个月」这条
+历史规律会从「正中间」变成「还没到」——同一份数据，两个结论。
+页面现在显示 `up_max_dd / up_max_dd_at / up_retest_gap`，并把 <2% 的回踩直接标成「双底」。
+
+**5.3 统计起点 1996-01-02 是过滤造成的左截断。**
+原始日线从 1990-12-19 起（8783 行），`_load` 剔到 1996-01-01（7504 行）。
+第一个 L（1996-01-22，序列第 14 根）是首段 14 根 K 线的极值，不是由上一根顶推出来的；
+它没有前 60 日基准（`vol_expand = None`），且 1996-12 涨跌停制度落地前的速度与后面不可比。
+但它仍是 n=7 里的 1/7。页面现在显示 `data_start`，不再让「1996」隐身在数据里。
+
+**5.4 阈值敏感性：起点本身也会随阈值跳。**
+20% 与 25% 下当前轮都从 2024-02-05 起（第 18 / 12 轮）；30% 下 2024-09 的回踩不足以分开，
+当前轮直接并成 **2019-01-03 起、95.2 个月**。
+`thresholds.*.current_low` 把这三种起点并排给出——「现在第几个月」不是阈值的独立结论。
+
+**5.5 图谱的视觉起点是 #2，不是数据起点。**
+图谱只画最近 6 轮（色板 6 色），所以图例从 1996-12 开始；#1（1996-01→1996-12，+142%）
+未画但仍在台账与统计里，由 `curve_omitted` 显式列出。
+横轴/纵轴改为跟数据算（本轮 61 个月 → 66 个月；6.02× → 6.4×），不再写死 64 / 0.8~7。

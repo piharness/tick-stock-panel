@@ -179,6 +179,42 @@ def test_regime_groups_partition_the_bulls():
     assert lc.position.to_dict()["regime"] in ("quick", "slow", "rebound")
 
 
+def test_leg_records_where_the_deepest_pullback_happened():
+    """起点质量：只给回撤深度不够，还要知道回撤低点离起点多远。
+
+    当前轮（2024-02-05 起）段内最深回撤 −14.7%，低点 2024-09-13 只比起点高 0.07%——
+    这是双底，起点换到 9 月，寿命就从 27 个月变成 20 个月。
+    """
+    prices = (
+        [100.0] * 10
+        + list(np.linspace(100, 160, 100))
+        + list(np.linspace(160, 130, 20))   # 上行段内 −18.75% 的回踩，不足以确认反转
+        + list(np.linspace(130, 200, 120))
+        + list(np.linspace(200, 120, 150))
+    )
+    lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
+    c = lc.cycles[0]
+    assert c.up.path_dd is not None and abs(c.up.path_dd + 0.1875) < 0.01
+    assert c.up.path_dd_at is not None
+    assert c.low.date <= c.up.path_dd_at <= c.high.date
+    pos = lc.position
+    assert pos is not None
+    d = pos.to_dict()
+    assert d["up_max_dd_at"] == pos.cycle.up.path_dd_at
+
+
+def test_threshold_sweep_reports_where_the_current_cycle_starts():
+    """「现在第几个月」不是阈值的独立结论：起点也会随阈值变。"""
+    f = _frame(_two_bulls_then_decline())
+    lc = ml.Lifecycle("TEST", f, 0.25)
+    sweep = ml.threshold_sweep("TEST", f, existing=lc)
+    assert set(sweep) == {"20", "25", "30"}
+    for row in sweep.values():
+        assert isinstance(row["current_low"], str)
+        assert isinstance(row["current_months"], float)
+    assert sweep["25"]["current_cycle_no"] == lc.position.cycle.no
+
+
 def test_cycle_legs_are_the_single_source_of_returns():
     lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)
     c = lc.cycles[0]
