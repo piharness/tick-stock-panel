@@ -961,18 +961,65 @@ export type LifecycleState = 'uptrend' | 'top_forming' | 'downtrend' | 'bottom_f
 
 export interface LifecycleMarketState {
   state: LifecycleState
+  /** stale 时写「区间」：状态本身不改写，标签过期（见 stale_from）。 */
   state_label: string
-  /** 当前状态的起点：上行/下行取确认极值，形成中取运行极值。 */
+  /** 进入这个状态的那天，不是极值日。 */
   since: string | null
+  /** 状态年龄（月），不是「距顶多久」。 */
   since_months: number | null
+  /** 极值日：顶部形成=顶、底部形成=底。 */
+  ref_date: string | null
+  ref_px: number | null
   run_high: number | null
   run_low: number | null
   drawdown: number | null
   bounce: number | null
   /** 进入下一状态的收盘价。 */
   toward_px: number | null
-  /** 退回上一状态的收盘价（只有形成中才有）。 */
+  /** 退回上一状态的收盘价（形成中才有，且真的生效）。 */
   back_px: number | null
+  age_days: number | null
+  /** 当前年龄在历史同态停留分布里的分位。 */
+  age_pct: number | null
+  /** 停留超过历史同态 p90：结构过期，按区间读。 */
+  stale: boolean
+  stale_from: string | null
+  stale_after_days: number | null
+}
+
+export interface LifecycleStateTransition {
+  from: LifecycleState
+  to: LifecycleState
+  n: number
+}
+
+export interface LifecycleStateDwell {
+  n: number
+  n_done: number
+  median_days: number | null
+  p75_days: number | null
+  p90_days: number | null
+  max_days: number | null
+  censored_days: number | null
+}
+
+export interface LifecycleStateStats {
+  n_days: number
+  stale_pct: number
+  transitions: LifecycleStateTransition[]
+  dwell: Record<string, LifecycleStateDwell>
+  fwd: Record<string, Record<'h20' | 'h60', { median: number | null; mean: number | null; n: number }>>
+  baseline: Record<'h20' | 'h60', { median: number | null; n: number }>
+  current: {
+    state: LifecycleState
+    age_days: number
+    median_days: number | null
+    p90_days: number | null
+    n_done: number
+    age_pct: number | null
+    stale: boolean
+    stale_after_days: number | null
+  }
 }
 
 export interface LifecycleCurrent extends LifecycleMarketState {
@@ -1181,6 +1228,14 @@ export interface LifecyclePayload {
   symbol: string
   name: string
   threshold: number
+  /** 顶/底确认阈值（默认等于 threshold；可分开，但仍是同一条 ZigZag）。 */
+  theta_up: number
+  theta_dn: number
+  /** 形成带 = 0.4θ（后端给，页面不重算）。 */
+  band_up: number
+  band_dn: number
+  /** 五态的唯一文案来源。 */
+  state_labels: Record<LifecycleState, string>
   current: LifecycleCurrent
   position: LifecyclePosition | null
   price_basis: 'close'
@@ -1202,6 +1257,8 @@ export interface LifecyclePayload {
   precision: LifecyclePrecision
   /** 五态机；range 时可能没有 current。 */
   state?: LifecycleMarketState
+  /** 状态的三张历史表：转移、停留（右删失）、每态前瞻收益。 */
+  state_stats: LifecycleStateStats | null
   /** 未来的几条出路 + 各自的证伪价。 */
   scenarios: LifecycleScenarios | null
   peer: LifecyclePeer | null

@@ -45,8 +45,15 @@ HORIZONS = (1, 3, 6, 12)
 VOTE_THRESHOLDS = (0.20, 0.225, 0.25, 0.275, 0.30)
 # 低点区间容差：确认之前、距最低收盘 2% 以内的日子都算「同一个底」。
 ZONE_EPS = 0.02
-# 「形成中」带宽：距运行极值 10% 以内算原趋势，超过才算下一状态。
-FORMING_BAND = 0.10
+# 「形成中」带宽 = k × θ。不能写死 10%：θ 可切 10/20/25/30，θ=10% 时固定 10%
+# 会让形成带宽度为 0（五态退化成四态），而 θ=30% 时又只剩 1/3。带宽必须跟着 θ 走。
+FORMING_BAND_K = 0.40
+# 停留超过历史同态的 **p90** 就标「结构过期」：形成态没有到期日，否则十年窄幅
+# 会被永远读成「底部形成」。不用「中位 ×k」是因为停留分布是双峰的（快失败的顶
+# 只有 20 天、慢派发的顶能拖 400 天），上证 top_forming 中位 44 天、p75 175 天，
+# 2×中位（88 天）会把四分之一的正常事件误标成过期。分位才是尺度。
+STALE_PCT = 90.0
+STALE_MIN_N = 10
 STATE_LABELS = {
     "uptrend": "上行",
     "top_forming": "顶部形成",
@@ -96,18 +103,28 @@ def _rank(x: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Pivot:
-    """一根转折点。index 是它在原始序列里的位置，所有切片查询靠它，不再反查日期字典。"""
+    """一根转折点。index 是它在原始序列里的位置，所有切片查询靠它，不再反查日期字典。
+
+    confirmed_index 是 **θ 反向行程走完的那天**（极端点本身是回溯出来的）。
+    没有它，任何「当时的状态」都会用到未来信息：一个顶在 2026-05-13，但直到
+    2026-07-17 才被确认，两者相差的每一天都是前视。
+    """
 
     date: str
     kind: Kind
     price: float
     index: int
+    confirmed_index: int | None = None
 
     def __post_init__(self) -> None:
         if not self.price > 0:
             raise ValueError(f"Pivot 价格必须为正：{self.date} {self.price}")
         if self.index < 0:
             raise ValueError(f"Pivot 位置不能为负：{self.index}")
+        if self.confirmed_index is not None and self.confirmed_index < self.index:
+            raise ValueError(
+                f"Pivot 的确认日不能早于它自己：{self.date} 确认于 index={self.confirmed_index}"
+            )
 
     def to_dict(self) -> dict:
         return {"date": self.date, "kind": self.kind, "price": round(self.price, 2)}
@@ -472,7 +489,7 @@ def _low_zone(lc: Lifecycle) -> tuple[LowZone | None, dict | None]:
     if not pos:
         return None, None
     low = pos.cycle.low
-    thr = low.price * (1 + lc.threshold)
+    thr = low.price * (1 + lc.theta_up)
     confirm_i = next(
         (i for i in range(low.index + 1, len(lc.close)) if lc.close[i] >= thr),
         None,
@@ -508,11 +525,11 @@ def _provisional_anchor(lc: Lifecycle) -> dict | None:
     st = lc.state
     if st.state in ("uptrend", "top_forming"):
         px = st.run_high
-        confirm_px = px * (1 - lc.threshold) if px else None
+        confirm_px = px * (1 - lc.theta_dn) if px else None
         kind = "high"
     elif st.state in ("downtrend", "bottom_forming"):
         px = st.run_low
-        confirm_px = px * (1 + lc.threshold) if px else None
+        confirm_px = px * (1 + lc.theta_up) if px else None
         kind = "low"
     else:
         return None
@@ -540,7 +557,7 @@ def position_precision(lc: Lifecycle, symbol: str, frame: pl.DataFrame) -> Preci
 
     votes: list[tuple[str, str | None]] = []
     for thr in VOTE_THRESHOLDS:
-        other = lc if abs(lc.threshold - thr) < 1e-9 else Lifecycle(symbol, frame, thr)
+        other = lc if abs(lc.threshold - thr) < 1e-9 else Lifecycle(symbol, frame, thr, with_stats=False)
         votes.append((f"{thr * 100:g}", other.position.cycle.low.date if other.position else None))
     agree = sum(1 for _, d in votes if d is not None and d == low_date)
 
@@ -730,28 +747,56 @@ def scenario_board(lc: Lifecycle) -> ScenarioBoard | None:
 
 
 State = Literal["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
+STATE_ORDER: tuple[State, ...] = ("uptrend", "top_forming", "downtrend", "bottom_forming", "range")
+UP_STATES: tuple[State, ...] = ("uptrend", "top_forming")
+DOWN_STATES: tuple[State, ...] = ("downtrend", "bottom_forming")
+
+
+@dataclass(frozen=True)
+class StatePoint:
+    """重放出来的「那一天的状态」。
+
+    只存状态与极值位置，不存派生价格：7500 天 × 多一个 float 都是浪费。
+    high/low 是**本轮**的极值（不是状态内的极值）——退出条件正是用它们算的。
+    """
+
+    state: State
+    since_index: int
+    high_index: int
+    high_px: float
+    low_index: int
+    low_px: float
 
 
 @dataclass(frozen=True)
 class MarketState:
-    """五态：上行 / 顶部形成 / 下行 / 底部形成 / 区间。
+    """五态机：上行 / 顶部形成 / 下行 / 底部形成 / 区间。
 
-    与旧的两态（rally/decline）的区别：
-      - 旧状态说的是「价格在运行极值的哪一侧」，跌 30% 后反弹 7% 就会被读成「新周期」；
-      - 这里说的是「趋势是否已被反向行程确认」，形成中 ≠ 已转换。
-    转移只用两件事：距运行极值的距离（10% 形成带、θ 确认）与方向。
+    与上一版的区别在**转移函数**，不在标签：
+      - 进入：距本轮极值 ≥ band（band = k·θ）才进入下一态；
+      - 退出：形成态要收复前高 / 跌破前低才退回，不是回到 band 以内就退回。
+    上一版两边共用一个阈值，于是 2026-07-17~08-03 十二个交易日里翻了 9 次
+    （−10.1% 判「顶部形成」、−9.9% 判「上行」）。滞后不是美化，是
+    「形成中 ≠ 已转换」的定义：没有回退线，就还是在用一条线判两个方向的转换。
     """
 
     state: State
     label: str
-    since: str | None
-    since_months: float | None
+    since: str | None            # 进入这个状态的那天（不是极值日）
+    since_months: float | None   # 状态年龄，不是「距顶多久」
     run_high: float | None
     run_low: float | None
     drawdown: float | None
     bounce: float | None
-    toward_px: float | None   # 进入下一状态的收盘价
-    back_px: float | None     # 退回上一状态的收盘价（形成中才有）
+    toward_px: float | None      # 进入下一状态的收盘价
+    back_px: float | None        # 退回上一状态的收盘价（形成中才有，且真的生效）
+    ref_date: str | None = None  # 极值日：顶部形成=顶、底部形成=底
+    ref_px: float | None = None
+    age_days: int | None = None
+    stale: bool = False          # 停留超过历史同态 p90：结构过期，按区间读
+    stale_after_days: float | None = None
+    stale_from: str | None = None  # 过期前是哪个态（顶部形成 / 底部形成）
+    age_pct: float | None = None  # 当前年龄在历史同态停留分布里的分位
 
     def to_dict(self) -> dict:
         return {
@@ -759,13 +804,141 @@ class MarketState:
             "state_label": self.label,
             "since": self.since,
             "since_months": _round(self.since_months, 1),
+            "ref_date": self.ref_date,
+            "ref_px": _round(self.ref_px),
             "run_high": _round(self.run_high),
             "run_low": _round(self.run_low),
             "drawdown": _round(self.drawdown, 4),
             "bounce": _round(self.bounce, 4),
             "toward_px": _round(self.toward_px),
             "back_px": _round(self.back_px),
+            "age_days": self.age_days,
+            "age_pct": _round(self.age_pct, 3),
+            "stale": self.stale,
+            "stale_from": self.stale_from,
+            "stale_after_days": _round(self.stale_after_days, 0),
         }
+
+
+@dataclass(frozen=True)
+class StateStats:
+    """状态不是标签，是一个历史随机变量。
+
+    三张表都从**同一次因果重放**里出，所以互相自洽：
+      - transitions：状态段之间的转移。滞后已经消掉了阈值抖动（上证 top_forming
+        从日级 93 段降到 25 段，中位停留 44 个交易日），所以**不再做事件归并** ——
+        归并只会让矩阵左进右出对不上（25 进 / 22 出）；
+      - dwell：停留时长。末段右删失，不把「还没结束」算成一个观测；
+      - fwd：每态之后 20/60 日的收益中位，带无条件基线（描述，不是可交易证据）。
+    """
+
+    n_days: int
+    stale_pct: float
+    transitions: tuple[dict, ...]
+    dwell: dict[str, dict]
+    fwd: dict[str, dict]
+    baseline: dict[str, dict]
+    current: dict
+
+    def to_dict(self) -> dict:
+        return {
+            "n_days": self.n_days,
+            "stale_pct": self.stale_pct,
+            "transitions": list(self.transitions),
+            "dwell": self.dwell,
+            "fwd": self.fwd,
+            "baseline": self.baseline,
+            "current": self.current,
+        }
+
+    @classmethod
+    def of(cls, points: Sequence[StatePoint], close: np.ndarray) -> StateStats:
+        states = [p.state for p in points]
+        n = len(states)
+        last = n - 1
+        runs: list[tuple[str, int, int]] = []
+        s = 0
+        for i in range(1, n + 1):
+            if i == n or states[i] != states[s]:
+                runs.append((states[s], s, i - 1))
+                s = i
+
+        dwell: dict[str, dict] = {}
+        done_by_state: dict[str, list[int]] = {}
+        for st in STATE_ORDER:
+            seg = [(a, b) for k, a, b in runs if k == st]
+            done = [b - a + 1 for a, b in seg if b < last]
+            cens = [b - a + 1 for a, b in seg if b == last]
+            done_by_state[st] = done
+            dwell[st] = {
+                "n": len(seg),
+                "n_done": len(done),
+                "median_days": round(float(np.median(done)), 1) if done else None,
+                "p75_days": round(float(np.percentile(done, 75)), 1) if len(done) >= 4 else None,
+                "p90_days": round(float(np.percentile(done, 90)), 1) if len(done) >= 4 else None,
+                "max_days": int(max(done)) if done else None,
+                "censored_days": int(cens[0]) if cens else None,
+            }
+
+        counts: dict[tuple[str, str], int] = {}
+        for st, _a, b in runs:
+            if b + 1 >= n:
+                continue  # 右删失：还没有出口，不算一次转移
+            key = (st, states[b + 1])
+            counts[key] = counts.get(key, 0) + 1
+        transitions = tuple(
+            {"from": k[0], "to": k[1], "n": v}
+            for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+
+        arr_states = np.array(states, dtype=object)
+        fwd: dict[str, dict] = {}
+        baseline: dict[str, dict] = {}
+        for h in (20, 60):
+            f = np.full(n, np.nan)
+            f[: n - h] = close[h:] / close[: n - h] - 1
+            baseline[f"h{h}"] = {
+                "median": round(float(np.nanmedian(f)), 4),
+                "n": int(np.isfinite(f).sum()),
+            }
+            for st in STATE_ORDER:
+                m = (arr_states == st) & np.isfinite(f)
+                fwd.setdefault(st, {})[f"h{h}"] = (
+                    {
+                        "median": round(float(np.median(f[m])), 4),
+                        "mean": round(float(np.mean(f[m])), 4),
+                        "n": int(m.sum()),
+                    }
+                    if m.any()
+                    else {"median": None, "mean": None, "n": 0}
+                )
+
+        cur = points[-1]
+        age = last - cur.since_index
+        done = done_by_state[cur.state]
+        p90 = dwell[cur.state]["p90_days"]
+        age_pct = (
+            sum(1 for d in done if d <= age) / len(done) if done else None
+        )
+        current = {
+            "state": cur.state,
+            "age_days": age,
+            "median_days": dwell[cur.state]["median_days"],
+            "p90_days": p90,
+            "n_done": len(done),
+            "age_pct": round(age_pct, 3) if age_pct is not None else None,
+            "stale": bool(p90 and len(done) >= STALE_MIN_N and age > p90),
+            "stale_after_days": p90,
+        }
+        return cls(
+            n_days=n,
+            stale_pct=STALE_PCT,
+            transitions=transitions,
+            dwell=dwell,
+            fwd=fwd,
+            baseline=baseline,
+            current=current,
+        )
 
 
 @dataclass
@@ -1041,25 +1214,33 @@ class SpeedLinkage:
 # ── ZigZag ─────────────────────────────────────────────────
 
 
-def _zigzag(close: np.ndarray, thr: float) -> list[tuple[int, str, float]]:
+def _zigzag(
+    close: np.ndarray, thr_up: float, thr_dn: float | None = None
+) -> list[tuple[int, str, float, int | None]]:
     """转折点识别。未定方向时同时跟踪区间最高与最低：
 
-    不能只跟一个 ext —— 从 100 涨到 200 的过程里 ext 每天被抬高，`c > ext*1.25`
+    不能只跟一个 ext —— 从 100 涨到 200 的过程里 ext 每天被抬高，`c > ext*(1+θ)`
     永远不成立，于是整段上涨被读成"先跌后涨"。这个 bug 在真实数据上没暴露
     （上证 1996 起点先跌，走的是 down 分支），但任何从底部起涨的序列都会错。
+
+    返回 `(极值索引, kind, 价格, 确认索引)`。**确认索引是 θ 反向行程走完的那一根，
+    极值索引是回溯出来的**——两者分开，状态序列才能按「当天已知」重放。
+    顶底阈值可以不同（thr_dn 管顶、thr_up 管底）：仍然是一次扫描、一条交替序列，
+    所以账本与状态机读的是同一条，不会出现两个真相。
     """
-    piv: list[tuple[int, str, float]] = []
+    thr_dn = thr_up if thr_dn is None else thr_dn
+    piv: list[tuple[int, str, float, int | None]] = []
     lo = hi = float(close[0])
     lo_i = hi_i = 0
     trend, ext_i, ext = 0, 0, float(close[0])
     for i in range(1, len(close)):
         c = float(close[i])
         if trend == 0:
-            if c > lo * (1 + thr):
-                piv.append((lo_i, "L", lo))
+            if c > lo * (1 + thr_up):
+                piv.append((lo_i, "L", lo, i))
                 trend, ext_i, ext = 1, i, c
-            elif c < hi * (1 - thr):
-                piv.append((hi_i, "H", hi))
+            elif c < hi * (1 - thr_dn):
+                piv.append((hi_i, "H", hi, i))
                 trend, ext_i, ext = -1, i, c
             else:
                 if c < lo:
@@ -1069,16 +1250,16 @@ def _zigzag(close: np.ndarray, thr: float) -> list[tuple[int, str, float]]:
         elif trend == 1:
             if c > ext:
                 ext, ext_i = c, i
-            elif c < ext * (1 - thr):
-                piv.append((ext_i, "H", ext))
+            elif c < ext * (1 - thr_dn):
+                piv.append((ext_i, "H", ext, i))
                 trend, ext_i, ext = -1, i, c
         else:
             if c < ext:
                 ext, ext_i = c, i
-            elif c > ext * (1 + thr):
-                piv.append((ext_i, "L", ext))
+            elif c > ext * (1 + thr_up):
+                piv.append((ext_i, "L", ext, i))
                 trend, ext_i, ext = 1, i, c
-    piv.append((ext_i, "H" if trend == 1 else "L", ext))
+    piv.append((ext_i, "H" if trend == 1 else "L", ext, None))
     return piv
 
 
@@ -1103,10 +1284,24 @@ def _excursion(prices: np.ndarray) -> tuple[float | None, int | None, float | No
 class Lifecycle:
     """一个指数的完整生命周期。构造期算完，方法只做查询。"""
 
-    def __init__(self, symbol: str, frame: pl.DataFrame, threshold: float = DEFAULT_THRESHOLD):
+    def __init__(
+        self,
+        symbol: str,
+        frame: pl.DataFrame,
+        threshold: float = DEFAULT_THRESHOLD,
+        theta_up: float | None = None,
+        theta_dn: float | None = None,
+        with_stats: bool = True,
+    ):
         self.symbol = symbol
         self.name = INDEX_NAME.get(symbol, symbol)
         self.threshold = threshold
+        # 顶底确认阈值可以分开：同一条 ZigZag、同一条交替序列，不会出现两个真相。
+        # 默认相等，所以现有数字不变；不对称是「渲染时参数化」，不是第二套账本。
+        self.theta_up = float(theta_up) if theta_up else threshold
+        self.theta_dn = float(theta_dn) if theta_dn else threshold
+        self.band_up = FORMING_BAND_K * self.theta_up
+        self.band_dn = FORMING_BAND_K * self.theta_dn
         self.dates = [str(d)[:10] for d in frame["date"].to_list()]
         self.close = frame["close"].to_numpy().astype(float)
         self.volume = (
@@ -1116,10 +1311,12 @@ class Lifecycle:
         )
         self.last_index = len(self.dates) - 1
 
-        self.pivots = self._find_pivots()       # ZigZag 只跑这一次
+        self.pivots = self._find_pivots()       # ZigZag 只跑这一次（带确认日）
         self.cycles = self._assemble()          # 由 pivots 组装，不回头重算
         self.lifespan = Lifespan.of(self.cycles)
-        self.state = self._state()              # 五态机（不依赖 Position）
+        self.points = self._replay()            # 逐日因果重放：历史状态序列
+        self.state_stats = StateStats.of(self.points, self.close) if with_stats else None
+        self.state = self._state()              # 五态机（由重放的最后一帧构造）
         self.position = self._locate()          # 当前 Cycle
         self.profile = PhaseProfile(tuple(self.cycles))
         self.speed_linkage = self._link_speeds()
@@ -1130,7 +1327,10 @@ class Lifecycle:
 
     # ── 构造 ──
     def _find_pivots(self) -> list[Pivot]:
-        return [Pivot(self.dates[i], k, p, i) for i, k, p in _zigzag(self.close, self.threshold)]
+        return [
+            Pivot(self.dates[i], k, p, i, ci)
+            for i, k, p, ci in _zigzag(self.close, self.theta_up, self.theta_dn)
+        ]
 
     def _seg_mean(self, s: int, e: int) -> float | None:
         """[s,e] 闭区间的日均成交量。None = 区间无效或全为 NaN。"""
@@ -1197,36 +1397,119 @@ class Lifecycle:
             dn=self._leg("down", top, None),
         )
 
+    def _replay(self) -> list[StatePoint]:
+        """逐日因果重放：第 i 天只用第 i 天以前能确认的极值。
+
+        为什么需要重放，而不是像上一版那样只看 `pivots[-2:]`：
+          ① `since` 要的是**进入这个状态的那天**，不是极值日（两者能差三个月）；
+          ② 停留分布、转移矩阵、每态前瞻收益都要求「当时的状态」，不能拿今天的
+             极值列表去回填历史——那是前视；
+          ③ 有滞后之后，状态是路径依赖的，不能由 (现在价格, 极值) 直接算出。
+
+        转移规则（施密特触发，两个阈值）：
+          上行 --dd≤−k·θ_dn--> 顶部形成 --收复前高--> 上行 / --dd≤−θ_dn--> 下行
+          下行 --bounce≥+k·θ_up--> 底部形成 --跌破前低--> 下行 / --bounce≥+θ_up--> 上行
+        「收复前高 / 跌破前低」就是 `back_px`：上一版把它写进文档、写进 API，
+        却没有写进转移函数，于是价格在 −10% 附近反复穿越时状态一天翻一次。
+        """
+        n = len(self.close)
+        pts: list[StatePoint] = []
+        confirmed = [p for p in self.pivots if p.confirmed_index is not None]
+        k = 0
+        state: State = "range"
+        since_i = 0
+        hi_i = lo_i = 0
+        hi_px = lo_px = float(self.close[0])
+        for i in range(n):
+            x = float(self.close[i])
+            # 第一个确认极值给出方向；之后的状态由价格与「本轮」极值推进。
+            while k < len(confirmed) and confirmed[k].confirmed_index == i:
+                p = confirmed[k]
+                k += 1
+                if state == "range":
+                    if p.kind == "L":
+                        state, since_i = "uptrend", i
+                        lo_i, lo_px = p.index, p.price
+                        hi_i, hi_px = i, x
+                    else:
+                        state, since_i = "downtrend", i
+                        hi_i, hi_px = p.index, p.price
+                        lo_i, lo_px = i, x
+            if state == "range":
+                if x > hi_px:
+                    hi_i, hi_px = i, x
+                if x < lo_px:
+                    lo_i, lo_px = i, x
+            elif state == "uptrend":
+                if x > hi_px:
+                    hi_i, hi_px = i, x
+                elif x < hi_px * (1 - self.band_dn):
+                    state, since_i = "top_forming", i
+            elif state == "top_forming":
+                if x >= hi_px:                      # 收复前高：假设作废
+                    state, since_i = "uptrend", i
+                    hi_i, hi_px = i, x
+                elif x < hi_px * (1 - self.theta_dn):  # 顶被确认
+                    state, since_i = "downtrend", i
+                    lo_i, lo_px = i, x
+            elif state == "downtrend":
+                if x < lo_px:
+                    lo_i, lo_px = i, x
+                elif x > lo_px * (1 + self.band_up):
+                    state, since_i = "bottom_forming", i
+            else:                                   # bottom_forming
+                if x <= lo_px:                      # 跌破前低：假设作废
+                    state, since_i = "downtrend", i
+                    lo_i, lo_px = i, x
+                elif x > lo_px * (1 + self.theta_up):  # 底被确认
+                    state, since_i = "uptrend", i
+                    hi_i, hi_px = i, x
+            pts.append(StatePoint(state, since_i, hi_i, hi_px, lo_i, lo_px))
+        return pts
+
     def _state(self) -> MarketState:
-        piv = self.pivots
+        p = self.points[-1]
         now = float(self.close[-1])
-        if len(piv) < 2:
-            return MarketState("range", STATE_LABELS["range"], None, None, None, None, None, None, None, None)
-        last, prev = piv[-1], piv[-2]
-        thr = self.threshold
-        if last.kind == "H":
-            high = last.price
-            low = prev.price if prev.kind == "L" else None
-            dd = now / high - 1
-            bounce = None   # bounce 是出清段概念，上行段不填
-            if dd <= -FORMING_BAND:
-                return MarketState("top_forming", STATE_LABELS["top_forming"], last.date,
-                                   _months(last.date, self.dates[-1]), high, low, dd, bounce,
-                                   high * (1 - thr), high)
-            return MarketState("uptrend", STATE_LABELS["uptrend"], prev.date,
-                               _months(prev.date, self.dates[-1]), high, low, dd, bounce,
-                               high * (1 - FORMING_BAND), None)
-        low = last.price
-        high = prev.price if prev.kind == "H" else None
-        bounce = now / low - 1
-        dd = now / high - 1 if high else None
-        if bounce >= FORMING_BAND:
-            return MarketState("bottom_forming", STATE_LABELS["bottom_forming"], last.date,
-                               _months(last.date, self.dates[-1]), high, low, dd, bounce,
-                               low * (1 + thr), low)
-        return MarketState("downtrend", STATE_LABELS["downtrend"], prev.date,
-                           _months(prev.date, self.dates[-1]), high, low, dd, bounce,
-                           low * (1 + FORMING_BAND), None)
+        st = p.state
+        high, low = p.high_px, p.low_px
+        dd = now / high - 1
+        # bounce 是出清段概念：上行段把它填上，页面会读成「反弹」。
+        bounce = now / low - 1 if st in DOWN_STATES else None
+        if st == "uptrend":
+            toward = high * (1 - self.band_dn)
+        elif st == "top_forming":
+            toward = high * (1 - self.theta_dn)
+        elif st == "downtrend":
+            toward = low * (1 + self.band_up)
+        elif st == "bottom_forming":
+            toward = low * (1 + self.theta_up)
+        else:
+            toward = None
+        back = high if st == "top_forming" else (low if st == "bottom_forming" else None)
+        ref_i, ref_px = (p.high_index, high) if st in UP_STATES else (p.low_index, low)
+        cur = self.state_stats.current if self.state_stats else {}
+        stale = bool(cur.get("stale"))
+        return MarketState(
+            state=st,
+            # 过期不是第六个状态，是标签层：state 保留机器可判的原值，
+            # state_label 写「区间」——否则十年窄幅会一直显示「底部形成」。
+            label="区间" if stale else STATE_LABELS[st],
+            since=self.dates[p.since_index],
+            since_months=_months(self.dates[p.since_index], self.dates[-1]),
+            run_high=high,
+            run_low=low,
+            drawdown=dd,
+            bounce=bounce,
+            toward_px=toward,
+            back_px=back,
+            ref_date=self.dates[ref_i] if st != "range" else None,
+            ref_px=ref_px if st != "range" else None,
+            age_days=self.last_index - p.since_index,
+            stale=stale,
+            stale_after_days=cur.get("stale_after_days"),
+            stale_from=STATE_LABELS[st] if stale else None,
+            age_pct=cur.get("age_pct"),
+        )
 
     def _locate(self) -> Position | None:
         cur = self._current_cycle()
@@ -1496,7 +1779,7 @@ def threshold_sweep(symbol: str, frame: pl.DataFrame, existing: Lifecycle | None
     """同一份数据换三档阈值：轮回数、全面牛数、牛市寿命中位。结论不该只活在一个阈值上。"""
     out = {}
     for thr in THRESHOLDS:
-        lc = existing if (existing and abs(existing.threshold - thr) < 1e-9) else Lifecycle(symbol, frame, thr)
+        lc = existing if (existing and abs(existing.threshold - thr) < 1e-9) else Lifecycle(symbol, frame, thr, with_stats=False)
         bulls = [c for c in lc.cycles if c.full_bull and c.complete]
         months = [c.up_months for c in bulls]
         row: dict = {
@@ -1528,8 +1811,9 @@ def _load(data_dir: Path, symbol: str) -> pl.DataFrame | None:
 
 
 def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
-          threshold: float = DEFAULT_THRESHOLD) -> dict:
-    key = (str(data_dir), symbol, peer, threshold)
+          threshold: float = DEFAULT_THRESHOLD,
+          theta_up: float | None = None, theta_dn: float | None = None) -> dict:
+    key = (str(data_dir), symbol, peer, threshold, theta_up, theta_dn)
     now = time.time()
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
@@ -1545,7 +1829,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
             "threshold": threshold,
         }
 
-    lc = Lifecycle(symbol, frame, threshold)
+    lc = Lifecycle(symbol, frame, threshold, theta_up=theta_up, theta_dn=theta_dn)
     if lc.position is None:
         return {
             "available": False,
@@ -1554,6 +1838,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
             "threshold": threshold,
             "as_of": lc.dates[-1],
             "state": lc.state.to_dict(),
+            "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
         }
 
     payload = {
@@ -1564,8 +1849,15 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
         "symbol": symbol,
         "name": lc.name,
         "threshold": threshold,
+        "theta_up": lc.theta_up,
+        "theta_dn": lc.theta_dn,
+        # 形成带 = 0.4θ。页面不重算这个比例，否则改后端常数时前端会静默分叉。
+        "band_up": lc.band_up,
+        "band_dn": lc.band_dn,
+        "state_labels": dict(STATE_LABELS),
         "current": lc.position.to_dict(),
         "state": lc.state.to_dict(),
+        "state_stats": lc.state_stats.to_dict() if lc.state_stats else None,
         "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
@@ -1589,7 +1881,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str = "000905.SH",
 
     pf = _load(data_dir, peer)
     if pf is not None and pf.height > 500:
-        peer_lc = Lifecycle(peer, pf, threshold)
+        peer_lc = Lifecycle(peer, pf, threshold, theta_up=theta_up, theta_dn=theta_dn, with_stats=False)
         payload["peer"] = Pair(lc, peer_lc).to_dict()
     else:
         payload["peer"] = None

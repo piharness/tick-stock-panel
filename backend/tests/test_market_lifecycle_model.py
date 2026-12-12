@@ -82,9 +82,9 @@ def test_zigzag_runs_once_per_lifecycle(monkeypatch):
     calls = {"n": 0}
     real = ml._zigzag
 
-    def counting(close, thr):
+    def counting(close, thr, thr_dn=None):
         calls["n"] += 1
-        return real(close, thr)
+        return real(close, thr, thr_dn)
 
     monkeypatch.setattr(ml, "_zigzag", counting)
     lc = ml.Lifecycle("TEST", _frame(_two_bulls_then_decline()), 0.25)

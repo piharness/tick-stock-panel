@@ -18,7 +18,8 @@ import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
 import {
   api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleCurve,
-  type LifecycleCycleRow, type LifecyclePayload, type LifecycleScenario,
+  type LifecycleCurrent, type LifecycleCycleRow, type LifecyclePayload,
+  type LifecycleScenario, type LifecycleState, type LifecycleStateStats,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
@@ -256,6 +257,79 @@ function AfterTopTable({
   )
 }
 
+function StateStatsPanel({
+  stats, labels, current,
+}: {
+  stats: LifecycleStateStats
+  labels: Record<LifecycleState, string>
+  current: LifecycleCurrent
+}) {
+  const order: LifecycleState[] = ['uptrend', 'top_forming', 'downtrend', 'bottom_forming', 'range']
+  const rows = order.filter(st => (stats.dwell[st]?.n ?? 0) > 0)
+  const cur = stats.current
+  return (
+    <Panel
+      title="这个状态在历史上多久、之后怎么走"
+      hint="同一次因果重放 · 停留单位=交易日 · 末段右删失，不计入中位"
+      className="mb-3"
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className="border-b border-border/60 text-[10px] text-muted">
+              <th className="py-1.5 pr-3 text-left font-normal">状态</th>
+              <th className="py-1.5 pr-3 text-right font-normal">段数</th>
+              <th className="py-1.5 pr-3 text-right font-normal">停留中位</th>
+              <th className="py-1.5 pr-3 text-right font-normal">p90</th>
+              <th className="py-1.5 pr-3 text-right font-normal">之后 20 日</th>
+              <th className="py-1.5 text-right font-normal">之后 60 日</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(st => {
+              const dw = stats.dwell[st]
+              const on = current.state === st
+              const f20 = stats.fwd[st]?.h20?.median ?? null
+              const f60 = stats.fwd[st]?.h60?.median ?? null
+              return (
+                <tr key={st} className={cn('border-b border-border/40', on && 'bg-accent/5')}>
+                  <td className="py-1.5 pr-3">
+                    <span className={on ? 'text-foreground' : 'text-muted'}>{labels[st]}</span>
+                    {on && <span className="ml-1.5 text-[10px] text-accent">当前</span>}
+                  </td>
+                  <td className="py-1.5 pr-3 text-right font-mono tabular-nums text-muted">{dw.n}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono tabular-nums">{dw.median_days ?? '—'}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono tabular-nums text-muted">{dw.p90_days ?? '—'}</td>
+                  <td className={cn('py-1.5 pr-3 text-right font-mono tabular-nums', tone(f20))}>{signed(f20)}</td>
+                  <td className={cn('py-1.5 text-right font-mono tabular-nums', tone(f60))}>{signed(f60)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
+        <span>转移（按段，不按天）：</span>
+        {stats.transitions.map(t => (
+          <span key={`${t.from}-${t.to}`} className="inline-flex items-baseline gap-1">
+            <span>{labels[t.from]}→{labels[t.to]}</span>
+            <span className="font-mono tabular-nums text-foreground">{t.n}</span>
+          </span>
+        ))}
+      </div>
+
+      <div className="mt-1.5 text-[10px] leading-5 text-muted">
+        当前「{current.state_label}」已 {cur.age_days} 个交易日
+        {cur.median_days != null && `（历史中位 ${cur.median_days} 天、p90 ${cur.p90_days ?? '—'} 天）`}
+        {cur.age_pct != null && `，长于 ${pct(cur.age_pct, 0)} 的同类事件`}
+        。基线（全样本）：20 日 {signed(stats.baseline.h20.median)}、60 日 {signed(stats.baseline.h60.median)}。
+        前瞻是描述，不是可交易证据——重叠样本的有效 n 远小于天数。
+      </div>
+    </Panel>
+  )
+}
+
 function AnalogList({
   rows, selected, onSelect,
 }: { rows: LifecycleAnalog[]; selected: number | null; onSelect: (n: number) => void }) {
@@ -442,16 +516,19 @@ export function Lifecycle() {
     : null
   const regimeLabel = cur?.regime === 'quick' ? '快牛' : cur?.regime === 'slow' ? '慢牛' : '反弹'
   // 五态机：形成中不是已转换，文字必须跟着状态走，不能再用「顶部后回落」一句到底。
+  // since_months 是**状态年龄**（进入这个状态的那天起），不是距顶多久——两者能差三个月。
   const bearRef = `同类历史（${regimeLabel} · n=${grp?.n ?? ph.n}）的出清段 ${ref.months_min}–${ref.months_max} 个月、中位 ${signed(ref.ret_median, 0)}（最深 ${signed(ref.ret_worst, 0)}）；当前走了中位跌幅的 ${pct(depthVsMedian, 0)}、中位时长的 ${pct(timeVsMedian, 0)}。`
-  const stateText = !cur ? '' : cur.state === 'uptrend'
-    ? `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；回撤 ${pct(cur.drawdown)} 还没到 10%，趋势未破，顶也没确认。`
-    : cur.state === 'top_forming'
-      ? `从 ${cur.run_high?.toFixed(0)} 回落 ${pct(cur.drawdown)}，已 ${cur.since_months?.toFixed(1)} 个月；未到 ${Math.round(d.threshold * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再跌 ${pct(cur.toward_distance)}）——顶未确认，仍算上行段内的回撤。${bearRef}`
-      : cur.state === 'downtrend'
-        ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，${cur.since_months?.toFixed(1)} 个月；低点 ${cur.run_low?.toFixed(0)}（距现价 ${pct(cur.bounce)}）。反弹 10% 以内仍算下行，过 ${cur.toward_px?.toFixed(0)} 才进底部形成。${bearRef}`
-        : cur.state === 'bottom_forming'
-          ? `从 ${cur.run_low?.toFixed(0)} 反弹 ${pct(cur.bounce)}，未到 ${Math.round(d.threshold * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再涨 ${pct(cur.toward_distance)}）——底未确认，仍在出清段内；跌破 ${cur.back_px?.toFixed(0)} 即回到下行。`
-          : '没有确认的方向。'
+  const stateText = !cur ? '' : cur.stale
+    ? `这段「${cur.stale_from}」已持续 ${cur.age_days} 个交易日（历史同类 p90 是 ${cur.stale_after_days?.toFixed(0)} 天，${pct(cur.age_pct, 0)} 的同类更短）——结构过期，按区间读：没有方向，就没有「第几个月」。价格还在 ${cur.run_high?.toFixed(0)} 之下、${cur.run_low?.toFixed(0)} 之上，等一边被收盘价打穿。`
+    : cur.state === 'uptrend'
+      ? `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；本轮高点 ${cur.run_high?.toFixed(0)}，回撤 ${pct(cur.drawdown)} 还没到 ${pct(d.band_dn, 0)} 的形成带，趋势未破。`
+      : cur.state === 'top_forming'
+        ? `从 ${cur.run_high?.toFixed(0)}（${cur.ref_date}）回落 ${pct(cur.drawdown)}，顶部形成已 ${cur.since_months?.toFixed(1)} 个月（距顶 ${cur.since_top_months?.toFixed(1)} 个月）；未到 ${Math.round(d.theta_dn * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再跌 ${pct(Math.abs(cur.toward_distance ?? 0))}）——顶未确认；收复 ${cur.back_px?.toFixed(0)} 则假设作废。${bearRef}`
+        : cur.state === 'downtrend'
+          ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，下行已 ${cur.since_months?.toFixed(1)} 个月；低点 ${cur.run_low?.toFixed(0)}（距现价 ${pct(cur.bounce)}）。反弹 ${pct(d.band_up, 0)} 以内仍算下行，过 ${cur.toward_px?.toFixed(0)} 才进底部形成。${bearRef}`
+          : cur.state === 'bottom_forming'
+            ? `从 ${cur.run_low?.toFixed(0)}（${cur.ref_date}）反弹 ${pct(cur.bounce)}，底部形成已 ${cur.since_months?.toFixed(1)} 个月；未到 ${Math.round(d.theta_up * 100)}% 的确认线 ${cur.toward_px?.toFixed(0)}（再涨 ${pct(Math.abs(cur.toward_distance ?? 0))}）——底未确认；跌破 ${cur.back_px?.toFixed(0)} 即回到下行。`
+            : '没有确认的方向。'
   const ordered = [...d.curves.filter(c => !c.current), ...d.curves.filter(c => c.current)]
   // 早期轮次（色板只画最近 6 轮）没有曲线：选中它们时图谱不该整体变暗，
   // 只在台账里高亮。图表聚焦只在「这一轮确实有曲线」时生效。
@@ -521,11 +598,16 @@ export function Lifecycle() {
             ]}
           />
           <Callout
-            tone={cur.state === 'top_forming' || cur.state === 'downtrend' ? 'warn' : 'accent'}
+            tone={cur.stale ? 'neutral' : cur.state === 'top_forming' || cur.state === 'downtrend' ? 'warn' : 'accent'}
             className="mt-3"
             title={(
               <span className="inline-flex items-center gap-1.5">
                 {cur.state_label}
+                {cur.stale && (
+                  <Badge tone="warn" variant="soft">
+                    结构过期 · 原为{cur.stale_from}
+                  </Badge>
+                )}
                 {d.precision.provisional && (
                   <Badge tone="warn" variant="soft">
                     {d.precision.provisional.kind === 'high' ? '顶未确认' : '底未确认'}
@@ -545,6 +627,10 @@ export function Lifecycle() {
             </Callout>
           )}
         </Panel>
+      )}
+
+      {d.state_stats && cur && (
+        <StateStatsPanel stats={d.state_stats} labels={d.state_labels} current={cur} />
       )}
 
       {!d.scenarios && (

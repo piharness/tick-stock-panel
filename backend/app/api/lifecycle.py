@@ -23,6 +23,21 @@ def lifecycle(
         le=0.50,
         description="ZigZag 反转阈值。改它等于改「多大跌幅算一轮熊」，不只是改灵敏度",
     ),
+    theta_up: float | None = Query(
+        None,
+        ge=0.05,
+        le=0.60,
+        description="底确认阈值（不填 = 跟 threshold 相等）。顶底可分开，但仍是同一条 ZigZag",
+    ),
+    theta_dn: float | None = Query(
+        None,
+        ge=0.05,
+        le=0.60,
+        description="顶确认阈值（不填 = 跟 threshold 相等）",
+    ),
 ):
     data_dir = request.app.state.repo.store.data_dir
-    return market_lifecycle.build(data_dir, symbol=symbol, peer=peer, threshold=threshold)
+    return market_lifecycle.build(
+        data_dir, symbol=symbol, peer=peer, threshold=threshold,
+        theta_up=theta_up, theta_dn=theta_dn,
+    )

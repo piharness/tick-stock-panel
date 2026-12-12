@@ -182,7 +182,8 @@ class Outlook(ABC):
 | `progress` | `elapsed / lifespan.median` |
 | `up_max_dd / up_max_dd_at / up_retest_gap` | 上行段内最深回踩、日期、低点距起点多远（起点质量） |
 
-`state` 由「价距运行极值多远 + 方向」决定，不由调用方传参；见 §1.12。
+`state` 由逐日因果重放的滞后状态机给出（路径依赖，不能由当前价格直接算出），
+不由调用方传参；见 §1.12。
 
 ### 1.7 `Pair` — 广度不是「再跑一次 build」
 
@@ -240,26 +241,70 @@ Lifecycle(symbol, frame, threshold)
 
 ---
 
-### 1.12 `MarketState` — 五态机（2026-12-12）
+### 1.12 `MarketState` — 五态机 + 滞后（2026-12-12 修订）
 
 旧的两态 `rally/decline` 说的是「价格在运行极值的哪一侧」，不是「周期走到哪一段」。
 实测反例：跌 30% 后反弹 7%，旧模型判「底部初起」；跌 45% 后反弹 12%，也判「底部初起」。
-现在换成五态，**形成中 ≠ 已转换**：
 
-| 状态 | 判据 | 进入下一态 | 退回 |
+第一版五态把判据换成「趋势是否被反向行程确认」，方向对，但**转移函数只写了一半**：
+文档写了「退回 = 收复前高」，代码里退出线仍是 band（−10%），于是 `back_px` 只是显示。
+后果是价格在 −10% 附近反复穿越时一天翻一次：上证 2026-07-17~08-03 十二个交易日翻了
+**9 次**（−10.10% 判顶部形成、−9.06% 判上行、−10.12% 又判回来）。93 段 `top_forming`
+中位只活 **4 个交易日**——那不是状态，是阈值穿越。
+
+现在转移函数是施密特触发，**两条线**（band = k·θ，k=0.4；确认线 = θ）：
+
+| 状态 | 进入条件 | 退出（下一态） | 退回（假设作废） |
 | --- | --- | --- | --- |
-| 上行 `uptrend` | 底确认，回撤 < 10% | 回撤 10% → 顶部形成 | — |
-| 顶部形成 `top_forming` | 回撤 ≥ 10%、< θ | 回撤 θ → 下行 | 收复前高 → 上行 |
-| 下行 `downtrend` | 顶确认，反弹 < 10% | 反弹 10% → 底部形成 | — |
-| 底部形成 `bottom_forming` | 反弹 ≥ 10%、< θ | 反弹 θ → 上行 | 跌破前低 → 下行 |
-| 区间 `range` | 没有任何 θ 反向行程 | 任一方向触发 | — |
+| 上行 `uptrend` | 底确认 / 收复前高 | 回撤 ≥ k·θ → 顶部形成 | — |
+| 顶部形成 `top_forming` | 回撤 ≥ k·θ | 回撤 ≥ θ → 下行 | **收复前高 → 上行** |
+| 下行 `downtrend` | 顶确认 / 跌破前低 | 反弹 ≥ k·θ → 底部形成 | — |
+| 底部形成 `bottom_forming` | 反弹 ≥ k·θ | 反弹 ≥ θ → 上行 | **跌破前低 → 下行** |
+| 区间 `range` | 序列还没有任何确认极值 | 第一个 θ 极值给出方向 | — |
 
-- 每态带 `toward_px` / `back_px`：进下一态、退回上一态的收盘价，页面直接显示距离。
-- 顶底确认仍共用同一个 θ（构造参数）。**不对称 θ 是下一步**：它需要第二条 pivot 序列，
-  否则状态机会领先于轮回台账，两个真相打架。
-- `range` 不再返回「数据缺失」，而是一个状态：没有方向，就没有「第几个月」。
-- 实测（上证 25%）：`top_forming`，距顶 −14.5%、since 2026-05-13、再跌 12.3% 到下行的 3182；
-  30% 时仍是 `top_forming`（确认线 2970）；10% 时是 `downtrend`（顶已确认）。
+- **`toward_px` / `back_px` 都真的生效**：前者是 θ 确认线，后者是前高/前低。实测
+  81 次「翻回上行」里有 80 次发生在距顶 5% 以内、中位 −9.46%——那正是旧规则的漏洞。
+- **`since` 是进入状态的那天，不是极值日**。上证 `top_forming` 的顶在 2026-05-13，
+  但状态直到 2026-07-17 才进入：`since_months` 是 4.8 个月（状态年龄），
+  `since_top_months` 才是 7.0 个月（距顶）。旧版把后者写进「已 N 个月」，错 3 倍。
+- **带宽必须跟 θ 走**：固定 10% 在 θ=10% 时宽度为 0（五态退化成四态，只在恰好 −10%
+  那一个收盘价上存在 `top_forming`）；θ=30% 时又只剩 1/3。`band = 0.4θ` 让每个阈值下
+  五态都在、跨阈值可比。
+- **顶底 θ 可以不同，但只有一条 pivot 序列**：顶确认用 θ_dn、底确认用 θ_up，一次扫描、
+  一条交替序列，账本和状态机读同一个 `pivots`。上一版担心的「两个真相」只会发生在
+  「账本用对称 θ、状态用不对称」时——把 (θ_up, θ_dn) 放进检测器就没有了。
+- **`range` 只在序列开头可达**（上证 71 天全在 1996-01~04）。θ=25% 的检测器看不见
+  小于 25% 的结构，所以「当前是不是区间」不能靠这个状态回答；用 `stale`（§1.13）。
+- 实测（上证 25%）：`top_forming`，距顶 −14.5%，状态年龄 4.8 个月（since 2026-07-17），
+  再跌 12.3% 到 3182 转下行，收复 4243 则假设作废；30% 时仍是 `top_forming`（确认线 2970）；
+  10% 时是 `downtrend`（顶已确认）。
+
+### 1.13 `StateStats` — 状态是历史随机变量（2026-12-12）
+
+状态机要回答「之后多久会转、转到哪」，就必须能重放历史。`Lifecycle._replay()` 逐日
+只用手上已知的极值（`Pivot.confirmed_index` 是 θ 反向行程走完的那天，不是极值日），
+产出 `points: list[StatePoint]`；三张表都从同一次重放里出：
+
+| 表 | 口径 | 用途 |
+| --- | --- | --- |
+| `transitions` | 状态段之间的转移，**按段不按天** | 顶部形成之后转下行还是回上行，各几次 |
+| `dwell` | 停留交易日；末段右删失，不计入中位 | 这个态通常活多久 |
+| `fwd` | 每态之后 20/60 日收益中位 + 全样本基线 | 状态有没有前瞻信息（描述，不是证据） |
+
+- **不做事件归并**：归并是为了消抖，滞后已经消掉了（上证 top_forming 从日级 93 段
+  降到 25 段、中位 44 个交易日）。留着归并只会让矩阵左右对不上（25 进 / 22 出）。
+- **停留分布是双峰的**（快失败的顶 20 天、慢派发的顶 400 天），所以「中位 ×k」不是尺度：
+  上证 top_forming 中位 44 天、p75 175 天，2×中位会把 1/4 的正常事件误标成过期。
+  过期线取 **p90**（n_done ≥ 10 才启用）。
+- **`stale` 是标签层，不是第六个状态**：`state` 保留机器可判的原值（`top_forming`），
+  `state_label` 写「区间」，`stale_from` 记原态。合成「19 年真实历史 + 10 年 ±5%」：
+  后十年 87% 天判 `bottom_forming`、13% `downtrend`、0 天 `range`，参考极值在 2490 个
+  交易日前——没有过期线，这一页会写「底部形成」写十年。
+- **当前**（上证 25%，2026-12-12）：`top_forming` 段数 24、中位 44 天、p90 264 天，
+  当前 99 天（长于 67% 的同类，未过期）；转移：顶部形成 → 上行 13 / → 下行 11；
+  20 日前瞻 −0.28%（全样本 +0.29%）。中证500 同态 20 日 **+1.14%**、60 日 +2.32%，
+  符号相反 ⇒ 状态可以做描述，不能单独当 gate。
+
 
 ### 1.11 `Scenario` / `ScenarioBoard` — 出路与证伪
 
@@ -289,6 +334,11 @@ Lifecycle(symbol, frame, threshold)
 6. `Stage.members ⊆ PhaseProfile.cycles`，且 `Stage` 的统计只由 `members` 产生。
 7. `Outlook.n` 与 `len(rows/hits)` 一致；`unit` 必须声明。
 8. `Pair` 只能比较 `Lead` 与 `peer` 的同口径量，不暴露跨指数 `cycle_no`。
+9. `StatePoint` 序列必须因果：第 i 天只用 `confirmed_index ≤ i` 的极值；截断序列的
+   末态必须等于全序列同一天（`test_replay_is_causal`）。
+10. 写进 API 的 `toward_px` / `back_px` 必须就是转移函数里的那两条线——只显示不生效
+    等于两个真相（§1.12 的第一版）。
+11. `stale` 只改 `state_label`，不改 `state`；机器判断读 `state`，人读标签。
 
 ---
 
@@ -311,7 +361,10 @@ Lifecycle(symbol, frame, threshold)
 | `data_start` | `string` | 纳入数据的首日（决定 n，也决定第一轮是否左截断） |
 | `curve_omitted` | `int[]` | 全面牛里没画进图谱的轮次（色板 6 色） |
 | `thresholds.*.current_low / current_months / current_cycle_no` | | 各阈值下当前轮从哪里起算 |
-| `state` | `{state, state_label, since, toward_px, back_px}` | 五态机（§1.12），`range` 时也可能有 |
+| `state` | `{state, state_label, since, since_months, ref_date, ref_px, toward_px, back_px, age_days, age_pct, stale, stale_from, stale_after_days}` | 五态机（§1.12）；`state_label` 过期时写「区间」 |
+| `state_stats` | `{n_days, stale_pct, transitions[], dwell{}, fwd{}, baseline{}}` | 同一次重放的三张表（§1.13） |
+| `theta_up` / `theta_dn` / `band_up` / `band_dn` | `number` | 顶底确认阈值与形成带；页面不重算 0.4 |
+| `state_labels` | `Record<state, string>` | 五态文案的唯一来源 |
 | `precision` | `{zone, low_confirm, provisional, votes, max_threshold}` | 位置精度层（§1.10） |
 | `scenarios` | `{rows[{label, floor, ceiling, kill_px, share, status, deadline}], next_down, next_up}` | 出路与证伪（§1.11） |
 | `peer.divergence` | `{top_gap_months, dd_gap, ...}` | 广度对比 |
@@ -324,6 +377,13 @@ Lifecycle(symbol, frame, threshold)
 ## 4 测试
 
 - `test_market_lifecycle.py`：原有 8 条全部保留（切分、定位、阈值、量能、缺失数据）。
+- `test_market_lifecycle_state.py`（9 条）：
+  - 滞后：回到带宽以内不算回上行，收复前高才算；`back_px` 少一分钱都不算；
+  - 带宽 = 0.4θ：θ=10% 时 6% 回撤是「顶部形成」，θ=25% 时只是回调；
+  - 因果：截断序列的最后一个状态 == 全序列同一天（没有 `confirmed_index` 必挂）；
+  - 过期：十年窄幅 → `stale`、标签「区间」、`state` 不被改写；
+  - 不对称 θ：仍是一条交替序列，底在 +20% 就确认；
+  - 统计：末段右删失、出边数 = 段数 − 1、前瞻基线的 n 对得上。
 - 新增 `test_market_lifecycle_model.py`：
   - 不变量：反向 Leg 构造报错、`dn.start is up.end`、离群价格报错；
   - 关联：`phase.up.members` 与 `phase.n` 一致、`after_top[].cycle_no` 都在 `cycles` 里、
