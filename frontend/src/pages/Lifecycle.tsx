@@ -20,11 +20,12 @@ import {
   api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleBreadth,
   type LifecycleCurrent, type LifecycleCycleRow, type LifecyclePayload,
   type LifecycleRail, type LifecycleScenario, type LifecycleScenarios,
+  type LifecycleSignal, type LifecycleSignals,
   type LifecycleState, type LifecycleStateStats,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
-import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented, SubHeading } from '@/components/ui'
+import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented, SubHeading, Tabs } from '@/components/ui'
 import { cn } from '@/lib/cn'
 
 const pct = (v: number | null | undefined, d = 1) =>
@@ -569,12 +570,256 @@ function ScenarioCard({
   )
 }
 
+const SIG_TONE: Record<LifecycleSignal['state'], 'danger' | 'warn' | 'neutral'> = {
+  hit: 'danger',
+  near: 'warn',
+  watch: 'neutral',
+  unknown: 'neutral',
+}
+const SIG_TEXT: Record<LifecycleSignal['state'], string> = {
+  hit: '已触发',
+  near: '接近',
+  watch: '未触发',
+  unknown: '缺数据',
+}
+
+/** 信号值的量纲按 id 走：点位、倍数、万亿、百分比各一条，不硬套一个格式。 */
+function sigValue(s: LifecycleSignal): string {
+  if (s.value == null) return '—'
+  if (s.id === 'tmt') return s.value.toFixed(2)
+  if (s.id === 'amount') return `${s.value.toFixed(2)} 万亿`
+  if (s.id === 'etf') return `${s.value >= 0 ? '+' : ''}${(s.value * 100).toFixed(0)}%`
+  return s.value.toFixed(0)
+}
+
+function sigTarget(s: LifecycleSignal): string {
+  if (s.target == null) return '—'
+  if (s.id === 'tmt') return s.target.toFixed(2)
+  if (s.id === 'amount') return `${s.target.toFixed(2)} 万亿`
+  if (s.id === 'etf') return '< 0'
+  return s.target.toFixed(0)
+}
+
+function sigGap(s: LifecycleSignal): string {
+  if (s.id === 'etf') return s.value != null && s.value > 0 ? `还需 −${(s.value * 100).toFixed(0)}pp` : '—'
+  if (s.gap == null) return '—'
+  return `${s.gap > 0 ? '+' : ''}${(s.gap * 100).toFixed(1)}%`
+}
+
+/**
+ * 判定面 —— 这一页的结论、假设、路径与跟踪条件。
+ *
+ * 顺序＝提问顺序：现在什么状态 → 有哪几条出路、各占多少 → 最可能怎么走 → 什么条件下改判断。
+ * 历史分布、台账、跑道、精度全部挪到「证据」：它们是**支撑**，不是结论；
+ * 首屏铺满表格，读者要先自己算一遍才知道该看什么。
+ */
+function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals }) {
+  const cur = d.current
+  const seg = d.state_stats?.segment
+  const scen = d.scenarios
+  const pos = d.position
+  const br = d.breadth
+  const isTop = cur.state === 'top_forming'
+  const isBottom = cur.state === 'bottom_forming'
+
+  const reclaim = seg?.base_px != null ? seg.base_px * 1.08 : null
+  const staleLeft = cur.stale_after_days != null && cur.age_days != null
+    ? Math.max(0, cur.stale_after_days - cur.age_days)
+    : null
+
+  // 三条出路不是新造的：就是状态机的三个出口（回退线 / 确认线 / 过期），
+  // 顺序按「历史上哪条更常走」排。概率是人工加权，不是模型输出——所以标日期。
+  const exits = isTop
+    ? [
+        {
+          k: 'B', name: '空间换时间', p: '50–55%', lead: true,
+          cond: `跌破 ${cur.toward_px?.toFixed(0) ?? '—'} 转下行`,
+          why: [
+            seg?.test ? `同态同期 ${seg.test.n} 段里 ${seg.test.down} 段转下行` : null,
+            pos ? `同类位置 20 日胜率 ${pct(pos.fwd20.win, 0)}、60 日 ${pct(pos.fwd60.win, 0)}` : null,
+            scen?.rows?.[0] ? `${pct(scen.rows[0].share, 0)} 的情景止于 ${scen.rows[0].kill_px.toFixed(0)}` : null,
+          ].filter(Boolean) as string[],
+        },
+        {
+          k: 'A', name: '时间换空间', p: '30–35%', lead: false,
+          cond: staleLeft != null ? `磨到 ${cur.stale_after_days?.toFixed(0)} 天（还有 ${staleLeft} 天）` : '磨到结构过期',
+          why: [
+            br ? `个股中位已 ${signed(br.median_dd)}、${pct(br.share_below_25, 0)} 跌超 25%` : null,
+            sig?.items.find(x => x.id === 'amount')?.value != null
+              ? `全市场 20 日均量 ${sigValue(sig.items.find(x => x.id === 'amount')!)}，离地量线 ${sigGap(sig.items.find(x => x.id === 'amount')!)}`
+              : null,
+            d.peer?.current ? `对照 ${d.peer.name} 已「${d.peer.current.state_label}」` : null,
+          ].filter(Boolean) as string[],
+        },
+        {
+          k: 'C', name: '反抽成立', p: '10–15%', lead: false,
+          cond: reclaim != null ? `站上 ${reclaim.toFixed(0)}（段首 +8%）` : `收复 ${cur.back_px?.toFixed(0) ?? '—'}`,
+          why: [
+            seg?.test ? `同态同期只有 ${seg.test.up}/${seg.test.n} 回上行` : null,
+            `这一段的最高反弹 ${signed(seg?.hi ?? null)}（${seg?.hi_at ?? '—'}）`,
+          ].filter(Boolean) as string[],
+        },
+      ]
+    : [
+        {
+          k: '①', name: isBottom ? '底被确认' : '回到上行', p: '', lead: false,
+          cond: `${isBottom ? '站上' : '收复'} ${cur.toward_px?.toFixed(0) ?? cur.back_px?.toFixed(0) ?? '—'}`,
+          why: [`距现价 ${pct(Math.abs(cur.toward_distance ?? 0))}`],
+        },
+        {
+          k: '②', name: isBottom ? '跌破前低' : '转入下行', p: '', lead: false,
+          cond: `跌破 ${cur.back_px?.toFixed(0) ?? '—'}`,
+          why: [`状态机退回上一态，前瞻样本整套换掉`],
+        },
+        {
+          k: '③', name: '结构过期', p: '', lead: false,
+          cond: staleLeft != null ? `再磨 ${staleLeft} 天到 p90` : '超过同态 p90',
+          why: [`过期后标签改「区间」，没有方向就没有第几个月`],
+        },
+      ]
+
+  const steps = [
+    {
+      n: '①', when: '现在 – 1 个月',
+      what: `在 ${cur.run_low?.toFixed(0) ?? '—'}–${seg?.base_px?.toFixed(0) ?? '—'} 之间反复；收盘破 ${cur.run_low?.toFixed(0) ?? '—'} 才加速`,
+    },
+    {
+      n: '②', when: '1 – 3 个月',
+      what: `下探 ${cur.toward_px?.toFixed(0) ?? '—'} 附近（确认线）。指数补跌 8–12%，个股因中位已跌 29% 只再跌 10–15%`,
+    },
+    {
+      n: '③', when: '之后',
+      what: '缩量横盘 3–6 个月；TMT 相对换手降到 1.3 以下、成交额 1.2 万亿以下，才算筹码换了手',
+    },
+  ]
+
+  return (
+    <Panel className="mb-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="text-[22px] font-medium leading-none text-foreground">{cur.state_label}</h2>
+        <span className="font-mono text-[13px] tabular-nums text-muted">
+          第 {cur.age_days ?? '—'} 个交易日 · 距顶 {cur.since_top_months?.toFixed(1) ?? '—'} 个月 · 回撤 {signed(cur.drawdown)}
+        </span>
+        {cur.stale && <Badge tone="warn" variant="soft">结构过期</Badge>}
+      </div>
+      <p className="mt-2 max-w-[76ch] text-[13px] leading-6 text-foreground">
+        {isTop
+          ? `从 ${cur.run_high?.toFixed(0)}（${cur.ref_date}）回落 ${pct(cur.drawdown)}，离确认线 ${cur.toward_px?.toFixed(0)} 还有 ${pct(Math.abs(cur.toward_distance ?? 0))}——顶未确认。这一段最高只反弹 ${signed(seg?.hi ?? null)}（${seg?.hi_at ?? '—'}），起点 ${seg?.base_px?.toFixed(0) ?? '—'} 已跌穿 ${pct(seg?.now ?? null)}。`
+          : isBottom
+            ? `从 ${cur.run_low?.toFixed(0)}（${cur.ref_date}）反弹 ${pct(cur.bounce)}，离确认线 ${cur.toward_px?.toFixed(0)} 还有 ${pct(Math.abs(cur.toward_distance ?? 0))}——底未确认，跌破 ${cur.back_px?.toFixed(0)} 即退回下行。`
+            : cur.state === 'downtrend'
+              ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，低点 ${cur.run_low?.toFixed(0)}；反弹过 ${cur.toward_px?.toFixed(0)} 才进底部形成。`
+              : `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；回撤 ${pct(cur.drawdown)} 未到形成带。`}
+      </p>
+
+      <div className="mt-4">
+        <SubHeading right={isTop ? <span>人工加权 · 2026-12-13 · 非模型输出</span> : <span>状态机的三个出口</span>}>
+          {isTop ? '三条出路' : '三个出口'}
+        </SubHeading>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {exits.map(x => (
+            <div
+              key={x.k}
+              className={cn(
+                'rounded-card border p-3',
+                x.lead ? 'border-accent/60 bg-accent/[0.04]' : 'border-border/70',
+              )}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted">{x.k}</span>
+                {x.p && <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">{x.p}</span>}
+              </div>
+              <div className="mt-1 text-[13px] font-medium text-foreground">{x.name}</div>
+              <div className="mt-1 font-mono text-[11px] tabular-nums text-muted">{x.cond}</div>
+              <ul className="mt-2 space-y-0.5">
+                {x.why.map((w, i) => (
+                  <li key={i} className="text-[10px] leading-4 text-muted">· {w}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {isTop && (
+        <div className="mt-4">
+          <SubHeading right={<span>推演，不是统计</span>}>最可能的路径</SubHeading>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            {steps.map(s => (
+              <div key={s.n} className="rounded-card bg-elevated/40 p-3">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-mono text-[11px] text-muted">{s.n}</span>
+                  <span className="text-[11px] font-medium text-foreground">{s.when}</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-5 text-muted">{s.what}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="mt-4">
+        <SubHeading
+          right={sig ? <span>已触发 {sig.hit} / {sig.items.length}{sig.unknown > 0 ? ` · 缺 ${sig.unknown}` : ''}</span> : <span>读取中</span>}
+        >
+          什么条件下改判断
+        </SubHeading>
+        <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[540px] text-[11px]">
+          <thead>
+            <tr className="border-b border-border/70 text-left text-[10px] tracking-[0.06em] text-muted">
+              <th className="py-1.5 pr-2 font-medium">信号</th>
+              <th className="py-1.5 pr-2 font-medium">触发线</th>
+              <th className="py-1.5 pr-2 text-right font-medium">现在</th>
+              <th className="py-1.5 pr-2 text-right font-medium">还差</th>
+              <th className="py-1.5 text-right font-medium">状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(sig?.items ?? []).length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-4 text-center text-muted">读取信号…</td>
+              </tr>
+            )}
+            {(sig?.items ?? []).length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-4 text-center text-muted">读取信号…</td>
+              </tr>
+            )}
+            {(sig?.items ?? []).map(s => (
+              <tr key={s.id} className="border-b border-border/40 align-top">
+                <td className="py-2 pr-2">
+                  <div className="font-medium text-foreground">{s.label}</div>
+                  <div className="mt-0.5 text-[10px] leading-4 text-muted">{s.note}</div>
+                </td>
+                <td className="py-2 pr-2 font-mono tabular-nums text-muted">{sigTarget(s)}</td>
+                <td className="py-2 pr-2 text-right font-mono tabular-nums text-foreground">{sigValue(s)}</td>
+                <td className="py-2 pr-2 text-right font-mono tabular-nums text-muted">{sigGap(s)}</td>
+                <td className="py-2 text-right">
+                  <Badge tone={SIG_TONE[s.state]} variant="soft">{SIG_TEXT[s.state]}</Badge>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+        <div className="mt-2 text-[10px] leading-4 text-muted">
+          五条全部未触发 = 判断还没到被推翻的时候，不是「判断成立」。触发线是可写进代码的收盘价/比例；
+          每条的数据来源见证据页。概率与路径是人工加权，随数据日失效——不是模型输出，也不构成交易建议。
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
 export function Lifecycle() {
   const qc = useQueryClient()
   // 阈值不是灵敏度，是「多大跌幅算一轮熊」。改它整页结论都会换。
   const [thr, setThr] = useState('25')
-  // 主口径：上证振幅被压缩（2 年波动 15% vs 中证500 25%），同样的 25% 阈值不是同一件事。
-  const [sym, setSym] = useState('000905.SH')
+  // 默认落在上证：它是「市场整体」的参照，也是唯一还在顶部形成的宽基——
+  // 中证500 已进底部形成，首屏会变成另一套出口。切过去仍是一键。
+  // （25% 阈值对上证偏松、对中证500 更贴切，这是阈值选择问题，不该由默认值代劳。）
+  const [sym, setSym] = useState('000001.SH')
   const thrVal = Number(thr) / 100
   // 对照指数必须与主指数不同：后端 peer 默认也是 000905.SH，两处默认值一撞，
   // 「广度」那块就变成自己和自己比（顶部相差 0.0 个月、回撤差 0.0pp），
@@ -585,8 +830,17 @@ export function Lifecycle() {
     queryFn: () => api.lifecycle({ symbol: sym, peer: peerSym, threshold: thrVal }),
     staleTime: 5 * 60 * 1000,
   })
+  // 信号走独立端点：要读成交额/行业换手/ETF 份额，四条链各有各的延迟，
+  // 合进主 payload 会让 board 的 25 个组合重复算同一份全市场数据。
+  const qs = useQuery({
+    queryKey: [...QK.lifecycle, 'signals', sym, thrVal],
+    queryFn: () => api.lifecycleSignals({ symbol: sym, threshold: thrVal }),
+    staleTime: 5 * 60 * 1000,
+  })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
+  // 默认落在「判定」：先给结论与条件，证据是第二面。
+  const [view, setView] = useState<'verdict' | 'evidence'>('verdict')
 
   const cur = d?.current
   const peer = d?.peer
@@ -679,7 +933,7 @@ export function Lifecycle() {
       width="full"
       title="生命周期"
       eyebrow="生命周期 · 牛熊轮回 · 位置决定含义"
-      subtitle="不做预测，只摆条件：现在站在哪一档、有哪几条出路、每条被什么收盘价判死。"
+      subtitle="结论在前，证据在后。概率是历史条件分布 + 人工加权，路径是推演——两者都标了日期与来源。"
       meta={(
         <>
           <span className="font-mono tabular-nums">数据 {d.data_start} → {d.as_of}</span>
@@ -690,6 +944,17 @@ export function Lifecycle() {
           <span aria-hidden className="text-border">·</span>
           <span className="font-mono tabular-nums">阈值 {Math.round(d.threshold * 100)}%</span>
         </>
+      )}
+      tabs={(
+        <Tabs
+          idPrefix="lc"
+          value={view}
+          onChange={setView}
+          items={[
+            { key: 'verdict', label: '判定', note: '结论 · 三条路 · 路径 · 信号' },
+            { key: 'evidence', label: '证据', note: '分布 · 台账 · 跑道 · 精度' },
+          ]}
+        />
       )}
       actions={(
         <div className="flex items-center gap-2">
@@ -717,6 +982,9 @@ export function Lifecycle() {
         </div>
       )}
     >
+      {view === 'verdict' && <VerdictPanel d={d} sig={qs.data} />}
+      {view === 'evidence' && (
+        <>
       {cur && (
         <Panel className="mb-3">
           <StatStrip
@@ -1197,6 +1465,8 @@ export function Lifecycle() {
           </p>
         </Prose>
       </div>
+        </>
+      )}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted">
         <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。板块拥挤度（成交占比 / 相对换手）在市场环境，ETF 份额与出清在 ETF 生命周期——本页不借它们的数当判据</span>
       </div>

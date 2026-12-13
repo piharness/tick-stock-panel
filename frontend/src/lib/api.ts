@@ -1053,6 +1053,30 @@ export interface LifecycleStateStats {
   segment?: LifecycleSegmentShape | null
 }
 
+export interface LifecycleSignal {
+  id: 'reclaim' | 'confirm' | 'tmt' | 'amount' | 'etf'
+  label: string
+  /** 能写进代码的触发条件，不是形容词。 */
+  rule: string
+  value: number | null
+  target: number | null
+  /** `target / value - 1`：正数=还要涨，负数=还要跌。ETF 那条除不了，给 null。 */
+  gap: number | null
+  state: 'hit' | 'near' | 'watch' | 'unknown'
+  note: string
+  source: string
+}
+
+export interface LifecycleSignals {
+  as_of: string | null
+  symbol: string
+  state: string | null
+  state_label: string | null
+  items: LifecycleSignal[]
+  hit: number
+  unknown: number
+}
+
 export interface LifecycleCurrent extends LifecycleMarketState {
   cycle_no: number
   /** 本轮类型：当前轮是慢牛，出清段就该拿历史的慢牛分组做分母。 */
@@ -5722,6 +5746,14 @@ export const api = {
     if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
     const qs = p.toString()
     return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`)
+  },
+  /** 五条跟踪信号：判断在什么条件下该被推翻。与主接口分开取，各自有各自的延迟。 */
+  lifecycleSignals: (opts?: { symbol?: string; threshold?: number }) => {
+    const p = new URLSearchParams()
+    if (opts?.symbol) p.set('symbol', opts.symbol)
+    if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
+    const qs = p.toString()
+    return request<LifecycleSignals>(`/api/lifecycle/signals${qs ? `?${qs}` : ''}`)
   },
   regimeLatest: () => request<{ row: RegimeRow | null }>('/api/regime/latest'),
   /** 参照系：各指标历史分位 + 同类日子的次日表现 */

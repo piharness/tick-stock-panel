@@ -7,9 +7,27 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
-from app.services import market_lifecycle
+from app.services import lifecycle_signals, market_lifecycle
 
 router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
+
+
+@router.get("/signals")
+def signals(
+    request: Request,
+    symbol: str = Query("000001.SH", description="主指数"),
+    threshold: float = Query(
+        market_lifecycle.DEFAULT_THRESHOLD, ge=0.10, le=0.50,
+        description="与主接口同一个阈值：确认线/段首都按它算",
+    ),
+):
+    """五条跟踪信号：判断在什么条件下该被推翻。
+
+    与主接口分开：这里要读成交额、行业换手、ETF 份额，四条链路各有各的延迟，
+    合进 lifecycle 的纯价格链会让 board 的 25 个组合重复算同一份全市场数据。
+    """
+    data_dir = request.app.state.repo.store.data_dir
+    return lifecycle_signals.build(data_dir, symbol=symbol, threshold=threshold)
 
 
 @router.get("")
