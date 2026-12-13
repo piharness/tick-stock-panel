@@ -149,7 +149,7 @@ export function EtfGroupTable({
                 </td>
               </tr>,
               isOpen && (
-                <tr key={`${g.theme}-members`} className="border-b border-border/60 bg-base">
+                <tr key={`${g.theme}-members`} className="border-b border-border/60 bg-elevated/25">
                   <td colSpan={7} className="px-0 py-0">
                     <div className="px-3 pb-2 pt-1">
                       {g.members.map(m => {
