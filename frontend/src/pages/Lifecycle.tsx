@@ -13,6 +13,7 @@
  * 指向的是同一个 Cycle。
  */
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as echarts from 'echarts'
 import { Compass, Loader2, RefreshCw, Waves } from 'lucide-react'
@@ -1464,6 +1465,11 @@ export function Lifecycle() {
             轮次只能在同一个指数内部比较，所以这里只比月数与回撤，不对齐轮次号。
           </p>
         </Prose>
+      </div>
+      <div className="mt-3 text-[10px] leading-5 text-muted">
+        以上是支撑，不是结论。想追问某个数字怎么算出来的（口径、样本、去重规则），
+        <Link to="/ai-qa" className="text-accent underline-offset-2 hover:underline">去 AI 问答</Link>
+        —— 带上指数与数据日，它读的是同一份 payload。
       </div>
         </>
       )}
