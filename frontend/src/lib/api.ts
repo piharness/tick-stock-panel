@@ -8873,6 +8873,10 @@ export interface EtfGridDipWatch {
   share_chg20: number | null
   /** 20/60 量比：只做参考，不作筛选（实测叠加它会把命中率打下来） */
   vol_ratio: number | null
+  /** 20 日均振幅 (high-low)/prev_close：门槛 ≥2% */
+  amp20: number | null
+  /** 20 日收益：门槛 <0，即「底部形成但仍在跌」 */
+  r20: number | null
   amount: number | null
   /** 该主题在本口径下的历史命中率；样本 <40 时为 null */
   theme_hit: number | null
@@ -8916,6 +8920,9 @@ export interface EtfGridDipPayload {
     take_profit: number
     size: number
     cost: number
+    min_amount: number
+    min_amp: number
+    require_down: boolean
     require_share_positive: boolean
     note: string
   }

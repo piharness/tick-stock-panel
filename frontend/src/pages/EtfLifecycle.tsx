@@ -308,7 +308,9 @@ function Empty({ text }: { text: string }) {
 
 /* ---------------------------------------------------------------- 日内网格 */
 const GRID_TEXT =
-  '只在「底部形成」的股票型 ETF 上做：盘中跌到昨收 −2%~−3% 买半仓，自入场价 +1.5% 卖出；跌超 −3% 不做，前一日刚触发过也不加。'
+  '只做「底部形成且 20 日收益仍为负」的股票型 ETF：成交额 ≥2 亿、20 日均振幅 ≥2%；盘中跌到昨收 −2%~−3% 买半仓，自入场价 +1.5% 卖出。跌超 −3% 不做，前一日刚触发过也不加。'
+const GRID_WHY =
+  '状态按每只 ETF 自身收盘序列因果重放，不借用上证指数判断周期 —— 2026 上半年是科技结构牛，行业/主题与宽基不同频。'
 
 function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
   const [onlyShare, setOnlyShare] = useState(true)
@@ -334,6 +336,7 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
     <div className="space-y-5">
       <Callout tone="accent" title="跌 2~3% 买半仓 · 自入场价 +1.5% 卖出">
         {GRID_TEXT}
+        <span className="mt-1 block text-secondary">{GRID_WHY}</span>
       </Callout>
 
       <div className="rounded-card border border-border bg-surface/70 p-3">
@@ -342,9 +345,9 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
           divider
           items={[
             {
-              label: '可挂单 / 全部底部形成',
+              label: '可挂单 / 通过门槛',
               value: <span className="font-mono tabular-nums">{rows.length}{onlyShare ? ` / ${data.watch.length}` : ''}</span>,
-              sub: onlyShare ? '只看份额 20 日为正' : '含净赎回',
+              sub: onlyShare ? '份额 20 日为正优先' : '含净赎回',
             },
             {
               label: `样本 · ${st.window ? `${st.window[0]}~${st.window[1]}` : '未校准'}`,
@@ -379,7 +382,7 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
             size="sm"
           />
           <span className="text-[10px] text-secondary">
-            触发价 = 收盘 ×（1−3%）~（1−2%）；止盈 = 触发上沿 × 1.015
+            触发价 = 收盘 ×（1−3%）~（1−2%）；止盈 = 触发上沿 × 1.015；成交额 ≥2 亿、振幅 ≥2%、r20&lt;0
           </span>
         </div>
         {rows.length ? (
@@ -389,8 +392,8 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
                 <tr className="border-b border-border">
                   {[
                     ['名称', 'left'], ['主题', 'left'], ['现价', 'right'], ['触发区', 'right'],
-                    ['止盈', 'right'], ['份额20日', 'right'], ['量比', 'right'],
-                    ['距低点', 'right'], ['主题命中', 'right'],
+                    ['止盈', 'right'], ['振幅', 'right'], ['20日', 'right'],
+                    ['份额20日', 'right'], ['距低点', 'right'], ['主题命中', 'right'],
                   ].map(([h, al]) => (
                     <th
                       key={h}
@@ -426,7 +429,10 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
                       {signed(w.share_chg20)}
                     </td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
-                      {w.vol_ratio == null ? '—' : w.vol_ratio.toFixed(2)}
+                      {w.amp20 == null ? '—' : `${(w.amp20 * 100).toFixed(1)}%`}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {signed(w.r20)}
                     </td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
                       {signed(w.dist_from_low)}

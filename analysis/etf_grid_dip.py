@@ -48,6 +48,9 @@ MIN5 = DATA / "etf_5min_sina" / "etf_5min.parquet"
 
 DIP_LO, DIP_HI = -0.030, -0.020
 TAKE_PROFIT = 0.015
+MIN_AMOUNT = 2e8      # 成交额 ≥2 亿：60 万单占日成交 <0.3%，价差才可控
+MIN_AMP = 0.020       # 20 日均振幅 ≥2%：没振幅就没有 1.5% 的价差空间
+REQUIRE_DOWN = True   # 底部形成但 r20<0：只做「还在下行」的，不做已经反弹过的
 COST = 0.0009  # 佣金万0.5双边 + ETF 价差约 4bp/边
 STATE_WINDOW_DAYS = 420  # 重放只保留最近 ~1.5 年（5min 历史 109 天，留余量）
 CALIB_DAYS = 7  # 校准结果 7 天内复用
@@ -100,15 +103,24 @@ def replay_states() -> pl.DataFrame:
 def load_daily() -> pl.DataFrame:
     d = (
         pl.scan_parquet(str(ENRICHED / "date=*" / "part.parquet"), hive_partitioning=False)
-        .select(["symbol", "date", "close", "amount"])
+        .select(["symbol", "date", "close", "high", "low", "amount"])
         .collect(streaming=True)
         .sort(["symbol", "date"])
         .with_columns(pl.col("date").cast(pl.Utf8))
     )
     d = d.with_columns(
+        ((pl.col("high") - pl.col("low")) / pl.col("close").shift(1).over("symbol")).alias("amp1")
+    )
+    d = d.with_columns(
         pl.col("amount").rolling_mean(20).over("symbol").alias("a20"),
         pl.col("amount").rolling_mean(60).over("symbol").alias("a60"),
-    ).with_columns((pl.col("a20") / pl.col("a60")).alias("vol_ratio"))
+        pl.col("amp1").rolling_mean(20).over("symbol").alias("amp20"),
+    ).with_columns(
+        (pl.col("a20") / pl.col("a60")).alias("vol_ratio"),
+        (pl.col("a20") / pl.col("a20").shift(20).over("symbol") - 1).alias("amt_chg20"),
+    )
+    # r20：20 日收益，用 close 比值（同一 symbol 序列内可比）
+    d = d.with_columns((pl.col("close") / pl.col("close").shift(20).over("symbol") - 1).alias("r20"))
     return d
 
 
@@ -123,7 +135,7 @@ def load_shares() -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------- 校准（5min 回放）
-def build_calibration(states: pl.DataFrame) -> dict:
+def build_calibration(states: pl.DataFrame, daily: pl.DataFrame) -> dict:
     """在 5min 历史上回放规则，只统计 state=bottom_forming 且跌入 −2~−3% 的事件。"""
     if not MIN5.exists():
         return {"available": False, "reason": "缺少 5min 数据"}
@@ -169,6 +181,18 @@ def build_calibration(states: pl.DataFrame) -> dict:
     )
     ev = ev.filter((pl.col("worst_dn") >= DIP_LO) & (pl.col("worst_dn") <= DIP_HI))
     ev = ev.join(states, on=["symbol", "date"], how="inner").filter(pl.col("state") == "bottom_forming")
+
+    # 与页面同一套门槛，且用**前一交易日**的读数（盘中做决定时只知道昨天）
+    ctx = daily.select(["symbol", "date", "amount", "amp20", "r20"]).with_columns(
+        pl.col("amount").shift(1).over("symbol").alias("amt_prev"),
+        pl.col("amp20").shift(1).over("symbol").alias("amp_prev"),
+        pl.col("r20").shift(1).over("symbol").alias("r20_prev"),
+    ).select(["symbol", "date", "amt_prev", "amp_prev", "r20_prev"])
+    ev = ev.join(ctx, on=["symbol", "date"], how="inner").filter(
+        (pl.col("amt_prev") >= MIN_AMOUNT) & (pl.col("amp_prev") >= MIN_AMP)
+    )
+    if REQUIRE_DOWN:
+        ev = ev.filter(pl.col("r20_prev") < 0)
     ev = ev.with_columns((pl.col("mfe") >= TAKE_PROFIT).alias("win"))
 
     def _agg(x: pl.DataFrame) -> dict:
@@ -236,7 +260,7 @@ def _theme_map() -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------- 组装
-def load_calibration(states: pl.DataFrame) -> dict:
+def load_calibration(states: pl.DataFrame, daily: pl.DataFrame) -> dict:
     path = OUT / "calibration.json"
     if path.exists():
         try:
@@ -246,7 +270,7 @@ def load_calibration(states: pl.DataFrame) -> dict:
                 return c
         except Exception:  # noqa: BLE001
             pass
-    c = build_calibration(states)
+    c = build_calibration(states, daily)
     c["generated_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
     path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
     return c
@@ -270,6 +294,12 @@ def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame,
             continue
         if info.get("category") not in ("sector", "broad"):
             continue
+        if not (r.get("amount") or 0) >= MIN_AMOUNT:
+            continue
+        if not (r.get("amp20") or 0) >= MIN_AMP:
+            continue
+        if REQUIRE_DOWN and (r.get("r20") is None or float(r["r20"]) >= 0):
+            continue
         close = float(r["close"])
         if not close > 0:
             continue
@@ -292,6 +322,8 @@ def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame,
                 "drawdown": info.get("drawdown"),
                 "share_chg20": round(float(d), 4) if d is not None else None,
                 "vol_ratio": round(float(r["vol_ratio"]), 3) if r.get("vol_ratio") is not None else None,
+                "amp20": round(float(r["amp20"]), 4) if r.get("amp20") is not None else None,
+                "r20": round(float(r["r20"]), 4) if r.get("r20") is not None else None,
                 "amount": r.get("amount"),
                 "theme_hit": (ts or {}).get("hit"),
                 "theme_n": (ts or {}).get("n"),
@@ -350,6 +382,19 @@ def build_recent(states: pl.DataFrame, daily: pl.DataFrame) -> list[dict]:
     ev = ev.join(states, on=["symbol", "date"], how="inner").filter(pl.col("state") == "bottom_forming")
     if ev.height == 0:
         return []
+    # 与 watch / 校准同门槛，且用前一交易日读数
+    ctx = daily.select(["symbol", "date", "amount", "amp20", "r20"]).with_columns(
+        pl.col("amount").shift(1).over("symbol").alias("amt_prev"),
+        pl.col("amp20").shift(1).over("symbol").alias("amp_prev"),
+        pl.col("r20").shift(1).over("symbol").alias("r20_prev"),
+    ).select(["symbol", "date", "amt_prev", "amp_prev", "r20_prev"])
+    ev = ev.join(ctx, on=["symbol", "date"], how="inner").filter(
+        (pl.col("amt_prev") >= MIN_AMOUNT) & (pl.col("amp_prev") >= MIN_AMP)
+    )
+    if REQUIRE_DOWN:
+        ev = ev.filter(pl.col("r20_prev") < 0)
+    if ev.height == 0:
+        return []
     ev = ev.with_columns(
         (pl.col("mfe") >= TAKE_PROFIT).alias("win"),
         pl.when(pl.col("mfe") >= TAKE_PROFIT)
@@ -392,7 +437,7 @@ def main() -> None:
 
     daily = load_daily()
     shares = load_shares()
-    calib = load_calibration(states)
+    calib = load_calibration(states, daily)
     print(f"  calibration: n={calib.get('n')} hit={calib.get('hit')} e_net={calib.get('e_net')}")
 
     watch = build_watch(states, daily, shares, calib)
@@ -411,6 +456,9 @@ def main() -> None:
             "take_profit": TAKE_PROFIT,
             "size": 0.5,
             "cost": COST,
+            "min_amount": MIN_AMOUNT,
+            "min_amp": MIN_AMP,
+            "require_down": REQUIRE_DOWN,
             "require_share_positive": False,
             "note": "跌 2~3% 买半仓，自入场价 +1.5% 卖出；份额为正优先，量比不作筛选",
         },

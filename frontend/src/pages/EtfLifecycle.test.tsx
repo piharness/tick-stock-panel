@@ -72,7 +72,8 @@ function gridPayload(): EtfGridDipPayload {
     generated_at: '2026-12-13T16:05:00',
     rule: {
       state: 'bottom_forming', dip_lo: -0.03, dip_hi: -0.02, take_profit: 0.015,
-      size: 0.5, cost: 0.0009, require_share_positive: false, note: '跌 2~3% 买半仓',
+      size: 0.5, cost: 0.0009, min_amount: 2e8, min_amp: 0.02, require_down: true,
+      require_share_positive: false, note: '跌 2~3% 买半仓',
     },
     stats: {
       available: true,
@@ -87,7 +88,7 @@ function gridPayload(): EtfGridDipPayload {
         since: '2026-11-28', age_days: 13, last: 0.877,
         trig_hi: 0.859, trig_lo: 0.851, take_profit: 0.872,
         dist_from_low: 0.06, drawdown: -0.4,
-        share_chg20: 0.0164, vol_ratio: 1.014, amount: 1.2e8,
+        share_chg20: 0.0164, vol_ratio: 1.014, amount: 1.2e8, amp20: 0.042, r20: -0.059,
         theme_hit: 0.7857, theme_n: 56,
       },
       {
@@ -95,7 +96,7 @@ function gridPayload(): EtfGridDipPayload {
         since: '2026-12-01', age_days: 10, last: 1.13,
         trig_hi: 1.107, trig_lo: 1.096, take_profit: 1.124,
         dist_from_low: 0.02, drawdown: -0.35,
-        share_chg20: -0.15, vol_ratio: 0.8, amount: 1.1e8,
+        share_chg20: -0.15, vol_ratio: 0.8, amount: 1.1e8, amp20: 0.031, r20: -0.022,
         theme_hit: null, theme_n: null,
       },
     ],
@@ -220,6 +221,9 @@ it('日内网格：默认只列份额为正，触发区与实测命中率可见'
   expect(host.textContent).toContain('+0.57%')
   // 触发区按「下沿~上沿」展示，且是 accent 的那一列
   expect(host.textContent).toContain('0.851~0.859')
+  // 振幅与 20 日收益两列：门槛在表里看得见
+  expect(host.textContent).toContain('4.2%')
+  expect(host.textContent).toContain('-5.9%')
   // 默认只看份额为正：芯片在、地产（-15%）不在
   expect(host.textContent).toContain('芯片ETF华夏')
   expect(host.textContent).not.toContain('地产ETF华宝')
