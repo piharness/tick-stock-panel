@@ -26,6 +26,12 @@ import polars as pl
 SERIES_DAYS = 500
 STATES: tuple[str, ...] = ("uptrend", "top_forming", "downtrend", "bottom_forming", "range")
 
+#: H2 登记簿的窗口与分诊阈值（全历史 15 波校准，docs/h2-revert-validation-20261213.md）：
+#: 20 日翻回率 ≤15% 低翻回（成立侧 0-10%）、≥57% 高翻回（失败侧 57-91%）、中间不可用。
+H2_HORIZON_DAYS = 20
+H2_CLEAN_MAX = 0.15
+H2_REVERT_MIN = 0.57
+
 #: 事件流的阈值。**只用 2024-09 与 2026-11 两个大底校准过（n=2）**——这不是统计
 #: 结论，是把那两次「真信号抓住、三次假启动过滤」的规则写死，别当成统计上稳健的
 #: 参数去外推。
@@ -205,6 +211,11 @@ def hypotheses(data_dir: Path) -> dict | None:
     H1 落后批次补涨 / H2 早批走坏传导。样本随每波事件自动累积；n 小不是丢弃
     的理由（已充分证明的信息没有溢价），但**证伪条件必须先写好**，读数方向
     每次随数据刷新，页面上永远是「假设（未证实）」不是「信号」。
+
+    2026-12-13 全历史 15 波验证后，H2 升级为「真假启动判别器」：20 日翻回率
+    ≤15% 的 10 波全部是成立/成功侧，≥57% 的 3 波全部失败侧，零误伤——
+    见 docs/h2-revert-validation-20261213.md。已知弱点：低翻回率不保证 60 日
+    不跌（2026-07-29 翻回率 4% 但 fwd60 −6.5%）。
     """
     try:
         ev = pl.read_parquet(Path(data_dir) / "stock_state_events.parquet")
@@ -234,21 +245,24 @@ def hypotheses(data_dir: Path) -> dict | None:
         )["symbol"].to_list())
         if not early:
             continue
-        horizon = first + _td(days=30)
+        # 20 日翻回率：全历史 15 波校准的最佳确认窗（15% 以下低翻回、57% 以上高翻回）。
+        hz = first + _td(days=H2_HORIZON_DAYS)
         reverted = set(ev.filter(
             (pl.col("symbol").is_in(list(early))) & (pl.col("to") == "downtrend")
             & (pl.col("date") > first + _td(days=3))
-            & (pl.col("date") <= horizon)
+            & (pl.col("date") <= hz)
         )["symbol"].to_list())
+        rate = len(reverted) / len(early)
+        kind = "low_revert" if rate <= H2_CLEAN_MAX else ("high_revert" if rate >= H2_REVERT_MIN else "mid")
         d_list = hist["date"].to_list()
         w_idx = max(i for i, d in enumerate(d_list) if d <= first)
         window = hist[w_idx: w_idx + 11]
         drop = (float(window["bf_share"][0]) - float(window["bf_share"].min())) if window.height else None
         h2_rows.append({
             "wave": w["first_date"], "verdict": w["verdict"], "early_n": len(early),
-            "revert_rate": round(len(reverted) / len(early), 3),
+            "revert_rate": round(rate, 3),
+            "kind": kind,
             "bf_drop10": round(drop, 3) if drop is not None else None,
-            "h2_supported": bool(len(reverted) / len(early) > 0.5 and drop is not None and drop >= 0.10),
         })
 
     # ── H1：最近成立波的先发批 vs 落后批（chg_since 随时间自动更新）──

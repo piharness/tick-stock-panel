@@ -1142,7 +1142,7 @@ export interface LifecycleStocksDetail {
   hypotheses?: {
     h1: { anchor: string; early_n: number; late_n: number; early_chg: number; late_chg: number; edge_late_pp: number | null } | null
     h1_refute_rule: string
-    h2_rows: Array<{ wave: string; verdict: string; early_n: number; revert_rate: number; bf_drop10: number | null; h2_supported: boolean }>
+    h2_rows: Array<{ wave: string; verdict: string; early_n: number; revert_rate: number; kind: string; bf_drop10: number | null }>
     h2_refute_rule: string
     as_of: string
   } | null

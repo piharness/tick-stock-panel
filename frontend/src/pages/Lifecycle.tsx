@@ -1089,14 +1089,18 @@ function StocksView() {
               <div className="rounded-card bg-elevated/40 p-3 text-[11px] leading-5">
                 <div className="font-medium text-foreground">H2 早批走坏传导</div>
                 <div className="mt-0.5 text-muted">
-                  先发批次（波首 ±3 日转入）翻回下行比例 &gt;50% → 全市场底部形成占比随后 10 日降 ≥10pp。
+                  先发批次（波首 ±3 日转入）的 20 日翻回率：全历史 15 波校准——≤15% 全部成立侧
+                  （0–10%）、≥57% 全部失败侧（57–91%）、中间带不可用。它比持续性规则多认出
+                  924 行情那种「V 型反转但下行态短暂」的底。
                 </div>
                 {d.hypotheses.h2_rows.map(r => (
                   <div key={r.wave} className="mt-1 font-mono tabular-nums">
-                    {r.wave}（{r.verdict}）：早批 {r.early_n} 只 · 翻回率 {(r.revert_rate * 100).toFixed(0)}% ·
-                    占比随后 {r.bf_drop10 == null ? '—' : `−${(r.bf_drop10 * 100).toFixed(0)}pp`}
-                    <span className={cn('ml-1', r.h2_supported ? 'text-warning' : 'text-muted')}>
-                      {r.h2_supported ? '传导成立' : '无传导'}
+                    {r.wave}（{r.verdict}）：早批 {r.early_n} 只 · 20 日翻回率 {(r.revert_rate * 100).toFixed(0)}%
+                    <span className={cn(
+                      'ml-1',
+                      r.kind === 'high_revert' ? 'text-danger' : r.kind === 'low_revert' ? 'text-accent' : 'text-warning',
+                    )}>
+                      {r.kind === 'high_revert' ? '高翻回（失败侧）' : r.kind === 'low_revert' ? '低翻回（成立侧）' : '中间带（不可用）'}
                     </span>
                   </div>
                 ))}
