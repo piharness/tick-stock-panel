@@ -91,6 +91,7 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     n_day = len(all_dates)
     mat = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
 
+    trans = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
     done = skipped = 0
     for sub in k.partition_by("symbol", as_dict=False):
         if sub.height < MIN_DAYS:
@@ -102,9 +103,16 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
         except (ValueError, IndexError):
             skipped += 1
             continue
+        pts = lc.points
         idx = np.fromiter((date_idx[d] for d in sub["date"].to_list()), dtype=np.int64)
-        st = np.fromiter((STATE_IDS[p.state] for p in lc.points), dtype=np.int64)
+        st = np.fromiter((STATE_IDS[p.state] for p in pts), dtype=np.int64)
         np.add.at(mat, (idx, st), 1)
+        # 转换事件流：相邻两天状态不同的次数，按「转入哪一态」计。
+        # 第 i 天（窗口首日）不算——没有前态。指数见底前，「转入底部形成」先放量；
+        # 见顶前「转入顶部形成」先放量。这是「先发」假设的原始数据。
+        chg = np.nonzero(st[1:] != st[:-1])[0] + 1
+        if chg.size:
+            np.add.at(trans, (idx[chg], st[chg]), 1)
         done += 1
 
     total = mat.sum(axis=1)
@@ -114,6 +122,12 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     out_df = pl.DataFrame(rows).filter(pl.col("n") > 0)
     target = out or (data_dir / "stock_state_history.parquet")
     out_df.write_parquet(target)
+
+    t_rows = {"date": all_dates}
+    for i, s in enumerate(STATE_ORDER):
+        t_rows[f"to_{s}"] = trans[:, i].tolist()
+    t_out = pl.DataFrame(t_rows)
+    t_out.write_parquet(target.parent / "stock_state_transitions.parquet")
 
     last = out_df.row(-1, named=True)
     elapsed = time.time() - t0
