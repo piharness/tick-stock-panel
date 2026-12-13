@@ -1080,7 +1080,8 @@ function StocksView() {
                 </div>
                 <div className="mt-1 font-mono tabular-nums">
                   先发批自转入 {signed(d.hypotheses.h1.early_chg)} · 落后批 {signed(d.hypotheses.h1.late_chg)} ·
-                  落后领先 <span className="text-foreground">{d.hypotheses.h1.edge_late_pp ?? '—'}pp</span>
+                  落后领先 <span className="text-foreground">{d.hypotheses.h1.edge_late_pp == null ? '—' : `${d.hypotheses.h1.edge_late_pp >= 0 ? '+' : ''}${d.hypotheses.h1.edge_late_pp}pp`}</span>
+                  {d.hypotheses.h1.stale && <Badge tone="warn" variant="soft">锚点过期</Badge>}
                 </div>
                 <div className="mt-1 text-[10px] text-muted">证伪条件：{d.hypotheses.h1_refute_rule}</div>
               </div>

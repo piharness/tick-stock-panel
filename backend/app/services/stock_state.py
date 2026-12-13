@@ -205,7 +205,29 @@ def stock_trail(data_dir: Path, symbol: str) -> dict | None:
     }
 
 
+_HYPO_CACHE: dict[str, tuple[str, dict | None]] = {}
+
+
+def _hypo_stamp(data_dir: Path) -> str | None:
+    stamps = []
+    for name in ("stock_state_events.parquet", "stock_state_transitions.parquet",
+                 "stock_state_history.parquet", "stock_state_progress.parquet"):
+        f = Path(data_dir) / name
+        try:
+            st = f.stat()
+        except OSError:
+            return None
+        stamps.append(f"{st.st_mtime_ns}|{st.st_size}")
+    return "|".join(stamps)
+
+
 def hypotheses(data_dir: Path) -> dict | None:
+    stamp = _hypo_stamp(data_dir)
+    if stamp is None:
+        return None
+    hit = _HYPO_CACHE.get(str(data_dir))
+    if hit and hit[0] == stamp:
+        return hit[1]
     """两个活动假设的当前读数 —— 未证实的潜在 alpha，登记跟踪而非丢弃。
 
     H1 落后批次补涨 / H2 早批走坏传导。样本随每波事件自动累积；n 小不是丢弃
@@ -287,15 +309,20 @@ def hypotheses(data_dir: Path) -> dict | None:
                 "early_n": early.height, "late_n": late.height,
                 "early_chg": round(me, 4), "late_chg": round(ml, 4),
                 "edge_late_pp": round((ml - me) * 100, 1),
+                # 锚点距今 >60 天时，「后 20 日内转入」的窗口语义已经漂移——
+                # 读数仍是事实，但它不再是那个假设的检验。
+                "stale": bool((hist["date"][-1] - anchor).days > 60),
             }
 
-    return {
+    out = {
         "h1": h1,
         "h1_refute_rule": "连续 3 个成立事件中，落后批 40 日收益 ≤ 先发批 → 证伪",
         "h2_rows": h2_rows,
         "h2_refute_rule": "早批翻回率 >50% 但全市场占比随后不降（早批只是自己弱，无传导）→ 证伪",
         "as_of": str(hist["date"][-1]),
     }
+    _HYPO_CACHE[str(data_dir)] = (stamp, out)
+    return out
 
 
 def snapshot(data_dir: Path) -> dict | None:
@@ -351,10 +378,17 @@ def snapshot(data_dir: Path) -> dict | None:
         prog_asof = None
 
     latest_event = events[-1] if events else None
+    # H2 通道（20 日翻回率）：与持续性规则并联的第二确认通道——
+    # 任一「成立」即成立、任一「失败」即失败。判定存储里 verdict 仍是
+    # 持续性口径（历史一致），并联在显示层做。
+    h2_latest = None
+    if h2_rows := (hypotheses(data_dir) or {}).get("h2_rows"):
+        h2_latest = h2_rows[-1]
     return {
         "as_of": str(last["date"]),
         "n": int(last["n"]),
         "shares": {s: last[s] for s in STATES},
+        "event_h2": h2_latest,
         "series": [
             {
                 "date": str(r["date"]),

@@ -5,11 +5,15 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Query, Request
 
 from app.services import lifecycle_signals, market_lifecycle, stock_state
 
 router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
+_stocks_cache: dict[str, tuple[str, dict]] = {}
+_stocks_cache: dict[str, tuple[str, dict]] = {}
 
 
 @router.get("/stocks")
@@ -22,10 +26,21 @@ def stocks(
     低吸/避风险的判断是读者的——「落后批次补涨」只有 4 个批次样本的弱支持。
     """
     data_dir = request.app.state.repo.store.data_dir
+    # 按 progress 文件的 stat 缓存：1MB 响应 + 三文件聚合不值得每次重算。
+    f = Path(data_dir) / "stock_state_progress.parquet"
+    try:
+        st = f.stat()
+        stamp = f"{st.st_mtime_ns}|{st.st_size}"
+    except OSError:
+        stamp = ""
+    hit = _stocks_cache.get(str(data_dir))
+    if hit and hit[0] == stamp:
+        return hit[1]
     out = stock_state.stocks_detail(data_dir)
     if out is None:
         return {"available": False,
                 "reason": "stock_state_progress.parquet 缺失或还没跑过（reconciler 18:30 兜底）"}
+    _stocks_cache[str(data_dir)] = (stamp, out)
     return out
 
 

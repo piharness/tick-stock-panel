@@ -121,6 +121,7 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     trans = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
     prog_rows: list[dict] = []
     ev_rows: list[dict] = []
+    sub_all_last = None
     done = skipped = 0
     for sub in k.partition_by("symbol", as_dict=False):
         if sub.height < MIN_DAYS:
@@ -200,6 +201,7 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
 
     total = mat.sum(axis=1)
     # 等权基准：与分布同一个分母（当日有过门槛数据的股票）的复权日收益均值。
+    sub_all_last = k["date"].max()
     ew = (
         k.drop_nulls("ret")
         .group_by("date")
@@ -226,6 +228,14 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     ev_df.write_parquet(target.parent / "stock_state_events.parquet")
 
     prog_df = pl.DataFrame(prog_rows).sort("gap_pp", nulls_last=True)
+    # 只保留产出当日有数据的行：停牌股的 state/gap 是它最后交易日（可能是一个月前）
+    # 的快照，混进今天的谱 = 把旧数据当新数据。过滤后分母与分布的 n 天然一致。
+    last_day = str(sub_all_last) if sub_all_last else None
+    if last_day:
+        before = prog_df.height
+        prog_df = prog_df.filter(pl.col("as_of") == last_day)
+        if before != prog_df.height:
+            print(f"progress 过滤非当日快照: {before} → {prog_df.height}")
     # 行业/名称 join 进明细文件（读层不再三表联合， join 是预计算的一部分）
     try:
         hy = pl.read_parquet(data_dir / "ext_data" / "ext_hy_ths" / "part.parquet",

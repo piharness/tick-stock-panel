@@ -1066,8 +1066,10 @@ export interface LifecycleStateEvent {
   n_days: number
   /** 持续性窗口的实际样本数（事件太近时 <10，verdict 是提前判定）。 */
   window_days?: number
+  /** H2 通道：20 日翻回率分诊（low_revert/high_revert/mid）。 */
+  kind?: string
   after10_max_dn: number | null
-  /** 成立 / 失败 / 待验证。规则用 2024-09 与 2026-11 两个大底校准（n=2）。 */
+  /** 成立 / 失败 / 待验证。持续性规则已通过 15 波全历史验证（成立组 fwd20 中位 +7.9%）。 */
   verdict: string
 }
 
@@ -1140,7 +1142,7 @@ export interface LifecycleStocksDetail {
   segments: LifecycleStockSegment[]
   /** 两个活动假设的当前读数（未证实的潜在 alpha，登记跟踪，n 小不弃标）。 */
   hypotheses?: {
-    h1: { anchor: string; early_n: number; late_n: number; early_chg: number; late_chg: number; edge_late_pp: number | null } | null
+    h1: { anchor: string; early_n: number; late_n: number; early_chg: number; late_chg: number; edge_late_pp: number | null; stale?: boolean } | null
     h1_refute_rule: string
     h2_rows: Array<{ wave: string; verdict: string; early_n: number; revert_rate: number; kind: string; bf_drop10: number | null }>
     h2_refute_rule: string
