@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import polars as pl
@@ -54,6 +55,9 @@ def _events(t_df: pl.DataFrame) -> list[dict]:
     for w in waves:
         peak_i = max(w, key=lambda i: bf[i])
         after = dn[w[0] + 1 : w[0] + 11]
+        # 窗口未满（事件太近）时 verdict 是「用可用样本的提前判定」：
+        # 12/11 看一个 11/27 的事件只有 9/10 日——明天再崩一天结论就可能翻。
+        # verdict 不改语义，但把实际样本数带出去，前端如实标「窗口 n/10」。
         mx = max(after) if after else None
         if mx is None:
             verdict = "待验证"
@@ -67,6 +71,7 @@ def _events(t_df: pl.DataFrame) -> list[dict]:
             "date": str(dates[peak_i]),
             "peak": int(bf[peak_i]),
             "n_days": len(w),
+            "window_days": len(after),
             "after10_max_dn": mx,
             "verdict": verdict,
         })
@@ -124,10 +129,24 @@ def snapshot(data_dir: Path) -> dict | None:
 
     prog = None
     ladder = None
+    prog_asof = None
     try:
         prog = pl.read_parquet(Path(data_dir) / "stock_state_progress.parquet")
-        ladder = _ladder(prog)
-        prog_asof = str(with_sh["date"][-1])
+        # 三份文件是同一次重放的产出，但 reconciler 中途失败可能只写了一半。
+        # progress 现在自带 as_of（产出当日），与分布末日不一致 = 混合口径，
+        # 谱整体降级而不是拿「半新半旧」的占比当真。
+        prog_asof = str(prog["as_of"][0]) if "as_of" in prog.columns and prog.height else None
+        hist_asof = str(with_sh["date"][-1])
+        if prog_asof != hist_asof:
+            logger = logging.getLogger(__name__)
+            logger.warning(
+                "stock_state 三文件口径不一致：progress as_of=%s vs 分布 as_of=%s，谱降级",
+                prog_asof, hist_asof,
+            )
+            prog = None
+            prog_asof = None
+        else:
+            ladder = _ladder(prog)
     except (OSError, pl.exceptions.PolarsError):
         prog_asof = None
 

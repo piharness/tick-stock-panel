@@ -881,7 +881,7 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
               const peakAt = ser.find(x => x.downtrend === peakDn)?.date
               const monthAgo = ser.length >= 22 ? ser[ser.length - 22].bottom_forming : null
               const curBf = cur.bottom_forming ?? 0
-              return `一半以上的股票（${pct(curBf, 0)}）已进入底部形成——各自见底后反弹 ≥${Math.round(d.threshold * 100 / 2)}% 触发。` +
+              return `一半以上的股票（${pct(curBf, 0)}）已进入底部形成——各自见底后反弹 ≥${Math.round((d.band_up ?? 0.1) * 100)}% 触发。` +
                 (peakAt != null ? `本页窗口内最多 ${pct(peakDn, 0)} 的股票同时在跌（${peakAt}）；` : '') +
                 (monthAgo != null ? `一个月前这个数字是 ${pct(monthAgo, 0)}。` : '') +
                 `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。`
@@ -917,10 +917,14 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
               <span className="font-mono tabular-nums text-foreground">{d.stock_state.event.peak} 只</span>
               <span className="text-muted">此后 10 日转入下行最多</span>
               <span className="font-mono tabular-nums text-foreground">{d.stock_state.event.after10_max_dn ?? '—'} 只</span>
+              <span className="font-mono tabular-nums text-muted">
+                （持续窗口 {d.stock_state.event.window_days ?? '—'}/10）
+              </span>
               <Badge tone={VERDICT_TONE[d.stock_state.event.verdict] ?? 'warn'} variant="soft">{d.stock_state.event.verdict}</Badge>
               <span className="text-[10px] text-muted">
-                规则 = 放量 ≥200 只且其后 10 日转入下行 &lt;100（成立）/ ≥300（失败）；只有 2024-09 与
-                2026-11 两个大底校准过（n=2），11/05、11/11 两次假启动都被过滤——别当统计上稳健的参数用。
+                规则 = 放量 ≥200 只且其后 10 日转入下行 &lt;100（成立）/ ≥300（失败）。全历史 15 波验证：
+                成立组 20 日后中位 +7.9%（基线 +0.9%）、失败组 3/3 全负；11/05、11/11 两次假启动都被过滤。
+                有效期 ~20 个交易日，60 日衰减到基线——不是趋势判据。
               </span>
             </div>
           )}
@@ -977,7 +981,10 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
                   <div className="font-medium text-foreground">{s.label}</div>
                   <div className="mt-0.5 text-[10px] leading-4 text-muted">{s.note}</div>
                 </td>
-                <td className="py-2 pr-2 font-mono tabular-nums text-muted">{sigTarget(s)}</td>
+                <td className="py-2 pr-2">
+                <div className="font-mono tabular-nums text-muted">{sigTarget(s)}</div>
+                <div className="mt-0.5 text-[10px] leading-4 text-muted">{s.rule}</div>
+              </td>
                 <td className="py-2 pr-2 text-right font-mono tabular-nums text-foreground">{sigValue(s)}</td>
                 <td className="py-2 pr-2 text-right font-mono tabular-nums text-muted">{sigGap(s)}</td>
                 <td className="py-2 text-right">

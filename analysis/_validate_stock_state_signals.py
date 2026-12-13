@@ -41,20 +41,19 @@ HORIZONS = (20, 60)
 
 
 def load_ew_index() -> pd.Series:
-    """等权指数：regime_breadth（2005 起，到 11-27）+ enriched 中位收益补 12 月。"""
-    b = pl.read_parquet(ROOT / "data/regime_breadth/part.parquet", columns=["date", "ew_index"])
-    b = b.to_pandas()
-    b["date"] = pd.to_datetime(b["date"])
-    b = b.dropna().sort_values("date").set_index("date")["ew_index"]
-    q = pl.read_parquet(ROOT / "data/_tmp_2026_k.parquet", columns=["date", "change_pct"]).to_pandas()
-    q["date"] = pd.to_datetime(q["date"])
-    dec = q[q["date"] > pd.Timestamp("2026-11-27")].groupby("date")["change_pct"].median().sort_index()
-    last = float(b.iloc[-1])
-    extra = {}
-    for d, r in dec.items():
-        last *= (1 + r)
-        extra[d] = last
-    return pd.concat([b, pd.Series(extra, name="ew_index")]).sort_index()
+    """等权指数：直接用 stock_state_history 的 ew_ret 累乘。
+
+    曾用 regime_breadth 的 ew_index（停在 11-27 的研究产物）+ enriched 中位数补
+    12 月——那是口径事故：ew_index 是均值累乘，中位数与它每天差 0.27pp。现在
+    等权与分布同源（同一批复权序列、同一个过门槛分母），reconciler 更新时自动跟。
+    """
+    h = pl.read_parquet(
+        ROOT / "data/stock_state_history.parquet", columns=["date", "ew_ret"]
+    ).to_pandas()
+    h["date"] = pd.to_datetime(h["date"])
+    h = h.dropna(subset=["ew_ret"]).sort_values("date")
+    idx = (1 + h["ew_ret"]).cumprod()
+    return pd.Series(idx.values, index=pd.DatetimeIndex(h["date"]), name="ew_index")
 
 
 def fwd_stats(ew: pd.Series, cond_dates: list[pd.Timestamp], label: str, whole: pd.Series) -> dict:

@@ -27,6 +27,10 @@
 - `data/stock_state_transitions.parquet`：date × 每日「转入各态」的只数。
   底部形成放量 + 后续转入下行归零 = 个股层的底部确认（用 2024-09 与
   2026-11 两个大底校准过：真信号两次都被抓住，三次假启动都被过滤）。
+- `stock_state_history.parquet` 同时携带 `ew_ret/ew_n`：**等权基准与本分布同源**——
+  同一批复权序列、同一个「过门槛」分母。曾用 regime_breadth 的 ew_index（停在 11-27
+  的研究产物）+ enriched 中位数补 12 月，那是口径事故：ew_index 是**均值**累乘，
+  中位数与它每天差 0.27pp、8 天能把 fwd20 挪动 1-2pp。等权代理必须与分母同源。
 - `data/stock_state_progress.parquet`：symbol × 当前状态 × 距下次状态转换
   还差几个百分点（gap_pp）。聚合成分段横条就是「出清进度谱」——把离散的
   五态细化一格：一样是底部形成，「距上行确认还差 2pp」和「还差 20pp」
@@ -84,8 +88,19 @@ def _load_adj_closed(data_dir: Path) -> pl.DataFrame:
         .with_columns(pl.col("ex_factor").cum_prod().over("symbol").alias("cumf"))
         .with_columns((pl.col("close") * pl.col("cumf")).alias("adj_close"))
         .filter(pl.col("adj_close") > 0)
+        # 停牌跨段保护：与上一个交易日间隔 >15 个自然日的收益置空（复牌跳空不是日收益，
+        # regime_breadth 同款处理——只是这里按复权序列算）。
+        .with_columns([
+            # Date.diff() 返回 Duration[μs]：cast(Int64) 得到的还是**微秒数**（3.4e11），
+            # 与 15 比较仍然恒真——第一版 cast 补丁因此无效。必须 dt.total_days()。
+            pl.col("date").diff().over("symbol").dt.total_days().alias("_gap_days"),
+            (pl.col("adj_close") / pl.col("adj_close").shift(1).over("symbol") - 1).alias("ret"),
+        ])
+        # then(None) 必须显式 dtype，否则整列被推断成 Null 类型——第一版这里让 773 天的
+        # ret 全部变 null（polars 的 when/then/otherwise 不做类型提升）。
+        .with_columns(pl.when(pl.col("_gap_days") > 15).then(pl.lit(None, dtype=pl.Float64)).otherwise(pl.col("ret")).alias("ret"))
     )
-    return k.select(["symbol", "date", "adj_close"])
+    return k.select(["symbol", "date", "adj_close", "ret"])
 
 
 def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
@@ -143,13 +158,24 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
             "state": st_name,
             "gap_pp": round(gap, 2) if gap is not None else None,
             "since": str(sub["date"][last_pt.since_index]),
+            "as_of": str(sub["date"][-1]),
         })
         done += 1
 
     total = mat.sum(axis=1)
+    # 等权基准：与分布同一个分母（当日有过门槛数据的股票）的复权日收益均值。
+    ew = (
+        k.drop_nulls("ret")
+        .group_by("date")
+        .agg([pl.col("ret").mean().alias("ew_ret"), pl.len().alias("ew_n")])
+        .sort("date")
+    )
+    ew_map = {r["date"]: (r["ew_ret"], r["ew_n"]) for r in ew.iter_rows(named=True)}
     rows = {"date": all_dates, "n": total.tolist()}
     for i, s in enumerate(STATE_ORDER):
         rows[s] = mat[:, i].tolist()
+    rows["ew_ret"] = [ew_map.get(d, (None, None))[0] for d in all_dates]
+    rows["ew_n"] = [ew_map.get(d, (None, None))[1] for d in all_dates]
     out_df = pl.DataFrame(rows).filter(pl.col("n") > 0)
     target = out or (data_dir / "stock_state_history.parquet")
     out_df.write_parquet(target)

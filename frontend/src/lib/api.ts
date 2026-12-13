@@ -1064,6 +1064,8 @@ export interface LifecycleStateEvent {
   date: string
   peak: number
   n_days: number
+  /** 持续性窗口的实际样本数（事件太近时 <10，verdict 是提前判定）。 */
+  window_days?: number
   after10_max_dn: number | null
   /** 成立 / 失败 / 待验证。规则用 2024-09 与 2026-11 两个大底校准（n=2）。 */
   verdict: string

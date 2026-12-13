@@ -101,6 +101,8 @@ def get_etf_grid_dip(request: Request) -> dict:
     # gate 动态合并：它是判断的一部分，但数据源与 latest.json 不同步（见上）。
     try:
         data["gate"] = _grid_gate(_root(request))
-    except Exception:  # noqa: BLE001 — 闸门算不出来时页面降级，不报 500
+    except Exception as exc:  # noqa: BLE001 — 闸门算不出来时页面降级，不报 500，但必须留痕
+        import logging
+        logging.getLogger(__name__).warning("etf-grid-dip gate 计算失败: %s", exc)
         data["gate"] = None
     return data
