@@ -29,6 +29,7 @@ import {
   type EtfLifecycleItem,
   type EtfLifecyclePayload,
   type EtfLifecycleIndexState,
+  type EtfGridDipPayload,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
@@ -42,10 +43,11 @@ const TABS = [
   { key: 'bottom', label: '距底部', note: '谁离底部最近' },
   { key: 'all', label: '状态全景', note: '五态分布' },
   { key: 'proof', label: '止盈证据', note: '五态 × 阈值' },
+  { key: 'grid', label: '日内网格', note: '跌2~3%买 · +1.5%卖' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-const TAB_HASHES: Record<string, TabKey> = { bottom: 'bottom', all: 'all', proof: 'proof' }
+const TAB_HASHES: Record<string, TabKey> = { bottom: 'bottom', all: 'all', proof: 'proof', grid: 'grid' }
 function tabFromHash(): TabKey {
   const h = window.location.hash.replace(/^#/, '')
   return TAB_HASHES[h] ?? 'bottom'
@@ -304,9 +306,234 @@ function Empty({ text }: { text: string }) {
   return <div className="px-3 py-10 text-center text-[11px] text-secondary">{text}</div>
 }
 
+/* ---------------------------------------------------------------- 日内网格 */
+const GRID_TEXT =
+  '只在「底部形成」的股票型 ETF 上做：盘中跌到昨收 −2%~−3% 买半仓，自入场价 +1.5% 卖出；跌超 −3% 不做，前一日刚触发过也不加。'
+
+function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
+  const [onlyShare, setOnlyShare] = useState(true)
+  if (loading) {
+    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取网格读数…
+    </div>
+  }
+  if (!data) {
+    return <Callout tone="warn" title="还没有网格读数">
+      先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_grid_dip.py</code>，
+      它会把可挂单清单与实测写到 <code className="font-mono text-[11px]">data/etf_grid_dip/latest.json</code>。
+    </Callout>
+  }
+
+  const st = data.stats
+  const rows = onlyShare ? data.watch.filter(w => (w.share_chg20 ?? -1) > 0) : data.watch
+  const pct = (v?: number | null, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
+  const exp = (v?: number | null) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`)
+  const themes = Object.entries(st.by_theme ?? {}).sort((a, b) => b[1].n - a[1].n)
+
+  return (
+    <div className="space-y-5">
+      <Callout tone="accent" title="跌 2~3% 买半仓 · 自入场价 +1.5% 卖出">
+        {GRID_TEXT}
+      </Callout>
+
+      <div className="rounded-card border border-border bg-surface/70 p-3">
+        <StatStrip
+          cols={4}
+          divider
+          items={[
+            {
+              label: '可挂单 / 全部底部形成',
+              value: <span className="font-mono tabular-nums">{rows.length}{onlyShare ? ` / ${data.watch.length}` : ''}</span>,
+              sub: onlyShare ? '只看份额 20 日为正' : '含净赎回',
+            },
+            {
+              label: `样本 · ${st.window ? `${st.window[0]}~${st.window[1]}` : '未校准'}`,
+              value: <span className="font-mono tabular-nums">{st.n ?? '—'}</span>,
+              sub: st.available ? '同一个窄格子' : (st.reason ?? '5min 数据缺失'),
+            },
+            {
+              label: '命中率',
+              value: <span className="font-mono tabular-nums">{pct(st.hit)}</span>,
+              sub: '自入场价到 +1.5%',
+            },
+            {
+              label: '单次期望（扣 9bp）',
+              value: <span className="font-mono tabular-nums">{exp(st.e_net)}</span>,
+              sub: `MAE p10 ${pct(st.mae_p10)}`,
+            },
+          ]}
+        />
+      </div>
+
+      <Panel
+        title="明日触发价"
+        hint={<span className="font-mono">{rows.length} 只</span>}
+        flush
+        className="overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <Segmented
+            items={[{ key: 'pos', label: '份额为正' }, { key: 'all', label: '全部' }]}
+            value={onlyShare ? 'pos' : 'all'}
+            onChange={v => setOnlyShare(v === 'pos')}
+            size="sm"
+          />
+          <span className="text-[10px] text-secondary">
+            触发价 = 收盘 ×（1−3%）~（1−2%）；止盈 = 触发上沿 × 1.015
+          </span>
+        </div>
+        {rows.length ? (
+          <div className="max-h-[30rem] overflow-auto">
+            <table className="w-full border-collapse text-[11px]">
+              <thead className="sticky top-0 z-10 bg-surface">
+                <tr className="border-b border-border">
+                  {[
+                    ['名称', 'left'], ['主题', 'left'], ['现价', 'right'], ['触发区', 'right'],
+                    ['止盈', 'right'], ['份额20日', 'right'], ['量比', 'right'],
+                    ['距低点', 'right'], ['主题命中', 'right'],
+                  ].map(([h, al]) => (
+                    <th
+                      key={h}
+                      className={cn(
+                        'px-3 py-1.5 text-[10px] font-normal uppercase tracking-wider text-secondary',
+                        al === 'right' ? 'text-right' : 'text-left',
+                      )}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(w => (
+                  <tr key={w.symbol} className="border-b border-border/50 transition-colors hover:bg-elevated">
+                    <td className="px-3 py-1.5">
+                      <div className="max-w-[10rem] truncate">{w.name ?? w.symbol}</div>
+                      <div className="font-mono text-[10px] tabular-nums text-secondary">{w.symbol}</div>
+                    </td>
+                    <td className="px-3 py-1.5 text-secondary">{w.theme ?? '—'}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(w.last)}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-accent">
+                      {price(w.trig_lo)}~{price(w.trig_hi)}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(w.take_profit)}</td>
+                    <td
+                      className={cn(
+                        'px-3 py-1.5 text-right font-mono tabular-nums',
+                        (w.share_chg20 ?? 0) > 0 ? 'text-accent' : 'text-secondary',
+                      )}
+                    >
+                      {signed(w.share_chg20)}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {w.vol_ratio == null ? '—' : w.vol_ratio.toFixed(2)}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {signed(w.dist_from_low)}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {w.theme_hit == null ? '样本不足' : `${pct(w.theme_hit)} · ${w.theme_n}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <Empty text="这一档今天没有可挂单的标的" />}
+      </Panel>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="最近触发与结果" hint={<span className="font-mono">{data.recent.length} 条</span>} flush>
+          {data.recent.length ? (
+            <div className="max-h-[22rem] overflow-auto">
+              <table className="w-full border-collapse text-[11px]">
+                <thead className="sticky top-0 z-10 bg-surface">
+                  <tr className="border-b border-border">
+                    {['日期', '标的', '入场', '出场', '收益', '结果'].map((h, i) => (
+                      <th
+                        key={h}
+                        className={cn(
+                          'px-3 py-1.5 text-[10px] font-normal uppercase tracking-wider text-secondary',
+                          i >= 2 ? 'text-right' : 'text-left',
+                        )}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.recent.map(r => (
+                    <tr key={`${r.date}-${r.symbol}`} className="border-b border-border/50">
+                      <td className="px-3 py-1.5 font-mono tabular-nums text-secondary">{r.date.slice(5)}</td>
+                      <td className="max-w-[9rem] truncate px-3 py-1.5">{r.name ?? r.symbol}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(r.entry)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(r.exit)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums">{signed(r.ret, 2)}</td>
+                      <td className={cn('px-3 py-1.5 text-right', r.win ? 'text-accent' : 'text-secondary')}>
+                        {r.win ? '止盈' : '未达'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <Empty text="近 12 个交易日没有触发" />}
+        </Panel>
+
+        <Panel title="主题命中率" hint={<span className="text-[10px] text-secondary">样本 ≥40 才列</span>} flush>
+          {themes.length ? (
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr className="border-b border-border">
+                  {['主题', '样本', '命中', '单次期望'].map((h, i) => (
+                    <th
+                      key={h}
+                      className={cn(
+                        'px-3 py-1.5 text-[10px] font-normal uppercase tracking-wider text-secondary',
+                        i > 0 ? 'text-right' : 'text-left',
+                      )}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {themes.map(([name, v]) => (
+                  <tr key={name} className="border-b border-border/50">
+                    <td className="px-3 py-1.5">{name}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">{v.n}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{pct(v.hit)}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{exp(v.e_net)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <Empty text="主题样本都不足 40，只给全口径" />}
+        </Panel>
+      </div>
+
+      <Callout tone="warn" title="口径与不要越界的地方">
+        <ul className="mt-1 list-disc space-y-1 pl-4">
+          {data.caveats.map(c => <li key={c}>{c}</li>)}
+        </ul>
+      </Callout>
+    </div>
+  )
+}
+
+
 export function EtfLifecycle() {
   const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
   const [tab, setTab] = useState<TabKey>(tabFromHash)
+  const grid = useQuery({
+    queryKey: ['etf-grid-dip'],
+    queryFn: api.etfGridDip,
+    staleTime: 60_000,
+    enabled: tab === 'grid',
+    retry: false,
+  })
   const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
   /** 流动性下限（元）。0 = 不过滤。只作用于距底部这个交易视图；状态全景保持结构全集。 */
   const [liq, setLiq] = useState(5e7)
@@ -590,6 +817,8 @@ export function EtfLifecycle() {
             </ul>
           </div>
         )}
+
+        {tab === 'grid' && <GridDipView data={grid.data} loading={grid.isLoading} />}
       </div>
 
       <StockPreviewDialog

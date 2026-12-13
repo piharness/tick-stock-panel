@@ -4790,6 +4790,8 @@ export const api = {
   etfIntraday: () => request<EtfIntradayPayload>('/api/etf-intraday', { quiet: true }),
   /** 股票型 ETF 生命周期快照：状态、距底部、五态止盈实测（analysis/etf_lifecycle.py 产出）。 */
   etfLifecycle: () => request<EtfLifecyclePayload>('/api/etf-lifecycle', { quiet: true }),
+  /** ETF 日内网格：底部形成 + 跌 2~3% 买半仓、+1.5% 卖 的触发价与实测（analysis/etf_grid_dip.py 产出）。 */
+  etfGridDip: () => request<EtfGridDipPayload>('/api/etf-grid-dip', { quiet: true }),
   etfIntradayHoldings: () => request<EtfHoldingsPayload>('/api/etf-intraday/holdings', { quiet: true }),
   etfIntradayPrereg: () => request<EtfIntradayPrereg>('/api/etf-intraday/prereg', { quiet: true }),
   etfIntradayVol: () => request<EtfIvVol>('/api/etf-intraday/vol', { quiet: true }),
@@ -8848,6 +8850,78 @@ export interface EtfLifecyclePayload {
   /** 相对强弱基准：上证近 60 交易日收益 */
   benchmark: { symbol: string; window: string; ret_60d: number | null }
   items: EtfLifecycleItem[]
+  caveats: string[]
+}
+
+export interface EtfGridDipWatch {
+  symbol: string
+  name: string | null
+  theme: string | null
+  category: 'broad' | 'sector' | null
+  since: string | null
+  age_days: number | null
+  last: number
+  /** 触发上沿 = 收盘 × (1 − 2%)；跌到这里可以先买第一笔 */
+  trig_hi: number
+  /** 触发下沿 = 收盘 × (1 − 3%)；跌破它不做 */
+  trig_lo: number
+  /** 入场后的止盈价 = 触发上沿 × (1 + 1.5%) */
+  take_profit: number
+  dist_from_low: number | null
+  drawdown: number | null
+  /** 份额 20 日变化：>0 = 净申购（真出清），<0 = 净赎回 */
+  share_chg20: number | null
+  /** 20/60 量比：只做参考，不作筛选（实测叠加它会把命中率打下来） */
+  vol_ratio: number | null
+  amount: number | null
+  /** 该主题在本口径下的历史命中率；样本 <40 时为 null */
+  theme_hit: number | null
+  theme_n: number | null
+}
+
+export interface EtfGridDipRecent {
+  date: string
+  symbol: string
+  name: string | null
+  theme: string | null
+  entry: number
+  exit: number
+  ret: number
+  win: boolean
+  mae: number
+}
+
+export interface EtfGridDipStats {
+  available: boolean
+  window?: [string, string] | null
+  n?: number
+  hit?: number
+  e_raw?: number
+  /** 扣 9bp 后的单次期望 */
+  e_net?: number
+  mae_med?: number
+  mae_p10?: number
+  by_theme?: Record<string, { n: number; hit: number; e_net: number; mae_med: number }>
+  generated_at?: string
+  reason?: string
+}
+
+export interface EtfGridDipPayload {
+  as_of: string
+  generated_at: string
+  rule: {
+    state: string
+    dip_lo: number
+    dip_hi: number
+    take_profit: number
+    size: number
+    cost: number
+    require_share_positive: boolean
+    note: string
+  }
+  stats: EtfGridDipStats
+  watch: EtfGridDipWatch[]
+  recent: EtfGridDipRecent[]
   caveats: string[]
 }
 

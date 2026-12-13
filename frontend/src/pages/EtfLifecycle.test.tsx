@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EtfLifecycle } from './EtfLifecycle'
-import type { EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
+import type { EtfGridDipPayload, EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
 
 function item(
   symbol: string, name: string, dist: number, state = 'bottom_forming',
@@ -66,9 +66,54 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
   }
 }
 
+function gridPayload(): EtfGridDipPayload {
+  return {
+    as_of: '2026-12-11',
+    generated_at: '2026-12-13T16:05:00',
+    rule: {
+      state: 'bottom_forming', dip_lo: -0.03, dip_hi: -0.02, take_profit: 0.015,
+      size: 0.5, cost: 0.0009, require_share_positive: false, note: '跌 2~3% 买半仓',
+    },
+    stats: {
+      available: true,
+      window: ['2026-05-06', '2026-12-11'],
+      n: 1270, hit: 0.4591, e_raw: 0.0066, e_net: 0.0057,
+      mae_med: -0.01, mae_p10: -0.0287,
+      by_theme: { 芯片: { n: 56, hit: 0.7857, e_net: 0.0104, mae_med: -0.016 } },
+    },
+    watch: [
+      {
+        symbol: '159995.SZ', name: '芯片ETF华夏', theme: '芯片', category: 'sector',
+        since: '2026-11-28', age_days: 13, last: 0.877,
+        trig_hi: 0.859, trig_lo: 0.851, take_profit: 0.872,
+        dist_from_low: 0.06, drawdown: -0.4,
+        share_chg20: 0.0164, vol_ratio: 1.014, amount: 1.2e8,
+        theme_hit: 0.7857, theme_n: 56,
+      },
+      {
+        symbol: '512200.SH', name: '地产ETF华宝', theme: '地产', category: 'sector',
+        since: '2026-12-01', age_days: 10, last: 1.13,
+        trig_hi: 1.107, trig_lo: 1.096, take_profit: 1.124,
+        dist_from_low: 0.02, drawdown: -0.35,
+        share_chg20: -0.15, vol_ratio: 0.8, amount: 1.1e8,
+        theme_hit: null, theme_n: null,
+      },
+    ],
+    recent: [{
+      date: '2026-12-11', symbol: '159306.SZ', name: '汽车零部件ETF平安',
+      theme: '汽车零部件', entry: 1.004, exit: 1.02, ret: 0.015, win: true, mae: -0.0215,
+    }],
+    caveats: ['日内事件级统计，不是年化收益'],
+  }
+}
+
 let mockPayload: EtfLifecyclePayload | null = payload()
+let mockGrid: EtfGridDipPayload | null = gridPayload()
 vi.mock('@/lib/api', () => ({
-  api: { etfLifecycle: async () => mockPayload ?? payload() },
+  api: {
+    etfLifecycle: async () => mockPayload ?? payload(),
+    etfGridDip: async () => mockGrid ?? gridPayload(),
+  },
 }))
 
 // 详情弹窗是 lazy + echarts 重链，测试里换成可观察的替身，只验证「点了谁」。
@@ -99,6 +144,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   mockPayload = payload()
+  mockGrid = gridPayload()
 })
 
 it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', async () => {
@@ -158,4 +204,29 @@ it('重仓股可点，打开的是个股 symbol', async () => {
   expect(stock).toBeTruthy()
   await act(async () => { (stock as HTMLElement).click() })
   expect(host.querySelector('[data-testid="preview"]')?.getAttribute('data-symbol')).toBe('601899.SH')
+})
+
+it('日内网格：默认只列份额为正，触发区与实测命中率可见', async () => {
+  await render()
+  const tabBtn = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '日内网格') as HTMLElement
+  expect(tabBtn).toBeTruthy()
+  await act(async () => { tabBtn.click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+
+  // 统计：n=1270、命中 45.9%、单次期望 +0.57%
+  expect(host.textContent).toContain('1270')
+  expect(host.textContent).toContain('45.9%')
+  expect(host.textContent).toContain('+0.57%')
+  // 触发区按「下沿~上沿」展示，且是 accent 的那一列
+  expect(host.textContent).toContain('0.851~0.859')
+  // 默认只看份额为正：芯片在、地产（-15%）不在
+  expect(host.textContent).toContain('芯片ETF华夏')
+  expect(host.textContent).not.toContain('地产ETF华宝')
+
+  const all = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '全部' && b.closest('th') === null) as HTMLElement
+  await act(async () => { all.click() })
+  expect(host.textContent).toContain('地产ETF华宝')
+  expect(host.textContent).toContain('样本不足')
 })

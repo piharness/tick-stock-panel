@@ -2987,6 +2987,102 @@ def _etf_5min_fill_reconciler_item(repo):
     )
 
 
+#: ETF 日内网格的兜底时刻（ETF 5min 16:00 兜底之后）。
+_ETF_GRID_DIP_BACKSTOP_HM = (16, 5)
+
+
+def _etf_grid_dip_reconciler_item(repo):
+    """ETF 日内网格读数（`/etf-lifecycle` 的「日内网格」视图）。
+
+    上游是两条链：`etf_lifecycle`（五态）与 `etf_5min_sina`（日内回填）。
+    两者都不归本 item 产出，但 `produce` 会先确认 lifecycle 已到当日 ——
+    否则会出现「网格用昨天的状态配今天的触发价」，页面自洽、数据错位。
+
+    `verify` 只读 `latest.json` 的 `as_of`：到最近交易日才算成品，不看任务记录。
+    `inputs` 只 stat 上游文件（5min / 份额 / daily / 当日 enriched 分区），
+    改了任何一个都会让下一轮按「缺」重产。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = repo.store.data_dir
+    base = Path(data_dir)
+    latest = base / "etf_grid_dip" / "latest.json"
+    parquet = base / "etf_5min_sina" / "etf_5min.parquet"
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _ETF_GRID_DIP_BACKSTOP_HM:
+            return False, "未到兜底时刻 16:05（ETF 5min 16:00 之后）"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None or not latest.exists():
+            return False
+        try:
+            as_of = str(json.loads(latest.read_text(encoding="utf-8")).get("as_of") or "")
+        except (OSError, json.JSONDecodeError):
+            return False
+        return bool(as_of and as_of >= exp)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            asof_5m = _etf_5min_parquet_max_date(parquet)
+            if not asof_5m:
+                raise RuntimeError("ETF 5min 样本缺失，无法回填网格")
+            lc = base / "etf_lifecycle" / "latest.json"
+            need_lc = True
+            if lc.exists():
+                try:
+                    lc_asof = str(json.loads(lc.read_text(encoding="utf-8")).get("as_of") or "")
+                    need_lc = lc_asof < asof_5m
+                except (OSError, json.JSONDecodeError):
+                    need_lc = True
+            if need_lc:
+                maintenance.run_analysis_script(
+                    Path(__file__).resolve().parents[2] / "analysis" / "etf_lifecycle.py",
+                    progress=progress,
+                    stage="etf_lifecycle",
+                )
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_grid_dip.py",
+                progress=progress,
+                stage="etf_grid_dip",
+            )
+            if not _verify():
+                raise RuntimeError("网格读数未与最近交易日对齐")
+            return {"as_of": asof_5m}
+
+        return _run_tracked(_job, "etf_grid_dip", kind="etf_grid_dip", source="etf_grid_dip")
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        return {
+            "etf_5min": _stat_stamp(parquet),
+            "shares": _stat_stamp(base / "etf_shares" / "etf_shares.parquet"),
+            "lifecycle_daily": _stat_stamp(base / "etf_lifecycle" / "daily.parquet"),
+            "etf_part": _stat_stamp(base / "kline_etf_enriched" / f"date={exp}" / "part.parquet") if exp else None,
+        }
+
+    return Item(
+        id="etf_grid_dip",
+        label="ETF 日内网格",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
 #: 盘前维表同步的兜底时刻（cron 09:10 主跑之后 30 分钟）。
 _INSTRUMENTS_BACKSTOP_HM = (9, 40)
 #: 盘口 sealed 定版的兜底时刻（cron 15:02 主跑之后）。
@@ -3569,6 +3665,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _five_min_fill_reconciler_item(repo),
             _minute_completeness_reconciler_item(repo, capset),
             _etf_5min_fill_reconciler_item(repo),
+            _etf_grid_dip_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」
