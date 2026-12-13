@@ -349,8 +349,20 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
   const exp = (v?: number | null) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`)
   const themes = Object.entries(st.by_theme ?? {}).sort((a, b) => b[1].n - a[1].n)
 
+  const gate = data.gate
   return (
     <div className="space-y-5">
+      {gate && (
+        <Callout
+          tone={gate.blocked ? 'danger' : 'neutral'}
+          title={gate.blocked ? '宏观闸门：停止新建档位（只减不加）' : '宏观闸门：放行'}
+        >
+          {gate.blocked
+            ? gate.reasons.join('；')
+            : `底部形成占比 ${((gate.bf_share ?? 0) * 100).toFixed(0)}%，事件流 ${gate.event_verdict ?? '无'}（${gate.event_date ?? '—'}）。`}
+          <span className="mt-1 block text-secondary">{gate.note}</span>
+        </Callout>
+      )}
       <Callout tone="accent" title="跌 2~3% 买半仓 · 自入场价 +1.5% 卖出">
         {GRID_TEXT}
         <span className="mt-1 block text-secondary">{GRID_WHY}</span>

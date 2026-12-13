@@ -9090,7 +9090,18 @@ export interface EtfGridDipStats {
   reason?: string
 }
 
+export interface EtfGridGate {
+  blocked: boolean
+  reasons: string[]
+  bf_share: number | null
+  event_verdict: string | null
+  event_date: string | null
+  as_of: string | null
+  note: string
+}
+
 export interface EtfGridDipPayload {
+  gate?: EtfGridGate | null
   as_of: string
   generated_at: string
   rule: {

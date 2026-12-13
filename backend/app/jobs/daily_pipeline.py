@@ -3047,7 +3047,15 @@ def _stock_state_reconciler_item(repo):
             )
             if not _verify():
                 raise RuntimeError("个股五态分布未与最近交易日对齐")
-            return {"as_of": _last_date()}
+            # ② 告警评估：事件被打破 / 谱骤降 / 信号接近。评估失败不反噬产出本身。
+            alerts = None
+            try:
+                from app.services import stock_state_alerts
+
+                alerts = stock_state_alerts.evaluate(base)
+            except Exception as e:  # noqa: BLE001 — 告警留痕失败不得反噬调度主循环
+                logger.warning("stock_state 告警评估失败: %s", e)
+            return {"as_of": _last_date(), "alerts": alerts}
 
         return _run_tracked(_job, "stock_state", kind="stock_state", source="stock_state")
 
