@@ -2991,6 +2991,84 @@ def _etf_5min_fill_reconciler_item(repo):
 _ETF_GRID_DIP_BACKSTOP_HM = (16, 5)
 
 
+
+
+def _stock_state_reconciler_item(repo):
+    """个股五态分布（/lifecycle 判定区的「个股状态分布」与证据页时间线）。
+
+    计算在 `analysis/build_stock_state_history.py`：5586 只 × 773 天逐只重放，
+    实测 ~15s，绝不能放请求路径。`verify` 只看 parquet 最后一行的 date 是否
+    到最近交易日——不看任务记录，与「执行体说成功 ≠ 产物成立」同一原则。
+
+    上游只有一条：kline_daily 的最新分区。enriched 不算上游（本产物用自己的
+    复权序列，跟 enriched 的前复权漂移无关）。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = repo.store.data_dir
+    base = Path(data_dir)
+    out = base / "stock_state_history.parquet"
+
+    def _last_date() -> str:
+        if not out.exists():
+            return ""
+        try:
+            df = pl.scan_parquet(out).select(pl.col("date").max()).collect()
+        except Exception:
+            return ""
+        return str(df.item()) if df.height else ""
+
+    def _due() -> tuple[bool, str]:
+        now = cn_now()
+        if now.weekday() >= 5:
+            return False, "周末"
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if (now.hour, now.minute) < _STOCK_STATE_BACKSTOP_HM:
+            return False, "未到兜底时刻 18:30（官方日K 16:2x-16:5x 发布之后）"
+        return True, ""
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        return bool(_last_date() >= exp)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "build_stock_state_history.py",
+                progress=progress,
+                stage="stock_state",
+            )
+            if not _verify():
+                raise RuntimeError("个股五态分布未与最近交易日对齐")
+            return {"as_of": _last_date()}
+
+        return _run_tracked(_job, "stock_state", kind="stock_state", source="stock_state")
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        return {
+            "out": _stat_stamp(out),
+            "adj_factor": _stat_stamp(base / "adj_factor" / "all.parquet"),
+            "kline_latest": _stat_stamp(base / "kline_daily" / f"date={exp}") if exp else None,
+        }
+
+    return Item(
+        id="stock_state",
+        label="个股五态分布",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        inputs=_inputs,
+    )
+
+
 def _etf_grid_dip_reconciler_item(repo):
     """ETF 日内网格读数（`/etf-lifecycle` 的「日内网格」视图）。
 
@@ -3083,6 +3161,8 @@ def _etf_grid_dip_reconciler_item(repo):
     )
 
 
+#: 个股五态分布的兜底时刻：官方日K 16:2x-16:5x 才发布，18:30 足够稳。
+_STOCK_STATE_BACKSTOP_HM = (18, 30)
 #: 盘前维表同步的兜底时刻（cron 09:10 主跑之后 30 分钟）。
 _INSTRUMENTS_BACKSTOP_HM = (9, 40)
 #: 盘口 sealed 定版的兜底时刻（cron 15:02 主跑之后）。
@@ -3666,6 +3746,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _minute_completeness_reconciler_item(repo, capset),
             _etf_5min_fill_reconciler_item(repo),
             _etf_grid_dip_reconciler_item(repo),
+            _stock_state_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」

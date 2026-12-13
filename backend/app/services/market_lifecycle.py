@@ -35,7 +35,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from app.services import market_breadth
+from app.services import market_breadth, stock_state
 
 MONTH_DAYS = 30.4375
 DEFAULT_THRESHOLD = 0.25
@@ -2018,6 +2018,8 @@ def _payload(data_dir: Path, lc: Lifecycle, frame: pl.DataFrame, symbol: str,
         # 同一时刻的个股宽度：指数答不了「我的持仓」。按 enriched 最新分区缓存，一天一次。
         # 预计算面板里留 null：它随 enriched 分区变，不能跟 index parquet 一起冻住。
         "breadth": market_breadth.snapshot(data_dir) if include_breadth else None,
+        # 个股五态分布：指数状态是它权重层的投影，不是市场的状态。预计算 + 请求时读。
+        "stock_state": stock_state.snapshot(data_dir) if include_breadth else None,
         "position": lc.position_slice.to_dict() if lc.position_slice else None,
         "price_basis": "close",
         "cycles": [c.to_dict() for c in lc.cycles],
@@ -2073,6 +2075,7 @@ def build(data_dir: Path, symbol: str = "000001.SH", peer: str | None = "000905.
             payload = dict(pre)
             # breadth 不在面板里冻：它按 enriched 分区走，跟 index parquet 不同步。
             payload["breadth"] = market_breadth.snapshot(data_dir)
+            payload["stock_state"] = stock_state.snapshot(data_dir)
             with _CACHE_LOCK:
                 _CACHE[key] = (now, payload)
             return payload

@@ -1053,6 +1053,13 @@ export interface LifecycleStateStats {
   segment?: LifecycleSegmentShape | null
 }
 
+export interface LifecycleStockState {
+  as_of: string
+  n: number
+  shares: Record<LifecycleState, number | null>
+  series: Array<{ date: string } & Record<LifecycleState, number | null>>
+}
+
 export interface LifecycleSignal {
   id: 'reclaim' | 'confirm' | 'tmt' | 'amount' | 'etf'
   label: string
@@ -1349,6 +1356,8 @@ export interface LifecyclePayload {
   state?: LifecycleMarketState
   /** 状态的三张历史表：转移、停留（右删失）、每态前瞻收益。 */
   state_stats: LifecycleStateStats | null
+  /** 个股五态分布：指数状态是它权重层的投影。预计算文件缺失时为 null，页面降级。 */
+  stock_state?: LifecycleStockState | null
   /** 同一时刻的个股宽度：指数答不了「我的持仓」。 */
   breadth: LifecycleBreadth | null
   /** 未来的几条出路 + 各自的证伪价。 */

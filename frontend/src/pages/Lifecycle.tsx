@@ -28,6 +28,7 @@ import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
 import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented, SubHeading, Tabs } from '@/components/ui'
 import { cn } from '@/lib/cn'
+import { STATE_TONE } from '@/lib/etfLifecycleState'
 
 const pct = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(d)}%`
@@ -571,6 +572,60 @@ function ScenarioCard({
   )
 }
 
+const STOCK_STATES: LifecycleState[] = ['uptrend', 'top_forming', 'downtrend', 'bottom_forming', 'range']
+const STATE_CN: Record<string, string> = {
+  uptrend: '上行', top_forming: '顶部形成', downtrend: '下行', bottom_forming: '底部形成', range: '区间',
+}
+const stateBg = (s: string) => `bg-cat${STATE_TONE[s] ?? 6}`
+
+/** 个股五态堆叠面积图 —— 证据页用。判定页只放一条横条，别把首屏变成图表页。 */
+function StockStateChart({ series, height = 240 }: { series: NonNullable<LifecyclePayload['stock_state']>['series']; height?: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const inst = useRef<echarts.ECharts | null>(null)
+  const ct = useChartTheme()
+
+  useEffect(() => {
+    if (!ref.current) return
+    const c = echarts.init(ref.current)
+    inst.current = c
+    const ro = new ResizeObserver(() => c.resize())
+    ro.observe(ref.current)
+    return () => { ro.disconnect(); c.dispose(); inst.current = null }
+  }, [])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !inst.current) return
+    const colors = STOCK_STATES.map(s => hsl(el, `--cat-${STATE_TONE[s] ?? 6}`))
+    inst.current.setOption({
+      animation: false,
+      backgroundColor: 'transparent',
+      grid: { left: 40, right: 10, top: 6, bottom: 22 },
+      tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${v?.toFixed(1)}%` },
+      legend: { show: false },
+      xAxis: {
+        type: 'category', data: series.map(x => x.date),
+        axisLabel: { color: ct.text, fontSize: 10 }, axisTick: { show: false },
+        axisLine: { lineStyle: { color: ct.border } },
+      },
+      yAxis: {
+        type: 'value', max: 100,
+        axisLabel: { formatter: '{value}%', color: ct.text, fontSize: 10 },
+        splitLine: { lineStyle: { color: ct.border } },
+      },
+      series: STOCK_STATES.map(s => ({
+        name: STATE_CN[s], type: 'line', stack: 'state',
+        areaStyle: { opacity: 0.9 }, lineStyle: { width: 0 }, symbol: 'none',
+        emphasis: { focus: 'series' },
+        data: series.map(x => (x[s] ?? 0) * 100),
+        color: colors[STOCK_STATES.indexOf(s)],
+      })),
+    })
+  }, [series, ct])
+
+  return <div ref={ref} style={{ height }} />
+}
+
 const SIG_TONE: Record<LifecycleSignal['state'], 'danger' | 'warn' | 'neutral'> = {
   hit: 'danger',
   near: 'warn',
@@ -742,6 +797,43 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
         </div>
       </div>
 
+      {d.stock_state && d.stock_state.n > 0 && (
+        <div className="mt-4">
+          <SubHeading right={<span>{d.stock_state.n.toLocaleString()} 只 · 各自跑五态机再聚合 · 截至 {d.stock_state.as_of}</span>}>
+            个股状态分布
+          </SubHeading>
+          <div className="mt-2 flex h-5 w-full overflow-hidden rounded-btn" role="img"
+               aria-label="全市场个股五态占比条">
+            {STOCK_STATES.map(s => {
+              const v = d.stock_state!.shares[s] ?? 0
+              return v > 0.004 ? <div key={s} className={stateBg(s)} style={{ width: `${v * 100}%` }} /> : null
+            })}
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 text-[10px] text-muted sm:grid-cols-5">
+            {STOCK_STATES.map(s => (
+              <span key={s} className="inline-flex items-center gap-1">
+                <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-[2px]', stateBg(s))} />
+                {STATE_CN[s]}
+                <span className="font-mono tabular-nums text-foreground">{pct(d.stock_state!.shares[s], 0)}</span>
+              </span>
+            ))}
+          </div>
+          <p className="mt-2 max-w-[76ch] text-[11px] leading-5 text-muted">
+            {(() => {
+              const ser = d.stock_state!.series
+              const cur = d.stock_state!.shares
+              const peakDn = Math.max(...ser.map(x => x.downtrend ?? 0))
+              const peakAt = ser.find(x => x.downtrend === peakDn)?.date
+              const monthAgo = ser.length >= 22 ? ser[ser.length - 22].bottom_forming : null
+              const curBf = cur.bottom_forming ?? 0
+              return `一半以上的股票（${pct(curBf, 0)}）已进入底部形成——各自见底后反弹 ≥${Math.round(d.threshold * 100 / 2)}% 触发。` +
+                (peakAt != null ? `本页窗口内最多 ${pct(peakDn, 0)} 的股票同时在跌（${peakAt}）；` : '') +
+                (monthAgo != null ? `一个月前这个数字是 ${pct(monthAgo, 0)}。` : '') +
+                `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。`
+            })()}
+          </p>
+        </div>
+      )}
       {isTop && (
         <div className="mt-4">
           <SubHeading right={<span>推演，不是统计</span>}>最可能的路径</SubHeading>
@@ -1052,6 +1144,29 @@ export function Lifecycle() {
 
       {d.breadth && cur && (
         <BreadthPanel b={d.breadth} indexName={d.name} indexDd={cur.drawdown} />
+      )}
+
+      {d.stock_state && d.stock_state.series.length > 20 && (
+        <Panel
+          title="个股状态分布的时间线"
+          hint={`${d.stock_state.n.toLocaleString()} 只 · 每只各自跑五态机再按日聚合 · 与上面的截面宽度互补`}
+          className="mb-3"
+        >
+          <StockStateChart series={d.stock_state.series} />
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted">
+            {STOCK_STATES.map(s => (
+              <span key={s} className="inline-flex items-center gap-1">
+                <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-[2px]', stateBg(s))} />
+                {STATE_CN[s]}
+              </span>
+            ))}
+          </div>
+          <div className="mt-2 text-[10px] leading-5 text-muted">
+            堆叠面积 = 当日处于各态的股票占比。底部形成的陡峭抬升 = 一批股票在同几天内集体见底反弹，
+            它比指数见底早或晚多少，就是指数滞后个股的距离。历史序列由
+            analysis/build_stock_state_history.py 每日盘后重建（约 15s，不在请求路径里）。
+          </div>
+        </Panel>
       )}
 
       {d.state_stats && cur && (

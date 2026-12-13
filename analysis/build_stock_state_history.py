@@ -1,0 +1,148 @@
+"""全市场个股五态分布 —— 指数状态失真的解药。
+
+## 为什么需要它
+
+五个宽基里大盘（上证 −14.5% / 沪深300 −21.1%）还在顶部形成、小盘（中证500
+−28.2% / 中证1000 −31.5% / 创业板 −46.5%）全部进入底部形成——−25% 确认线
+恰好卡在中间。等权指数 −25.9% 与小盘一致。**指数的状态是它权重层的状态**，
+不是市场的状态。
+
+把每只股票各自跑一遍五态机再聚合，得到的才是「市场此刻在做什么」：
+多少比例的股票在底部形成、多少还在顶部形成。这是唯一能回答
+「散户出清了没有」的口径——出清发生在个股，不在指数。
+
+## 口径
+
+- 窗口 2023-10 起（≥773 个交易日）：足够覆盖 2024-02 低点以来的完整一轮；
+- 复权：`kline_daily.close × 累积 ex_factor`（除权事件来自 adj_factor/all.parquet）。
+  不复权的话，每年两三次分红跳空会被 ZigZag 当成真下跌，累计能把熊市「造」出来；
+- **只跑历史 ≥500 日的股票**（与 etf_state_history 同一门槛）：次新股上市初段
+  的涨跌停与大波动会污染「上行/下行」的占比；
+- 分母 = 当日有数据且通过门槛的股票数（不是恒定的 5586）。
+
+## 产出
+
+`data/stock_state_history.parquet`：date × 五态计数列。share 在读取时算，
+不在文件里冻（分母会随退市/停牌变）。
+
+## 耗时与调度
+
+实测 5586 只 × 773 天 ≈ 20s（Lifecycle 构造 18s + 聚合 2s）。挂 reconciler
+每天盘后跑一次，不在请求路径里。
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from app.services.market_lifecycle import STATE_ORDER, Lifecycle  # noqa: E402
+
+THRESHOLD = 0.25
+MIN_DAYS = 500
+#: 窗口起点（YYYY-MM）。773 个交易日覆盖 2024-02 低点整轮。
+WINDOW_FROM = "2023-10"
+STATE_IDS = {s: i for i, s in enumerate(STATE_ORDER)}
+
+
+def _load_adj_closed(data_dir: Path) -> pl.DataFrame:
+    dirs = sorted(
+        d for d in (data_dir / "kline_daily").glob("date=*")
+        if d.name.split("=", 1)[1] >= WINDOW_FROM
+    )
+    if not dirs:
+        raise SystemExit("kline_daily 没有 2023-10 之后的分区")
+    files = [str(d / "*.parquet") for d in dirs]
+    k = (
+        pl.scan_parquet(files, extra_columns="ignore")
+        .select(["symbol", "date", "close"])
+        .sort("date")
+        .unique(subset=["symbol", "date"], keep="first")
+        .collect()
+    )
+    adj = pl.read_parquet(
+        data_dir / "adj_factor" / "all.parquet",
+        columns=["symbol", "trade_date", "ex_factor"],
+    ).rename({"trade_date": "date"})
+    k = (
+        k.join(adj, on=["symbol", "date"], how="left")
+        .with_columns(pl.col("ex_factor").fill_null(1.0))
+        .sort(["symbol", "date"])
+        .with_columns(pl.col("ex_factor").cum_prod().over("symbol").alias("cumf"))
+        .with_columns((pl.col("close") * pl.col("cumf")).alias("adj_close"))
+        .filter(pl.col("adj_close") > 0)
+    )
+    return k.select(["symbol", "date", "adj_close"])
+
+
+def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
+    t0 = time.time()
+    k = _load_adj_closed(data_dir)
+    n_sym = k["symbol"].n_unique()
+
+    all_dates = sorted(k["date"].unique().to_list())
+    date_idx = {d: i for i, d in enumerate(all_dates)}
+    n_day = len(all_dates)
+    mat = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
+
+    done = skipped = 0
+    for sub in k.partition_by("symbol", as_dict=False):
+        if sub.height < MIN_DAYS:
+            skipped += 1
+            continue
+        sub = sub.sort("date")
+        try:
+            lc = Lifecycle(sub["symbol"][0], sub.select(["date", pl.col("adj_close").alias("close")]), THRESHOLD, with_stats=False)
+        except (ValueError, IndexError):
+            skipped += 1
+            continue
+        idx = np.fromiter((date_idx[d] for d in sub["date"].to_list()), dtype=np.int64)
+        st = np.fromiter((STATE_IDS[p.state] for p in lc.points), dtype=np.int64)
+        np.add.at(mat, (idx, st), 1)
+        done += 1
+
+    total = mat.sum(axis=1)
+    rows = {"date": all_dates, "n": total.tolist()}
+    for i, s in enumerate(STATE_ORDER):
+        rows[s] = mat[:, i].tolist()
+    out_df = pl.DataFrame(rows).filter(pl.col("n") > 0)
+    target = out or (data_dir / "stock_state_history.parquet")
+    out_df.write_parquet(target)
+
+    last = out_df.row(-1, named=True)
+    elapsed = time.time() - t0
+    summary = {
+        "symbols_done": done,
+        "symbols_skipped": skipped,
+        "days": out_df.height,
+        "elapsed_s": round(elapsed, 1),
+        "as_of": str(all_dates[-1]),
+        "share": {
+            s: round(last[s] / last["n"], 4) if last["n"] else None
+            for s in STATE_ORDER
+        },
+    }
+    print(
+        f"done={done} skipped={skipped} days={out_df.height} elapsed={elapsed:.1f}s "
+        f"as_of={summary['as_of']} "
+        + " ".join(f"{s}={summary['share'][s]:.1%}" for s in STATE_ORDER if summary["share"][s] is not None)
+    )
+    return summary
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data-dir", default="data")
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+    build(Path(args.data_dir), Path(args.out) if args.out else None)
+
+
+if __name__ == "__main__":
+    main()
