@@ -1053,11 +1053,35 @@ export interface LifecycleStateStats {
   segment?: LifecycleSegmentShape | null
 }
 
+export interface LifecycleLadderSeg {
+  key: string
+  label: string
+  n: number
+  share: number | null
+}
+
+export interface LifecycleStateEvent {
+  date: string
+  peak: number
+  n_days: number
+  after10_max_dn: number | null
+  /** 成立 / 失败 / 待验证。规则用 2024-09 与 2026-11 两个大底校准（n=2）。 */
+  verdict: string
+}
+
 export interface LifecycleStockState {
   as_of: string
   n: number
   shares: Record<LifecycleState, number | null>
   series: Array<{ date: string } & Record<LifecycleState, number | null>>
+  /** 出清进度谱：状态 × 状态内进度聚合成的七段。 */
+  ladder?: LifecycleLadderSeg[] | null
+  prog_asof?: string | null
+  /** 最近一次「转入底部形成放量」波次及其持续性判定。 */
+  event?: LifecycleStateEvent | null
+  events?: LifecycleStateEvent[] | null
+  /** 近 N 日事件流原始序列（证据页画图）。 */
+  event_series?: Array<{ date: string; to_bottom_forming: number; to_downtrend: number }> | null
 }
 
 export interface LifecycleSignal {

@@ -22,8 +22,15 @@
 
 ## 产出
 
-`data/stock_state_history.parquet`：date × 五态计数列。share 在读取时算，
-不在文件里冻（分母会随退市/停牌变）。
+- `data/stock_state_history.parquet`：date × 五态计数列。share 在读取时算，
+  不在文件里冻（分母会随退市/停牌变）。
+- `data/stock_state_transitions.parquet`：date × 每日「转入各态」的只数。
+  底部形成放量 + 后续转入下行归零 = 个股层的底部确认（用 2024-09 与
+  2026-11 两个大底校准过：真信号两次都被抓住，三次假启动都被过滤）。
+- `data/stock_state_progress.parquet`：symbol × 当前状态 × 距下次状态转换
+  还差几个百分点（gap_pp）。聚合成分段横条就是「出清进度谱」——把离散的
+  五态细化一格：一样是底部形成，「距上行确认还差 2pp」和「还差 20pp」
+  是两种完全不同的持仓。
 
 ## 耗时与调度
 
@@ -92,6 +99,7 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     mat = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
 
     trans = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
+    prog_rows: list[dict] = []
     done = skipped = 0
     for sub in k.partition_by("symbol", as_dict=False):
         if sub.height < MIN_DAYS:
@@ -113,6 +121,29 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
         chg = np.nonzero(st[1:] != st[:-1])[0] + 1
         if chg.size:
             np.add.at(trans, (idx[chg], st[chg]), 1)
+        # 状态内进度：距下一次状态转换还差几个百分点。band = 0.4θ 是形成带，
+        # θ 是确认线——两条线都是状态机的真实出口，不是另设的门槛。
+        last_pt = pts[-1]
+        now_px = float(sub["adj_close"][-1])
+        st_name = last_pt.state
+        gap = None
+        try:
+            if st_name == "downtrend":
+                gap = (lc.band_up - (now_px / last_pt.low_px - 1)) * 100
+            elif st_name == "bottom_forming":
+                gap = (lc.theta_up - (now_px / last_pt.low_px - 1)) * 100
+            elif st_name == "top_forming":
+                gap = (lc.theta_dn + (now_px / last_pt.high_px - 1)) * 100
+            elif st_name == "uptrend":
+                gap = (lc.band_dn - abs(now_px / last_pt.high_px - 1)) * 100
+        except ZeroDivisionError:
+            gap = None
+        prog_rows.append({
+            "symbol": sub["symbol"][0],
+            "state": st_name,
+            "gap_pp": round(gap, 2) if gap is not None else None,
+            "since": str(sub["date"][last_pt.since_index]),
+        })
         done += 1
 
     total = mat.sum(axis=1)
@@ -128,6 +159,9 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
         t_rows[f"to_{s}"] = trans[:, i].tolist()
     t_out = pl.DataFrame(t_rows)
     t_out.write_parquet(target.parent / "stock_state_transitions.parquet")
+
+    prog_df = pl.DataFrame(prog_rows).sort("gap_pp", nulls_last=True)
+    prog_df.write_parquet(target.parent / "stock_state_progress.parquet")
 
     last = out_df.row(-1, named=True)
     elapsed = time.time() - t0

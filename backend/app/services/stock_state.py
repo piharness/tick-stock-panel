@@ -24,6 +24,74 @@ import polars as pl
 SERIES_DAYS = 500
 STATES: tuple[str, ...] = ("uptrend", "top_forming", "downtrend", "bottom_forming", "range")
 
+#: 事件流的阈值。**只用 2024-09 与 2026-11 两个大底校准过（n=2）**——这不是统计
+#: 结论，是把那两次「真信号抓住、三次假启动过滤」的规则写死，别当成统计上稳健的
+#: 参数去外推。
+EVENT_MIN = 200            #: 单日转入底部形成 ≥200 只才算一次「事件」
+CONFIRM_MAX_DN = 100       #: 事件后 10 日转入下行最大值 <100 → 成立
+FAIL_MIN_DN = 300          #: ≥300 → 失败
+#: 出清进度谱的分段（pp = 距下一次状态转换还差几个百分点）。
+BF_READY_PP = 5.0
+DT_READY_PP = 3.0
+
+
+def _events(t_df: pl.DataFrame) -> list[dict]:
+    """「转入底部形成」放量 + 10 日持续性判定，连续放量合并成一波。"""
+    t = t_df.sort("date")
+    dates = t["date"].to_list()
+    bf = t["to_bottom_forming"].to_list()
+    dn = t["to_downtrend"].to_list()
+    hits = [i for i, v in enumerate(bf) if v >= EVENT_MIN]
+    if not hits:
+        return []
+    waves: list[list[int]] = [[hits[0]]]
+    for i in hits[1:]:
+        if i - waves[-1][-1] <= 3:      # ≤3 个交易日内的放量是同一波
+            waves[-1].append(i)
+        else:
+            waves.append([i])
+    out = []
+    for w in waves:
+        peak_i = max(w, key=lambda i: bf[i])
+        after = dn[w[0] + 1 : w[0] + 11]
+        mx = max(after) if after else None
+        if mx is None:
+            verdict = "待验证"
+        elif mx >= FAIL_MIN_DN:
+            verdict = "失败"
+        elif mx < CONFIRM_MAX_DN:
+            verdict = "成立"
+        else:
+            verdict = "待验证"
+        out.append({
+            "date": str(dates[peak_i]),
+            "peak": int(bf[peak_i]),
+            "n_days": len(w),
+            "after10_max_dn": mx,
+            "verdict": verdict,
+        })
+    return out
+
+
+def _ladder(prog: pl.DataFrame) -> list[dict]:
+    """出清进度谱：状态 × 状态内进度聚合成七段。"""
+    n = prog.height
+    bf = prog.filter(pl.col("state") == "bottom_forming")
+    dt = prog.filter(pl.col("state") == "downtrend")
+    segs = [
+        ("uptrend", "已确认上行", prog.filter(pl.col("state") == "uptrend").height),
+        ("bf_ready", "底部形成 · 距上行确认 ≤5pp", bf.filter(pl.col("gap_pp") <= BF_READY_PP).height),
+        ("bf_early", "底部形成 · 早段", bf.filter(pl.col("gap_pp") > BF_READY_PP).height),
+        ("dt_ready", "下行 · 距转入 ≤3pp", dt.filter(pl.col("gap_pp") <= DT_READY_PP).height),
+        ("dt_far", "下行 · 远", dt.filter(pl.col("gap_pp") > DT_READY_PP).height),
+        ("top_forming", "顶部形成", prog.filter(pl.col("state") == "top_forming").height),
+        ("range", "区间", prog.filter(pl.col("state") == "range").height),
+    ]
+    return [
+        {"key": k, "label": lab, "n": int(v), "share": round(v / n, 4) if n else None}
+        for k, lab, v in segs
+    ]
+
 
 def snapshot(data_dir: Path) -> dict | None:
     p = Path(data_dir) / "stock_state_history.parquet"
@@ -39,6 +107,31 @@ def snapshot(data_dir: Path) -> dict | None:
     )
     last = with_sh.row(-1, named=True)
     tail = with_sh.tail(SERIES_DAYS)
+
+    t_df = None
+    try:
+        t_df = pl.read_parquet(Path(data_dir) / "stock_state_transitions.parquet")
+    except (OSError, pl.exceptions.PolarsError):
+        t_df = None
+    events = _events(t_df) if t_df is not None else []
+    ev_series = None
+    if t_df is not None:
+        tt = t_df.tail(SERIES_DAYS)
+        ev_series = [
+            {"date": str(r["date"]), "to_bottom_forming": r["to_bottom_forming"], "to_downtrend": r["to_downtrend"]}
+            for r in tt.iter_rows(named=True)
+        ]
+
+    prog = None
+    ladder = None
+    try:
+        prog = pl.read_parquet(Path(data_dir) / "stock_state_progress.parquet")
+        ladder = _ladder(prog)
+        prog_asof = str(with_sh["date"][-1])
+    except (OSError, pl.exceptions.PolarsError):
+        prog_asof = None
+
+    latest_event = events[-1] if events else None
     return {
         "as_of": str(last["date"]),
         "n": int(last["n"]),
@@ -50,4 +143,9 @@ def snapshot(data_dir: Path) -> dict | None:
             }
             for r in tail.iter_rows(named=True)
         ],
+        "ladder": ladder,
+        "prog_asof": prog_asof,
+        "event": latest_event,
+        "events": events[-5:],
+        "event_series": ev_series,
     }

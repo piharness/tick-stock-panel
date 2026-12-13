@@ -577,6 +577,61 @@ const STATE_CN: Record<string, string> = {
   uptrend: '上行', top_forming: '顶部形成', downtrend: '下行', bottom_forming: '底部形成', range: '区间',
 }
 const stateBg = (s: string) => `bg-cat${STATE_TONE[s] ?? 6}`
+/** 谱的分段沿用五态的 cat 色；同一状态内用透明度分深浅——深 = 接近触发。 */
+const LADDER_BG: Record<string, string> = {
+  uptrend: 'bg-cat1',
+  bf_ready: 'bg-cat2',
+  bf_early: 'bg-cat2/55',
+  dt_ready: 'bg-cat3',
+  dt_far: 'bg-cat3/55',
+  top_forming: 'bg-cat4',
+  range: 'bg-cat6',
+}
+const VERDICT_TONE: Record<string, 'accent' | 'warn' | 'danger'> = {
+  成立: 'accent', 失败: 'danger', 待验证: 'warn',
+}
+
+/** 事件流：转入底部形成（柱）vs 转入下行（柱）。两个方向同框，假启动一眼可见。 */
+function EventFlowChart({ series, height = 150 }: { series: NonNullable<LifecyclePayload['stock_state']>['event_series']; height?: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const inst = useRef<echarts.ECharts | null>(null)
+  const ct = useChartTheme()
+
+  useEffect(() => {
+    if (!ref.current) return
+    const c = echarts.init(ref.current)
+    inst.current = c
+    const ro = new ResizeObserver(() => c.resize())
+    ro.observe(ref.current)
+    return () => { ro.disconnect(); c.dispose(); inst.current = null }
+  }, [])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !inst.current || !series) return
+    const bf = hsl(el, '--cat-2')
+    const dn = hsl(el, '--cat-3')
+    inst.current.setOption({
+      animation: false,
+      backgroundColor: 'transparent',
+      grid: { left: 36, right: 10, top: 18, bottom: 22 },
+      tooltip: { trigger: 'axis' },
+      legend: { show: false },
+      xAxis: {
+        type: 'category', data: series.map(x => x.date),
+        axisLabel: { color: ct.text, fontSize: 10 }, axisTick: { show: false },
+        axisLine: { lineStyle: { color: ct.border } },
+      },
+      yAxis: { type: 'value', axisLabel: { color: ct.text, fontSize: 10 }, splitLine: { lineStyle: { color: ct.border } } },
+      series: [
+        { name: '转入底部形成', type: 'bar', data: series.map(x => x.to_bottom_forming), color: bf, barGap: 0 },
+        { name: '转入下行', type: 'bar', data: series.map(x => x.to_downtrend), color: dn },
+      ],
+    })
+  }, [series, ct])
+
+  return <div ref={ref} style={{ height }} />
+}
 
 /** 个股五态堆叠面积图 —— 证据页用。判定页只放一条横条，别把首屏变成图表页。 */
 function StockStateChart({ series, height = 240 }: { series: NonNullable<LifecyclePayload['stock_state']>['series']; height?: number }) {
@@ -832,6 +887,43 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
                 `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。`
             })()}
           </p>
+        </div>
+      )}
+      {d.stock_state?.ladder && d.stock_state.ladder.some(x => (x.n ?? 0) > 0) && (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <SubHeading right={<span>距下一次状态转换还差几个百分点 · {d.stock_state.prog_asof ?? d.stock_state.as_of}</span>}>
+            出清进度谱
+          </SubHeading>
+          <div className="mt-2 flex h-5 w-full overflow-hidden rounded-btn" role="img" aria-label="出清进度谱横条">
+            {d.stock_state.ladder.map(seg => ((seg.share ?? 0) > 0.004 ? (
+              <div key={seg.key} className={LADDER_BG[seg.key] ?? 'bg-cat6'} style={{ width: `${(seg.share ?? 0) * 100}%` }} />
+            ) : null))}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted">
+            {d.stock_state.ladder.map(seg => (
+              <span key={seg.key} className="inline-flex items-center gap-1">
+                <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-[2px]', LADDER_BG[seg.key] ?? 'bg-cat6')} />
+                {seg.label}
+                <span className="font-mono tabular-nums text-foreground">{pct(seg.share, 0)}</span>
+                <span className="font-mono tabular-nums">{seg.n.toLocaleString()} 只</span>
+              </span>
+            ))}
+          </div>
+          {d.stock_state.event && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-5">
+              <span className="font-medium text-foreground">底部确认信号</span>
+              <span className="font-mono tabular-nums text-muted">{d.stock_state.event.date}</span>
+              <span className="text-muted">单日转入底部形成</span>
+              <span className="font-mono tabular-nums text-foreground">{d.stock_state.event.peak} 只</span>
+              <span className="text-muted">此后 10 日转入下行最多</span>
+              <span className="font-mono tabular-nums text-foreground">{d.stock_state.event.after10_max_dn ?? '—'} 只</span>
+              <Badge tone={VERDICT_TONE[d.stock_state.event.verdict] ?? 'warn'} variant="soft">{d.stock_state.event.verdict}</Badge>
+              <span className="text-[10px] text-muted">
+                规则 = 放量 ≥200 只且其后 10 日转入下行 &lt;100（成立）/ ≥300（失败）；只有 2024-09 与
+                2026-11 两个大底校准过（n=2），11/05、11/11 两次假启动都被过滤——别当统计上稳健的参数用。
+              </span>
+            </div>
+          )}
         </div>
       )}
       {isTop && (
@@ -1154,13 +1246,40 @@ export function Lifecycle() {
         >
           <StockStateChart series={d.stock_state.series} />
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted">
-            {STOCK_STATES.map(s => (
-              <span key={s} className="inline-flex items-center gap-1">
-                <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-[2px]', stateBg(s))} />
-                {STATE_CN[s]}
+            {STOCK_STATES.map(s2 => (
+              <span key={s2} className="inline-flex items-center gap-1">
+                <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-[2px]', stateBg(s2))} />
+                {STATE_CN[s2]}
               </span>
             ))}
           </div>
+          {d.stock_state.event_series && d.stock_state.event_series.length > 20 && (
+            <>
+              <div className="mt-3 border-t border-border/60 pt-3">
+                <SubHeading right={<span>≥200 只 = 一次事件 · 10 日内转入下行归零才成立</span>}>
+                  底部确认信号的事件流
+                </SubHeading>
+                <div className="mt-2">
+                  <EventFlowChart series={d.stock_state.event_series} />
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted">
+                  <span className="inline-flex items-center gap-1">
+                    <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px] bg-cat2" />转入底部形成
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px] bg-cat3" />转入下行（假启动 = 它在事件后 10 日内重新放大）
+                  </span>
+                  {(d.stock_state.events ?? []).map(e => (
+                    <span key={e.date} className="inline-flex items-center gap-1">
+                      <span className="font-mono tabular-nums">{e.date.slice(5)}</span>
+                      <span className="font-mono tabular-nums text-foreground">{e.peak}只</span>
+                      <Badge tone={VERDICT_TONE[e.verdict] ?? 'warn'} variant="soft">{e.verdict}</Badge>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
           <div className="mt-2 text-[10px] leading-5 text-muted">
             堆叠面积 = 当日处于各态的股票占比。底部形成的陡峭抬升 = 一批股票在同几天内集体见底反弹，
             它比指数见底早或晚多少，就是指数滞后个股的距离。历史序列由
