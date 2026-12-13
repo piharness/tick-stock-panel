@@ -354,3 +354,30 @@ it('状态全景平铺：按成交额降序，距低点不进默认排序', asyn
   const first = host.querySelector('tbody tr td')?.textContent ?? ''
   expect(first).toBe('512400.SH')   // 9 亿最大；不是距低点最近的 159786
 })
+
+it('网格加分项：日内池标的带标记，且不改变入池条件', async () => {
+  // 地产份额为负（默认被「份额为正」筛掉），但它在日内池里 → 只该被提前，不该被放宽准入
+  const g = gridPayload()
+  g.watch[1].intraday = { industry: '地产', verdict: '核心', boost: true }
+  mockGrid = g
+  await render()
+
+  const tabBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '日内网格') as HTMLElement
+  await act(async () => { tabBtn.click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+
+  const all = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '全部' && b.closest('th') === null) as HTMLElement
+  await act(async () => { all.click() })
+
+  // 排序由产出脚本负责（payload 的 watch 顺序），页面不重排——这里只钉「标记 + 计数」
+  expect(host.textContent).toContain('日内池加分 1')
+  const boosted = Array.from(host.querySelectorAll('tbody tr'))
+    .find(r => r.textContent?.includes('地产ETF华宝'))
+  expect(boosted?.textContent).toContain('日内')
+  // 准入没变：两只都还在（份额为负的那只没有因为加分被放进「份额为正」视图）
+  const pos = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '份额为正' && b.closest('th') === null) as HTMLElement
+  await act(async () => { pos.click() })
+  expect(host.textContent).not.toContain('地产ETF华宝')
+})

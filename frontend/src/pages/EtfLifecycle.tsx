@@ -387,7 +387,7 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
 
       <Panel
         title="明日触发价"
-        hint={<span className="font-mono">{rows.length} 只</span>}
+        hint={<span className="font-mono">{rows.length} 只 · 日内池加分 {data.watch.filter(w => w.intraday?.boost).length}</span>}
         flush
         className="overflow-hidden"
       >
@@ -449,7 +449,17 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
                       <div className="max-w-[10rem] truncate">{w.name ?? w.symbol}</div>
                       <div className="font-mono text-[10px] tabular-nums text-secondary">{w.symbol}</div>
                     </td>
-                    <td className="px-3 py-1.5 text-secondary">{w.theme ?? '—'}</td>
+                    <td className="px-3 py-1.5 text-secondary">
+                      {w.theme ?? '—'}
+                      {w.intraday?.boost && (
+                        <span
+                          className="ml-1 rounded-chip bg-accent/10 px-1 py-0.5 text-[10px] text-accent"
+                          title={`日内池 ${w.intraday.industry ?? ''} · ${w.intraday.verdict ?? ''}：只提前排序，不改变入池`}
+                        >
+                          日内
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(w.last)}</td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-accent">
                       {price(w.grid.tiers[0]?.price)}→{price(w.grid.tiers[w.grid.tiers.length - 1]?.price)}

@@ -233,12 +233,56 @@ def build_calibration(states: pl.DataFrame, daily: pl.DataFrame) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
+    # 事件级明细落盘：只存聚合值的话，「按某条件分层」这类问题永远要重算整条链，
+    # 而重算就要复制一份分箱逻辑（本仓母题：口径两个产地）。存下来最省事。
+    try:
+        keep = [c for c in ("symbol", "date", "state", "pc", "l_after", "mfe", "worst_dn",
+                            "mae", "win", "share_chg20", "amount", "amp20", "r20") if c in ev.columns]
+        ev.select(keep).write_parquet(OUT / "events.parquet")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  [warn] events.parquet 未写出：{exc}")
+
     return {
         "available": True,
         "window": [str(ev["date"].min()), str(ev["date"].max())] if ev.height else None,
         **overall,
         "by_theme": by_theme,
     }
+
+
+INTRADAY = DATA / "etf_intraday" / "latest.json"
+# 日内池里「可动手」的档位。观察/位置不够/形态不够/容量不够/禁入都不加分。
+BOOST_VERDICTS = ("核心", "卫星")
+
+
+def load_intraday_boost() -> dict[str, dict]:
+    """今天的日内池 → {ETF symbol: {industry, verdict, boost}}。
+
+    匹配用 **载体代码**，不用行业名：两边的行业词表不同（日内是「军工/电新」，
+    本文件是基金简称剥出来的「军工龙头/有色金属」），按名字对会漏配。
+    `today.rows[].carrier` 就是该行业当日选出的载体，直接对代码最稳。
+
+    读数缺失/过期时返回空 dict —— 加分项缺了只影响排序，绝不影响入池。
+    """
+    if not INTRADAY.exists():
+        return {}
+    try:
+        j = json.loads(INTRADAY.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    rows = (j.get("today") or {}).get("rows") or []
+    out: dict[str, dict] = {}
+    for r in rows:
+        sym = r.get("carrier")
+        if not sym:
+            continue
+        v = r.get("verdict")
+        out[sym] = {
+            "industry": r.get("industry"),
+            "verdict": v,
+            "boost": v in BOOST_VERDICTS,
+        }
+    return out
 
 
 def _name_map() -> dict[str, str]:
@@ -318,6 +362,7 @@ def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame,
     sh = shares.filter(pl.col("date") == as_of).select(["symbol", "share_chg20"])
     m = last.join(sh, on="symbol", how="left")
 
+    boost = load_intraday_boost()
     out = []
     for r in m.iter_rows(named=True):
         sym = r["symbol"]
@@ -359,12 +404,18 @@ def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame,
                 "amount": r.get("amount"),
                 "theme_hit": (ts or {}).get("hit"),
                 "theme_n": (ts or {}).get("n"),
+                # 日内池只是**加分项**：不进这里就出局的是「排序」，不是「入池」
+                "intraday": boost.get(sym),
                 "grid": _grid_plan(close),
             }
         )
-    # 真出清优先（份额为正），再按主题命中率与距低点
+    # 排序优先级（都不改入池条件）：
+    #   0) 当日日内池里可动手（核心/卫星）—— 加分项，只提前，不增删
+    #   1) 真出清（份额为正）
+    #   2) 主题命中率、距低点
     out.sort(
         key=lambda x: (
+            0 if (x.get("intraday") or {}).get("boost") else 1,
             0 if (x["share_chg20"] or -1) > 0 else 1,
             -(x["theme_hit"] or 0),
             x["dist_from_low"] or 9,
@@ -463,6 +514,10 @@ def build_recent(states: pl.DataFrame, daily: pl.DataFrame) -> list[dict]:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    # --recalibrate：忽略 calibration.json 缓存，强制重算并重写 events.parquet。
+    # 平时每日跑走缓存（标定是历史统计，不需要每天重算）；加事件/改口径时用这个开关。
+    if "--recalibrate" in sys.argv:
+        (OUT / "calibration.json").unlink(missing_ok=True)
     print("replaying states ...")
     states = replay_states()
     states.write_parquet(OUT / "state_history.parquet")
@@ -500,6 +555,12 @@ def main() -> None:
                 "window": TRADE_WINDOW,
             },
             "require_share_positive": False,
+            "boost": {
+                "source": "etf_intraday/latest.json · today.rows[].carrier",
+                "verdicts": list(BOOST_VERDICTS),
+                "effect": "只提前排序，不增删候选；日内读数缺失时整列降级为 null",
+                "sizing": "不加仓——加格要等「段首是否加分」有前瞻样本后再定",
+            },
             "note": "跌 2~3% 买半仓，自入场价 +1.5% 卖出；份额为正优先，量比不作筛选",
         },
         "stats": calib,

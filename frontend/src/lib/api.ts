@@ -8958,6 +8958,11 @@ export interface EtfGridDipWatch {
   /** 该主题在本口径下的历史命中率；样本 <40 时为 null */
   theme_hit: number | null
   theme_n: number | null
+  /**
+   * 当日 `/etf-intraday` 池里该载体的档位。**只影响排序，不影响入池**：
+   * 它是「加分项」不是「准入项」，缺读数时为 null。
+   */
+  intraday?: { industry: string | null; verdict: string | null; boost: boolean } | null
   /** 四档软网格方案：等额、不加倍、跌破 -10% 硬止损 */
   grid: EtfGridPlan
 }
