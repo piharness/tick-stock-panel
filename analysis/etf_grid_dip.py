@@ -51,6 +51,14 @@ TAKE_PROFIT = 0.015
 MIN_AMOUNT = 2e8      # 成交额 ≥2 亿：60 万单占日成交 <0.3%，价差才可控
 MIN_AMP = 0.020       # 20 日均振幅 ≥2%：没振幅就没有 1.5% 的价差空间
 REQUIRE_DOWN = True   # 底部形成但 r20<0：只做「还在下行」的，不做已经反弹过的
+
+# 有边界软网格（2026-12-13 收敛）：四档等权、不加倍、最多三次加仓、跌破即停。
+# 为什么不是马丁：等额加仓的资金消耗是线性的，马丁是等比数列，第 10 层就是首仓的 512 倍。
+GRID_TIERS = (-0.02, -0.04, -0.06, -0.08)
+GRID_WEIGHTS = (0.25, 0.25, 0.25, 0.25)
+STOP_LOSS = -0.10      # 硬止损：跌破即清仓，本轮不再参与
+RESUME_LEVEL = -0.04   # 恢复条件：收盘站回这一档才允许重启一轮
+TRADE_WINDOW = {"start": "09:30", "end": "10:15", "half_after": "10:15", "no_new_after": "13:00"}
 COST = 0.0009  # 佣金万0.5双边 + ETF 价差约 4bp/边
 STATE_WINDOW_DAYS = 420  # 重放只保留最近 ~1.5 年（5min 历史 109 天，留余量）
 CALIB_DAYS = 7  # 校准结果 7 天内复用
@@ -276,6 +284,30 @@ def load_calibration(states: pl.DataFrame, daily: pl.DataFrame) -> dict:
     return c
 
 
+def _grid_plan(close: float) -> dict:
+    """四档软网格：每档等额、各自 1.5% 止盈、-10% 硬止损、站回 -4% 才允许重启。"""
+    tiers = []
+    for i, (lvl, wt) in enumerate(zip(GRID_TIERS, GRID_WEIGHTS), start=1):
+        px = close * (1 + lvl)
+        tiers.append(
+            {
+                "tier": i,
+                "level": lvl,
+                "price": round(px, 3),
+                "weight": wt,
+                "take_profit": round(px * (1 + TAKE_PROFIT), 3),
+                "label": "首笔" if i == 1 else ("末档" if i == len(GRID_TIERS) else f"加{i - 1}"),
+            }
+        )
+    return {
+        "tiers": tiers,
+        "stop_loss": round(close * (1 + STOP_LOSS), 3),
+        "resume_price": round(close * (1 + RESUME_LEVEL), 3),
+        "max_adds": len(GRID_TIERS) - 1,
+        "window": TRADE_WINDOW,
+    }
+
+
 def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame, calib: dict) -> list[dict]:
     if not LIFECYCLE.exists():
         return []
@@ -327,6 +359,7 @@ def build_watch(states: pl.DataFrame, daily: pl.DataFrame, shares: pl.DataFrame,
                 "amount": r.get("amount"),
                 "theme_hit": (ts or {}).get("hit"),
                 "theme_n": (ts or {}).get("n"),
+                "grid": _grid_plan(close),
             }
         )
     # 真出清优先（份额为正），再按主题命中率与距低点
@@ -459,6 +492,13 @@ def main() -> None:
             "min_amount": MIN_AMOUNT,
             "min_amp": MIN_AMP,
             "require_down": REQUIRE_DOWN,
+            "grid": {
+                "tiers": list(GRID_TIERS),
+                "weights": list(GRID_WEIGHTS),
+                "stop_loss": STOP_LOSS,
+                "resume_level": RESUME_LEVEL,
+                "window": TRADE_WINDOW,
+            },
             "require_share_positive": False,
             "note": "跌 2~3% 买半仓，自入场价 +1.5% 卖出；份额为正优先，量比不作筛选",
         },

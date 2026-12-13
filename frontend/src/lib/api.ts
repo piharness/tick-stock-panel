@@ -8853,6 +8853,25 @@ export interface EtfLifecyclePayload {
   caveats: string[]
 }
 
+export interface EtfGridTier {
+  tier: number
+  /** 相对昨收的跌幅，如 -0.04 */
+  level: number
+  price: number
+  weight: number
+  take_profit: number
+  label: string
+}
+
+export interface EtfGridPlan {
+  tiers: EtfGridTier[]
+  stop_loss: number
+  /** 收盘站回这一价才允许重启一轮 */
+  resume_price: number
+  max_adds: number
+  window: { start: string; end: string; half_after: string; no_new_after: string }
+}
+
 export interface EtfGridDipWatch {
   symbol: string
   name: string | null
@@ -8881,6 +8900,8 @@ export interface EtfGridDipWatch {
   /** 该主题在本口径下的历史命中率；样本 <40 时为 null */
   theme_hit: number | null
   theme_n: number | null
+  /** 四档软网格方案：等额、不加倍、跌破 -10% 硬止损 */
+  grid: EtfGridPlan
 }
 
 export interface EtfGridDipRecent {
@@ -8925,6 +8946,13 @@ export interface EtfGridDipPayload {
     require_down: boolean
     require_share_positive: boolean
     note: string
+    grid?: {
+      tiers: number[]
+      weights: number[]
+      stop_loss: number
+      resume_level: number
+      window: { start: string; end: string; half_after: string; no_new_after: string }
+    }
   }
   stats: EtfGridDipStats
   watch: EtfGridDipWatch[]

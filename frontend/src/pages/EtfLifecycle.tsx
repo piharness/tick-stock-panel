@@ -314,6 +314,9 @@ const GRID_WHY =
 
 function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
   const [onlyShare, setOnlyShare] = useState(true)
+  /** 网格总资金（元）：只算每档挂多少钱、多少股，不进 API。 */
+  const [fund, setFund] = useState(100_000)
+  const [picked, setPicked] = useState<string | null>(null)
   if (loading) {
     return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
       <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取网格读数…
@@ -328,6 +331,9 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
 
   const st = data.stats
   const rows = onlyShare ? data.watch.filter(w => (w.share_chg20 ?? -1) > 0) : data.watch
+  const sel = rows.find(w => w.symbol === picked) ?? rows[0] ?? null
+  const lots = (price: number, weight: number) =>
+    Math.floor((fund * weight) / price / 100) * 100
   const pct = (v?: number | null, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
   const exp = (v?: number | null) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`)
   const themes = Object.entries(st.by_theme ?? {}).sort((a, b) => b[1].n - a[1].n)
@@ -381,9 +387,20 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
             onChange={v => setOnlyShare(v === 'pos')}
             size="sm"
           />
-          <span className="text-[10px] text-secondary">
-            触发价 = 收盘 ×（1−3%）~（1−2%）；止盈 = 触发上沿 × 1.015；成交额 ≥2 亿、振幅 ≥2%、r20&lt;0
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] text-secondary">网格总资金</span>
+            <input
+              type="number"
+              step={10000}
+              min={0}
+              value={fund}
+              onChange={e => setFund(Math.max(0, Number(e.target.value) || 0))}
+              className="w-24 rounded-btn border border-border bg-elevated px-2 py-1 font-mono text-[11px] tabular-nums outline-none focus:border-accent"
+            />
+            <span className="text-[10px] text-secondary">
+              每档 <span className="font-mono tabular-nums">{(fund * 0.25).toLocaleString('zh-CN')}</span> 元
+            </span>
+          </div>
         </div>
         {rows.length ? (
           <div className="max-h-[30rem] overflow-auto">
@@ -391,8 +408,8 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
               <thead className="sticky top-0 z-10 bg-surface">
                 <tr className="border-b border-border">
                   {[
-                    ['名称', 'left'], ['主题', 'left'], ['现价', 'right'], ['触发区', 'right'],
-                    ['止盈', 'right'], ['振幅', 'right'], ['20日', 'right'],
+                    ['名称', 'left'], ['主题', 'left'], ['现价', 'right'], ['四档', 'right'],
+                    ['止损', 'right'], ['振幅', 'right'], ['20日', 'right'],
                     ['份额20日', 'right'], ['距低点', 'right'], ['主题命中', 'right'],
                   ].map(([h, al]) => (
                     <th
@@ -409,7 +426,14 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
               </thead>
               <tbody>
                 {rows.map(w => (
-                  <tr key={w.symbol} className="border-b border-border/50 transition-colors hover:bg-elevated">
+                  <tr
+                    key={w.symbol}
+                    onClick={() => setPicked(w.symbol)}
+                    className={cn(
+                      'cursor-pointer border-b border-border/50 transition-colors hover:bg-elevated',
+                      sel?.symbol === w.symbol && 'bg-elevated',
+                    )}
+                  >
                     <td className="px-3 py-1.5">
                       <div className="max-w-[10rem] truncate">{w.name ?? w.symbol}</div>
                       <div className="font-mono text-[10px] tabular-nums text-secondary">{w.symbol}</div>
@@ -417,9 +441,11 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
                     <td className="px-3 py-1.5 text-secondary">{w.theme ?? '—'}</td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(w.last)}</td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-accent">
-                      {price(w.trig_lo)}~{price(w.trig_hi)}
+                      {price(w.grid.tiers[0]?.price)}→{price(w.grid.tiers[w.grid.tiers.length - 1]?.price)}
                     </td>
-                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(w.take_profit)}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-warning">
+                      {price(w.grid.stop_loss)}
+                    </td>
                     <td
                       className={cn(
                         'px-3 py-1.5 text-right font-mono tabular-nums',
@@ -447,6 +473,73 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
           </div>
         ) : <Empty text="这一档今天没有可挂单的标的" />}
       </Panel>
+
+      {sel && (
+        <Panel
+          title={<>{sel.name ?? sel.symbol} · 四档挂单</>}
+          hint={<span className="font-mono">{sel.symbol}</span>}
+          flush
+        >
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-3 py-2 text-[11px]">
+            <span className="text-secondary">
+              硬止损 <span className="font-mono tabular-nums text-warning">{price(sel.grid.stop_loss)}</span>
+            </span>
+            <span className="text-secondary">
+              恢复线 <span className="font-mono tabular-nums">{price(sel.grid.resume_price)}</span>
+            </span>
+            <span className="text-secondary">
+              最多加仓 <span className="font-mono tabular-nums">{sel.grid.max_adds}</span> 次
+            </span>
+            <span className="text-secondary">
+              加仓时段 <span className="font-mono">{sel.grid.window.start}–{sel.grid.window.end}</span>
+              （{sel.grid.window.half_after} 后仓位减半，{sel.grid.window.no_new_after} 后不开新仓）
+            </span>
+          </div>
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-border">
+                {['档位', '触发价', '本档金额', '股数', '止盈价'].map((h, i) => (
+                  <th
+                    key={h}
+                    className={cn(
+                      'px-3 py-1.5 text-[10px] font-normal uppercase tracking-wider text-secondary',
+                      i > 0 ? 'text-right' : 'text-left',
+                    )}
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sel.grid.tiers.map(t => (
+                <tr key={t.tier} className="border-b border-border/50">
+                  <td className="px-3 py-1.5">
+                    <span className="font-mono tabular-nums text-secondary">T{t.tier}</span>
+                    <span className="ml-2 text-secondary">{t.label}</span>
+                    <span className="ml-2 font-mono tabular-nums text-secondary">
+                      {signed(t.level, 0)}
+                    </span>
+                  </td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums text-accent">{price(t.price)}</td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums">
+                    {(fund * t.weight).toLocaleString('zh-CN')}
+                  </td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                    {lots(t.price, t.weight).toLocaleString('zh-CN')}
+                  </td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums">{price(t.take_profit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="px-3 py-2 text-[10px] leading-relaxed text-secondary">
+            四档等额、不加倍：资金消耗是线性的，不是马丁的等比数列。每档各自 +1.5% 止盈，卖飞不追。
+            跌破 <span className="font-mono tabular-nums">{price(sel.grid.stop_loss)}</span> 清仓本轮，收盘站回{' '}
+            <span className="font-mono tabular-nums">{price(sel.grid.resume_price)}</span> 才允许重启。
+          </div>
+        </Panel>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="最近触发与结果" hint={<span className="font-mono">{data.recent.length} 条</span>} flush>

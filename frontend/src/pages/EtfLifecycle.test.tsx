@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EtfLifecycle } from './EtfLifecycle'
-import type { EtfGridDipPayload, EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
+import type { EtfGridDipPayload, EtfGridPlan, EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
 
 function item(
   symbol: string, name: string, dist: number, state = 'bottom_forming',
@@ -66,6 +66,23 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
   }
 }
 
+function gridPlan(close: number): EtfGridPlan {
+  return {
+    tiers: [-0.02, -0.04, -0.06, -0.08].map((lvl, i) => ({
+      tier: i + 1,
+      level: lvl,
+      price: Number((close * (1 + lvl)).toFixed(3)),
+      weight: 0.25,
+      take_profit: Number((close * (1 + lvl) * 1.015).toFixed(3)),
+      label: i === 0 ? '首笔' : i === 3 ? '末档' : `加${i}`,
+    })),
+    stop_loss: Number((close * 0.9).toFixed(3)),
+    resume_price: Number((close * 0.96).toFixed(3)),
+    max_adds: 3,
+    window: { start: '09:30', end: '10:15', half_after: '10:15', no_new_after: '13:00' },
+  }
+}
+
 function gridPayload(): EtfGridDipPayload {
   return {
     as_of: '2026-12-11',
@@ -89,7 +106,7 @@ function gridPayload(): EtfGridDipPayload {
         trig_hi: 0.859, trig_lo: 0.851, take_profit: 0.872,
         dist_from_low: 0.06, drawdown: -0.4,
         share_chg20: 0.0164, vol_ratio: 1.014, amount: 1.2e8, amp20: 0.042, r20: -0.059,
-        theme_hit: 0.7857, theme_n: 56,
+        theme_hit: 0.7857, theme_n: 56, grid: gridPlan(0.877),
       },
       {
         symbol: '512200.SH', name: '地产ETF华宝', theme: '地产', category: 'sector',
@@ -97,7 +114,7 @@ function gridPayload(): EtfGridDipPayload {
         trig_hi: 1.107, trig_lo: 1.096, take_profit: 1.124,
         dist_from_low: 0.02, drawdown: -0.35,
         share_chg20: -0.15, vol_ratio: 0.8, amount: 1.1e8, amp20: 0.031, r20: -0.022,
-        theme_hit: null, theme_n: null,
+        theme_hit: null, theme_n: null, grid: gridPlan(1.13),
       },
     ],
     recent: [{
@@ -207,7 +224,7 @@ it('重仓股可点，打开的是个股 symbol', async () => {
   expect(host.querySelector('[data-testid="preview"]')?.getAttribute('data-symbol')).toBe('601899.SH')
 })
 
-it('日内网格：默认只列份额为正，触发区与实测命中率可见', async () => {
+it('日内网格：默认只列份额为正，四档与实测命中率可见', async () => {
   await render()
   const tabBtn = Array.from(host.querySelectorAll('button'))
     .find(b => b.textContent === '日内网格') as HTMLElement
@@ -219,11 +236,17 @@ it('日内网格：默认只列份额为正，触发区与实测命中率可见'
   expect(host.textContent).toContain('1270')
   expect(host.textContent).toContain('45.9%')
   expect(host.textContent).toContain('+0.57%')
-  // 触发区按「下沿~上沿」展示，且是 accent 的那一列
-  expect(host.textContent).toContain('0.851~0.859')
+  // 四档列展示首档→末档（0.877 × 0.98 → 0.877 × 0.92）
+  expect(host.textContent).toContain('0.859')
+  expect(host.textContent).toContain('0.807')
   // 振幅与 20 日收益两列：门槛在表里看得见
   expect(host.textContent).toContain('4.2%')
   expect(host.textContent).toContain('-5.9%')
+  // 四档与止损列：选中标的（默认第一只）的明细里能看到首笔价与软网格说明
+  expect(host.textContent).toContain('T1')
+  expect(host.textContent).toContain('四档等额、不加倍')
+  expect(host.textContent).toContain('最多加仓')
+  expect(host.textContent).toContain('3')
   // 默认只看份额为正：芯片在、地产（-15%）不在
   expect(host.textContent).toContain('芯片ETF华夏')
   expect(host.textContent).not.toContain('地产ETF华宝')
