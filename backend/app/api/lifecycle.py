@@ -7,9 +7,26 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
-from app.services import lifecycle_signals, market_lifecycle
+from app.services import lifecycle_signals, market_lifecycle, stock_state
 
 router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
+
+
+@router.get("/stocks")
+def stocks(
+    request: Request,
+) -> dict:
+    """个股明细：谱的分段 × 行业 × 个股（约 1MB，前端进「个股」视图才拉）。
+
+    只摆事实：段内个股按 gap 升序，行业行给中位数与批次跨度。
+    低吸/避风险的判断是读者的——「落后批次补涨」只有 4 个批次样本的弱支持。
+    """
+    data_dir = request.app.state.repo.store.data_dir
+    out = stock_state.stocks_detail(data_dir)
+    if out is None:
+        return {"available": False,
+                "reason": "stock_state_progress.parquet 缺失或还没跑过（reconciler 18:30 兜底）"}
+    return out
 
 
 @router.get("/signals")

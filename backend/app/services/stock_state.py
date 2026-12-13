@@ -98,6 +98,88 @@ def _ladder(prog: pl.DataFrame) -> list[dict]:
     ]
 
 
+#: 谱的分段 → 个股明细的分段标签。与 _ladder 同规则，别处不要再造一份。
+SEGMENTS: tuple[tuple[str, str], ...] = (
+    ("uptrend", "已确认上行"),
+    ("bf_ready", "底部形成 · 距上行确认 ≤5pp"),
+    ("bf_early", "底部形成 · 早段"),
+    ("dt_ready", "下行 · 距转入 ≤3pp"),
+    ("dt_far", "下行 · 远"),
+    ("top_forming", "顶部形成"),
+    ("range", "区间"),
+)
+
+
+def _seg_key(state: str, gap: float | None) -> str:
+    if state == "bottom_forming":
+        return "bf_ready" if (gap is not None and gap <= BF_READY_PP) else "bf_early"
+    if state == "downtrend":
+        return "dt_ready" if (gap is not None and gap <= DT_READY_PP) else "dt_far"
+    return state
+
+
+def stocks_detail(data_dir: Path) -> dict | None:
+    """个股明细：谱的分段 × 行业 × 个股。判定区的谱是它的聚合，这里是它的下钻。
+
+    只摆事实不输出判定：段内个股按 gap 升序（最接近触发在前），行业行给中位数
+    与批次跨度（最早/最晚转入日）。「落后批次补涨」只有 4 个批次样本的弱支持，
+    「早批走坏→落后跟随」没验证过——低吸与避风险的判断是读者的，不是页面的。
+    """
+    p = Path(data_dir) / "stock_state_progress.parquet"
+    try:
+        df = pl.read_parquet(p)
+    except (OSError, pl.exceptions.PolarsError):
+        return None
+    if df.is_empty() or "ind" not in df.columns:
+        return None
+    as_of = str(df["as_of"][0]) if "as_of" in df.columns else None
+    df = df.with_columns(
+        pl.struct(["state", "gap_pp"])
+        .map_elements(lambda r: _seg_key(r["state"], r["gap_pp"]), return_dtype=pl.String)
+        .alias("seg")
+    )
+    segments = []
+    for key, label in SEGMENTS:
+        sub = df.filter(pl.col("seg") == key)
+        if sub.is_empty():
+            continue
+        inds = []
+        # 行业聚合：中位数用 polars，个股列表转 dict
+        agg = sub.group_by("ind").agg([
+            pl.len().alias("n"),
+            pl.col("gap_pp").median().alias("med_gap"),
+            pl.col("chg_1d").median().alias("med_chg1d"),
+            pl.col("chg_since").median().alias("med_chg_since"),
+            pl.col("since").min().alias("since_min"),
+            pl.col("since").max().alias("since_max"),
+        ]).sort("n", descending=True)
+        stocks_by_ind: dict[str, list[dict]] = {}
+        for r in sub.sort("gap_pp", nulls_last=True).iter_rows(named=True):
+            stocks_by_ind.setdefault(r["ind"] or "未分类", []).append({
+                "symbol": r["symbol"], "name": r.get("name") or "",
+                "gap_pp": r["gap_pp"], "close": r.get("close"),
+                "chg_1d": r.get("chg_1d"), "chg_since": r.get("chg_since"),
+                "chg_high": r.get("chg_high"), "chg_low": r.get("chg_low"),
+                "since": r["since"],
+            })
+        for r in agg.iter_rows(named=True):
+            inds.append({
+                "ind": r["ind"], "n": int(r["n"]),
+                "med_gap": round(r["med_gap"], 2) if r["med_gap"] is not None else None,
+                "med_chg1d": round(r["med_chg1d"], 4) if r["med_chg1d"] is not None else None,
+                "med_chg_since": round(r["med_chg_since"], 4) if r["med_chg_since"] is not None else None,
+                "since_min": r["since_min"], "since_max": r["since_max"],
+                "stocks": stocks_by_ind.get(r["ind"], []),
+            })
+        segments.append({
+            "key": key, "label": label, "n": int(sub.height),
+            "med_gap": round(float(sub["gap_pp"].median()), 2) if sub["gap_pp"].drop_nulls().len() else None,
+            "med_chg_since": round(float(sub["chg_since"].median()), 4) if sub.height else None,
+            "industries": inds,
+        })
+    return {"as_of": as_of, "segments": segments}
+
+
 def snapshot(data_dir: Path) -> dict | None:
     p = Path(data_dir) / "stock_state_history.parquet"
     try:

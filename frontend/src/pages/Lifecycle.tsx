@@ -12,7 +12,7 @@
  * 轮次用 `cycle_no` 并排摆开：台账行、曲线、顶部之后、可比历史、阶段成员
  * 指向的是同一个 Cycle。
  */
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as echarts from 'echarts'
@@ -21,7 +21,7 @@ import {
   api, type LifecycleAfterTop, type LifecycleAnalog, type LifecycleBreadth,
   type LifecycleCurrent, type LifecycleCycleRow, type LifecyclePayload,
   type LifecycleRail, type LifecycleScenario, type LifecycleScenarios,
-  type LifecycleSignal, type LifecycleSignals,
+  type LifecycleSignal, type LifecycleSignals, type LifecycleStockSegment,
   type LifecycleState, type LifecycleStateStats,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -1004,6 +1004,133 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
   )
 }
 
+
+/**
+ * 个股明细视图 —— 谱的下钻：分段 × 行业 × 个股。
+ *
+ * 顺序＝提问顺序：先选段（每段是一个操作语境：低吸观察池 / 即将确认 / 风险区），
+ * 再看段内行业（中位数 + 批次跨度），点开才是个股。**只摆事实**：「落后批次补涨」
+ * 只有 4 个批次样本的弱支持，「早批走坏→落后跟随」没验证过——低吸与避风险的
+ * 判断是读者的，页面不输出买卖判定。
+ */
+function StocksView() {
+  const q = useQuery({
+    queryKey: [...QK.lifecycle, 'stocks'],
+    queryFn: () => api.lifecycleStocks(),
+    staleTime: 5 * 60 * 1000,
+  })
+  // 默认落在「下行·距转入≤3pp」：低吸观察池——落后批次里接近触底的那一段。
+  const [seg, setSeg] = useState('dt_ready')
+  const [open, setOpen] = useState<string | null>(null)
+
+  if (q.isLoading) {
+    return (
+      <Panel className="mb-3">
+        <div className="grid place-items-center py-16 text-muted">
+          <Loader2 className="mb-2 h-5 w-5 animate-spin" />
+          <div className="text-[11px]">读取个股明细…</div>
+        </div>
+      </Panel>
+    )
+  }
+  if (q.isError) {
+    return <Callout tone="danger" title="读取失败">{String((q.error as Error)?.message ?? q.error)}</Callout>
+  }
+  const d = q.data
+  if (!d || d.available === false || d.segments.length === 0) {
+    return <Callout tone="warn" title="个股明细缺失">{d?.reason ?? '还没有产出（reconciler 18:30 兜底）'}</Callout>
+  }
+
+  const cur: LifecycleStockSegment | undefined = d.segments.find(x => x.key === seg) ?? d.segments[0]
+  const g2 = (v: number | null) => (v == null ? '—' : `${v.toFixed(2)}pp`)
+
+  return (
+    <Panel className="mb-3">
+      <SubHeading right={<span>只摆事实 · 低吸/避风险的判断是你的 · 数据 {d.as_of}</span>}>
+        出清进度 · 个股下钻
+      </SubHeading>
+      <div className="mt-2">
+        <Segmented
+          size="sm"
+          value={seg}
+          onChange={setSeg}
+          items={d.segments.map(x => ({ key: x.key, label: x.label, count: `${x.n}` }))}
+        />
+      </div>
+      {cur && (
+        <>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
+            <span>共 <span className="font-mono tabular-nums text-foreground">{cur.n.toLocaleString()}</span> 只 ·
+              {cur.industries.length} 个行业</span>
+            {cur.med_gap != null && <span>中位距触发 <span className="font-mono tabular-nums text-foreground">{g2(cur.med_gap)}</span></span>}
+            {cur.med_chg_since != null && <span>中位自转入 <span className="font-mono tabular-nums text-foreground">{signed(cur.med_chg_since)}</span></span>}
+          </div>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[640px] text-[11px]">
+              <thead>
+                <tr className="border-b border-border/70 text-left text-[10px] tracking-[0.06em] text-muted">
+                  <th className="py-1.5 pr-2 font-medium">行业 / 个股</th>
+                  <th className="py-1.5 pr-2 text-right font-medium">只数</th>
+                  <th className="py-1.5 pr-2 text-right font-medium">距触发</th>
+                  <th className="py-1.5 pr-2 text-right font-medium">当日</th>
+                  <th className="py-1.5 pr-2 text-right font-medium">自转入</th>
+                  <th className="py-1.5 pr-2 text-right font-medium">转入后高/低</th>
+                  <th className="py-1.5 text-right font-medium">转入日</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cur.industries.map(g => (
+                  <Fragment key={g.ind}>
+                    <tr
+                      onClick={() => setOpen(open === g.ind ? null : g.ind)}
+                      aria-expanded={open === g.ind}
+                      className="cursor-pointer border-b border-border/40 hover:bg-elevated"
+                    >
+                      <td className="py-2 pr-2 font-medium text-foreground">
+                        <span aria-hidden className="mr-1 inline-block text-muted">{open === g.ind ? '▾' : '▸'}</span>
+                        {g.ind}
+                      </td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums text-muted">{g.n}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums text-foreground">{g2(g.med_gap)}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">{signed(g.med_chg1d)}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">{signed(g.med_chg_since)}</td>
+                      <td className="py-2 pr-2" />
+                      <td className="py-2 text-right font-mono tabular-nums text-muted">
+                        {g.since_min.slice(5)} ~ {g.since_max.slice(5)}
+                      </td>
+                    </tr>
+                    {open === g.ind && g.stocks.map(r => (
+                      <tr key={r.symbol} className="border-b border-border/20 bg-elevated/30">
+                        <td className="py-1.5 pl-4 pr-2">
+                          <span className="font-mono tabular-nums text-muted">{r.symbol}</span>
+                          <span className="ml-1.5 text-foreground">{r.name || '—'}</span>
+                        </td>
+                        <td className="py-1.5 pr-2" />
+                        <td className="py-1.5 pr-2 text-right font-mono tabular-nums text-foreground">{g2(r.gap_pp)}</td>
+                        <td className="py-1.5 pr-2 text-right font-mono tabular-nums">{signed(r.chg_1d)}</td>
+                        <td className="py-1.5 pr-2 text-right font-mono tabular-nums">{signed(r.chg_since)}</td>
+                        <td className="py-1.5 pr-2 text-right font-mono tabular-nums text-muted">
+                          {signed(r.chg_high)} / {signed(r.chg_low)}
+                        </td>
+                        <td className="py-1.5 text-right font-mono tabular-nums text-muted">{r.since.slice(5)}</td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-2 text-[10px] leading-5 text-muted">
+            距触发 = 距下一次状态转换还差几个百分点（pp）。个股按距触发升序——最接近转换的在前。
+            「自转入/转入后高/低」相对转入日收盘：早批与晚批的差异主要在这里，不在批次标签本身。
+            chg 列的红绿属于收益，距触发是口径距离不上色。
+          </div>
+        </>
+      )}
+    </Panel>
+  )
+}
+
 export function Lifecycle() {
   const qc = useQueryClient()
   // 阈值不是灵敏度，是「多大跌幅算一轮熊」。改它整页结论都会换。
@@ -1031,8 +1158,8 @@ export function Lifecycle() {
   })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
-  // 默认落在「判定」：先给结论与条件，证据是第二面。
-  const [view, setView] = useState<'verdict' | 'evidence'>('verdict')
+  // 默认落在「判定」：先给结论与条件，个股下钻与证据是另外两面。
+  const [view, setView] = useState<'verdict' | 'stocks' | 'evidence'>('verdict')
 
   const cur = d?.current
   const peer = d?.peer
@@ -1144,12 +1271,15 @@ export function Lifecycle() {
           onChange={setView}
           items={[
             { key: 'verdict', label: '判定', note: '结论 · 三条路 · 路径 · 信号' },
+            { key: 'stocks', label: '个股', note: '谱的下钻 · 分段 × 行业' },
             { key: 'evidence', label: '证据', note: '分布 · 台账 · 跑道 · 精度' },
           ]}
         />
       )}
       actions={(
         <div className="flex items-center gap-2">
+          {view === 'evidence' && (
+          <>
           <Segmented
             size="sm"
             value={sym}
@@ -1168,6 +1298,8 @@ export function Lifecycle() {
             onChange={setThr}
             items={['20', '22.5', '25', '27.5', '30'].map(k => ({ key: k, label: `${k}%` }))}
           />
+          </>
+          )}
           <Button icon={RefreshCw} variant="outline" onClick={() => { void qc.invalidateQueries({ queryKey: QK.lifecycle }) }}>
             <span className={cn(q.isFetching && 'animate-pulse')}>刷新</span>
           </Button>
@@ -1175,6 +1307,7 @@ export function Lifecycle() {
       )}
     >
       {view === 'verdict' && <VerdictPanel d={d} sig={qs.data} />}
+      {view === 'stocks' && <StocksView />}
       {view === 'evidence' && (
         <>
       {cur && (

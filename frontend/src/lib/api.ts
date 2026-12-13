@@ -1086,6 +1086,45 @@ export interface LifecycleStockState {
   event_series?: Array<{ date: string; to_bottom_forming: number; to_downtrend: number }> | null
 }
 
+export interface LifecycleStockRow {
+  symbol: string
+  name: string
+  gap_pp: number | null
+  close: number | null
+  chg_1d: number | null
+  chg_since: number | null
+  chg_high: number | null
+  chg_low: number | null
+  since: string
+}
+
+export interface LifecycleStockIndustry {
+  ind: string
+  n: number
+  med_gap: number | null
+  med_chg1d: number | null
+  med_chg_since: number | null
+  since_min: string
+  since_max: string
+  stocks: LifecycleStockRow[]
+}
+
+export interface LifecycleStockSegment {
+  key: string
+  label: string
+  n: number
+  med_gap: number | null
+  med_chg_since: number | null
+  industries: LifecycleStockIndustry[]
+}
+
+export interface LifecycleStocksDetail {
+  available?: boolean
+  reason?: string
+  as_of: string
+  segments: LifecycleStockSegment[]
+}
+
 export interface LifecycleSignal {
   id: 'reclaim' | 'confirm' | 'tmt' | 'amount' | 'etf'
   label: string
@@ -5782,6 +5821,8 @@ export const api = {
     const qs = p.toString()
     return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`)
   },
+  /** 个股明细：谱的分段 × 行业 × 个股（约 1MB，进「个股」视图才拉）。 */
+  lifecycleStocks: () => request<LifecycleStocksDetail>('/api/lifecycle/stocks', { quiet: true }),
   /** 五条跟踪信号：判断在什么条件下该被推翻。与主接口分开取，各自有各自的延迟。 */
   lifecycleSignals: (opts?: { symbol?: string; threshold?: number }) => {
     const p = new URLSearchParams()

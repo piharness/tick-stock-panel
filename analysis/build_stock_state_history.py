@@ -32,9 +32,11 @@
   的研究产物）+ enriched 中位数补 12 月，那是口径事故：ew_index 是**均值**累乘，
   中位数与它每天差 0.27pp、8 天能把 fwd20 挪动 1-2pp。等权代理必须与分母同源。
 - `data/stock_state_progress.parquet`：symbol × 当前状态 × 距下次状态转换
-  还差几个百分点（gap_pp）。聚合成分段横条就是「出清进度谱」——把离散的
-  五态细化一格：一样是底部形成，「距上行确认还差 2pp」和「还差 20pp」
-  是两种完全不同的持仓。
+  还差几个百分点（gap_pp），外加个股明细列（行业/名称/现价/当日涨跌/
+  自转入累计/转入后最高最低）。聚合成分段横条就是「出清进度谱」，下钻
+  就是 /lifecycle 的「个股」视图。**不输出「低吸候选/风险名单」判定**——
+  「落后批次补涨」只有 4 个批次样本的弱支持，「早批走坏→落后跟随」完全
+  没验证过；页面摆事实，操作判断留给读者。
 
 ## 耗时与调度
 
@@ -153,11 +155,31 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
                 gap = (lc.band_dn - abs(now_px / last_pt.high_px - 1)) * 100
         except ZeroDivisionError:
             gap = None
+        # 状态内进度之外，顺带算三个操作读数：自转入以来累计、转入后最高/最低
+        # （相对转入日收盘）。它们是「这批已经涨过多少 / 浮动盈亏区间」——
+        # 早批与晚批的差异全在这两个数里，比批次标签本身更有用。
+        rets = sub["ret"].to_list()
+        si = last_pt.since_index
+        after = [r for r in rets[si + 1 :] if r is not None]
+        cum = 1.0
+        hi = 0.0
+        lo = 0.0
+        run = 1.0
+        for r in after:
+            run *= (1 + r)
+            hi = max(hi, run - 1)
+            lo = min(lo, run - 1)
+        cum = run - 1
         prog_rows.append({
             "symbol": sub["symbol"][0],
             "state": st_name,
             "gap_pp": round(gap, 2) if gap is not None else None,
             "since": str(sub["date"][last_pt.since_index]),
+            "close": round(now_px, 3),
+            "chg_1d": round(rets[-1], 4) if rets and rets[-1] is not None else None,
+            "chg_since": round(cum, 4),
+            "chg_high": round(hi, 4),
+            "chg_low": round(lo, 4),
             "as_of": str(sub["date"][-1]),
         })
         done += 1
@@ -187,6 +209,20 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
     t_out.write_parquet(target.parent / "stock_state_transitions.parquet")
 
     prog_df = pl.DataFrame(prog_rows).sort("gap_pp", nulls_last=True)
+    # 行业/名称 join 进明细文件（读层不再三表联合， join 是预计算的一部分）
+    try:
+        hy = pl.read_parquet(data_dir / "ext_data" / "ext_hy_ths" / "part.parquet",
+                             columns=["symbol", "股票简称", "所属同花顺行业"])
+        prog_df = (
+            prog_df.join(hy.rename({"股票简称": "name"}), on="symbol", how="left")
+            .with_columns([
+                pl.col("所属同花顺行业").str.split("-").list.first().alias("ind"),
+                pl.col("name").fill_null(""),
+            ])
+            .drop("所属同花顺行业")
+        )
+    except (OSError, pl.exceptions.PolarsError) as e:
+        print(f"行业 join 失败（明细不带行业列）: {e}")
     prog_df.write_parquet(target.parent / "stock_state_progress.parquet")
 
     last = out_df.row(-1, named=True)
