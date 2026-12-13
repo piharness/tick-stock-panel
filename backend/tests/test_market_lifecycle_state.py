@@ -175,3 +175,43 @@ def test_fwd_baseline_is_unconditional():
     for h in ("h20", "h60"):
         assert stats.baseline[h]["n"] == len(lc.points) - int(h[1:])
         assert all(stats.fwd[st][h]["n"] > 0 for st in ml.STATE_ORDER if st != "range")
+
+
+def test_segment_shape_only_for_forming_states():
+    """段形状只给形成态，且 `test` 必须是截断口径。
+
+    上行段在创新高，谈不上「反弹衰减」；下行段没有回退线，段可以长到几年。
+    `test` 用「同态已完成段截到当前已走天数」而不是整段极值——后者与去向的
+    13/13 分离是同义反复（收复前高 25% 的路径上必然经过 8%），不能当判据。
+    """
+    # 顶部形成：−11% 之后横 40 天，段内最高 188、段首 178。
+    prices = _peak_then(0.11) + list(np.linspace(178, 188, 20)) + list(np.linspace(188, 172, 20))
+    lc = ml.Lifecycle("TEST", _frame(prices), 0.25)
+    stats = lc.state_stats
+    assert stats is not None
+    seg = stats.to_dict()["segment"]
+    assert seg is not None and seg["state"] == "top_forming"
+    assert seg["days"] == stats.current["age_days"]
+    base = seg["base_px"]
+    assert abs(seg["hi"] - (max(prices[-40:]) / base - 1)) < 1e-3
+    assert abs(seg["lo"] - (min(prices[-40:]) / base - 1)) < 1e-3
+    assert abs(seg["now"] - (prices[-1] / base - 1)) < 1e-3
+    # 只有一个顶部形成段：截断样本为空，但字段仍在（前端据此显示「—」而不是 0/0）。
+    assert seg["test"]["at_days"] == seg["days"]
+    assert seg["test"]["n"] == 0
+
+    # 底部形成：段形状在，test 不给（极值方向要反过来读，容易误用）。
+    down = [100.0] * 10 + list(np.linspace(100, 200, 150)) + list(np.linspace(200, 140, 60))
+    up = list(np.linspace(140, 160, 20))
+    lc2 = ml.Lifecycle("TEST", _frame(down + up), 0.25)
+    stats2 = lc2.state_stats
+    assert stats2 is not None
+    seg2 = stats2.to_dict()["segment"]
+    assert seg2 is not None and seg2["state"] == "bottom_forming"
+    assert seg2["test"] is None
+
+    # 上行段：没有段形状。
+    lc3 = ml.Lifecycle("TEST", _frame(list(np.linspace(100, 200, 150))), 0.25)
+    stats3 = lc3.state_stats
+    assert stats3 is not None
+    assert stats3.to_dict()["segment"] is None

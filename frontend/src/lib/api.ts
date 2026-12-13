@@ -1003,6 +1003,35 @@ export interface LifecycleStateDwell {
   censored_days: number | null
 }
 
+export interface LifecycleSegmentShape {
+  state: LifecycleState
+  start: string
+  /** 已走交易日（= age_days，差值不是含首尾的天数）。 */
+  days: number
+  /** 段首收盘：所有 rel 的分母。段首失守 = now < 0。 */
+  base_px: number
+  hi: number
+  hi_at: string
+  hi_px: number
+  lo: number
+  lo_at: string
+  lo_px: number
+  /** 现价相对段首。负值 = 这一段已经把起点跌穿了。 */
+  now: number
+  /**
+   * 同态已完成段、截到「当前段已经走了这么多天」时的去向。
+   * 无前视：用整段极值会得到 13/13 那种完美分离，那是同义反复。
+   * 只有顶部形成给（底部形成的极值方向要反过来读，容易误用）。
+   */
+  test: {
+    at_days: number
+    n: number
+    up: number
+    down: number
+    median_ext: number | null
+  } | null
+}
+
 export interface LifecycleStateStats {
   n_days: number
   stale_pct: number
@@ -1020,6 +1049,8 @@ export interface LifecycleStateStats {
     stale: boolean
     stale_after_days: number | null
   }
+  /** 当前段的形状。只在形成态给，且是描述不是判据。 */
+  segment?: LifecycleSegmentShape | null
 }
 
 export interface LifecycleCurrent extends LifecycleMarketState {

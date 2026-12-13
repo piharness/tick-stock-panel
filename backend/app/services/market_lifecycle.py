@@ -832,6 +832,74 @@ class MarketState:
         }
 
 
+def _segment_shape(
+    cur: StatePoint,
+    runs: Sequence[tuple[str, int, int]],
+    states: Sequence[str],
+    close: np.ndarray,
+    dates: Sequence[str],
+    last: int,
+) -> dict | None:
+    """当前这一段长什么样：段内最大反弹、最深回撤，以及同态同期样本的去向。
+
+    只给形成态。上行段在创新高，谈不上「反弹衰减」；下行段没有回退线，
+    它的「段」可能长达数年，段内极值没有可读的节奏。
+
+    **不数「反弹高点连续下移几次」**：这一轮的每次反抽只有 1–2%，ZigZag 在 3%
+    阈值下把整段合并成 2 个高点、在 2% 下把 11/24 那种低点区的小反弹也算成高点，
+    换阈值就换答案的指标不该上页面。段内极值和去向样本已经够读。
+
+    `test` 是无前视版本：取同态**已完成**段，截到「当前段已经走了这么多天」为止。
+    用整段极值会得到 13/13 那种完美分离，但那是拿段结束前才出现的反弹解释结局——
+    同义反复（要收复前高 25%，路径上必然经过 8%）。截断后去向基本对半，这才是能说的。
+    """
+    if cur.state not in ("top_forming", "bottom_forming"):
+        return None
+    a = cur.since_index
+    win = np.asarray(close[a : last + 1], dtype=float)
+    if win.size < 2:
+        return None
+    base = float(win[0])
+    if base <= 0:
+        return None
+    hi_off = int(np.argmax(win))
+    lo_off = int(np.argmin(win))
+
+    test = None
+    if cur.state == "top_forming":
+        age = last - a
+        nxts: list[str] = []
+        exts: list[float] = []
+        for st_k, a_k, b_k in runs:
+            if st_k != cur.state or b_k >= last or (b_k - a_k) < age:
+                continue
+            w = close[a_k : a_k + age + 1]
+            exts.append(float(w.max()) / float(close[a_k]) - 1)
+            nxts.append(states[b_k + 1])
+        test = {
+            "at_days": age,
+            "n": len(nxts),
+            "up": nxts.count("uptrend"),
+            "down": nxts.count("downtrend"),
+            "median_ext": round(float(np.median(exts)), 4) if exts else None,
+        }
+
+    return {
+        "state": cur.state,
+        "start": dates[a],
+        "days": last - a,
+        "base_px": round(base, 2),
+        "hi": round(float(win[hi_off] / base - 1), 4),
+        "hi_at": dates[a + hi_off],
+        "hi_px": round(float(win[hi_off]), 2),
+        "lo": round(float(win[lo_off] / base - 1), 4),
+        "lo_at": dates[a + lo_off],
+        "lo_px": round(float(win[lo_off]), 2),
+        "now": round(float(win[-1] / base - 1), 4),
+        "test": test,
+    }
+
+
 @dataclass(frozen=True)
 class StateStats:
     """状态不是标签，是一个历史随机变量。
@@ -851,6 +919,11 @@ class StateStats:
     fwd: dict[str, dict]
     baseline: dict[str, dict]
     current: dict
+    #: 当前段的形状（段内反弹高点序列）。只在形成态给：上/下行段没有
+    #: 「反弹高度决定去向」这回事，硬套只会造出一个需要解释才成立的指标。
+    #: 这是**描述**，不是判据——见 `test` 那段：同态已完成段里，走到同一天时
+    #: 反弹为正的那批，最终去向仍然对半。
+    segment: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -861,10 +934,11 @@ class StateStats:
             "fwd": self.fwd,
             "baseline": self.baseline,
             "current": self.current,
+            "segment": self.segment,
         }
 
     @classmethod
-    def of(cls, points: Sequence[StatePoint], close: np.ndarray) -> StateStats:
+    def of(cls, points: Sequence[StatePoint], close: np.ndarray, dates: Sequence[str]) -> StateStats:
         states = [p.state for p in points]
         n = len(states)
         last = n - 1
@@ -946,6 +1020,7 @@ class StateStats:
             "stale": bool(p90 and len(done) >= STALE_MIN_N and age > p90),
             "stale_after_days": p90,
         }
+        segment = _segment_shape(cur, runs, states, close, dates, last)
         return cls(
             n_days=n,
             stale_pct=STALE_PCT,
@@ -954,6 +1029,7 @@ class StateStats:
             fwd=fwd,
             baseline=baseline,
             current=current,
+            segment=segment,
         )
 
 
@@ -1368,7 +1444,7 @@ class Lifecycle:
         self.cycles = self._assemble()          # 由 pivots 组装，不回头重算
         self.lifespan = Lifespan.of(self.cycles)
         self.points = self._replay()            # 逐日因果重放：历史状态序列
-        self.state_stats = StateStats.of(self.points, self.close) if with_stats else None
+        self.state_stats = StateStats.of(self.points, self.close, self.dates) if with_stats else None
         self.state = self._state()              # 五态机（由重放的最后一帧构造）
         self.position = self._locate()          # 当前 Cycle
         self.profile = PhaseProfile(tuple(self.cycles))

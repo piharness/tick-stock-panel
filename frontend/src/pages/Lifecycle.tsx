@@ -24,7 +24,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
-import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented } from '@/components/ui'
+import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented, SubHeading } from '@/components/ui'
 import { cn } from '@/lib/cn'
 
 const pct = (v: number | null | undefined, d = 1) =>
@@ -342,6 +342,8 @@ function StateStatsPanel({
   const order: LifecycleState[] = ['uptrend', 'top_forming', 'downtrend', 'bottom_forming', 'range']
   const rows = order.filter(st => (stats.dwell[st]?.n ?? 0) > 0)
   const cur = stats.current
+  // 段形状只在形成态有；上行/下行段后端不给，这里也不补一个空壳。
+  const seg = stats.segment
   return (
     <Panel
       title="这个状态在历史上多久、之后怎么走"
@@ -401,6 +403,56 @@ function StateStatsPanel({
         。基线（全样本）：20 日 {signed(stats.baseline.h20.median)}、60 日 {signed(stats.baseline.h60.median)}。
         前瞻是描述，不是可交易证据——重叠样本的有效 n 远小于天数。
       </div>
+
+      {seg && (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <SubHeading right={<span>形状，不是判据</span>}>
+            当前这一段 · {labels[seg.state]} · 自 {seg.start} 起 {seg.days} 个交易日
+          </SubHeading>
+          <StatStrip
+            className="mt-2"
+            cols={4}
+            divider
+            items={[
+              {
+                label: '段内最大反弹',
+                value: signed(seg.hi),
+                tone: seg.hi >= 0 ? 'bull' : 'bear',
+                sub: `${seg.hi_at} ${seg.hi_px.toFixed(0)}`,
+              },
+              {
+                label: '段内最深回撤',
+                value: signed(seg.lo),
+                tone: 'bear',
+                sub: `${seg.lo_at} ${seg.lo_px.toFixed(0)}`,
+              },
+              {
+                label: '现价距段首',
+                value: signed(seg.now),
+                tone: seg.now < 0 ? 'bear' : 'bull',
+                sub: `段首 ${seg.base_px.toFixed(0)} · ${seg.now < 0 ? '起点已跌穿' : '起点仍守住'}`,
+              },
+              {
+                label: '同态同期回上行',
+                value: seg.test && seg.test.n > 0 ? `${seg.test.up} / ${seg.test.n}` : '—',
+                tone: 'muted',
+                sub: seg.test && seg.test.n > 0
+                  ? `转下行 ${seg.test.down} 段 · 当时反弹中位 ${signed(seg.test.median_ext)}`
+                  : '没有走到同样天数的已完成段',
+              },
+            ]}
+          />
+          {seg.test && seg.test.n > 0 && (
+            <div className="mt-2 text-[10px] leading-5 text-muted">
+              同态里也走到第 {seg.test.at_days} 天的 {seg.test.n} 段，最终 {seg.test.up} 段回上行、
+              {seg.test.down} 段转下行。
+              <span className="text-warning">
+                {' '}反弹弱不等于还要跌、反弹强也不等于见底——形状只说明「现在有多弱」，不说明「接下来去哪」。
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </Panel>
   )
 }
@@ -1146,7 +1198,7 @@ export function Lifecycle() {
         </Prose>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比，资金流维度见市场环境 / ETF 决策台</span>
+        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。板块拥挤度（成交占比 / 相对换手）在市场环境，ETF 份额与出清在 ETF 生命周期——本页不借它们的数当判据</span>
       </div>
     </PageFrame>
   )
