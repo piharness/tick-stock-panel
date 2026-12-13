@@ -29,6 +29,19 @@ def stocks(
     return out
 
 
+@router.get("/stock-trail")
+def stock_trail(
+    request: Request,
+    symbol: str = Query(..., description="单只个股，返回它的全部状态转换轨迹"),
+) -> dict:
+    """个股轨迹（个股行点击展开，懒加载单股）。"""
+    data_dir = request.app.state.repo.store.data_dir
+    out = stock_state.stock_trail(data_dir, symbol)
+    if out is None:
+        return {"available": False, "reason": f"{symbol} 无转换记录（次新股或数据不足 500 日）"}
+    return out
+
+
 @router.get("/signals")
 def signals(
     request: Request,

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date as _date, timedelta as _td
 from pathlib import Path
 
 import polars as pl
@@ -69,6 +70,7 @@ def _events(t_df: pl.DataFrame) -> list[dict]:
             verdict = "待验证"
         out.append({
             "date": str(dates[peak_i]),
+            "first_date": str(dates[w[0]]),     # 波首：假设登记簿的锚点（早批 = 波首±3日内转入者）
             "peak": int(bf[peak_i]),
             "n_days": len(w),
             "window_days": len(after),
@@ -177,7 +179,109 @@ def stocks_detail(data_dir: Path) -> dict | None:
             "med_chg_since": round(float(sub["chg_since"].median()), 4) if sub.height else None,
             "industries": inds,
         })
-    return {"as_of": as_of, "segments": segments}
+    return {"as_of": as_of, "segments": segments, "hypotheses": hypotheses(data_dir)}
+
+
+def stock_trail(data_dir: Path, symbol: str) -> dict | None:
+    """单股的状态转换轨迹（个股行点击展开用，懒加载）。"""
+    p = Path(data_dir) / "stock_state_events.parquet"
+    try:
+        df = pl.read_parquet(p)
+    except (OSError, pl.exceptions.PolarsError):
+        return None
+    one = df.filter(pl.col("symbol") == symbol).sort("date")
+    if one.is_empty():
+        return None
+    return {
+        "symbol": symbol,
+        "events": [{"date": str(r["date"]), "from": r["from"], "to": r["to"]}
+                   for r in one.iter_rows(named=True)],
+    }
+
+
+def hypotheses(data_dir: Path) -> dict | None:
+    """两个活动假设的当前读数 —— 未证实的潜在 alpha，登记跟踪而非丢弃。
+
+    H1 落后批次补涨 / H2 早批走坏传导。样本随每波事件自动累积；n 小不是丢弃
+    的理由（已充分证明的信息没有溢价），但**证伪条件必须先写好**，读数方向
+    每次随数据刷新，页面上永远是「假设（未证实）」不是「信号」。
+    """
+    try:
+        ev = pl.read_parquet(Path(data_dir) / "stock_state_events.parquet")
+        tr = pl.read_parquet(Path(data_dir) / "stock_state_transitions.parquet")
+        hist = pl.read_parquet(Path(data_dir) / "stock_state_history.parquet",
+                               columns=["date", "n", "bottom_forming"])
+        prog = pl.read_parquet(Path(data_dir) / "stock_state_progress.parquet")
+    except (OSError, pl.exceptions.PolarsError):
+        return None
+    ev = ev.with_columns(pl.col("date").str.to_date())
+    hist = hist.sort("date").with_columns((pl.col("bottom_forming") / pl.col("n")).alias("bf_share"))
+    t_df = tr.rename({})
+
+    waves_all = _events(t_df)
+    if not waves_all:
+        return {"h1": None, "h2": None}
+    ok_waves = [w for w in waves_all if w["verdict"] == "成立"]
+
+    # ── H2：最近两波（成立或失败）的早批翻回率 + 全市场占比随后变化 ──
+    h2_rows = []
+    for w in waves_all[-2:]:
+        first = _date.fromisoformat(w["first_date"])
+        early = set(ev.filter(
+            (pl.col("to") == "bottom_forming") & (pl.col("from") == "downtrend")
+            & (pl.col("date") >= first - _td(days=2))
+            & (pl.col("date") <= first + _td(days=3))
+        )["symbol"].to_list())
+        if not early:
+            continue
+        horizon = first + _td(days=30)
+        reverted = set(ev.filter(
+            (pl.col("symbol").is_in(list(early))) & (pl.col("to") == "downtrend")
+            & (pl.col("date") > first + _td(days=3))
+            & (pl.col("date") <= horizon)
+        )["symbol"].to_list())
+        d_list = hist["date"].to_list()
+        w_idx = max(i for i, d in enumerate(d_list) if d <= first)
+        window = hist[w_idx: w_idx + 11]
+        drop = (float(window["bf_share"][0]) - float(window["bf_share"].min())) if window.height else None
+        h2_rows.append({
+            "wave": w["first_date"], "verdict": w["verdict"], "early_n": len(early),
+            "revert_rate": round(len(reverted) / len(early), 3),
+            "bf_drop10": round(drop, 3) if drop is not None else None,
+            "h2_supported": bool(len(reverted) / len(early) > 0.5 and drop is not None and drop >= 0.10),
+        })
+
+    # ── H1：最近成立波的先发批 vs 落后批（chg_since 随时间自动更新）──
+    h1 = None
+    if ok_waves:
+        anchor = _date.fromisoformat(ok_waves[-1]["first_date"])
+        early = prog.filter(
+            (pl.col("state") == "bottom_forming")
+            & (pl.col("since") >= str(anchor - _td(days=10)))
+            & (pl.col("since") <= str(anchor + _td(days=3)))
+        )
+        late = prog.filter(
+            (pl.col("state") == "bottom_forming")
+            & (pl.col("since") > str(anchor + _td(days=3)))
+            & (pl.col("since") <= str(anchor + _td(days=20)))
+        )
+        if early.height and late.height:
+            me = float(early["chg_since"].median())
+            ml = float(late["chg_since"].median())
+            h1 = {
+                "anchor": str(anchor),
+                "early_n": early.height, "late_n": late.height,
+                "early_chg": round(me, 4), "late_chg": round(ml, 4),
+                "edge_late_pp": round((ml - me) * 100, 1),
+            }
+
+    return {
+        "h1": h1,
+        "h1_refute_rule": "连续 3 个成立事件中，落后批 40 日收益 ≤ 先发批 → 证伪",
+        "h2_rows": h2_rows,
+        "h2_refute_rule": "早批翻回率 >50% 但全市场占比随后不降（早批只是自己弱，无传导）→ 证伪",
+        "as_of": str(hist["date"][-1]),
+    }
 
 
 def snapshot(data_dir: Path) -> dict | None:

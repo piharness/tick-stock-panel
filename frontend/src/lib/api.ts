@@ -1118,11 +1118,41 @@ export interface LifecycleStockSegment {
   industries: LifecycleStockIndustry[]
 }
 
+export interface LifecycleHypothesis {
+  anchor?: string
+  early_n?: number
+  late_n?: number
+  early_chg?: number
+  late_chg?: number
+  edge_late_pp?: number | null
+  wave?: string
+  verdict?: string
+  early_n2?: number
+  revert_rate?: number
+  bf_drop10?: number | null
+  h2_supported?: boolean
+}
+
 export interface LifecycleStocksDetail {
   available?: boolean
   reason?: string
   as_of: string
   segments: LifecycleStockSegment[]
+  /** 两个活动假设的当前读数（未证实的潜在 alpha，登记跟踪，n 小不弃标）。 */
+  hypotheses?: {
+    h1: { anchor: string; early_n: number; late_n: number; early_chg: number; late_chg: number; edge_late_pp: number | null } | null
+    h1_refute_rule: string
+    h2_rows: Array<{ wave: string; verdict: string; early_n: number; revert_rate: number; bf_drop10: number | null; h2_supported: boolean }>
+    h2_refute_rule: string
+    as_of: string
+  } | null
+}
+
+export interface LifecycleStockTrail {
+  available?: boolean
+  reason?: string
+  symbol: string
+  events: Array<{ date: string; from: string; to: string }>
 }
 
 export interface LifecycleSignal {
@@ -5823,6 +5853,9 @@ export const api = {
   },
   /** 个股明细：谱的分段 × 行业 × 个股（约 1MB，进「个股」视图才拉）。 */
   lifecycleStocks: () => request<LifecycleStocksDetail>('/api/lifecycle/stocks', { quiet: true }),
+  /** 单股状态转换轨迹（个股行展开，懒加载）。 */
+  lifecycleStockTrail: (symbol: string) =>
+    request<LifecycleStockTrail>(`/api/lifecycle/stock-trail?symbol=${encodeURIComponent(symbol)}`, { quiet: true }),
   /** 五条跟踪信号：判断在什么条件下该被推翻。与主接口分开取，各自有各自的延迟。 */
   lifecycleSignals: (opts?: { symbol?: string; threshold?: number }) => {
     const p = new URLSearchParams()

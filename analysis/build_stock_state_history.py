@@ -31,6 +31,9 @@
   同一批复权序列、同一个「过门槛」分母。曾用 regime_breadth 的 ew_index（停在 11-27
   的研究产物）+ enriched 中位数补 12 月，那是口径事故：ew_index 是**均值**累乘，
   中位数与它每天差 0.27pp、8 天能把 fwd20 挪动 1-2pp。等权代理必须与分母同源。
+- `data/stock_state_events.parquet`：逐股转换事件（symbol/date/from/to）。
+  个股轨迹展开与两个活动假设（H1 落后补涨 / H2 早批走坏传导）的累积验证
+  都从这里读——假设登记簿的样本随每波事件自动 +1，见 stocks_detail 的 docstring。
 - `data/stock_state_progress.parquet`：symbol × 当前状态 × 距下次状态转换
   还差几个百分点（gap_pp），外加个股明细列（行业/名称/现价/当日涨跌/
   自转入累计/转入后最高最低）。聚合成分段横条就是「出清进度谱」，下钻
@@ -117,6 +120,7 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
 
     trans = np.zeros((n_day, len(STATE_ORDER)), dtype=np.int32)
     prog_rows: list[dict] = []
+    ev_rows: list[dict] = []
     done = skipped = 0
     for sub in k.partition_by("symbol", as_dict=False):
         if sub.height < MIN_DAYS:
@@ -138,6 +142,16 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
         chg = np.nonzero(st[1:] != st[:-1])[0] + 1
         if chg.size:
             np.add.at(trans, (idx[chg], st[chg]), 1)
+            # 逐股转换事件：个股轨迹展开 + H1/H2 假设的累积样本。
+            for ci in chg:
+                # ci 是 np.int64——polars Series 不接受 numpy 索引键，必须转 int。
+                c = int(ci)
+                ev_rows.append({
+                    "symbol": sub["symbol"][0],
+                    "date": str(sub["date"][c]),
+                    "from": STATE_ORDER[int(st[c - 1])],
+                    "to": STATE_ORDER[int(st[c])],
+                })
         # 状态内进度：距下一次状态转换还差几个百分点。band = 0.4θ 是形成带，
         # θ 是确认线——两条线都是状态机的真实出口，不是另设的门槛。
         last_pt = pts[-1]
@@ -207,6 +221,9 @@ def build(data_dir: Path = Path("data"), out: Path | None = None) -> dict:
         t_rows[f"to_{s}"] = trans[:, i].tolist()
     t_out = pl.DataFrame(t_rows)
     t_out.write_parquet(target.parent / "stock_state_transitions.parquet")
+
+    ev_df = pl.DataFrame(ev_rows).sort(["symbol", "date"])
+    ev_df.write_parquet(target.parent / "stock_state_events.parquet")
 
     prog_df = pl.DataFrame(prog_rows).sort("gap_pp", nulls_last=True)
     # 行业/名称 join 进明细文件（读层不再三表联合， join 是预计算的一部分）

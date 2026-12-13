@@ -1022,6 +1022,14 @@ function StocksView() {
   // 默认落在「下行·距转入≤3pp」：低吸观察池——落后批次里接近触底的那一段。
   const [seg, setSeg] = useState('dt_ready')
   const [open, setOpen] = useState<string | null>(null)
+  // 逐股轨迹懒加载：点个股行才请求（18.3 万条事件文件不整读进前端）。
+  const [trailSym, setTrailSym] = useState<string | null>(null)
+  const tq = useQuery({
+    queryKey: [...QK.lifecycle, 'trail', trailSym],
+    queryFn: () => api.lifecycleStockTrail(trailSym!),
+    enabled: !!trailSym,
+    staleTime: 5 * 60 * 1000,
+  })
 
   if (q.isLoading) {
     return (
@@ -1057,6 +1065,50 @@ function StocksView() {
           items={d.segments.map(x => ({ key: x.key, label: x.label, count: `${x.n}` }))}
         />
       </div>
+      {d.hypotheses && (d.hypotheses.h1 || (d.hypotheses.h2_rows ?? []).length > 0) && (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <SubHeading right={<span>未证实的潜在 alpha · 样本随每波事件累积 · 证伪条件先写好</span>}>
+            活动假设
+          </SubHeading>
+          <div className="mt-2 space-y-2">
+            {d.hypotheses.h1 && (
+              <div className="rounded-card bg-elevated/40 p-3 text-[11px] leading-5">
+                <div className="font-medium text-foreground">H1 落后批次补涨</div>
+                <div className="mt-0.5 text-muted">
+                  成立事件（{d.hypotheses.h1.anchor}）后 20 日内转入的批次（{d.hypotheses.h1.late_n} 只），
+                  40 日收益跑赢波内先发批（{d.hypotheses.h1.early_n} 只）。
+                </div>
+                <div className="mt-1 font-mono tabular-nums">
+                  先发批自转入 {signed(d.hypotheses.h1.early_chg)} · 落后批 {signed(d.hypotheses.h1.late_chg)} ·
+                  落后领先 <span className="text-foreground">{d.hypotheses.h1.edge_late_pp ?? '—'}pp</span>
+                </div>
+                <div className="mt-1 text-[10px] text-muted">证伪条件：{d.hypotheses.h1_refute_rule}</div>
+              </div>
+            )}
+            {(d.hypotheses.h2_rows ?? []).length > 0 && (
+              <div className="rounded-card bg-elevated/40 p-3 text-[11px] leading-5">
+                <div className="font-medium text-foreground">H2 早批走坏传导</div>
+                <div className="mt-0.5 text-muted">
+                  先发批次（波首 ±3 日转入）翻回下行比例 &gt;50% → 全市场底部形成占比随后 10 日降 ≥10pp。
+                </div>
+                {d.hypotheses.h2_rows.map(r => (
+                  <div key={r.wave} className="mt-1 font-mono tabular-nums">
+                    {r.wave}（{r.verdict}）：早批 {r.early_n} 只 · 翻回率 {(r.revert_rate * 100).toFixed(0)}% ·
+                    占比随后 {r.bf_drop10 == null ? '—' : `−${(r.bf_drop10 * 100).toFixed(0)}pp`}
+                    <span className={cn('ml-1', r.h2_supported ? 'text-warning' : 'text-muted')}>
+                      {r.h2_supported ? '传导成立' : '无传导'}
+                    </span>
+                  </div>
+                ))}
+                <div className="mt-1 text-[10px] text-muted">
+                  证伪条件：{d.hypotheses.h2_refute_rule}。已知弱点：按 H2 减仓的时点难拿捏——
+                  11 月那波按它减仓躲过了 11/13-20 的崩塌，也错过了 11/27 的反弹。
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {cur && (
         <>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
@@ -1100,7 +1152,11 @@ function StocksView() {
                       </td>
                     </tr>
                     {open === g.ind && g.stocks.map(r => (
-                      <tr key={r.symbol} className="border-b border-border/20 bg-elevated/30">
+                      <Fragment key={r.symbol}>
+                      <tr
+                        onClick={() => setTrailSym(trailSym === r.symbol ? null : r.symbol)}
+                        className="cursor-pointer border-b border-border/20 bg-elevated/30 hover:bg-elevated"
+                      >
                         <td className="py-1.5 pl-4 pr-2">
                           <span className="font-mono tabular-nums text-muted">{r.symbol}</span>
                           <span className="ml-1.5 text-foreground">{r.name || '—'}</span>
@@ -1114,6 +1170,29 @@ function StocksView() {
                         </td>
                         <td className="py-1.5 text-right font-mono tabular-nums text-muted">{r.since.slice(5)}</td>
                       </tr>
+                      {trailSym === r.symbol && (
+                        <tr>
+                          <td colSpan={7} className="bg-elevated/60 px-4 py-2">
+                            {tq.isFetching ? (
+                              <span className="text-[10px] text-muted">读取轨迹…</span>
+                            ) : tq.data?.available === false ? (
+                              <span className="text-[10px] text-muted">{tq.data.reason}</span>
+                            ) : tq.data ? (
+                              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                                {tq.data.events.map(e2 => (
+                                  <span key={e2.date} className="font-mono text-[10px] tabular-nums text-muted">
+                                    {e2.date.slice(2)}{' '}
+                                    <span className="text-foreground">
+                                      {(STATE_CN[e2.from] ?? e2.from).slice(0, 2)}→{(STATE_CN[e2.to] ?? e2.to).slice(0, 2)}
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}
                   </Fragment>
                 ))}
