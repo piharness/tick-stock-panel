@@ -8830,6 +8830,62 @@ export interface EtfLifecycleItem {
   first: string
 }
 
+/** 折叠视图里的一只成员。`amount_20d` 与 `te_bp` 都与组内龙头同口径，可横向比。 */
+export interface EtfLifecycleGroupMember {
+  symbol: string
+  name: string
+  /** 近 20 交易日 `close × volume(股)` 均值（元） */
+  amount_20d: number
+  amount_today: number
+  /** 近 60 交易日收益（自身不复权收盘） */
+  ret_60d: number | null
+  /** 距 250 日低点：纯描述，没有排序入口 */
+  dist_from_low: number
+  drawdown: number
+  /** 相对组内龙头的日收益差**稳健 σ**（MAD→σ，非年化）；历史不足 60 日为 null */
+  te_bp: number | null
+  bars: number
+  is_leader: boolean
+  /** 费率与规模本地暂无数据源，恒为 null；补源后无需改前端 */
+  fee_rate: number | null
+  scale: number | null
+}
+
+/** 同一指数（`theme`）下的一簇 ETF。`n` 是组内只数，等于 `members.length`。 */
+export interface EtfLifecycleGroup {
+  theme: string
+  category: 'broad' | 'sector'
+  n: number
+  leader: string
+  leader_name: string
+  amount_20d: number
+  /** 组内 60 日收益极差（bp）；含除息跳空，只标「同指数也会差多少」 */
+  spread_60d_bp: number | null
+  /** 组内相对龙头的日偏差稳健 σ 的中位数（bp，非年化） */
+  te_median_bp: number | null
+  members: EtfLifecycleGroupMember[]
+}
+
+/** `GET /api/etf-lifecycle` 的 `groups` 键；缺失时页面降级为平铺表。 */
+export interface EtfLifecycleGroups {
+  as_of: string
+  built_at?: string
+  cost_note?: string
+  summary?: {
+    etfs: number
+    groups: number
+    /** 只含 1 只、不生成组行的主题数 */
+    singletons: number
+    max_group: number
+    spread_60d_median_bp: number | null
+    spread_60d_p90_bp: number | null
+    te_median_bp: number | null
+  }
+  groups?: EtfLifecycleGroup[]
+  /** groups.json 不可读时的降级原因，原样显示给读者 */
+  error?: string
+}
+
 export interface EtfLifecyclePayload {
   as_of: string
   generated_at: string
@@ -8850,6 +8906,8 @@ export interface EtfLifecyclePayload {
   /** 相对强弱基准：上证近 60 交易日收益 */
   benchmark: { symbol: string; window: string; ret_60d: number | null }
   items: EtfLifecycleItem[]
+  /** 折叠用的主题组；老快照没有这个键，页面按「无分组」降级 */
+  groups?: EtfLifecycleGroups
   caveats: string[]
 }
 

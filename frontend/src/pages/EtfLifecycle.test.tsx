@@ -41,6 +41,33 @@ const ITEMS = [
   item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad', amount: 1.2e8 }),
 ]
 
+const ITEMS_FOLDED = [
+  ...ITEMS,
+  item('510310.SH', '沪深300ETF易方达', 0.19, 'top_forming', { theme: '沪深300', category: 'broad', amount: 0.6e8 }),
+]
+
+function groupsPayload(): NonNullable<EtfLifecyclePayload['groups']> {
+  const m = (symbol: string, name: string, amt: number, te: number | null, lead = false) => ({
+    symbol, name, amount_20d: amt, amount_today: amt, ret_60d: 0.02,
+    dist_from_low: 0.18, drawdown: -0.05, te_bp: te, bars: 1200, is_leader: lead,
+    fee_rate: null, scale: null,
+  })
+  return {
+    as_of: '2026-12-11',
+    summary: {
+      etfs: 5, groups: 1, singletons: 3, max_group: 2,
+      spread_60d_median_bp: 80, spread_60d_p90_bp: 620, te_median_bp: 14.1,
+    },
+    groups: [{
+      theme: '沪深300', category: 'broad', n: 2,
+      leader: '510300.SH', leader_name: '沪深300ETF华泰柏瑞',
+      amount_20d: 1.2e8, spread_60d_bp: 367, te_median_bp: 14.1,
+      members: [m('510300.SH', '沪深300ETF华泰柏瑞', 1.2e8, 0, true),
+                m('510310.SH', '沪深300ETF易方达', 0.6e8, 14.1)],
+    }],
+  }
+}
+
 function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
   return {
     as_of: '2026-12-11',
@@ -139,6 +166,13 @@ vi.mock('@/components/StockPreviewDialog', () => ({
   StockPreviewDialog: ({ symbol, name }: { symbol: string | null; name?: string }) =>
     symbol ? <div data-testid="preview" data-symbol={symbol}>{name}</div> : null,
 }))
+
+async function openAllTab() {
+  const tab = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '状态全景') as HTMLElement
+  expect(tab).toBeTruthy()
+  await act(async () => { tab.click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+}
 
 let host: HTMLDivElement
 let root: Root
@@ -275,4 +309,48 @@ it('规则页：一分钟版、四道门槛、最坏损失与失效判据都在'
   expect(host.textContent).toContain('失效判据')
   // 读数来自 API，不是写死的
   expect(host.textContent).toContain('1270')
+})
+
+it('折叠视图：一组一壳，默认展开首组，收起后成员消失，组外标的单列', async () => {
+  mockPayload = payload({ items: ITEMS_FOLDED, groups: groupsPayload() })
+  await render()
+  await openAllTab()
+
+  // 组行：主题 + 只数；同态（覆盖 100%）只写态名不写计数
+  expect(host.textContent).toContain('同一指数的多个壳')
+  const groupRow = Array.from(host.querySelectorAll('tbody tr'))
+    .find(r => r.textContent?.includes('沪深300') && r.textContent?.includes('2'))
+  expect(groupRow).toBeTruthy()
+  expect(groupRow!.textContent).not.toContain('顶部形成 2')
+
+  // 默认展开首组 → 两只成员都在；份额条按组内最大归一
+  expect(host.textContent).toContain('510300.SH')
+  expect(host.textContent).toContain('510310.SH')
+
+  // 收起：成员消失，但「单只主题」里的 4 只不受影响
+  await act(async () => { (groupRow as HTMLElement).click() })
+  expect(host.textContent).not.toContain('510310.SH')
+  expect(host.textContent).toContain('单只主题')
+  expect(host.textContent).toContain('VRETF银华')
+})
+
+it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
+  await render()
+  await openAllTab()
+  expect(host.textContent).toContain('五态分布')
+  expect(host.textContent).toContain('还没有主题分组')
+})
+
+it('状态全景平铺：按成交额降序，距低点不进默认排序', async () => {
+  mockPayload = payload({ items: ITEMS_FOLDED, groups: groupsPayload() })
+  await render()
+  await openAllTab()
+
+  const flat = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '全部标的') as HTMLElement
+  expect(flat).toBeTruthy()
+  await act(async () => { flat.click() })
+
+  const first = host.querySelector('tbody tr td')?.textContent ?? ''
+  expect(first).toBe('512400.SH')   // 9 亿最大；不是距低点最近的 159786
 })

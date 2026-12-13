@@ -26,6 +26,8 @@ import {
 } from 'lucide-react'
 import {
   api,
+  type EtfLifecycleGroup,
+  type EtfLifecycleGroups,
   type EtfLifecycleItem,
   type EtfLifecyclePayload,
   type EtfLifecycleIndexState,
@@ -33,9 +35,12 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
-  Button, Callout, CatBadge, PageFrame, Panel, Segmented, SectionHeading, StatStrip, Tabs,
-  type CatTone,
+  Button, Callout, CatBadge, PageFrame, Panel, Segmented, SectionHeading, StatStrip, SubHeading, Tabs,
 } from '@/components/ui'
+import { EtfGroupTable } from '@/pages/EtfLifecycleGroups'
+import {
+  STATE_ORDER, STATE_TONE, money, price, signed, tone,
+} from '@/lib/etfLifecycleState'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { cn } from '@/lib/cn'
 
@@ -57,9 +62,30 @@ function tabFromHash(): TabKey {
 /** 表头排序：key 对应 items 字段；state 按五态顺序排而不是字典序。 */
 type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist_from_low' | 'drawdown' | 'excess_60d' | 'day_chg'
 type SortDir = 'asc' | 'desc'
-const STATE_ORDER = ['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend']
 /** 首次点某列时的方向：金额/价格/涨幅默认从大到小，其余从「近到远」升序。 */
 const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc', excess_60d: 'desc' }
+
+/** 表格排序：state 按五态顺序、文本按中文拼音、缺值永远沉底（不随方向翻转）。 */
+function sortItems(rows: EtfLifecycleItem[], sort: { key: SortKey; dir: SortDir }) {
+  const mult = sort.dir === 'asc' ? 1 : -1
+  const arr = [...rows]
+  arr.sort((a, b) => {
+    if (sort.key === 'state') {
+      const d = STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
+      return (d || a.dist_from_low - b.dist_from_low) * mult
+    }
+    if (sort.key === 'symbol' || sort.key === 'name' || sort.key === 'theme') {
+      return a[sort.key].localeCompare(b[sort.key], 'zh-Hans-CN') * mult
+    }
+    const av = a[sort.key] as number | null
+    const bv = b[sort.key] as number | null
+    if (av == null && bv == null) return 0
+    if (av == null) return 1
+    if (bv == null) return -1
+    return (av - bv) * mult
+  })
+  return arr
+}
 
 /** 流动性档位。默认 ≥5000 万：单笔 60 万约占日成交 1.2%，限价单可接受；
  *  低于这个量级的 ETF 价差常有 10–50bp，会击穿止盈研究 2bp 的成本假设。
@@ -71,22 +97,6 @@ const LIQ_TIERS = [
   { key: '1e8', label: '≥1亿' },
 ] as const
 
-/** 五态是互斥类别，用 cat1–6；红绿只给价格。 */
-const STATE_TONE: Record<string, CatTone> = {
-  bottom_forming: 2, downtrend: 3, range: 6, top_forming: 4, uptrend: 1,
-}
-
-const signed = (v: number | null | undefined, d = 1) =>
-  v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`
-const price = (v: number | null | undefined) =>
-  v == null || Number.isNaN(v) ? '—' : v < 10 ? v.toFixed(3) : v.toFixed(2)
-/** 成交额：≥1 亿走「亿」，否则「万」；入参单位是元。 */
-const money = (v: number | null | undefined) => {
-  if (v == null || Number.isNaN(v)) return '—'
-  return v >= 1e8 ? `${(v / 1e8).toFixed(2)}亿` : `${Math.round(v / 1e4)}万`
-}
-const tone = (v: number | null | undefined) =>
-  v == null ? 'text-secondary' : v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground'
 
 function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
   if (!s?.available) {
@@ -910,6 +920,10 @@ export function EtfLifecycle() {
   const [liq, setLiq] = useState(5e7)
   const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'dist_from_low', dir: 'asc' })
+  /** 状态全景的密度：折叠（默认）看「一个指数一个壳」，平铺看全集 */
+  const [density, setDensity] = useState<'fold' | 'all'>('fold')
+  /** 折叠视图里同一指数的 22 个壳要能横向比成本，所以默认按成交额降序，不用距低点 */
+  const [sortAll, setSortAll] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
   const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
   const data: EtfLifecyclePayload | undefined = q.data
 
@@ -959,27 +973,27 @@ export function EtfLifecycle() {
   const onSort = (k: SortKey) =>
     setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
       : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
+  const onSortAll = (k: SortKey) =>
+    setSortAll(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
 
-  const sorted = useMemo(() => {
-    const mult = sort.dir === 'asc' ? 1 : -1
-    const arr = [...visible]
-    arr.sort((a, b) => {
-      if (sort.key === 'state') {
-        const d = STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
-        return (d || a.dist_from_low - b.dist_from_low) * mult
-      }
-      if (sort.key === 'symbol' || sort.key === 'name' || sort.key === 'theme') {
-        return a[sort.key].localeCompare(b[sort.key], 'zh-Hans-CN') * mult
-      }
-      const av = a[sort.key] as number | null
-      const bv = b[sort.key] as number | null
-      if (av == null && bv == null) return 0
-      if (av == null) return 1       // 缺值永远沉底，不随方向翻转
-      if (bv == null) return -1
-      return (av - bv) * mult
-    })
-    return arr
-  }, [visible, sort])
+  const sorted = useMemo(() => sortItems(visible, sort), [visible, sort])
+  const sortedAll = useMemo(() => sortItems(items, sortAll), [items, sortAll])
+
+  /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
+  const groupsData: EtfLifecycleGroups | undefined = data?.groups
+  const groups: EtfLifecycleGroup[] = groupsData?.groups ?? []
+  /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
+  const groupStateOf = useMemo(
+    () => new Map(items.map(it => [it.symbol, { state: it.state, label: it.state_label }])),
+    [items],
+  )
+  /** 只含 1 只、不生成组行的主题：全集里减掉已折叠的，单独列，避免折叠后凭空少 145 只 */
+  const singletons = useMemo(() => {
+    if (!groups.length) return []
+    const folded = new Set(groups.flatMap(g => g.members.map(m => m.symbol)))
+    return items.filter(it => !folded.has(it.symbol))
+  }, [groups, items])
 
   const sse = data?.market.sse
   const canTakeProfit = sse?.state === 'uptrend'
@@ -1129,6 +1143,74 @@ export function EtfLifecycle() {
                 )
               })}
             </div>
+
+            {groups.length > 0 ? (
+              <>
+                <SectionHeading
+                  title="同一指数的多个壳"
+                  lead={<>全市场 746 只里绝大多数挤在 138 个主题上（沪深300 22 只、中证500 17 只）。
+                    折叠之后一行是一个真实标的，展开才是「这只指数有哪几个壳、每个壳贵不贵」。</>}
+                />
+                <Panel
+                  title="主题组"
+                  hint={<span className="font-mono tabular-nums">{groupsData?.as_of} · {groupsData?.summary?.groups ?? groups.length} 组 / {groupsData?.summary?.etfs ?? items.length} 只</span>}
+                  flush
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2">
+                    <Segmented
+                      items={[{ key: 'fold' as const, label: '按主题折叠' }, { key: 'all' as const, label: '全部标的' }]}
+                      value={density}
+                      onChange={setDensity}
+                      size="sm"
+                    />
+                    <span className="text-[10px] leading-relaxed text-secondary">
+                      费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
+                    </span>
+                  </div>
+
+                  {density === 'fold' ? (
+                    <>
+                      <EtfGroupTable
+                        groups={groups}
+                        summary={groupsData?.summary}
+                        stateOf={groupStateOf}
+                        selectedSymbol={preview?.symbol ?? null}
+                        onPick={(symbol, name) => setPreview({ symbol, name })}
+                      />
+                      {singletons.length > 0 && (
+                        <div className="border-t border-border">
+                          <div className="px-3 pb-1 pt-2">
+                            <SubHeading right={<span className="font-mono text-[10px] tabular-nums">{singletons.length} 只</span>}>
+                              单只主题（没有「选哪只」的问题，不进组行）
+                            </SubHeading>
+                          </div>
+                          <Table
+                            rows={sortItems(singletons, sortAll)}
+                            selected={null}
+                            onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+                            sort={sortAll}
+                            onSort={onSortAll}
+                          />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <Table
+                      rows={sortedAll}
+                      selected={null}
+                      onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+                      sort={sortAll}
+                      onSort={onSortAll}
+                    />
+                  )}
+                </Panel>
+              </>
+            ) : (
+              <Callout tone="warn" title="还没有主题分组">
+                {groupsData?.error
+                  ?? '快照里没有 groups 键（老版本产出）。先跑 analysis/etf_lifecycle_groups.py 再刷新；这一块缺失不影响上面的五态分布。'}
+              </Callout>
+            )}
           </div>
         )}
 

@@ -1,4 +1,4 @@
-# /etf-lifecycle 折叠视图 · 落地方案（可直接照此改码）
+# /etf-lifecycle 折叠视图 · 落地方案（已落地，见 §9）
 
 日期：2026-12-13　｜　样张：`docs/etf-lifecycle-fold-20261213.html`（真数据，746 只 → 138 组）
 依据：`docs/structural-edge/etf-lifecycle-shape-20261213.md`（动量/反转在截面上不可用）
@@ -131,3 +131,32 @@ API 的缓存指纹已把 `groups.json` 的 `(mtime, size)` 并入——两者�
 
 在拿到费率之前，这张表**不能自称"成本排序"**——只能说"按成交额排序 + 标出跟踪偏差"。
 这句话必须同时出现在 `Panel` 的 hint 里，否则读者会以为 `—` 是 0。
+
+---
+
+## 9. 落地记录（2026-12-13 16:5x，已接入）
+
+| 位置 | 改动 |
+|---|---|
+| `analysis/etf_lifecycle_groups.py` | 新增。`build_payload()` 可 import，产出 `data/etf_lifecycle/groups.json` |
+| `backend/app/api/etf_lifecycle.py` | 合并 `groups` 键；缓存指纹并入 `groups.json` 的 (mtime,size) |
+| `frontend/src/lib/api.ts` | 新增 `EtfLifecycleGroup*` 三个类型；`EtfLifecyclePayload` 加 `groups?` |
+| `frontend/src/lib/etfLifecycleState.ts` | 新增。`STATE_ORDER` / `STATE_TONE` / `signed` / `price` / `money` / `tone` 的唯一来源 |
+| `frontend/src/pages/EtfLifecycleGroups.tsx` | 新增。`EtfGroupTable`：组行可点可键盘、默认展开首组、组内同态只写态名 |
+| `frontend/src/pages/EtfLifecycle.tsx` | `all` tab 接入：`Segmented` 折叠/平铺、单只主题单列、缺 `groups` 降级为 `Callout`；`sortItems` 抽成模块级函数供两处复用 |
+
+验证：`tsc -b` 通过；`vitest run src/pages/EtfLifecycle.test.tsx` **11/11 通过**（原 8 条 + 新增 3 条：
+折叠/展开/收起、缺 groups 降级、平铺按成交额降序且距低点不进默认排序）；`vite build` 通过。
+
+未验证：**没有在真实数据上做过视觉验收**（本机 `screenshot_file_preview` 对最小探针也超时），
+上生产前请先在浏览器里看一遍 138 组 + 145 只单只主题的高度与列宽。
+
+### 9.1 与方案的差异（都是落地时才发现的口径）
+
+1. **`all` tab 原本没有表格**，只有五态分布卡。折叠表放在分布卡之后，不新增 tab。
+2. **成员对象不带 `state`**：前端从 `items` 建 `symbol → 五态` 映射，避免后端再算一遍状态
+   （状态机的 θ 是判断的一部分，两处各算会出现「页面一个状态、脚本另一个状态」）。
+3. **`STATE_ORDER` 必须是 `readonly string[]` 而不是 `as const` 元组**，
+   否则页面里 `indexOf(it.state)` 会因字面量联合类型报 TS2345。
+4. **单只主题不是「折叠掉」而是「单列」**：折叠只覆盖 601 只，剩下 145 只如果直接消失，
+   读者会以为全市场只有 601 只 ETF。单列比"合计里少 145"诚实。
