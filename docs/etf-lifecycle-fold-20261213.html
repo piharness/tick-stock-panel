@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>ETF 生命周期 · 折叠视图样张</title>
+<style>
+:root{
+  --bg-base:240 20% 99%; --bg-surface:0 0% 100%; --bg-elevated:240 20% 97%;
+  --border:240 6% 90%; --foreground:240 10% 8%; --secondary:240 4% 46%;
+  --accent:217 91% 60%; --warning:32 95% 50%; --danger:4 87% 60%;
+  --bull:4 87% 60%; --bear:152 67% 45%;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg-base:240 6% 8%; --bg-surface:240 5% 11%; --bg-elevated:240 5% 15%;
+    --border:240 5% 22%; --foreground:0 0% 96%; --secondary:240 4% 62%; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:hsl(var(--bg-base));color:hsl(var(--foreground));
+  font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 28px 56px}
+.eyebrow{font-size:10px;letter-spacing:.12em;color:hsl(var(--secondary))}
+h1{font-size:18px;font-weight:500;margin:2px 0 0}
+.sub{font-size:10px;color:hsl(var(--secondary));margin-top:4px}
+.tabs{display:flex;gap:2px;margin:18px 0 0;border-bottom:1px solid hsl(var(--border))}
+.tab{font-size:13px;padding:7px 12px;color:hsl(var(--secondary));cursor:pointer;border-bottom:2px solid transparent}
+.tab.on{color:hsl(var(--foreground));border-bottom-color:hsl(var(--accent))}
+.bar{display:flex;align-items:center;gap:12px;margin:16px 0 12px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid hsl(var(--border));border-radius:6px;overflow:hidden}
+.seg button{font:inherit;font-size:11px;padding:5px 11px;background:transparent;border:0;cursor:pointer;
+  color:hsl(var(--secondary))}
+.seg button.on{background:hsl(var(--bg-elevated));color:hsl(var(--foreground))}
+.stats{display:flex;gap:26px;margin-left:auto}
+.stat{text-align:right}
+.stat b{display:block;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.stat span{font-size:10px;color:hsl(var(--secondary));letter-spacing:.04em}
+.panel{background:hsl(var(--bg-surface));border:1px solid hsl(var(--border));border-radius:8px}
+.panel-head{display:flex;align-items:baseline;gap:8px;padding:12px 14px;border-bottom:1px solid hsl(var(--border))}
+.panel-head b{font-size:14px;font-weight:500}
+.panel-head span{font-size:10px;color:hsl(var(--secondary))}
+table{width:100%;border-collapse:collapse}
+th{font-size:10px;font-weight:400;letter-spacing:.04em;color:hsl(var(--secondary));
+  text-align:left;padding:8px 10px;border-bottom:1px solid hsl(var(--border));white-space:nowrap}
+td{font-size:11px;padding:7px 10px;border-bottom:1px solid hsl(var(--border)/.6);vertical-align:middle}
+.num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;text-align:right}
+tr.g{cursor:pointer}
+tr.g:hover{background:hsl(var(--bg-elevated))}
+tr.g.open{background:hsl(var(--bg-elevated))}
+.caret{display:inline-block;width:10px;color:hsl(var(--secondary));transition:transform .12s}
+tr.g.open .caret{transform:rotate(90deg)}
+.theme{font-weight:500;font-size:12px}
+.chip{display:inline-block;font-size:10px;padding:1px 6px;border-radius:4px;
+  background:hsl(var(--bg-elevated));color:hsl(var(--secondary));border:1px solid hsl(var(--border))}
+.mix{display:inline-flex;gap:6px;font-size:10px;color:hsl(var(--secondary))}
+.mix i{font-style:normal;font-variant-numeric:tabular-nums}
+tr.m{display:none;background:hsl(var(--bg-base))}
+tr.m.show{display:table-row}
+tr.m td{font-size:11px;padding:6px 10px}
+tr.m td:first-child{padding-left:34px}
+.lead{color:hsl(var(--accent))}
+.bull{color:hsl(var(--bull))}
+.bear{color:hsl(var(--bear))}
+.muted{color:hsl(var(--secondary))}
+.note{margin-top:14px;border-left:2px solid hsl(var(--warning));padding:8px 12px;font-size:11px;
+  color:hsl(var(--secondary));background:hsl(var(--warning)/.06);border-radius:0 6px 6px 0}
+.note b{color:hsl(var(--foreground));font-weight:500}
+.costbar{height:3px;border-radius:2px;background:hsl(var(--accent)/.55);display:inline-block;vertical-align:middle}
+</style></head><body><div class="wrap">
+
+<div class="eyebrow">ETF 生命周期 · 结构位置 · 谁在什么阶段</div>
+<h1>ETF 生命周期</h1>
+<div class="sub">同一指数被列了 4–22 次；折叠之后才是选择。</div>
+
+<div class="tabs">
+  <div class="tab">底部形成</div>
+  <div class="tab on">全部</div>
+  <div class="tab">实测</div>
+  <div class="tab">网格</div>
+  <div class="tab">规则</div>
+</div>
+
+<div class="bar">
+  <div class="seg"><button class="on" onclick="setMode('fold')">按主题折叠</button><button onclick="setMode('all')">全部标的</button></div>
+  <div class="stats">
+    <div class="stat"><b id="s1">—</b><span>标的</span></div>
+    <div class="stat"><b id="s2">—</b><span>主题组</span></div>
+    <div class="stat"><b id="s3">—</b><span>组内 60 日极差中位</span></div>
+    <div class="stat"><b id="s4">—</b><span>跟踪偏差中位</span></div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><b>主题组</b><span id="panelSub">点组头展开成员；数字全部可横向比较</span></div>
+  <table>
+    <thead><tr>
+      <th style="width:190px">主题</th><th style="width:52px">类别</th><th style="width:44px">只数</th>
+      <th>组内状态</th><th>代表（20 日额最大）</th>
+      <th style="width:92px;text-align:right">20 日均额</th>
+      <th style="width:96px;text-align:right">60 日极差</th>
+      <th style="width:88px;text-align:right">跟踪偏差</th>
+    </tr></thead>
+    <tbody id="tb"></tbody>
+  </table>
+</div>
+
+<div class="note">
+  <b>口径</b>　费率与规模<b>本地暂无数据源</b>，列位已留（成员行里显示为 —），补源后不改版式。
+  跟踪偏差 = 相对组内龙头的日收益差<b>稳健 σ</b>（MAD→σ，非年化），已剔除无成交日与除息跳空；
+  60 日极差仍含除息，只用来标「同一指数也会差多少」。距本轮低点为<b>纯描述</b>，不上色、不进排序。
+</div>
+
+<script>
+const D = {"asOf": "2026-12-11", "summary": {"etfs": 746, "groups": 138, "singletons": 145, "max_group": 22, "spread_60d_median_bp": 80.0, "spread_60d_p90_bp": 620.0, "te_median_bp": 28.55}, "rows": [{"theme": "创业板", "cat": "宽基", "n": 11, "leader": "创业板ETF易方达", "leader_sym": "159915.SZ", "amt": 13945435862.0, "spread": 72.0, "te": 16.43, "mix": [["底部形成", 11]], "members": [{"symbol": "159915.SZ", "name": "创业板ETF易方达", "state": "底部形成", "amt": 13945435862.0, "te": 0.0, "r60": -0.3038, "dfl": 0.0632, "dd": -0.468, "lead": true}, {"symbol": "159952.SZ", "name": "创业板ETF广发", "state": "底部形成", "amt": 2391006976.0, "te": 13.01, "r60": -0.3031, "dfl": 0.0636, "dd": -0.467, "lead": false}, {"symbol": "159977.SZ", "name": "创业板ETF天弘", "state": "底部形成", "amt": 535209385.0, "te": 15.37, "r60": -0.3035, "dfl": 0.0621, "dd": -0.4659, "lead": false}, {"symbol": "159957.SZ", "name": "创业板ETF华夏", "state": "底部形成", "amt": 400745309.0, "te": 13.93, "r60": -0.303, "dfl": 0.0631, "dd": -0.4687, "lead": false}, {"symbol": "159971.SZ", "name": "创业板ETF富国", "state": "底部形成", "amt": 266796489.0, "te": 16.43, "r60": -0.3022, "dfl": 0.0654, "dd": -0.4925, "lead": false}, {"symbol": "159948.SZ", "name": "创业板ETF南方", "state": "底部形成", "amt": 156557095.0, "te": 14.76, "r60": -0.3019, "dfl": 0.0633, "dd": -0.4664, "lead": false}, {"symbol": "159908.SZ", "name": "创业板ETF博时", "state": "底部形成", "amt": 93655914.0, "te": 15.96, "r60": -0.2972, "dfl": 0.0658, "dd": -0.4603, "lead": false}, {"symbol": "159958.SZ", "name": "创业板ETF工银", "state": "底部形成", "amt": 17838483.0, "te": 22.99, "r60": -0.3044, "dfl": 0.0614, "dd": -0.4645, "lead": false}, {"symbol": "159964.SZ", "name": "创业板ETF平安", "state": "底部形成", "amt": 16242432.0, "te": 21.78, "r60": -0.2997, "dfl": 0.065, "dd": -0.4629, "lead": false}, {"symbol": "159956.SZ", "name": "创业板ETF建信", "state": "底部形成", "amt": 12334336.0, "te": 22.29, "r60": -0.3026, "dfl": 0.0608, "dd": -0.4665, "lead": false}, {"symbol": "159810.SZ", "name": "创业板ETF浦银", "state": "底部形成", "amt": 7090492.0, "te": 22.31, "r60": -0.3019, "dfl": 0.067, "dd": -0.4668, "lead": false}]}, {"theme": "科创50", "cat": "宽基", "n": 8, "leader": "科创50ETF华夏", "leader_sym": "588000.SH", "amt": 11477702105.0, "spread": 42.0, "te": 14.65, "mix": [["底部形成", 8]], "members": [{"symbol": "588000.SH", "name": "科创50ETF华夏", "state": "底部形成", "amt": 11477702105.0, "te": 0.0, "r60": -0.1398, "dfl": 0.1745, "dd": -0.3912, "lead": true}, {"symbol": "588080.SH", "name": "科创50ETF易方达", "state": "底部形成", "amt": 5534699905.0, "te": 12.62, "r60": -0.1417, "dfl": 0.1723, "dd": -0.3924, "lead": false}, {"symbol": "588060.SH", "name": "科创50ETF广发", "state": "底部形成", "amt": 963302984.0, "te": 14.33, "r60": -0.1423, "dfl": 0.1742, "dd": -0.3946, "lead": false}, {"symbol": "588050.SH", "name": "科创50ETF工银", "state": "底部形成", "amt": 546337054.0, "te": 14.65, "r60": -0.1421, "dfl": 0.1742, "dd": -0.3931, "lead": false}, {"symbol": "588090.SH", "name": "科创50ETF华泰柏瑞", "state": "底部形成", "amt": 360840334.0, "te": 13.07, "r60": -0.141, "dfl": 0.1741, "dd": -0.39, "lead": false}, {"symbol": "588150.SH", "name": "科创50ETF南方", "state": "底部形成", "amt": 72169239.0, "te": 17.08, "r60": -0.1406, "dfl": 0.175, "dd": -0.3889, "lead": false}, {"symbol": "588180.SH", "name": "科创50ETF国联安", "state": "底部形成", "amt": 70077630.0, "te": 17.33, "r60": -0.144, "dfl": 0.1702, "dd": -0.3889, "lead": false}, {"symbol": "588280.SH", "name": "科创50ETF华安", "state": "底部形成", "amt": 52082087.0, "te": 16.56, "r60": -0.1424, "dfl": 0.1715, "dd": -0.3926, "lead": false}]}, {"theme": "沪深300", "cat": "宽基", "n": 22, "leader": "沪深300ETF华泰柏瑞", "leader_sym": "510300.SH", "amt": 7752428470.0, "spread": 367.0, "te": 14.1, "mix": [["顶部形成", 22]], "members": [{"symbol": "510300.SH", "name": "沪深300ETF华泰柏瑞", "state": "顶部形成", "amt": 7752428470.0, "te": 0.0, "r60": -0.1191, "dfl": 0.0273, "dd": -0.2011, "lead": true}, {"symbol": "159919.SZ", "name": "沪深300ETF嘉实", "state": "顶部形成", "amt": 2635248605.0, "te": 10.08, "r60": -0.1199, "dfl": 0.0261, "dd": -0.2015, "lead": false}, {"symbol": "510310.SH", "name": "沪深300ETF易方达", "state": "顶部形成", "amt": 2518213510.0, "te": 7.74, "r60": -0.1193, "dfl": 0.0265, "dd": -0.1991, "lead": false}, {"symbol": "510330.SH", "name": "沪深300ETF华夏", "state": "顶部形成", "amt": 2350084921.0, "te": 8.85, "r60": -0.1192, "dfl": 0.0266, "dd": -0.1999, "lead": false}, {"symbol": "515390.SH", "name": "沪深300ETF华安", "state": "顶部形成", "amt": 176731801.0, "te": 14.1, "r60": -0.1194, "dfl": 0.0259, "dd": -0.1974, "lead": false}, {"symbol": "159300.SZ", "name": "沪深300ETF富国", "state": "顶部形成", "amt": 120288425.0, "te": 12.88, "r60": -0.1189, "dfl": 0.0276, "dd": -0.1978, "lead": false}, {"symbol": "510360.SH", "name": "沪深300ETF广发", "state": "顶部形成", "amt": 95709053.0, "te": 13.77, "r60": -0.121, "dfl": 0.0237, "dd": -0.1998, "lead": false}, {"symbol": "159673.SZ", "name": "沪深300ETF鹏华", "state": "顶部形成", "amt": 81168262.0, "te": 11.82, "r60": -0.1178, "dfl": 0.0284, "dd": -0.1938, "lead": false}, {"symbol": "159925.SZ", "name": "沪深300ETF南方", "state": "顶部形成", "amt": 69945936.0, "te": 11.58, "r60": -0.1486, "dfl": 0.0291, "dd": -0.221, "lead": false}, {"symbol": "515330.SH", "name": "沪深300ETF天弘", "state": "顶部形成", "amt": 48686233.0, "te": 14.13, "r60": -0.1197, "dfl": 0.0272, "dd": -0.1977, "lead": false}, {"symbol": "159330.SZ", "name": "沪深300ETF东财", "state": "顶部形成", "amt": 37366312.0, "te": 14.69, "r60": -0.1184, "dfl": 0.0253, "dd": -0.1967, "lead": false}, {"symbol": "515380.SH", "name": "沪深300ETF泰康", "state": "顶部形成", "amt": 28342398.0, "te": 14.19, "r60": -0.1171, "dfl": 0.0269, "dd": -0.1941, "lead": false}, {"symbol": "510350.SH", "name": "沪深300ETF工银", "state": "顶部形成", "amt": 24090186.0, "te": 12.46, "r60": -0.1167, "dfl": 0.0285, "dd": -0.1924, "lead": false}, {"symbol": "515310.SH", "name": "沪深300ETF汇添富", "state": "顶部形成", "amt": 24084512.0, "te": 13.8, "r60": -0.1159, "dfl": 0.0288, "dd": -0.1993, "lead": false}, {"symbol": "563520.SH", "name": "沪深300ETF永赢", "state": "顶部形成", "amt": 14300474.0, "te": 13.79, "r60": -0.1179, "dfl": 0.0275, "dd": -0.1983, "lead": false}, {"symbol": "510390.SH", "name": "沪深300ETF平安", "state": "顶部形成", "amt": 11102472.0, "te": 16.71, "r60": -0.1172, "dfl": 0.0285, "dd": -0.1929, "lead": false}, {"symbol": "515130.SH", "name": "沪深300ETF博时", "state": "顶部形成", "amt": 8241673.0, "te": 16.49, "r60": -0.1171, "dfl": 0.0274, "dd": -0.1961, "lead": false}, {"symbol": "561930.SH", "name": "沪深300ETF招商", "state": "顶部形成", "amt": 6975103.0, "te": 15.94, "r60": -0.1119, "dfl": 0.0298, "dd": -0.1833, "lead": false}, {"symbol": "515350.SH", "name": "沪深300ETF民生加银", "state": "顶部形成", "amt": 4956301.0, "te": 18.28, "r60": -0.1171, "dfl": 0.0282, "dd": -0.1953, "lead": false}, {"symbol": "510370.SH", "name": "沪深300ETF兴业", "state": "顶部形成", "amt": 3331664.0, "te": 18.76, "r60": -0.1221, "dfl": 0.0263, "dd": -0.2023, "lead": false}, {"symbol": "515660.SH", "name": "沪深300ETF国联安", "state": "顶部形成", "amt": 2536526.0, "te": 16.67, "r60": -0.118, "dfl": 0.027, "dd": -0.1919, "lead": false}, {"symbol": "515360.SH", "name": "沪深300ETF方正富邦", "state": "顶部形成", "amt": 543840.0, "te": 24.96, "r60": -0.1129, "dfl": 0.0266, "dd": -0.1848, "lead": false}]}, {"theme": "中证1000", "cat": "宽基", "n": 7, "leader": "中证1000ETF南方", "leader_sym": "512100.SH", "amt": 6741914865.0, "spread": 64.0, "te": 17.91, "mix": [["底部形成", 7]], "members": [{"symbol": "512100.SH", "name": "中证1000ETF南方", "state": "底部形成", "amt": 6741914865.0, "te": 0.0, "r60": -0.1879, "dfl": 0.1129, "dd": -0.3043, "lead": true}, {"symbol": "159845.SZ", "name": "中证1000ETF华夏", "state": "底部形成", "amt": 2212793384.0, "te": 14.54, "r60": -0.1879, "dfl": 0.1141, "dd": -0.3052, "lead": false}, {"symbol": "560010.SH", "name": "中证1000ETF广发", "state": "底部形成", "amt": 1822759870.0, "te": 11.95, "r60": -0.1891, "dfl": 0.1128, "dd": -0.3042, "lead": false}, {"symbol": "159633.SZ", "name": "中证1000ETF易方达", "state": "底部形成", "amt": 780111845.0, "te": 17.91, "r60": -0.1872, "dfl": 0.1149, "dd": -0.304, "lead": false}, {"symbol": "159629.SZ", "name": "中证1000ETF富国", "state": "底部形成", "amt": 543590653.0, "te": 15.92, "r60": -0.1889, "dfl": 0.1142, "dd": -0.3011, "lead": false}, {"symbol": "560110.SH", "name": "中证1000ETF汇添富", "state": "底部形成", "amt": 34629459.0, "te": 26.13, "r60": -0.1827, "dfl": 0.1144, "dd": -0.297, "lead": false}, {"symbol": "516300.SH", "name": "中证1000ETF华泰柏瑞", "state": "底部形成", "amt": 20814825.0, "te": 22.12, "r60": -0.1834, "dfl": 0.115, "dd": -0.293, "lead": false}]}, {"theme": "A500", "cat": "宽基", "n": 9, "leader": "A500ETF华泰柏瑞", "leader_sym": "563360.SH", "amt": 5882477613.0, "spread": 123.0, "te": 16.68, "mix": [["下行", 9]], "members": [{"symbol": "563360.SH", "name": "A500ETF华泰柏瑞", "state": "下行", "amt": 5882477613.0, "te": 0.0, "r60": -0.1412, "dfl": 0.0421, "dd": -0.2395, "lead": true}, {"symbol": "159352.SZ", "name": "A500ETF南方", "state": "下行", "amt": 5380714827.0, "te": 14.01, "r60": -0.1377, "dfl": 0.0477, "dd": -0.2351, "lead": false}, {"symbol": "159361.SZ", "name": "A500ETF易方达", "state": "下行", "amt": 3242298843.0, "te": 16.68, "r60": -0.1404, "dfl": 0.0457, "dd": -0.237, "lead": false}, {"symbol": "512050.SH", "name": "A500ETF华夏", "state": "下行", "amt": 1081182074.0, "te": 12.07, "r60": -0.1396, "dfl": 0.0457, "dd": -0.2372, "lead": false}, {"symbol": "563800.SH", "name": "A500ETF广发", "state": "下行", "amt": 409666175.0, "te": 13.55, "r60": -0.14, "dfl": 0.0445, "dd": -0.2367, "lead": false}, {"symbol": "159351.SZ", "name": "A500ETF嘉实", "state": "下行", "amt": 303829102.0, "te": 13.49, "r60": -0.1467, "dfl": 0.0438, "dd": -0.2459, "lead": false}, {"symbol": "563220.SH", "name": "A500ETF富国", "state": "下行", "amt": 205541732.0, "te": 17.54, "r60": -0.1399, "dfl": 0.0426, "dd": -0.2363, "lead": false}, {"symbol": "560610.SH", "name": "A500ETF招商", "state": "下行", "amt": 97966825.0, "te": 17.25, "r60": -0.15, "dfl": 0.0451, "dd": -0.2492, "lead": false}, {"symbol": "159339.SZ", "name": "A500ETF银华", "state": "下行", "amt": 59385623.0, "te": 17.85, "r60": -0.1386, "dfl": 0.044, "dd": -0.2352, "lead": false}]}, {"theme": "中证A500", "cat": "宽基", "n": 4, "leader": "中证A500ETF国泰", "leader_sym": "159338.SZ", "amt": 5606050170.0, "spread": 97.0, "te": 14.75, "mix": [["下行", 4]], "members": [{"symbol": "159338.SZ", "name": "中证A500ETF国泰", "state": "下行", "amt": 5606050170.0, "te": 0.0, "r60": -0.1417, "dfl": 0.0436, "dd": -0.2387, "lead": true}, {"symbol": "159353.SZ", "name": "中证A500ETF景顺", "state": "下行", "amt": 166310231.0, "te": 13.75, "r60": -0.1379, "dfl": 0.0427, "dd": -0.2319, "lead": false}, {"symbol": "560530.SH", "name": "中证A500ETF摩根", "state": "下行", "amt": 66244709.0, "te": 14.75, "r60": -0.1455, "dfl": 0.0447, "dd": -0.2458, "lead": false}, {"symbol": "560510.SH", "name": "中证A500ETF泰康", "state": "下行", "amt": 36722141.0, "te": 15.46, "r60": -0.1476, "dfl": 0.045, "dd": -0.2466, "lead": false}]}, {"theme": "中证500", "cat": "宽基", "n": 17, "leader": "中证500ETF南方", "leader_sym": "510500.SH", "amt": 5173580198.0, "spread": 83.0, "te": 19.63, "mix": [["底部形成", 17]], "members": [{"symbol": "510500.SH", "name": "中证500ETF南方", "state": "底部形成", "amt": 5173580198.0, "te": 0.0, "r60": -0.1562, "dfl": 0.1095, "dd": -0.2894, "lead": true}, {"symbol": "159922.SZ", "name": "中证500ETF嘉实", "state": "底部形成", "amt": 728865537.0, "te": 14.02, "r60": -0.1548, "dfl": 0.11, "dd": -0.2751, "lead": false}, {"symbol": "512500.SH", "name": "中证500ETF华夏", "state": "底部形成", "amt": 459897769.0, "te": 14.12, "r60": -0.1547, "dfl": 0.1116, "dd": -0.275, "lead": false}, {"symbol": "510580.SH", "name": "中证500ETF易方达", "state": "底部形成", "amt": 237830734.0, "te": 12.0, "r60": -0.1528, "dfl": 0.1111, "dd": -0.27, "lead": false}, {"symbol": "510510.SH", "name": "中证500ETF广发", "state": "底部形成", "amt": 59482225.0, "te": 14.11, "r60": -0.1547, "dfl": 0.1091, "dd": -0.271, "lead": false}, {"symbol": "561350.SH", "name": "中证500ETF国泰", "state": "底部形成", "amt": 17338798.0, "te": 18.97, "r60": -0.1523, "dfl": 0.111, "dd": -0.2741, "lead": false}, {"symbol": "159337.SZ", "name": "中证500ETF东财", "state": "底部形成", "amt": 15760088.0, "te": 17.88, "r60": -0.1552, "dfl": 0.1081, "dd": -0.2715, "lead": false}, {"symbol": "510590.SH", "name": "中证500ETF平安", "state": "底部形成", "amt": 13892478.0, "te": 27.99, "r60": -0.152, "dfl": 0.1154, "dd": -0.2674, "lead": false}, {"symbol": "159982.SZ", "name": "中证500ETF鹏华", "state": "底部形成", "amt": 12774113.0, "te": 19.96, "r60": -0.1485, "dfl": 0.1096, "dd": -0.2611, "lead": false}, {"symbol": "512510.SH", "name": "中证500ETF华泰柏瑞", "state": "底部形成", "amt": 11637286.0, "te": 16.06, "r60": -0.1533, "dfl": 0.1119, "dd": -0.266, "lead": false}, {"symbol": "159820.SZ", "name": "中证500ETF天弘", "state": "底部形成", "amt": 10973679.0, "te": 18.24, "r60": -0.1504, "dfl": 0.1153, "dd": -0.2658, "lead": false}, {"symbol": "159968.SZ", "name": "中证500ETF博时", "state": "底部形成", "amt": 9242837.0, "te": 19.63, "r60": -0.1522, "dfl": 0.1094, "dd": -0.2668, "lead": false}, {"symbol": "510530.SH", "name": "中证500ETF工银", "state": "底部形成", "amt": 5036234.0, "te": 23.2, "r60": -0.1536, "dfl": 0.1115, "dd": -0.263, "lead": false}, {"symbol": "510570.SH", "name": "中证500ETF兴业", "state": "底部形成", "amt": 4803428.0, "te": 30.36, "r60": -0.1516, "dfl": 0.1093, "dd": -0.2737, "lead": false}, {"symbol": "515530.SH", "name": "中证500ETF泰康", "state": "底部形成", "amt": 3475373.0, "te": 30.4, "r60": -0.1568, "dfl": 0.1112, "dd": -0.2709, "lead": false}, {"symbol": "159935.SZ", "name": "中证500ETF景顺", "state": "底部形成", "amt": 3279124.0, "te": 20.18, "r60": -0.1555, "dfl": 0.1127, "dd": -0.2783, "lead": false}, {"symbol": "510550.SH", "name": "中证500ETF方正富邦", "state": "底部形成", "amt": 1124673.0, "te": 32.66, "r60": -0.1549, "dfl": 0.1088, "dd": -0.2723, "lead": false}]}, {"theme": "科创芯片", "cat": "行业", "n": 4, "leader": "科创芯片ETF嘉实", "leader_sym": "588200.SH", "amt": 4251788485.0, "spread": 53.0, "te": 14.79, "mix": [["上行", 4]], "members": [{"symbol": "588200.SH", "name": "科创芯片ETF嘉实", "state": "上行", "amt": 4251788485.0, "te": 0.0, "r60": -0.1745, "dfl": 0.2109, "dd": -0.815, "lead": true}, {"symbol": "588290.SH", "name": "科创芯片ETF华安", "state": "上行", "amt": 266680085.0, "te": 14.79, "r60": -0.1738, "dfl": 0.2097, "dd": -0.8149, "lead": false}, {"symbol": "588890.SH", "name": "科创芯片ETF南方", "state": "上行", "amt": 207666327.0, "te": 14.73, "r60": -0.1704, "dfl": 0.2171, "dd": -0.8138, "lead": false}, {"symbol": "588990.SH", "name": "科创芯片ETF博时", "state": "上行", "amt": 75992461.0, "te": 16.25, "r60": -0.1692, "dfl": 0.2563, "dd": -0.4414, "lead": false}]}, {"theme": "上证50", "cat": "宽基", "n": 10, "leader": "上证50ETF华夏", "leader_sym": "510050.SH", "amt": 3736044994.0, "spread": 192.0, "te": 17.9, "mix": [["顶部形成", 9], ["下行", 1]], "members": [{"symbol": "510050.SH", "name": "上证50ETF华夏", "state": "顶部形成", "amt": 3736044994.0, "te": 0.0, "r60": -0.0484, "dfl": 0.012, "dd": -0.1128, "lead": true}, {"symbol": "510100.SH", "name": "上证50ETF易方达", "state": "顶部形成", "amt": 187204085.0, "te": 9.43, "r60": -0.0313, "dfl": 0.0319, "dd": -0.0863, "lead": false}, {"symbol": "510950.SH", "name": "上证50ETF广发", "state": "下行", "amt": 6874318.0, "te": 15.72, "r60": -0.0292, "dfl": 0.0343, "dd": -0.2841, "lead": false}, {"symbol": "510710.SH", "name": "上证50ETF博时", "state": "顶部形成", "amt": 5599899.0, "te": 17.9, "r60": -0.0309, "dfl": 0.0404, "dd": -0.0729, "lead": false}, {"symbol": "510850.SH", "name": "上证50ETF工银", "state": "顶部形成", "amt": 5535893.0, "te": 17.48, "r60": -0.0338, "dfl": 0.0298, "dd": -0.082, "lead": false}, {"symbol": "510800.SH", "name": "上证50ETF建信", "state": "顶部形成", "amt": 3717497.0, "te": 15.98, "r60": -0.0322, "dfl": 0.0281, "dd": -0.0919, "lead": false}, {"symbol": "530000.SH", "name": "上证50ETF天弘", "state": "顶部形成", "amt": 3068865.0, "te": 19.74, "r60": -0.0332, "dfl": 0.0292, "dd": -0.0897, "lead": false}, {"symbol": "510680.SH", "name": "上证50ETF万家", "state": "顶部形成", "amt": 2949000.0, "te": 18.2, "r60": -0.0376, "dfl": 0.0243, "dd": -0.089, "lead": false}, {"symbol": "510600.SH", "name": "上证50ETF申万菱信", "state": "顶部形成", "amt": 1238746.0, "te": 27.26, "r60": -0.0359, "dfl": 0.0264, "dd": -0.1121, "lead": false}, {"symbol": "510190.SH", "name": "上证50ETF华安", "state": "顶部形成", "amt": 1047298.0, "te": 21.1, "r60": -0.0316, "dfl": 0.0261, "dd": -0.0931, "lead": false}]}, {"theme": "半导体设备", "cat": "行业", "n": 6, "leader": "半导体设备ETF国泰", "leader_sym": "159516.SZ", "amt": 3369171838.0, "spread": 228.0, "te": 19.4, "mix": [["上行", 6]], "members": [{"symbol": "159516.SZ", "name": "半导体设备ETF国泰", "state": "上行", "amt": 3369171838.0, "te": 0.0, "r60": -0.1366, "dfl": 0.3158, "dd": -0.7115, "lead": true}, {"symbol": "159558.SZ", "name": "半导体设备ETF易方达", "state": "上行", "amt": 1647891926.0, "te": 17.31, "r60": -0.1341, "dfl": 0.3178, "dd": -0.8069, "lead": false}, {"symbol": "560780.SH", "name": "半导体设备ETF广发", "state": "上行", "amt": 602816825.0, "te": 18.48, "r60": -0.1375, "dfl": 0.3193, "dd": -0.7757, "lead": false}, {"symbol": "562590.SH", "name": "半导体设备ETF华夏", "state": "上行", "amt": 441439789.0, "te": 19.4, "r60": -0.1362, "dfl": 0.3182, "dd": -0.8089, "lead": false}, {"symbol": "561980.SH", "name": "半导体设备ETF招商", "state": "上行", "amt": 367290176.0, "te": 65.38, "r60": -0.1147, "dfl": 0.3096, "dd": -0.8623, "lead": false}, {"symbol": "159327.SZ", "name": "半导体设备ETF万家", "state": "上行", "amt": 238404143.0, "te": 20.03, "r60": -0.134, "dfl": 0.3181, "dd": -0.8063, "lead": false}]}, {"theme": "通信", "cat": "行业", "n": 7, "leader": "通信ETF国泰", "leader_sym": "515880.SH", "amt": 2851034111.0, "spread": 1181.0, "te": 67.76, "mix": [["底部形成", 5], ["顶部形成", 2]], "members": [{"symbol": "515880.SH", "name": "通信ETF国泰", "state": "顶部形成", "amt": 2851034111.0, "te": 0.0, "r60": -0.4009, "dfl": 0.1105, "dd": -0.8771, "lead": true}, {"symbol": "515050.SH", "name": "通信ETF华夏", "state": "底部形成", "amt": 691152501.0, "te": 55.62, "r60": -0.4071, "dfl": 0.0747, "dd": -0.8141, "lead": false}, {"symbol": "159583.SZ", "name": "通信ETF富国", "state": "顶部形成", "amt": 445392948.0, "te": 57.5, "r60": -0.3788, "dfl": 0.1369, "dd": -0.524, "lead": false}, {"symbol": "159994.SZ", "name": "通信ETF银华", "state": "底部形成", "amt": 167941202.0, "te": 60.87, "r60": -0.4052, "dfl": 0.0763, "dd": -0.6106, "lead": false}, {"symbol": "159695.SZ", "name": "通信ETF嘉实", "state": "底部形成", "amt": 43562331.0, "te": 71.55, "r60": -0.3177, "dfl": 0.0883, "dd": -0.8302, "lead": false}, {"symbol": "159507.SZ", "name": "通信ETF广发", "state": "底部形成", "amt": 40791378.0, "te": 67.76, "r60": -0.3181, "dfl": 0.0916, "dd": -0.8126, "lead": false}, {"symbol": "159511.SZ", "name": "通信ETF南方", "state": "底部形成", "amt": 13236732.0, "te": 97.65, "r60": -0.289, "dfl": 0.0843, "dd": -0.4423, "lead": false}]}, {"theme": "创业板50", "cat": "宽基", "n": 3, "leader": "创业板50ETF华安", "leader_sym": "159949.SZ", "amt": 2621833401.0, "spread": 38.0, "te": 20.69, "mix": [["底部形成", 3]], "members": [{"symbol": "159949.SZ", "name": "创业板50ETF华安", "state": "底部形成", "amt": 2621833401.0, "te": 0.0, "r60": -0.3506, "dfl": 0.0491, "dd": -0.5149, "lead": true}, {"symbol": "159682.SZ", "name": "创业板50ETF景顺", "state": "底部形成", "amt": 366386123.0, "te": 15.49, "r60": -0.3468, "dfl": 0.0492, "dd": -0.5129, "lead": false}, {"symbol": "159681.SZ", "name": "创业板50ETF鹏华", "state": "底部形成", "amt": 129260252.0, "te": 20.69, "r60": -0.3473, "dfl": 0.0464, "dd": -0.5118, "lead": false}]}, {"theme": "机器人", "cat": "行业", "n": 7, "leader": "机器人ETF易方达", "leader_sym": "159530.SZ", "amt": 1652577355.0, "spread": 712.0, "te": 57.54, "mix": [["底部形成", 5], ["顶部形成", 2]], "members": [{"symbol": "159530.SZ", "name": "机器人ETF易方达", "state": "顶部形成", "amt": 1652577355.0, "te": 0.0, "r60": -0.0008, "dfl": 0.165, "dd": -0.2765, "lead": true}, {"symbol": "562500.SH", "name": "机器人ETF华夏", "state": "底部形成", "amt": 662586849.0, "te": 61.04, "r60": -0.0702, "dfl": 0.1344, "dd": -0.2919, "lead": false}, {"symbol": "159770.SZ", "name": "机器人ETF天弘", "state": "底部形成", "amt": 144145054.0, "te": 56.48, "r60": -0.0698, "dfl": 0.1376, "dd": -0.2896, "lead": false}, {"symbol": "159559.SZ", "name": "机器人ETF景顺", "state": "顶部形成", "amt": 111441436.0, "te": 19.27, "r60": -0.0043, "dfl": 0.159, "dd": -0.2729, "lead": false}, {"symbol": "159526.SZ", "name": "机器人ETF嘉实", "state": "底部形成", "amt": 28459533.0, "te": 59.72, "r60": -0.0655, "dfl": 0.1412, "dd": -0.2785, "lead": false}, {"symbol": "159551.SZ", "name": "机器人ETF国泰", "state": "底部形成", "amt": 19116469.0, "te": 56.96, "r60": -0.0696, "dfl": 0.1355, "dd": -0.2847, "lead": false}, {"symbol": "562360.SH", "name": "机器人ETF银华", "state": "底部形成", "amt": 18754027.0, "te": 57.54, "r60": -0.072, "dfl": 0.1317, "dd": -0.29, "lead": false}]}, {"theme": "半导体", "cat": "行业", "n": 4, "leader": "半导体ETF国联安", "leader_sym": "512480.SH", "amt": 1243947534.0, "spread": 4768.0, "te": 38.39, "mix": [["底部形成", 3], ["上行", 1]], "members": [{"symbol": "512480.SH", "name": "半导体ETF国联安", "state": "底部形成", "amt": 1243947534.0, "te": 0.0, "r60": -0.1732, "dfl": 0.1595, "dd": -0.7314, "lead": true}, {"symbol": "159813.SZ", "name": "半导体ETF鹏华", "state": "底部形成", "amt": 301596859.0, "te": 38.39, "r60": -0.198, "dfl": 0.1537, "dd": -0.7389, "lead": false}, {"symbol": "159325.SZ", "name": "半导体ETF南方", "state": "底部形成", "amt": 158595736.0, "te": 31.92, "r60": -0.5864, "dfl": 0.1629, "dd": -0.7245, "lead": false}, {"symbol": "159582.SZ", "name": "半导体ETF博时", "state": "上行", "amt": 143073930.0, "te": 101.57, "r60": -0.1096, "dfl": 0.3072, "dd": -0.8791, "lead": false}]}]};
+function money(v){
+  if(v==null) return '—';
+  if(v>=1e8) return (v/1e8).toFixed(2)+' 亿';
+  if(v>=1e4) return (v/1e4).toFixed(0)+' 万';
+  return v.toFixed(0);
+}
+const pct=(v,d=2)=> v==null?'—':(v*100).toFixed(d)+'%';
+const bp=(v)=> v==null?'—':(v>0?'+':'')+v.toFixed(0);
+let open=new Set([0]);
+function render(){
+  const tb=document.getElementById('tb');
+  tb.innerHTML=D.rows.map((g,i)=>{
+    const isOpen=open.has(i);
+    const mix=g.mix.slice(0,3).map(([k,v])=>`<i>${k} ${v}</i>`).join(' ');
+    const head=`<tr class="g ${isOpen?'open':''}" onclick="toggle(${i})">
+      <td><span class="caret">▶</span> <span class="theme">${g.theme}</span></td>
+      <td><span class="chip">${g.cat}</span></td>
+      <td class="num">${g.n}</td>
+      <td><span class="mix">${mix}</span></td>
+      <td><span class="lead">${g.leader}</span> <span class="muted">${g.leader_sym}</span></td>
+      <td class="num">${money(g.amt)}</td>
+      <td class="num">${bp(g.spread)} bp</td>
+      <td class="num">${g.te==null?'—':g.te.toFixed(1)} bp</td></tr>`;
+    const mem=g.members.map(m=>{
+      const w=Math.max(2,Math.min(100,(m.amt/Math.max(...g.members.map(x=>x.amt)))*100));
+      return `<tr class="m ${isOpen?'show':''}">
+        <td class="num" style="color:hsl(var(--secondary))">${m.symbol}</td>
+        <td class="${m.lead?'lead':''}">${m.name}</td>
+        <td class="muted">${m.state}</td>
+        <td><span class="costbar" style="width:${w}%"></span></td>
+        <td class="num">${money(m.amt)}</td>
+        <td class="num muted">—</td>
+        <td class="num">${m.te==null?'—':m.te.toFixed(1)} bp</td>
+        <td class="num ${m.r60>0?'bull':(m.r60<0?'bear':'')}">${pct(m.r60)}</td>
+        <td class="num muted">${pct(m.dfl,1)}</td>
+        <td class="num muted">${pct(m.dd,1)}</td></tr>`;}).join('');
+    return head+mem;
+  }).join('');
+  document.getElementById('s1').textContent=D.summary.etfs;
+  document.getElementById('s2').textContent=D.summary.groups;
+  document.getElementById('s3').textContent=D.summary.spread_60d_median_bp+' bp';
+  document.getElementById('s4').textContent=D.summary.te_median_bp+' bp';
+}
+function toggle(i){ open.has(i)?open.delete(i):open.add(i); render(); }
+function setMode(m){
+  document.querySelectorAll('.seg button').forEach(b=>b.classList.remove('on'));
+  event.target.classList.add('on');
+  document.querySelectorAll('tr.m').forEach(r=>r.classList.toggle('show', m==='all'||r.classList.contains('show')));
+  document.getElementById('panelSub').textContent = m==='all' ? '全部标的（未折叠）' : '点组头展开成员；数字全部可横向比较';
+}
+render();
+</script>
+</div></body></html>

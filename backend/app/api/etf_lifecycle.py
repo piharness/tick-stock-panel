@@ -35,7 +35,12 @@ def get_etf_lifecycle(request: Request) -> dict:
                     "先跑 backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py"),
         )
     st = path.stat()
-    stamp = f"{st.st_mtime_ns}|{st.st_size}"
+    # 折叠视图是另一份产出物（groups.json），它的 mtime 也进缓存指纹：
+    # 两份文件由不同脚本写，只盖住 latest.json 会让页面在「快照没变、分组重算过」时读到旧分组。
+    gp = path.parent / "groups.json"
+    gst = gp.stat() if gp.exists() else None
+    stamp = (f"{st.st_mtime_ns}|{st.st_size}|"
+             + (f"{gst.st_mtime_ns}|{gst.st_size}" if gst else "nogroups"))
     hit = _cache.get(str(path))
     if hit and hit[0] == stamp:
         return hit[1]
@@ -43,5 +48,11 @@ def get_etf_lifecycle(request: Request) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=500, detail=f"读数不是合法 JSON：{exc}") from exc
+    # 折叠用的组：缺失不影响主表，页面按「无分组」降级为平铺
+    if gst is not None:
+        try:
+            data["groups"] = json.loads(gp.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            data["groups"] = {"error": f"groups.json 不可读：{exc}"}
     _cache[str(path)] = (stamp, data)
     return data
