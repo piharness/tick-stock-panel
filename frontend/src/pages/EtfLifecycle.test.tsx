@@ -257,3 +257,22 @@ it('日内网格：默认只列份额为正，四档与实测命中率可见', a
   expect(host.textContent).toContain('地产ETF华宝')
   expect(host.textContent).toContain('样本不足')
 })
+
+it('规则页：一分钟版、四道门槛、最坏损失与失效判据都在', async () => {
+  await render()
+  const tabBtn = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent === '规则') as HTMLElement
+  expect(tabBtn).toBeTruthy()
+  await act(async () => { tabBtn.click() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+
+  expect(host.textContent).toContain('一分钟版')
+  expect(host.textContent).toContain('选标的：四道门槛')
+  expect(host.textContent).toContain('bottom_forming')
+  expect(host.textContent).toContain('建仓：四档等额')
+  expect(host.textContent).toContain('时段门')
+  expect(host.textContent).toContain('单标的最坏损失：净值 −1.6%')
+  expect(host.textContent).toContain('失效判据')
+  // 读数来自 API，不是写死的
+  expect(host.textContent).toContain('1270')
+})

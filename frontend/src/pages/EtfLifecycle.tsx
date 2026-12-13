@@ -44,10 +44,11 @@ const TABS = [
   { key: 'all', label: '状态全景', note: '五态分布' },
   { key: 'proof', label: '止盈证据', note: '五态 × 阈值' },
   { key: 'grid', label: '日内网格', note: '跌2~3%买 · +1.5%卖' },
+  { key: 'rules', label: '规则', note: '四档软网格 · 照着下单' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-const TAB_HASHES: Record<string, TabKey> = { bottom: 'bottom', all: 'all', proof: 'proof', grid: 'grid' }
+const TAB_HASHES: Record<string, TabKey> = { bottom: 'bottom', all: 'all', proof: 'proof', grid: 'grid', rules: 'rules' }
 function tabFromHash(): TabKey {
   const h = window.location.hash.replace(/^#/, '')
   return TAB_HASHES[h] ?? 'bottom'
@@ -623,6 +624,277 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
 }
 
 
+
+/* ---------------------------------------------------------------- 规则手册 */
+type Align = 'l' | 'r'
+
+function RuleTable({ head, rows }: { head: [string, Align][]; rows: React.ReactNode[][] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-[11px]">
+        <thead>
+          <tr className="border-b border-border">
+            {head.map(([h, al]) => (
+              <th
+                key={h}
+                className={cn(
+                  'px-3 py-2 text-[10px] font-normal uppercase tracking-wider text-secondary',
+                  al === 'r' ? 'text-right' : 'text-left',
+                )}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-b border-border/50">
+              {row.map((cell, j) => (
+                <td
+                  key={j}
+                  className={cn(
+                    'px-3 py-1.5 align-top',
+                    head[j]?.[1] === 'r' ? 'text-right font-mono tabular-nums' : 'text-left',
+                  )}
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
+  if (loading) {
+    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取规则参数…
+    </div>
+  }
+  const rule = data?.rule
+  const st = data?.stats
+  const stopLoss = rule?.grid?.stop_loss ?? -0.10
+  const resume = rule?.grid?.resume_level ?? -0.04
+  const tiers = rule?.grid?.tiers ?? [-0.02, -0.04, -0.06, -0.08]
+  const weights = rule?.grid?.weights ?? [0.25, 0.25, 0.25, 0.25]
+  const pct = (v?: number | null, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
+
+  return (
+    <div className="space-y-6">
+      <Callout tone="accent" title="一分钟版">
+        <ol className="mt-1 list-decimal space-y-1 pl-4">
+          <li>只在「底部形成且 20 日收益仍为负」的 ETF 上做，成交额 ≥2 亿、20 日均振幅 ≥2%。</li>
+          <li>跌到昨收 −2% 买第一档（25%），之后每再跌 2% 加一档，<strong>最多加到 −8%</strong>。</li>
+          <li>每档各自 +1.5% 止盈，卖飞不追。</li>
+          <li>跌破 −10% 清仓本轮，收盘站回 −4% 才允许重启。</li>
+          <li>加仓只在 <span className="font-mono">09:30–10:15</span>；10:15 后减半；13:00 后不开新仓。</li>
+          <li>全部网格合计 ≤ 净值 60%，单标的 ≤ 30%。</li>
+        </ol>
+      </Callout>
+
+      <section className="space-y-3">
+        <SectionHeading
+          title="1 选标的：四道门槛"
+          lead={<>按顺序过，任何一条不过就跳过。四道同时成立的标的在当前市场约 24 只，不是几百只。</>}
+        />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['门槛', 'l'], ['阈值', 'r'], ['怎么算', 'l']]}
+            rows={[
+              ['状态', 'bottom_forming', '五态机因果重放（Lifecycle._replay），不是价格近似'],
+              ['仍在跌', '20 日收益 &lt; 0', '收盘 ÷ 20 日前收盘 − 1'],
+              ['流动性', '成交额 ≥ 2 亿', '官方 enriched 当日分区；60 万单占日成交 &lt;0.3%'],
+              ['振幅', '20 日均 ≥ 2%', '(high − low) ÷ 前收 的 20 日均；没有 2% 撑不起 1.5%'],
+            ]}
+          />
+        </div>
+        <Callout tone="warn" title="簇去重（软约束，强烈建议）">
+          60 日收益相关性 ρ ≥ 0.85 的算同一簇，同簇只留一只。实测 24 只名单在 ρ≥0.85 下只有
+          <span className="font-mono"> 7 个独立赌注</span>，前两簇占了 19 只——按名字挑前五，等于同一个赌注下五次。
+        </Callout>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading
+          title="2 建仓：四档等额"
+          lead={<>以网格总资金 F 计，每档 25%。等额的资金消耗是线性的；马丁加倍第 10 层是首仓的 512 倍。</>}
+        />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['档', 'l'], ['相对昨收', 'r'], ['占比', 'r'], ['动作', 'l']]}
+            rows={tiers.map((lv, i) => [
+              `T${i + 1}`,
+              pct(lv, 0),
+              pct(weights[i], 0),
+              i === 0 ? '首笔' : i === tiers.length - 1 ? '末档（买完即满额）' : `加 ${i}`,
+            ])}
+          />
+        </div>
+        <p className="text-[11px] leading-relaxed text-secondary">
+          达到某档价格即挂单，不预测会不会到。单档金额 = 0.25F，股数 = ⌊金额 ÷ 触发价 ÷ 100⌋ × 100。
+          <strong className="text-foreground"> F ≤ 净值 × 30%</strong>，全部网格合计 ≤ 净值 × 60%。
+        </p>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading
+          title="3 时段门"
+          lead={<>跌 2% 后要涨回 1.5%，需要剩余交易时间。下午才跌的，没有时间修复。</>}
+        />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['时段', 'l'], ['规则', 'l'], ['实测单次期望', 'r'], ['命中', 'r']]}
+            rows={[
+              ['09:30–10:15', '正常加仓', <span className="text-accent">+1.18%</span>, '84.0%'],
+              ['10:15–11:30', '可加，仓位减半', '+0.47%', '46.5%'],
+              ['13:00–14:30', '不开新档，只做止盈', <span className="text-warning">−0.15%</span>, '16.4%'],
+              ['14:30–15:00', '只减不加', '−0.11%', '1.5%'],
+              ['09:25 / 15:00', '集合竞价：只卖不买', '—', '—'],
+            ]}
+          />
+        </div>
+        <p className="text-[11px] leading-relaxed text-secondary">
+          实测来自 5min 回放：bottom_forming 内「−2% 首触」按触发时刻分层，样本 480 / 230 / 385 / 110 / 65。
+          竞价成交价不可控、滑点最大，所以买单不走 09:25 和 15:00。
+        </p>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading title="4 止盈、止损与恢复" lead={<>每档各自止盈；跌破清仓；站回才重启。</>} />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['项', 'l'], ['阈值', 'r'], ['执行', 'l']]}
+            rows={[
+              ['单档止盈', '+1.5%', '从该档入场价算，卖飞不追；不设移动止盈'],
+              ['硬止损', pct(stopLoss, 0), '收盘跌破即清掉本轮全部四档，不再补'],
+              ['恢复线', pct(resume, 0), '收盘站回这一档，才允许重启新一轮'],
+              ['加仓次数', '最多 3 次', 'T4 买完，无论再跌多少都不加'],
+            ]}
+          />
+        </div>
+        <p className="text-[11px] leading-relaxed text-secondary">
+          止损按<strong className="text-foreground">收盘价</strong>判定，不按盘中——盘中击穿再收回是常态，按盘中会被反复止损。
+          跳空低开直接按开盘价处理，不摊平、不等回抽。
+        </p>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading
+          title="5 仓位上限与最坏情况"
+          lead={<>上限必须事前能算出来，不是事后才知道。</>}
+        />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['层', 'l'], ['上限', 'r'], ['含义', 'l']]}
+            rows={[
+              ['单标的网格资金', '净值 30%', '一个标的最坏亏到底 = 净值 −3%'],
+              ['全部网格合计', '净值 60%', '留 40% 现金应对极端'],
+              ['单日总成交额', '净值 1.5 倍', '防止手痒型高频'],
+              ['同簇总暴露', '净值 40%', '同簇只能一个方向在跑'],
+            ]}
+          />
+        </div>
+        <Callout tone="warn" title="单标的最坏损失：净值 −1.6%">
+          四档建满后跌到 {pct(stopLoss, 0)} 止损：平均成本 ≈ 昨收 × 0.95，止损价 0.90 → 亏损约 5.3% × 该标的网格资金。
+          若网格资金 = 净值 30%，单标的最坏 = 净值 −1.6%。
+        </Callout>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading title="6 每日清单" lead={<>三段：开盘前、盘中、收盘后。</>} />
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              t: '开盘前 09:15',
+              items: [
+                '确认 as_of 是最近交易日',
+                '筛「份额为正」名单，记下四档与止损',
+                '按权益算 F，单标的 ≤30%、合计 ≤60%',
+                '挂 T1–T4 四笔限价买单（整手）',
+              ],
+            },
+            {
+              t: '盘中',
+              items: [
+                '09:30–10:15 让挂单成交，不追价',
+                '10:15–11:30 只补一档，不加第二档',
+                '13:00 后不开新档，只挂止盈',
+                '收盘前 5 分钟核对止损价',
+              ],
+            },
+            {
+              t: '收盘后',
+              items: [
+                '记录档位、价格、数量、触发时刻',
+                '触发止损则标记本轮结束，等恢复线',
+                '每周五复盘：触发几次、命中几次',
+                '资金占用率是否超 60%',
+              ],
+            },
+          ].map(g => (
+            <div key={g.t} className="rounded-card border border-border bg-surface/70 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-secondary">{g.t}</div>
+              <ul className="mt-2 space-y-1 text-[11px] leading-relaxed">
+                {g.items.map(x => <li key={x} className="flex gap-1.5"><span className="text-secondary">·</span><span>{x}</span></li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading
+          title="7 失效判据"
+          lead={<>这套规则不是永久有效的。出现任一情况，停止使用并重新评估。</>}
+        />
+        <div className="rounded-card border border-border bg-surface/70">
+          <RuleTable
+            head={[['信号', 'l'], ['阈值', 'r'], ['含义', 'l']]}
+            rows={[
+              ['滚动命中率', '&lt; 40%', '最近 30 次触发；均值回复消失'],
+              ['连续止损', '30 日内 2 次', '同一标的触及硬止损'],
+              ['份额转负', '连续为负', '有人在跑，不是出清'],
+              ['月度亏损', '&gt; 净值 2%', '超过单标的最坏预算，说明多标的同向'],
+              ['样本外', '连续 3 月 &lt;45%', '5min 校准窗口（109 天）已过期'],
+            ]}
+          />
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading title="8 依据与局限" lead={<>这些数字是页面上方读数的来源，不是承诺。</>} />
+        <div className="rounded-card border border-border bg-surface/70 p-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {[
+              ['触发次数', st?.n ?? '—'],
+              ['命中率', pct(st?.hit)],
+              ['扣 9bp 单次', pct(st?.e_net, 2)],
+              ['MAE p10', pct(st?.mae_p10)],
+            ].map(([k, v]) => (
+              <div key={String(k)}>
+                <div className="text-[10px] uppercase tracking-wider text-secondary">{k}</div>
+                <div className="mt-0.5 font-mono text-[13px] tabular-nums">{v}</div>
+              </div>
+            ))}
+          </div>
+          <ul className="mt-4 space-y-1.5 text-[11px] leading-relaxed text-secondary">
+            <li>· 样本 {st?.window ? `${st.window[0]}~${st.window[1]}` : '—'}，仅 109 个交易日、单一 regime（下跌+反弹），绝对概率不可外推。</li>
+            <li>· n={st?.n ?? '—'}，95% 区间约 [49%, 66%]；主题细分样本 40–56，只能当参考。</li>
+            <li>· 成本按 9bp（佣金万 0.5 双边 + 价差约 4bp/边）；跨境/小票要上调。</li>
+            <li>· 「安全」与「底部」成立（急跌 2.0%、不破前低 97.4%），但「区间震荡」不成立（20 日不出 ±5% 只有 21.3%），
+              所以本页不用「震荡」做判据，用振幅 + 时段。</li>
+            <li>· 网格是卖波动率：震荡里胜率高、单笔小，趋势里一路加仓到满额。<strong className="text-foreground">它只能减速，不能救命。</strong></li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 export function EtfLifecycle() {
   const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
   const [tab, setTab] = useState<TabKey>(tabFromHash)
@@ -748,7 +1020,7 @@ export function EtfLifecycle() {
       actions={<Button variant="outline" icon={RefreshCw} onClick={() => q.refetch()}>刷新</Button>}
       tabs={<Tabs items={TABS.map(t => ({ ...t }))} value={tab}
         onChange={k => { setTab(k); window.location.hash = k }} idPrefix="etflc" />}
-      width="wide"
+      width={tab === 'rules' ? 'reading' : 'wide'}
     >
       <div className="space-y-6">
         <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
@@ -918,6 +1190,8 @@ export function EtfLifecycle() {
         )}
 
         {tab === 'grid' && <GridDipView data={grid.data} loading={grid.isLoading} />}
+
+        {tab === 'rules' && <GridRulesView data={grid.data} loading={grid.isLoading} />}
       </div>
 
       <StockPreviewDialog
