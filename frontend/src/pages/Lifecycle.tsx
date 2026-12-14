@@ -1437,10 +1437,11 @@ export function Lifecycle() {
         <VerdictPanel
           d={d}
           sig={qs.data}
-          tpSlot={etfQ.data ? (
+          tpSlot={etfQ.data && sseQ.data?.state ? (
+            // board 不可读时不出结论：「上证当前是「—」」是假话——判不了就不写
             <TakeProfitCallout
-              sseState={sseQ.data?.state?.state}
-              sseLabel={sseQ.data?.state?.state_label}
+              sseState={sseQ.data.state.state}
+              sseLabel={sseQ.data.state.state_label}
               rule={etfQ.data.takeprofit.rule}
             />
           ) : undefined}
@@ -1937,7 +1938,7 @@ export function Lifecycle() {
       </Panel>
 
       {/* 执行证据（D6 的证据面）：ETF 快照链的预注册实测，归证据层；操作在「执行」tab */}
-      <EtfTakeProfitEvidence data={etfQ.data} />
+      <EtfTakeProfitEvidence data={etfQ.data} loading={etfQ.isLoading} />
 
       <SectionHeading title="不褪色的几条" right="四条不变量，每条挂一个数字；不挂数字的格言这里不写" />
       <div className="grid gap-4 lg:grid-cols-2">

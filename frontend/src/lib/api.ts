@@ -8969,6 +8969,8 @@ export interface EtfLifecycleIndexState {
   age_days?: number | null
   /** 本状态的指数数据日（产出链自己的新鲜度；与 /lifecycle 面板独立） */
   as_of?: string | null
+  /** 结构过期（停留超同态 p90）：label 已写「区间」，颜色跟标签走 */
+  stale?: boolean
   last?: number
   dist_from_low?: number | null
   drawdown?: number | null

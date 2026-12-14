@@ -101,7 +101,9 @@ function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
     <div>
       <div className="text-[10px] uppercase tracking-wider text-secondary">{label}</div>
       <div className="mt-1 flex items-baseline gap-2">
-        <CatBadge tone={STATE_TONE[s.state ?? ''] ?? 6}>{s.label}</CatBadge>
+        {/* stale 时 label 已是「区间」；颜色跟标签走（区间灰），与表格行的口径一致 */}
+        <CatBadge tone={s.stale ? (STATE_TONE.range ?? 6) : (STATE_TONE[s.state ?? ''] ?? 6)}>{s.label}</CatBadge>
+        {s.stale && <span className="text-[10px] text-warning">过期</span>}
         <span className="font-mono text-[10px] text-secondary">{s.since ?? '—'} · {s.age_days ?? '—'} 天</span>
       </div>
       <div className="mt-1 font-mono text-[10px] tabular-nums text-secondary">
@@ -338,24 +340,9 @@ export function EtfCarriersView({
   const [sortAll, setSortAll] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
   const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
 
-  if (etfLoading) {
-    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
-      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取 ETF 载体截面…
-    </div>
-  }
-  if (etfError || !etf) {
-    return (
-      <Callout tone="warn" title="还没有 ETF 快照">
-        先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py</code>，
-        它会把全市场股票型 ETF 的状态写到 <code className="font-mono text-[11px]">data/etf_lifecycle/latest.json</code>。
-        这一节缺失不影响判定与证据。
-      </Callout>
-    )
-  }
-
-  const data: EtfLifecyclePayload = etf
-  const items = data.items ?? []
-  const dist = data.distribution ?? {}
+  const data = etf
+  const items = data?.items ?? []
+  const dist = data?.distribution ?? {}
   /** 交易视图（观察池）的候选池：先过流动性，再分状态。counts、表格、右卡都用这一份。 */
   const liquid = useMemo(() => (liq <= 0 ? items
     : items.filter(it => it.amount != null && it.amount >= liq)), [items, liq])
@@ -402,7 +389,7 @@ export function EtfCarriersView({
   const sortedAll = useMemo(() => sortItems(items, sortAll), [items, sortAll])
 
   /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
-  const groupsData: EtfLifecycleGroups | undefined = data.groups
+  const groupsData: EtfLifecycleGroups | undefined = data?.groups
   const groups: EtfLifecycleGroup[] = groupsData?.groups ?? []
   /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
   const groupStateOf = useMemo(
@@ -425,6 +412,7 @@ export function EtfCarriersView({
         label: sseBoard.state.state_label,
         since: sseBoard.state.since,
         age_days: sseBoard.state.age_days,
+        stale: sseBoard.state.stale,
         as_of: sseBoard.as_of,
         dist_from_low: sseBoard.current?.gain_from_low ?? null,
         drawdown: sseBoard.current?.drawdown ?? null,
@@ -432,8 +420,25 @@ export function EtfCarriersView({
     : { symbol: '000001.SH', available: false }
   /** 跨链 as_of 对齐：board 链（上证@25%）与本页 ETF 快照链各自独立重算，新鲜度不同步时显式告警。 */
   const sseAsOf = sseBoard?.as_of ?? null
-  const etfAsOf = data.as_of
+  const etfAsOf = data?.as_of ?? null
   const asOfMismatch = sseAsOf != null && etfAsOf != null && sseAsOf !== etfAsOf
+
+  // 数据守卫放在**所有 hooks 之后**：early return 再调 hook 会因前后两次渲染
+  // hooks 数量不一致而崩溃（直接打开 #carriers 且缓存为空的路径必现）。
+  if (etfLoading) {
+    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取 ETF 载体截面…
+    </div>
+  }
+  if (etfError || !data) {
+    return (
+      <Callout tone="warn" title="还没有 ETF 快照">
+        先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py</code>，
+        它会把全市场股票型 ETF 的状态写到 <code className="font-mono text-[11px]">data/etf_lifecycle/latest.json</code>。
+        这一节缺失不影响判定与证据。
+      </Callout>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -517,7 +522,6 @@ export function EtfCarriersView({
         title="ETF 载体截面"
         hint={<span className="font-mono tabular-nums">{groupsData?.as_of ?? data.as_of} · {groups.length ? `${groupsData?.summary?.groups ?? groups.length} 组 / ${groupsData?.summary?.etfs ?? items.length} 只` : `${items.length} 只`}</span>}
         flush
-        className="overflow-hidden"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
           <Segmented
@@ -621,8 +625,14 @@ export function EtfCarriersView({
 }
 
 /* ------------------------------------------------------------- 证据 · ETF 日内止盈 */
-/** 证据 tab 尾部的「执行证据」节：旧「止盈证据」tab 原样下移。 */
-export function EtfTakeProfitEvidence({ data }: { data?: EtfLifecyclePayload }) {
+/** 证据 tab 尾部的「执行证据」节：旧「止盈证据」tab 原样下移。
+ *  loading 与缺失分开：加载中显示读取态，只有真的没有产出物才说「缺快照」——判不了不写成已满足。 */
+export function EtfTakeProfitEvidence({ data, loading }: { data?: EtfLifecyclePayload; loading?: boolean }) {
+  if (loading) {
+    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取 ETF 快照…
+    </div>
+  }
   if (!data) {
     return (
       <Callout tone="warn" title="止盈证据缺 ETF 快照">

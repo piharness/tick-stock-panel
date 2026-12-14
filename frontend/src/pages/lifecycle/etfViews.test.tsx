@@ -211,6 +211,28 @@ afterEach(() => {
   host.remove()
 })
 
+it('载体截面 loading → loaded 重渲染不崩（钉住 hooks 顺序：所有 hook 在数据守卫之前）', async () => {
+  // 直接打开 /lifecycle#carriers 且缓存为空的路径：首渲染 loading、数据到达后 full render。
+  // 若 hook 出现在 early return 之后，第二次渲染 hooks 数量变化 → React 抛错。
+  await act(async () => {
+    root.render(<EtfCarriersView etf={undefined} etfLoading etfError={null} sseBoard={lifecycleFixture()} />)
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  expect(host.textContent).toContain('读取 ETF 载体截面')
+  await act(async () => {
+    root.render(<EtfCarriersView etf={payload()} etfLoading={false} etfError={null} sseBoard={lifecycleFixture()} />)
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  expect(host.textContent).toContain('ETF 载体截面')
+  expect(host.textContent).toContain('五态分布')
+})
+
+it('止盈证据加载中显示读取态，不冒充「缺快照」', async () => {
+  await mountView(<EtfTakeProfitEvidence data={undefined} loading />)
+  expect(host.textContent).toContain('读取 ETF 快照')
+  expect(host.textContent).not.toContain('止盈证据缺 ETF 快照')
+})
+
 it('观察池默认按成交额 ≥5000万 过滤，切「全部」才见全集；stale 显示「区间 + 过期」', async () => {
   await mountCarriers()
   await clickButton('观察池')
