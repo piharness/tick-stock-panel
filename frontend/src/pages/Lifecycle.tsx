@@ -970,11 +970,6 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
                 <td colSpan={5} className="py-4 text-center text-muted">读取信号…</td>
               </tr>
             )}
-            {(sig?.items ?? []).length === 0 && (
-              <tr>
-                <td colSpan={5} className="py-4 text-center text-muted">读取信号…</td>
-              </tr>
-            )}
             {(sig?.items ?? []).map(s => (
               <tr key={s.id} className="border-b border-border/40 align-top">
                 <td className="py-2 pr-2">

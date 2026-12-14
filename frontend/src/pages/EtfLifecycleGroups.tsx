@@ -24,9 +24,13 @@ import { STATE_ORDER, STATE_TONE, money, signed } from '@/lib/etfLifecycleState'
 
 type StateCell = { state: string; label: string }
 
-/** 成员行内部网格：与组行的列宽无关，成员是另一个粒度（一只一行的成本可比项）。 */
+/** 成员行内部网格：与组行的列宽无关，成员是另一个粒度（一只一行的成本可比项）。
+ *  2026-12-14 删「距低点/回撤」两列：groups.json 的 dist_from_low 是 **250 日低点**口径
+ *  （groups.py 的 lo250），主表 items 的同名字段是**本轮低点**（状态机 run_low）——
+ *  同名列两种口径，且 12-13 shape 裁决已证位置类指标在主题内信息为 0。
+ *  数据契约保留字段，前端不再渲染。 */
 const MEMBER_GRID =
-  'grid grid-cols-[80px_minmax(110px,1fr)_64px_52px_80px_50px_58px_56px_50px_50px] items-center gap-2'
+  'grid grid-cols-[80px_minmax(110px,1fr)_64px_52px_80px_50px_58px_56px] items-center gap-2'
 
 function stateMix(g: EtfLifecycleGroup, stateOf: Map<string, StateCell>) {
   const counts = new Map<string, { label: string; n: number }>()
@@ -45,22 +49,23 @@ function stateMix(g: EtfLifecycleGroup, stateOf: Map<string, StateCell>) {
   return { rows, total }
 }
 
-function GroupState({ g, stateOf }: { g: EtfLifecycleGroup; stateOf: Map<string, StateCell> }) {
+function GroupState({ g, stateOf, labels }: { g: EtfLifecycleGroup; stateOf: Map<string, StateCell>; labels?: Record<string, string> }) {
   const { rows, total } = stateMix(g, stateOf)
   if (!rows.length) return <span className="text-[11px] text-secondary">—</span>
   // 同态：一个态覆盖 ≥90% 的成员 —— 只写态名，不写计数（同指数同态进出，计数会被误读）
   if (rows[0].n / total >= 0.9) {
-    return <CatBadge tone={STATE_TONE[rows[0].state] ?? 6}>{rows[0].label}</CatBadge>
+    const label = labels?.[rows[0].state] ?? rows[0].label
+    return <CatBadge tone={STATE_TONE[rows[0].state] ?? 6}>{label}</CatBadge>
   }
   return (
     <span className="font-mono text-[10px] tabular-nums text-secondary">
-      {rows.slice(0, 3).map(r => `${r.label} ${r.n}`).join(' · ')}
+      {rows.slice(0, 3).map(r => `${labels?.[r.state] ?? r.label} ${r.n}`).join(' · ')}
     </span>
   )
 }
 
 export function EtfGroupTable({
-  groups, summary, stateOf, onPick, selectedSymbol,
+  groups, summary, stateOf, onPick, selectedSymbol, labels,
 }: {
   groups: EtfLifecycleGroup[]
   summary?: EtfLifecycleGroups['summary']
@@ -68,6 +73,9 @@ export function EtfGroupTable({
   stateOf: Map<string, StateCell>
   onPick: (symbol: string, name: string) => void
   selectedSymbol?: string | null
+  /** state → 中文文案（payload.states）。stale 改写后同桶成员的 label 可能不一致，
+   *  聚合显示必须按 state 唯一取值，不能用「桶里第一个成员的 label」。 */
+  labels?: Record<string, string>
 }) {
   // 默认只展开第一组：首屏能看见「组 → 成员」的层级，又不至于 746 行全铺开
   const [open, setOpen] = useState<Set<string>>(() => new Set(groups.slice(0, 1).map(g => g.theme)))
@@ -133,7 +141,7 @@ export function EtfGroupTable({
                   )}
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{g.n}</td>
-                <td className="px-2 py-1.5"><GroupState g={g} stateOf={stateOf} /></td>
+                <td className="px-2 py-1.5"><GroupState g={g} stateOf={stateOf} labels={labels} /></td>
                 <td className="px-2 py-1.5">
                   <span className="text-accent">{g.leader_name}</span>
                   <span className="ml-1 font-mono text-[10px] text-secondary">{g.leader}</span>
@@ -184,12 +192,6 @@ export function EtfGroupTable({
                             <span className={cn('text-right font-mono text-[10px] tabular-nums',
                               m.ret_60d == null ? 'text-secondary' : m.ret_60d > 0 ? 'text-bull' : m.ret_60d < 0 ? 'text-bear' : '')}>
                               {signed(m.ret_60d)}
-                            </span>
-                            <span className="text-right font-mono text-[10px] tabular-nums text-secondary">
-                              {signed(m.dist_from_low)}
-                            </span>
-                            <span className="text-right font-mono text-[10px] tabular-nums text-secondary">
-                              {signed(m.drawdown)}
                             </span>
                           </button>
                         )

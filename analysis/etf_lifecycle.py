@@ -120,7 +120,9 @@ def _index_state(symbol: str, fallback_frame: pl.DataFrame | None = None) -> dic
         "symbol": symbol,
         "available": True,
         "state": st.state,
-        "label": STATE_LABELS.get(st.state, st.state),
+        # st.label 才是唯一标签来源：stale 时状态机已把 label 改写为「区间」，
+        # 直接查 STATE_LABELS[st.state] 会绕过改写，十年横盘会永远显示「顶部形成」。
+        "label": st.label,
         "since": st.since,
         "age_days": st.age_days,
         "last": round(now, 3),
@@ -183,7 +185,8 @@ def main() -> None:
             "symbol": sym,
             "name": meta.filter(pl.col("symbol") == sym)["name"][0],
             "state": st.state,
-            "state_label": STATE_LABELS.get(st.state, st.state),
+            # 同 _index_state：st.label 是唯一标签来源（stale → 「区间」），见 api.ts 的契约注释
+            "state_label": st.label,
             "since": st.since,
             "age_days": st.age_days,
             "last": round(now, 3),

@@ -95,7 +95,7 @@
 | D1 | 落点保留 `/lifecycle`，`/etf-lifecycle` 整体重定向 | 指数层是语义根（五态机、ZigZag、台账编号都在它这里定义；研究文档写「编号与 /lifecycle 台账一致」）；ETF 是载体应用。且导航先例是保留语义根页 |
 | D2 | 四个 tab，不是八个 | 距底部/全景/个股 三者本是一张截面表的不同密度；网格/规则 本是一份手册的不同深度。按问题分 tab，不按旧页面分 |
 | D3 | **API 不合并** | 融合只在前端路由层。`lifecycle_board`（25 组合预计算 + 三重指纹）与 `etf_lifecycle/latest.json`（盘后脚本 + groups 指纹）各有各的产出链与新鲜度语义，强行合并会把「面板是加速不是来源」的纪律搅掉 |
-| D4 | 「距低点」全面降级为描述 | `etf-lifecycle-shape-20261213.md` 已证：主题内去均值后信息为 0（±2bp，t<1）。折叠视图已遵守；平铺默认排序从 dist_from_low 升序改为成交额降序；观察池保留按距低点排序（那是观察池的语义：离确认最近），但列不上色、表头警示保留 |
+| D4 | 「距低点」不进任何默认排序，全面降级为描述 | `etf-lifecycle-shape-20261213.md` 已证：主题内去均值后信息为 0（±2bp，t<1）。**已落地（12-14）**：观察池默认排序从 dist_from_low 升序改为成交额降序；距低点保留手动排序入口——观察池的语义是「离确认最近」，手动排序是提问不是默认主张；列不上色、表头警示保留；折叠视图早已遵守 |
 | D5 | 上证状态唯一前端来源 = 判定页 payload（board） | §4.2 B1。ETF 快照的 `market.sse` 字段保留（向后兼容、盘后链不拆），但前端不再用它渲染与判定页重复的结论；两链数据日不一致时在载体节打 warning（「指数层 as_of=X、ETF 层 as_of=Y」） |
 | D6 | 止盈结论进判定首屏 | 「今天该不该止盈」是状态判定的一部分（结论），不该藏在第三个 tab。证据表留证据 tab |
 | D7 | 个股下钻进截面 tab，不留在判定 | 校准（横条）与下钻（表格）是两种密度；判定首屏不能变成表格页（/etf-intraday 先例：决策面不放数据面） |
@@ -129,6 +129,8 @@
 | B6 | **ETF 页吞掉 stale 改写**：`STATE_LABELS.get(st.state)` 绕过 `st.label` 的 stale→「区间」 | `etf_lifecycle.py:123,186` | D10：改读 `st.label`；`stale` bool 已在 items 里，前端顺手在状态徽章旁加「结构过期」小标（Badge warn） |
 | B7 | ETF 状态用不复权收盘 | `etf_lifecycle.py:266` caveat 已写「除息跳空小于阈值」 | 保留 caveat 原样，不新修（θ=25% 级别不受 1–2% 除息影响；红利/银行已剔除） |
 | B8 | 两页表格/排序组件各写一份（`Th/Row/Table` vs `CycleTable`） | 维护面 | 本次不强求抽组件；仅词汇与格式函数收敛（D9），避免融合变成大重构 |
+| B9 | **`dist_from_low` 同名两口径**：折叠表成员行用 `groups.json` 的字段（`groups.py` 按 **250 日**极值 `lo250/hi250` 算），主表/详情卡用 `items` 的同名字段（状态机**本轮低点** `run_low`）——同一屏同列名两种数值；且单只主题区复用主表列，折叠表内两口径直接相邻 | `etf_lifecycle_groups.py:57-63` vs `etf_lifecycle.py:191-192` | **已修（12-14）**：折叠表成员行删「距低点/回撤」两列（12-13 裁决：位置类指标主题内信息 0，成本轴才是折叠表的问题）；`groups.json` 字段保留（数据契约不动），前端不渲染 |
+| B10 | **组内状态聚合的 label 取「桶里第一个成员」**：B6 修复后 stale 标的的 `state_label` 是「区间」，与非 stale 的同态成员（「顶部形成」）落进同一个 state 桶，组行显示哪个取决于成员顺序 | `EtfLifecycleGroups.tsx::stateMix` | **已修（12-14）**：`EtfGroupTable` 增加 `labels`（payload.states），聚合标签按 state 唯一取值 |
 
 ---
 
@@ -162,6 +164,19 @@
 4. B1 的 warning 不做（等第二步一起），本步只把两处 as_of 都显示出来（ETF 载体节 hint 现在只有 `data.as_of`，判定 meta 已有——并排可见即可人工对照）。
 
 验收：`tsc -b`、`vitest run src/pages/EtfLifecycle.test.tsx`（12 条全绿）、`vite build`；设计语言 §5 检查表过一遍。
+
+### 第一步落地记录（2026-12-14 上午，已完成）
+
+| 项 | 改动 | 补丁/结构判断 |
+|---|---|---|
+| B5 | `Lifecycle.tsx` 信号表空态行删除重复块 | 补丁即完整修复（复制粘贴遗留，无结构问题） |
+| B6 | `etf_lifecycle.py` 两处 `STATE_LABELS.get(st.state)` → `st.label`；`EtfLifecycle.tsx` Row 状态列 stale 时用区间灰 + 「过期」小标、DetailCard 加「结构过期 · 按区间读」Badge | 补丁即治本：标签唯一来源收敛到状态对象自身的 `label`（api.ts 的契约注释早就声明了这个语义，脚本此前违约）；`latest.json` 已重跑再生成（当前快照 stale=0 只，修复是防御性的，出现即生效） |
+| B2 | 观察池默认排序 `{dist_from_low, asc}` → `{amount, desc}`；Panel 标题改「股票型 ETF 观察池」（去掉按排序变化的条件标题）；tab note 改「观察池 · 距低点仅描述，不进默认排序」 | 补丁够（把默认值对齐 12-13 裁决的执行层）；观察池/结构视图分离属融合第二步，今天不做 |
+| B9 | `EtfLifecycleGroups.tsx` 成员行删「距低点/回撤」两列（MEMBER_GRID 10→8 列） | **补丁不够，走结构修法**：改列名标注口径只能治标——该列在主题内信息为 0 且与主表同字段不同义是混淆根源，删列更简单也更符合裁决；`groups.json` 字段保留，向后兼容 |
+| B10 | `EtfGroupTable` 加 `labels` 参数，聚合标签按 state 唯一取值 | 结构修法（B6 的连带修复，消除同桶双 label） |
+| 测试 | 原「表头可排序」改为「观察池默认按成交额降序，点击表头翻转；距低点不进默认排序」；fixture 512400 加 `stale:true + state_label:'区间'`；新增 stale 显示断言 2 处 | — |
+
+验证：`tsc -b` 通过；`vitest run src/pages/EtfLifecycle.test.tsx` **12/12 通过**；`analysis/etf_lifecycle.py` 重跑成功（746 只、as_of=2026-12-11）。§5 的旧 hash 映射与 B2 行号经代码核实无误（`TAB_HASHES` 存在、hashchange 监听在）。
 
 ### 第二步：路由融合（一天）
 

@@ -36,6 +36,8 @@ const ITEMS = [
   item('560990.SH', '科技先锋ETF中金', 0.0361, 'bottom_forming', { theme: '科技先锋' }),
   item('512400.SH', '有色金属ETF南方', 0.0849, 'bottom_forming', {
     amount: 9e8,
+    // stale 契约：state 不改写（仍 bottom_forming），后端 label 写「区间」
+    stale: true, state_label: '区间',
     holdings: { codes: ['601899.SH', '603993.SH'], names: ['紫金矿业', '洛阳钼业'] },
   }),
   item('510300.SH', '沪深300ETF华泰柏瑞', 0.28, 'top_forming', { theme: '沪深300', category: 'broad', amount: 1.2e8 }),
@@ -206,6 +208,9 @@ it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', a
   expect(host.querySelectorAll('tbody tr').length).toBe(2)
   expect(host.textContent).toContain('有色金属')
   expect(host.textContent).toContain('2.80亿')
+  // stale 契约的显示面：label 用后端改写后的「区间」（不是原态「底部形成」），徽章旁标「过期」
+  expect(host.textContent).toContain('过期')
+  expect(host.textContent).toContain('区间')
   const all = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '全部' && b.closest('th') === null)
   await act(async () => { (all as HTMLElement).click() })
   expect(host.textContent).toContain('VRETF银华')
@@ -234,18 +239,20 @@ it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接�
   expect(host.querySelector('[data-testid="preview"]')).toBeNull()
   expect(host.textContent).toContain('前十大重仓')
   expect(host.textContent).toContain('紫金矿业')
+  // stale 标的的详情卡带显式过期标记
+  expect(host.textContent).toContain('结构过期 · 按区间读')
 })
 
-it('表头可排序：成交额首次点击按从大到小，再点翻转', async () => {
+it('观察池默认按成交额降序，点击表头翻转；距低点不进默认排序', async () => {
   await render()
   const head = Array.from(host.querySelectorAll('thead button')).find(b => b.textContent?.includes('成交额'))
   expect(head).toBeTruthy()
   const firstSymbol = () => host.querySelector('tbody tr td')?.textContent ?? ''
-  expect(firstSymbol()).toBe('560990.SH')     // 默认池（≥5000万）按距低点升序
+  expect(firstSymbol()).toBe('512400.SH')     // 默认成交额降序：9 亿最大；不是距低点最近的 560990
   await act(async () => { (head as HTMLElement).click() })
-  expect(firstSymbol()).toBe('512400.SH')     // 成交额 9 亿最大
+  expect(firstSymbol()).toBe('560990.SH')     // 首次点击翻转成升序，2.8 亿是池内最小
   await act(async () => { (head as HTMLElement).click() })
-  expect(firstSymbol()).toBe('560990.SH')     // 翻转为升序，2.8 亿是池内最小
+  expect(firstSymbol()).toBe('512400.SH')     // 再点翻回降序
 })
 
 it('重仓股可点，打开的是个股 symbol', async () => {

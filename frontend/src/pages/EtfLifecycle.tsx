@@ -35,7 +35,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
-  Button, Callout, CatBadge, PageFrame, Panel, Segmented, SectionHeading, StatStrip, SubHeading, Tabs,
+  Badge, Button, Callout, CatBadge, PageFrame, Panel, Segmented, SectionHeading, StatStrip, SubHeading, Tabs,
 } from '@/components/ui'
 import { EtfGroupTable } from '@/pages/EtfLifecycleGroups'
 import {
@@ -45,7 +45,7 @@ import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { cn } from '@/lib/cn'
 
 const TABS = [
-  { key: 'bottom', label: '距底部', note: '谁离底部最近' },
+  { key: 'bottom', label: '距底部', note: '观察池 · 距低点仅描述，不进默认排序' },
   { key: 'all', label: '状态全景', note: '五态分布' },
   { key: 'proof', label: '止盈证据', note: '五态 × 阈值' },
   { key: 'grid', label: '日内网格', note: '跌2~3%买 · +1.5%卖' },
@@ -169,7 +169,9 @@ function Row({
         {it.category === 'broad' && <span className="ml-1 text-[10px] text-secondary">宽基</span>}
       </td>
       <td className="px-2 py-1.5">
-        <CatBadge tone={STATE_TONE[it.state] ?? 6}>{it.state_label}</CatBadge>
+        {/* stale 时后端 label 已写「区间」；颜色跟标签走（区间灰），不再用原态的 cat 色 */}
+        <CatBadge tone={it.stale ? (STATE_TONE.range ?? 6) : (STATE_TONE[it.state] ?? 6)}>{it.state_label}</CatBadge>
+        {it.stale && <span className="ml-1 text-[10px] text-warning">过期</span>}
       </td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{price(it.last)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{money(it.amount)}</td>
@@ -273,7 +275,8 @@ function DetailCard({
     >
       <div className="space-y-3 px-3 pb-3">
         <div className="flex items-center gap-2">
-          <CatBadge tone={STATE_TONE[it.state] ?? 6}>{it.state_label}</CatBadge>
+          <CatBadge tone={it.stale ? (STATE_TONE.range ?? 6) : (STATE_TONE[it.state] ?? 6)}>{it.state_label}</CatBadge>
+          {it.stale && <Badge tone="warn" variant="soft">结构过期 · 按区间读</Badge>}
           <span className="font-mono text-[10px] text-secondary">{it.since ?? '—'} · {it.age_days ?? '—'} 天</span>
           <span className="ml-auto truncate text-[10px] text-secondary">{it.theme}</span>
         </div>
@@ -941,7 +944,10 @@ export function EtfLifecycle() {
   /** 流动性下限（元）。0 = 不过滤。只作用于距底部这个交易视图；状态全景保持结构全集。 */
   const [liq, setLiq] = useState(5e7)
   const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'dist_from_low', dir: 'asc' })
+  /** 交易视图（观察池）的默认排序：按成交额降序（成本轴）。距低点**不进默认排序** ——
+   *  主题内去均值后位置类指标信息为 0（etf-lifecycle-shape-20261213.md §1），
+   *  给它默认排序等于邀请读者用它选品；列保留但仅描述。 */
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
   /** 状态全景的密度：折叠（默认）看「一个指数一个壳」，平铺看全集 */
   const [density, setDensity] = useState<'fold' | 'all'>('fold')
   /** 折叠视图里同一指数的 22 个壳要能横向比成本，所以默认按成交额降序，不用距低点 */
@@ -1091,10 +1097,8 @@ export function EtfLifecycle() {
         {tab === 'bottom' && (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_292px]">
             <Panel
-              title={<>{sort.key === 'dist_from_low' && sort.dir === 'asc'
-                ? '距本轮低点最近的股票型 ETF'
-                : '股票型 ETF · 按表头排序'}</>}
-              hint={<span className="font-mono">{sorted.length} 只</span>}
+              title="股票型 ETF 观察池"
+              hint={<span className="font-mono">{sorted.length} 只 · 默认按成交额；距低点可手动排序，仅描述</span>}
               flush
               className="overflow-hidden"
             >
@@ -1198,6 +1202,7 @@ export function EtfLifecycle() {
                         stateOf={groupStateOf}
                         selectedSymbol={preview?.symbol ?? null}
                         onPick={(symbol, name) => setPreview({ symbol, name })}
+                        labels={data.states}
                       />
                       {singletons.length > 0 && (
                         <div className="border-t border-border">
