@@ -1,0 +1,287 @@
+"""ETF 日K 的份额拆分识别与前复权（`data/etf_lifecycle/daily.parquet` 的补丁层）。
+
+为什么要这一层
+--------------
+`daily.parquet` 是新浪/管道的**不复权**收盘。2026 年 5–8 月有一轮「净值归一分拆」
+（1:2 / 1:3 / 1:4 / 1:5，实测 121 只、126 次），而 `data/adj_factor_etf/all.parquet` 为空，
+没有现成复权因子。五态机、250 日极值、日收益、跟踪偏差都直接读 close，于是把除权裂口
+读成暴跌：不复权下 159527 的回撤是 −77.1%，复权后是 −31.2%；512760 的 pivot 数 15→13。
+
+识别口径
+--------
+1. **跳空**：`open / prev_close - 1 < -30%`。ETF 单日跌幅上限是 −20%（跟踪 20% 涨跌幅
+   品种），−30% 以下不可能是真实下跌 ⇒ 硬裂口。
+2. **比率**：`round(prev_close / open)`，限 2..5（1:2..1:5）。除权后价格 = 除权前 / 比率。
+3. **份额佐证**：除权日前后 5 个自然日内，份额是否出现 ≥1.3 倍的台阶（登记日 T、除权日
+   T+1，份额在 T 日盘后变更）。份额**只做确认，不参与比率计算**——份额日变化含申赎，
+   不是纯除权，用它算比率会偏。
+
+复权方式
+--------
+前复权：`ex_date` 之前的价格 ÷ratio、成交量 ×ratio，让整段可比。多次拆分累乘。
+不改写 `daily.parquet` 本身（`long_history_sync.append_etf_daily` 每天往里 append 不复权
+尾部，改写会让新旧口径混在一起）；结果落 `daily_adj.parquet` + `splits.parquet`。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import polars as pl
+
+#: ETF 单日跌幅上限 20%，−30% 以下只能是除权裂口
+SPLIT_GAP = -0.30
+#: 认得的除权比率（1:2 .. 1:5）
+RATIO_RANGE = (2, 5)
+#: 份额台阶的最低倍数（低于此只算「弱佐证」，不影响识别）
+SHARE_CONFIRM = 1.30
+#: 份额台阶的搜索窗口（除权日前后，天）
+SHARE_WINDOW = (-4, 1)
+
+PRICE_COLS = ("open", "high", "low", "close")
+SPLITS_FILE = "splits.parquet"
+ADJ_FILE = "daily_adj.parquet"
+ADJ_META = "daily_adj.meta.json"
+
+
+def _norm_date(value: object) -> str:
+    return str(value)[:10]
+
+
+# ---------------------------------------------------------------- 识别
+
+
+def detect_splits(daily: pl.DataFrame) -> pl.DataFrame:
+    """全表扫一遍硬裂口。返回 `symbol/ex_date/ratio/gap/prev_close`，按 symbol+日期排序。"""
+    if daily.height == 0 or "close" not in daily.columns:
+        return pl.DataFrame(schema={"symbol": pl.String, "ex_date": pl.String,
+                                    "ratio": pl.Int32, "gap": pl.Float64,
+                                    "prev_close": pl.Float64})
+    d = daily.sort(["symbol", "date"])
+    w = d.with_columns(pl.col("close").shift(1).over("symbol").alias("prev_close"))
+    w = w.filter(pl.col("prev_close").is_not_null() & (pl.col("prev_close") > 0))
+    w = w.with_columns(
+        (pl.col("open") / pl.col("prev_close") - 1).alias("gap"),
+        (pl.col("prev_close") / pl.col("open")).round(0).cast(pl.Int32).alias("ratio"),
+    )
+    hits = w.filter(
+        (pl.col("gap") < SPLIT_GAP)
+        & pl.col("ratio").is_between(*RATIO_RANGE)
+        & (pl.col("open") > 0)
+    )
+    return hits.select([
+        "symbol",
+        pl.col("date").cast(pl.String).str.slice(0, 10).alias("ex_date"),
+        "ratio", "gap", "prev_close",
+    ]).sort(["symbol", "ex_date"])
+
+
+def _share_lookup(shares: pl.DataFrame | None) -> dict[str, list[tuple[str, float]]]:
+    out: dict[str, list[tuple[str, float]]] = {}
+    if shares is None or shares.height == 0:
+        return out
+    cols = set(shares.columns)
+    if not {"symbol", "date", "shares"} <= cols:
+        return out
+    for sym, dt, val in zip(shares["symbol"].to_list(),
+                            shares["date"].to_list(),
+                            shares["shares"].to_list()):
+        if val is None or val <= 0:
+            continue
+        out.setdefault(str(sym), []).append((_norm_date(dt), float(val)))
+    for rows in out.values():
+        rows.sort()
+    return out
+
+
+def _share_jump(rows: list[tuple[str, float]] | None, ex_date: str) -> float | None:
+    """除权日窗口内份额的最大/最小比。None = 没有可比的两日。"""
+    if not rows:
+        return None
+    try:
+        centre = date.fromisoformat(ex_date)
+    except ValueError:
+        return None
+    lo = centre + timedelta(days=SHARE_WINDOW[0])
+    hi = centre + timedelta(days=SHARE_WINDOW[1])
+    vals = [v for d, v in rows if lo <= date.fromisoformat(d) <= hi]
+    if len(vals) < 2:
+        return None
+    small, big = min(vals), max(vals)
+    return big / small if small > 0 else None
+
+
+def build_splits_table(daily: pl.DataFrame, shares: pl.DataFrame | None = None) -> pl.DataFrame:
+    """识别 + 份额佐证，产出拆分事件表（可直接落盘成 `splits.parquet`）。"""
+    hits = detect_splits(daily)
+    if hits.height == 0:
+        return hits.with_columns([
+            pl.lit(None, dtype=pl.Float64).alias("share_jump"),
+            pl.lit(None, dtype=pl.Boolean).alias("confirmed"),
+        ])
+    smap = _share_lookup(shares)
+    jumps, confirmed = [], []
+    for sym, ex in zip(hits["symbol"].to_list(), hits["ex_date"].to_list()):
+        j = _share_jump(smap.get(sym), ex)
+        jumps.append(round(j, 4) if j else None)
+        confirmed.append(None if j is None else bool(j >= SHARE_CONFIRM))
+    return hits.with_columns([
+        pl.Series("share_jump", jumps, dtype=pl.Float64),
+        pl.Series("confirmed", confirmed, dtype=pl.Boolean),
+    ])
+
+
+# ---------------------------------------------------------------- 复权
+
+
+def apply_adjust(daily: pl.DataFrame, splits: pl.DataFrame) -> pl.DataFrame:
+    """前复权。`ex_date` 之前的价 ÷ratio、量 ×ratio。无拆分的标的原样返回。"""
+    if splits.height == 0:
+        return daily.with_columns(pl.lit(1.0).alias("adj_factor")) if "adj_factor" not in daily.columns else daily
+
+    have = set(splits["symbol"].to_list())
+    plain = daily.filter(~pl.col("symbol").is_in(sorted(have)))
+    parts: list[pl.DataFrame] = []
+    if plain.height:
+        parts.append(plain.with_columns(pl.lit(1.0).alias("adj_factor")))
+
+    for sym in sorted(have):
+        sub = daily.filter(pl.col("symbol") == sym).sort("date")
+        if sub.height == 0:
+            continue
+        sub = sub.with_columns(pl.lit(1.0).alias("adj_factor"))
+        for row in splits.filter(pl.col("symbol") == sym).sort("ex_date").iter_rows(named=True):
+            ratio = float(row["ratio"])
+            ratio_i = int(row["ratio"])
+            ex = row["ex_date"]
+            mask = pl.col("date").cast(pl.String).str.slice(0, 10) < ex
+            exprs = [pl.when(mask).then(pl.col(c) / ratio).otherwise(pl.col(c)).alias(c)
+                     for c in PRICE_COLS if c in sub.columns]
+            if "volume" in sub.columns:
+                # 成交量保持 Int64：ratio 是整数，乘除精确
+                exprs.append(pl.when(mask).then(pl.col("volume") * ratio_i)
+                             .otherwise(pl.col("volume")).cast(pl.Int64).alias("volume"))
+            exprs.append(pl.when(mask).then(pl.col("adj_factor") / ratio)
+                         .otherwise(pl.col("adj_factor")).alias("adj_factor"))
+            sub = sub.with_columns(exprs)
+        parts.append(sub)
+
+    if not parts:
+        return daily
+    return pl.concat(parts, how="diagonal_relaxed").sort(["symbol", "date"])
+
+
+# ---------------------------------------------------------------- 落盘 / 读取
+
+
+def _stamp(path: Path) -> dict[str, object] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return {"mtime_ns": st.st_mtime_ns, "size": st.st_size}
+
+
+def _code_stamp() -> dict[str, object] | None:
+    """口径代码自身的指纹。
+
+    只比 `daily.parquet` 的 (mtime,size) 不够：改了 SPLIT_GAP 或比率范围、数据没动时，
+    缓存会带着旧口径一直服役到下一根 K 线。这一条与 `lifecycle_board` 的三重指纹同源。
+    """
+    return _stamp(Path(__file__))
+
+
+def load_shares(data_dir: Path) -> pl.DataFrame | None:
+    path = Path(data_dir) / "etf_shares" / "etf_shares.parquet"
+    if not path.exists():
+        return None
+    try:
+        return pl.read_parquet(path).select(["symbol", "date", "shares"])
+    except Exception:  # noqa: BLE001 — 份额缺失不该挡住复权，退化为纯跳空识别
+        return None
+
+
+def rebuild(data_dir: Path, *, force: bool = False) -> dict[str, object]:
+    """重建 `splits.parquet` 与 `daily_adj.parquet`。
+
+    `force=False` 时若 daily.parquet 的 (mtime,size) 与上次一致且两个产物都在，直接复用。
+    返回 `{rebuilt, rows, symbols, splits, confirmed, adj_rows}`。
+    """
+    base = Path(data_dir) / "etf_lifecycle"
+    daily_path = base / "daily.parquet"
+    splits_path = base / SPLITS_FILE
+    adj_path = base / ADJ_FILE
+    meta_path = base / ADJ_META
+
+    stamp = _stamp(daily_path)
+    if stamp is None:
+        return {"rebuilt": False, "error": "missing daily.parquet", "rows": 0, "splits": 0}
+
+    code = _code_stamp()
+    if not force and splits_path.exists() and adj_path.exists() and meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("stamp") == stamp and meta.get("code_stamp") == code:
+                splits = pl.read_parquet(splits_path)
+                return {
+                    "rebuilt": False,
+                    "rows": int(meta.get("rows", 0)),
+                    "adj_rows": int(meta.get("adj_rows", 0)),
+                    "symbols": int(splits["symbol"].n_unique()) if splits.height else 0,
+                    "splits": int(splits.height),
+                    "confirmed": int(splits["confirmed"].sum() or 0) if splits.height else 0,
+                }
+        except Exception:  # noqa: BLE001 — 元数据坏了就当缓存失效
+            pass
+
+    daily = pl.read_parquet(daily_path)
+    daily = daily.with_columns(pl.col("date").cast(pl.String).str.slice(0, 10))
+    splits = build_splits_table(daily, load_shares(data_dir))
+    adj = apply_adjust(daily, splits)
+
+    base.mkdir(parents=True, exist_ok=True)
+    splits.write_parquet(splits_path)
+    adj.write_parquet(adj_path)
+    meta_path.write_text(json.dumps({
+        "stamp": stamp,
+        "code_stamp": code,
+        "rows": daily.height,
+        "adj_rows": adj.height,
+        "splits": splits.height,
+        "symbols": int(splits["symbol"].n_unique()) if splits.height else 0,
+        "confirmed": int(splits["confirmed"].sum() or 0) if splits.height else 0,
+        "split_gap": SPLIT_GAP,
+        "ratio_range": list(RATIO_RANGE),
+        "share_confirm": SHARE_CONFIRM,
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    return {
+        "rebuilt": True,
+        "rows": daily.height,
+        "adj_rows": adj.height,
+        "symbols": int(splits["symbol"].n_unique()) if splits.height else 0,
+        "splits": splits.height,
+        "confirmed": int(splits["confirmed"].sum() or 0) if splits.height else 0,
+    }
+
+
+def load_adjusted(data_dir: Path) -> pl.DataFrame:
+    """读前复权日K。产物缺失/过期时现场重建（`rebuild` 内部按 daily 指纹判断）。"""
+    base = Path(data_dir) / "etf_lifecycle"
+    adj_path = base / ADJ_FILE
+    if not adj_path.exists():
+        rebuild(data_dir)
+    if not adj_path.exists():  # daily.parquet 本身缺失：回落到不复权读法，不静默写坏盘
+        return pl.read_parquet(base / "daily.parquet")
+    return pl.read_parquet(adj_path)
+
+
+def splits_of(data_dir: Path, symbol: str) -> pl.DataFrame:
+    path = Path(data_dir) / "etf_lifecycle" / SPLITS_FILE
+    if not path.exists():
+        rebuild(data_dir)
+    if not path.exists():
+        return pl.DataFrame()
+    return pl.read_parquet(path).filter(pl.col("symbol") == symbol)

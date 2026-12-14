@@ -7,8 +7,12 @@
   - takeprofit：五态 × 日内涨幅阈值的实测收益（会话结论，已扣 2bp）
 
 口径：
-  - 状态用每只 ETF 自身不复权收盘价跑 market_lifecycle.Lifecycle（θ=25%，band=10%，确认=25%），
-    `confirmed_index` 因果重放，无前视。
+  - 状态用每只 ETF 自身**份额拆分前复权**后的收盘价跑 market_lifecycle.Lifecycle（θ=25%，
+    band=10%，确认=25%），`confirmed_index` 因果重放，无前视。
+  - 复权不是可选项：`daily.parquet` 是不复权底座，2026 年 5–8 月有一轮净值归一分拆
+    （实测 121 只 / 126 次，1:2~1:5）。不复权的除权裂口会被五态机读成 −50%~−66% 的暴跌，
+    把回撤夸大成 −70% 以上、并凭空造出拐点。识别与复权统一走
+    `app.services.etf_adjust`（跳空 −30% 以下 + 份额台阶佐证），产物落 `daily_adj.parquet`。
   - 距底部 = 最新收盘 / 本轮低点 − 1；距确认 = toward_px / 最新收盘 − 1。
   - 只保留股票型：剔除债/货币/现金理财/跨境/商品，以及用户明确不要的红利与银行。
 
@@ -27,6 +31,7 @@ sys.path.insert(0, "backend")
 
 import polars as pl  # noqa: E402
 
+from app.services.etf_adjust import load_adjusted  # noqa: E402
 from app.services.market_lifecycle import (  # noqa: E402
     DEFAULT_THRESHOLD, Lifecycle, STATE_LABELS, _load,
 )
@@ -159,10 +164,14 @@ def main() -> None:
             f"缺少 {DAILY}：先跑 backend/.venv/Scripts/python.exe analysis/_scratch_fetch_all_etf_daily.py"
         )
     meta = _classify()
-    raw = pl.read_parquet(DAILY).join(meta, on="symbol", how="inner")
+    # 复权层：daily.parquet 永不被改写（long_history_sync 每天往它 append 不复权尾部），
+    # 拆分识别与前复权在 app.services.etf_adjust 里做，产物 daily_adj.parquet 按底座的
+    # (mtime,size) 指纹缓存。缺产物时该函数会现场重建。
+    raw = load_adjusted(Path("data")).join(meta, on="symbol", how="inner")
     raw = raw.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
     raw = raw.filter((pl.col("close") > 0) & (pl.col("volume") > 0)).sort(["symbol", "date"])
-    print(f"股票型 ETF {meta.height} 只，日K 命中 {raw['symbol'].n_unique()} 只")
+    print(f"股票型 ETF {meta.height} 只，日K 命中 {raw['symbol'].n_unique()} 只"
+          f"（份额拆分已前复权）")
 
     items, short = [], 0
     for sym, sub in raw.group_by("symbol", maintain_order=True):
@@ -269,7 +278,9 @@ def main() -> None:
         "holdings_meta": holdings_meta,
         "items": items,
         "caveats": [
-            "状态按每只 ETF 自身不复权收盘价计算（θ=25%），除息跳空小于阈值，不影响 25% 级反转判定",
+            "状态按每只 ETF 自身份额拆分前复权后的收盘价计算（θ=25%）；121 只历史上有 1:2~1:5 "
+            "拆分（2026 年 5–8 月为主），按「单日 −30% 以下裂口 + 份额台阶佐证」识别后前复权。"
+            "不复权的裂口会把回撤读成 −70% 以上、并凭空造出拐点",
             "距本轮低点小 = 反弹得少，不等于会涨；本表是结构位置，不是买入信号",
             "同一波反弹会在同一天把大批 ETF 批量推入底部形成（2026-11-27/30 共 275 只），标签本身区分度低",
             "上市不足 500 个交易日的 ETF 无法判定状态，已计入 insufficient",

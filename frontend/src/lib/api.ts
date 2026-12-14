@@ -8991,7 +8991,7 @@ export interface EtfLifecycleItem {
   last: number
   /** 当日成交额（元，官方 enriched 当日分区） */
   amount: number | null
-  /** 近 60 交易日收益（自身不复权收盘） */
+  /** 近 60 交易日收益（自身份额拆分前复权收盘） */
   ret_60d: number | null
   /** 60 日收益 − 上证同期 */
   excess_60d: number | null
@@ -9019,7 +9019,7 @@ export interface EtfLifecycleGroupMember {
   /** 近 20 交易日 `close × volume(股)` 均值（元） */
   amount_20d: number
   amount_today: number
-  /** 近 60 交易日收益（自身不复权收盘） */
+  /** 近 60 交易日收益（自身份额拆分前复权收盘） */
   ret_60d: number | null
   /** 距 250 日低点：纯描述，没有排序入口 */
   dist_from_low: number

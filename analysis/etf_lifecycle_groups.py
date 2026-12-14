@@ -21,6 +21,8 @@ import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "backend"))
+from app.services.etf_adjust import load_adjusted  # noqa: E402
 from etf_lifecycle import EXCLUDE, category_of, theme_of  # noqa: E402
 
 DAILY = ROOT / "data" / "etf_lifecycle" / "daily.parquet"
@@ -37,7 +39,7 @@ def load() -> pl.DataFrame:
         pl.col("name").map_elements(theme_of, return_dtype=pl.Utf8).alias("theme"))
     meta = meta.with_columns(
         pl.col("theme").map_elements(category_of, return_dtype=pl.Utf8).alias("category"))
-    df = pl.read_parquet(DAILY).filter((pl.col("close") > 0) & (pl.col("volume") > 0))
+    df = load_adjusted(ROOT / "data").filter((pl.col("close") > 0) & (pl.col("volume") > 0))
     cnt = df.group_by("symbol").agg(pl.len().alias("bars")).filter(pl.col("bars") >= MIN_BARS)
     df = df.join(cnt.select("symbol"), on="symbol").join(meta, on="symbol", how="inner")
     df = df.with_columns((pl.col("close") * pl.col("volume")).alias("amount"))

@@ -127,7 +127,7 @@
 | B4 | **θ 口径静默不一致**：指数页 θ 可扫 20–30%，ETF 页固定 25%；读者切指数阈值后会预期 ETF 状态跟着变 | 两页 hint 缺失 | §2.1/§2.2 hint 各写一次 |
 | B5 | **重复渲染 bug**：信号表空态行两个一模一样的块 | `Lifecycle.tsx:968-977` | 删一个 |
 | B6 | **ETF 页吞掉 stale 改写**：`STATE_LABELS.get(st.state)` 绕过 `st.label` 的 stale→「区间」 | `etf_lifecycle.py:123,186` | D10：改读 `st.label`；`stale` bool 已在 items 里，前端顺手在状态徽章旁加「结构过期」小标（Badge warn） |
-| B7 | ETF 状态用不复权收盘 | `etf_lifecycle.py:266` caveat 已写「除息跳空小于阈值」 | 保留 caveat 原样，不新修（θ=25% 级别不受 1–2% 除息影响；红利/银行已剔除） |
+| B7 | ETF 状态用不复权收盘 | **不是除息问题，是份额拆分**（2026-12-14 晚查明）：121 只 / 126 次 1:2~1:5 拆分（2026 年 5–8 月为主），不复权把裂口读成 −50%~−66% 暴跌 | **已修**：新增 `app/services/etf_adjust.py`（单日 −30% 以下裂口 + 份额台阶佐证 → 前复权）；`daily.parquet` 保持不复权不动（`long_history_sync` 每天往里 append 不复权尾部，改写会混口径），产物落 `splits.parquet` + `daily_adj.parquet`；`etf_lifecycle.py` / `etf_lifecycle_groups.py` / `etf_grid_dip.py` 三处读方切到复权 |
 | B8 | 两页表格/排序组件各写一份（`Th/Row/Table` vs `CycleTable`） | 维护面 | 本次不强求抽组件；仅词汇与格式函数收敛（D9），避免融合变成大重构 |
 | B9 | **`dist_from_low` 同名两口径**：折叠表成员行用 `groups.json` 的字段（`groups.py` 按 **250 日**极值 `lo250/hi250` 算），主表/详情卡用 `items` 的同名字段（状态机**本轮低点** `run_low`）——同一屏同列名两种数值；且单只主题区复用主表列，折叠表内两口径直接相邻 | `etf_lifecycle_groups.py:57-63` vs `etf_lifecycle.py:191-192` | **已修（12-14）**：折叠表成员行删「距低点/回撤」两列（12-13 裁决：位置类指标主题内信息 0，成本轴才是折叠表的问题）；`groups.json` 字段保留（数据契约不动），前端不渲染 |
 | B10 | **组内状态聚合的 label 取「桶里第一个成员」**：B6 修复后 stale 标的的 `state_label` 是「区间」，与非 stale 的同态成员（「顶部形成」）落进同一个 state 桶，组行显示哪个取决于成员顺序 | `EtfLifecycleGroups.tsx::stateMix` | **已修（12-14）**：`EtfGroupTable` 增加 `labels`（payload.states），聚合标签按 state 唯一取值 |
@@ -201,6 +201,26 @@
 | B3 | ETF 页「五态分布」lead 补三宇宙校准句（个股 ≈5500 各自跑五态 / ETF 本页 746 / 指数 1 个权重层投影，分母不同占比不可互比）；`Lifecycle.tsx` 判定页个股分布校准句补 ETF 层对偶（「ETF 载体层 746 只在 ETF 生命周期页」） | 补丁即完整（两页各自在自己的分布块旁边声明边界；融合后两句合为一处） |
 
 验证：`tsc -b` 通过；`vitest run src/pages/EtfLifecycle.test.tsx` **13/13 通过**（新增「跨链 as_of 不一致显式告警 + IndexCell 数据日」1 条）；`latest.json` 重跑带出 `as_of` 字段。
+
+### 补充落地（2026-12-14 晚：B7 份额拆分复权）
+
+出发点：用户问 588170（科创半导体ETF华夏）「有什么猫腻」。查出来不是标的的问题，是底座口径——
+`etf_lifecycle/daily.parquet` 不复权，而 2026 年 5–8 月有一轮净值归一分拆潮。
+
+| 项 | 内容 |
+|---|---|
+| 识别口径 | 单日 `open/prev_close−1 < −30%`（ETF 单日跌幅上限 −20%，−30% 以下只能是除权裂口）+ `round(prev_close/open) ∈ 2..5`；份额在除权日 −4~+1 天内 ≥1.3 倍台阶做**佐证**（不参与比率计算，份额含申赎） |
+| 识别结果 | 1262 次扫描 → **121 只 / 126 次**：confirmed **71** / null **55**（份额 2025-11-04 前无数据）/ **false 0**（无一例被份额否证） |
+| 复权方式 | 前复权：`ex_date` 之前价 ÷ratio、量 ×ratio，多次拆分累乘；`adj_factor` 列留审计 |
+| 为什么不动 daily.parquet | `long_history_sync.append_etf_daily` 每天往里 append **不复权**尾部，改写会让新旧口径混在一起，且 `data` 是唯一挂载卷 |
+| 产物 | `splits.parquet`（事件表）+ `daily_adj.parquet`（复权日K）+ `daily_adj.meta.json`（**双重指纹**：daily 的 mtime/size + 口径代码自身的 mtime/size——只比数据会让「改了 SPLIT_GAP、数据没动」带着旧口径服役到下一根 K 线，与 `lifecycle_board` 同一教训） |
+| 读方切换 | `analysis/etf_lifecycle.py`、`analysis/etf_lifecycle_groups.py`（TE/极差按日收益算，裂口会污染 MAD）、`analysis/etf_grid_dip.py`（`_replay` 状态历史）|
+| 净效应（同一份 12-14 数据） | 746 只里 **744 状态不变 / 2 只翻转**（562000 A100ETF华宝、159596 A50ETF华宝：`downtrend` → `top_forming`）；**30 只回撤被夸大 >10pp**，最大 159527 云计算ETF广发 −77.1% → **−31.2%**（差 45.9pp）、512930 −83.5% → −39.5%；分布 downtrend 169→167、top_forming 197→199 |
+| 测试 | `backend/tests/test_etf_adjust.py` 9 条（识别/真实下跌不误判/裂口阈值/复权后裂口归零/多次拆分累乘/份额佐证/份额缺失留 null/**幂等**——复权结果再喂回识别器必须零命中，防「重跑一遍」变成「再除一次」/无拆分原样透传） |
+| 验证 | 9/9 通过；`etf_lifecycle.py` 重跑 746 只 as_of=2026-12-14；`groups`/`grid_dip` 重跑口径一致；镜像重建后 `/api/etf-lifecycle` 的 caveat 与 2 只翻转已生效 |
+
+一条纪律（写进 `etf_adjust.py` 模块 docstring）：**底座永不改写，复权是补丁层**。任何新增的 ETF 日K 读方都必须走 `load_adjusted`，
+直接 `pl.read_parquet(daily.parquet)` 等于把 121 只标的的历史读错。
 
 ### 第二步：路由融合（一天）
 

@@ -18,7 +18,8 @@
   4) 这是日内事件级统计，不是年化收益；页面上不许把 E 外推成年化。
 
 数据源：
-  data/etf_lifecycle/daily.parquet         ETF 日K（重放状态用）
+  data/etf_lifecycle/daily.parquet         ETF 日K（不复权底座）
+  data/etf_lifecycle/daily_adj.parquet     同上的份额拆分前复权版（重放状态用这个）
   data/etf_lifecycle/latest.json           当前五态（watch 用，避免重算当前状态）
   data/etf_shares/etf_shares.parquet       交易所份额（20 日变化）
   data/kline_etf_enriched/date=*/          昨收、量比、成交额
@@ -36,6 +37,7 @@ import numpy as np
 import polars as pl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from app.services.etf_adjust import load_adjusted  # noqa: E402
 from app.services.market_lifecycle import DEFAULT_THRESHOLD, Lifecycle  # noqa: E402
 
 DATA = Path("data")
@@ -67,7 +69,7 @@ CALIB_DAYS = 7  # 校准结果 7 天内复用
 # ---------------------------------------------------------------- 状态重放
 def replay_states() -> pl.DataFrame:
     """逐只 ETF 因果重放五态，返回 (symbol, date, state)。"""
-    raw = pl.read_parquet(DAILY)
+    raw = load_adjusted(DATA)
     raw = raw.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
     raw = raw.filter((pl.col("close") > 0) & (pl.col("volume") > 0)).sort(["symbol", "date"])
     since = (raw["date"].max() or "")[:10]
