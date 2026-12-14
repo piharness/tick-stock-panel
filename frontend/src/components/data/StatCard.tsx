@@ -133,7 +133,7 @@ export function StatCard({
   const borderCls = active
     ? 'border-accent/50'
     : done
-      ? 'border-bear/30'
+      ? 'border-accent/30'
       : 'border-border'
   const bgCls = active ? 'bg-accent/[0.03]' : 'bg-surface'
 
@@ -220,18 +220,18 @@ export function StatCard({
   }
 
   return (
-    <div className={`rounded-card border ${borderCls} ${bgCls} flex flex-col transition-all duration-300 ${active ? 'shadow-[0_0_16px_rgba(61,214,140,0.08)]' : ''}`}>
+    <div className={`rounded-card border ${borderCls} ${bgCls} flex flex-col transition-all duration-300 ${active ? 'shadow-[0_0_16px_rgba(59,130,246,0.08)]' : ''}`}>
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         <h3 className="text-sm font-medium text-foreground">{title}</h3>
         <div className="flex items-center gap-1.5">
           {auto !== undefined && !loading && (
             <span className="inline-flex items-center gap-1 text-[10px] font-medium">
-              <span className={`inline-block h-1.5 w-1.5 rounded-full ${auto ? 'bg-accent shadow-[0_0_4px_rgba(61,214,140,0.5)]' : 'bg-muted'}`} />
+              <span className={`inline-block h-1.5 w-1.5 rounded-full ${auto ? 'bg-accent shadow-[0_0_4px_rgba(59,130,246,0.5)]' : 'bg-muted'}`} />
               <span className={auto ? 'text-accent/70' : 'text-muted'}>{auto ? '自动' : '关闭'}</span>
             </span>
           )}
           {active && <Loader2 className="h-3.5 w-3.5 text-accent animate-spin" />}
-          {done && !active && !skipped && <CheckCircle2 className="h-3.5 w-3.5 text-bear" />}
+          {done && !active && !skipped && <CheckCircle2 className="h-3.5 w-3.5 text-accent" />}
           {skipped && !active && (
             <span className="text-[10px] text-muted bg-elevated rounded px-1.5 py-px font-medium">
               本次跳过
@@ -340,10 +340,10 @@ export function StatCard({
             <div className="flex justify-between text-[11px]">
               <span className="text-muted">{isInstrument ? '标的数' : '止'}</span>
               <span className={`font-mono flex items-center gap-1.5 ${
-                fresh === 'stale' ? 'text-warning' : fresh === 'ok' ? 'text-bear' : 'text-secondary'
+                fresh === 'stale' ? 'text-warning' : fresh === 'ok' ? 'text-accent' : 'text-secondary'
               }`}>
                 {!isInstrument && fresh && (
-                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${fresh === 'stale' ? 'bg-warning' : 'bg-bear'}`} />
+                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${fresh === 'stale' ? 'bg-warning' : 'bg-accent'}`} />
                 )}
                 {isInstrument ? String(stats.rows) : fmtDate(stats.latest_date)}
               </span>

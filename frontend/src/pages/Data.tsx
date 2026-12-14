@@ -422,12 +422,16 @@ export function Data() {
   const indexOverviewLabel = s ? '日 · 维表 · 日K · 指标' : undefined
   const indexEarliestDate = s?.index_daily?.earliest_date ?? s?.index_enriched?.earliest_date ?? null
   const indexOffsetDays = indexExtendUnit === 'month' ? indexExtendValue * 30 : indexExtendValue * 365
+  // 目标日 = 最早日期(无则今天) 往前 offsetDays 个日历日, 锚定本地日历日。
+  // 不走 toISOString 拼串 —— 无最早日期时 new Date() 是本地时刻,
+  // 00:00–08:00(GMT+8) 之间 UTC 日期比本地早一天, 切片会少算一天。
   const indexTargetDate = (() => {
-    const d = indexEarliestDate ? new Date(indexEarliestDate) : new Date()
-    d.setDate(d.getDate() - indexOffsetDays)
-    return d
+    const [y, m, d] = (indexEarliestDate ?? '').split('-').map(Number)
+    const base = y && m && d ? new Date(y, m - 1, d) : new Date()
+    base.setDate(base.getDate() - indexOffsetDays)
+    return base
   })()
-  const indexTargetDateText = indexTargetDate.toISOString().slice(0, 10)
+  const indexTargetDateText = `${indexTargetDate.getFullYear()}-${String(indexTargetDate.getMonth() + 1).padStart(2, '0')}-${String(indexTargetDate.getDate()).padStart(2, '0')}`
   const indexSyncDays = Math.min(
     5000,
     Math.max(30, Math.ceil((Date.now() - indexTargetDate.getTime()) / 86_400_000) + 1),
@@ -873,7 +877,7 @@ export function Data() {
                   </div>
                   <div className="flex items-center gap-2 font-mono text-secondary">
                     {s?.last_instruments_run && (
-                      <span className={`inline-flex flex-col items-center leading-tight ${isToday(s.last_instruments_run) ? 'text-bear' : 'text-secondary/70'}`}>
+                      <span className={`inline-flex flex-col items-center leading-tight ${isToday(s.last_instruments_run) ? 'text-accent' : 'text-secondary/70'}`}>
                         <span>✓ {formatScheduleDatePart(s.last_instruments_run)}</span>
                         <span>{formatScheduleTimePart(s.last_instruments_run)}</span>
                       </span>
@@ -920,7 +924,7 @@ export function Data() {
                   </div>
                   <div className="flex items-center gap-2 font-mono text-secondary">
                     {s?.last_pipeline_run && (
-                      <span className={`inline-flex flex-col items-center leading-tight ${isToday(s.last_pipeline_run) ? 'text-bear' : 'text-secondary/70'}`}>
+                      <span className={`inline-flex flex-col items-center leading-tight ${isToday(s.last_pipeline_run) ? 'text-accent' : 'text-secondary/70'}`}>
                         <span>✓ {formatScheduleDatePart(s.last_pipeline_run)}</span>
                         <span>{formatScheduleTimePart(s.last_pipeline_run)}</span>
                       </span>
@@ -1006,7 +1010,8 @@ export function Data() {
                 <div className="flex items-center justify-between text-[11px] border-t border-border/50 pt-2 mt-1">
                   <span className="text-muted">扩展数据</span>
                   <div className="flex items-center gap-3">
-                    <span className="font-mono text-secondary">{storage?.ext_data_files ?? extConfigs.data.items.length} 文件</span>
+                    {/* storage 未就绪(冷启动/busy)时是「未知」, 不能拿扩展数据的配置条数冒充文件数 */}
+                    <span className="font-mono text-secondary">{storage ? `${storage.ext_data_files ?? 0} 文件` : '—'}</span>
                     <span className="font-mono text-muted w-16 text-right">
                       {storage?.ext_data_size_mb != null ? `${storage.ext_data_size_mb.toFixed(1)} MB` : '—'}
                     </span>

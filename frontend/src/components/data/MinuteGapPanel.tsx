@@ -97,7 +97,7 @@ export function MinuteGapPanel({ hasCap = true, onJobStart }: { hasCap?: boolean
             扫描 {gaps.data?.scanned_dates ?? 0} 个交易日 · {gaps.data?.scanned_symbols ?? 0} 只标的
           </span>
           {totalGaps === 0 ? (
-            <span className="flex items-center gap-1 text-bear">
+            <span className="flex items-center gap-1 text-accent">
               <CheckCircle2 className="h-3.5 w-3.5" />
               未发现分钟数据缺口
             </span>

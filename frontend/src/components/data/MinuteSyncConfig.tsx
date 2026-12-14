@@ -33,9 +33,6 @@ export function MinuteSyncConfig({ hasCap, onJobStart, onClose }: { hasCap: bool
   useEffect(() => { setLocalDays(days) }, [days])
   useEffect(() => { setLocalSegment(segmentDays) }, [segmentDays])
 
-  useEffect(() => { setLocalDays(days) }, [days])
-  useEffect(() => { setLocalSegment(segmentDays) }, [segmentDays])
-
   const handleToggle = () => {
     if (!hasMinuteCap) return
     update.mutate({ enabled: !enabled, days: localDays })
@@ -131,7 +128,7 @@ export function MinuteSyncConfig({ hasCap, onJobStart, onClose }: { hasCap: bool
             onClick={handleToggle}
             disabled={!hasMinuteCap}
             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-200 shrink-0 ${
-              enabled ? 'bg-accent shadow-[0_0_6px_rgba(61,214,140,0.3)]' : 'bg-elevated'
+              enabled ? 'bg-accent shadow-[0_0_6px_rgba(59,130,246,0.3)]' : 'bg-elevated'
             } ${!hasMinuteCap ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
           >
             <span

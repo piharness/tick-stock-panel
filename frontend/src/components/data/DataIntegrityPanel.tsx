@@ -81,7 +81,7 @@ export function DataIntegrityPanel({ hasCap, isRunning, job, defaultAssets, onSt
       {report && <div className="overflow-hidden rounded-card border border-border">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-elevated/40 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-medium">
-            {report.status === 'clean' ? <CheckCircle2 className="h-4 w-4 text-bear" /> : <AlertTriangle className="h-4 w-4 text-warning" />}
+            {report.status === 'clean' ? <CheckCircle2 className="h-4 w-4 text-accent" /> : <AlertTriangle className="h-4 w-4 text-warning" />}
             {report.status === 'clean' ? '已有日K未发现问题' : report.status === 'empty' ? '暂无可检查的历史日K' : `发现 ${report.issues.length} 个待处理分区`}
           </div>
           <span className="text-[11px] text-muted">{report.start_date} 至 {report.end_date}</span>

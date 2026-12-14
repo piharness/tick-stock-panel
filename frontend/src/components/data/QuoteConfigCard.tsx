@@ -19,7 +19,7 @@ export function QuoteConfigCard({ enabled, running, isTrading, lastFetchMs, inte
   onIntervalChange: (v: number) => void
 }) {
   const statusColor = running && isTrading
-    ? 'bg-accent shadow-[0_0_6px_rgba(61,214,140,0.5)]'
+    ? 'bg-accent shadow-[0_0_6px_rgba(59,130,246,0.5)]'
     : enabled && running
       ? 'bg-warning/60'
       : 'bg-muted'

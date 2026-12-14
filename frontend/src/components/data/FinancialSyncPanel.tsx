@@ -126,7 +126,7 @@ export function FinancialSyncPanel() {
             <div key={key} className="flex items-center gap-3 px-3 py-2">
               <span className="flex w-4 shrink-0 justify-center">
                 {done ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-bear" />
+                  <CheckCircle2 className="h-3.5 w-3.5 text-accent" />
                 ) : thisSyncing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                 ) : waiting ? (
