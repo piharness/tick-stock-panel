@@ -4,33 +4,36 @@
 ----
 「大盘强它更强，大盘弱它依然强；大盘微涨时率先涨停，大盘暴跌时微跌甚至不涨。」
 
-这句话里有两个独立的性质，不能合成一个分数，所以本脚本并排测两套口径：
+这句话里有两个独立的性质，不能合成一个分数，所以并排测两套口径：
 
-* **A 涨幅型强势**：t 日收盘的 20 日超额收益（个股复权收益 − 当日全市场等权收益）
-  在当日可买池里排十分位，第 10 层。
-* **B 抗跌型强势**：过去 40 个交易日里「市场下跌日」的超额收益均值，同样取第 10 层
-  （至少 8 个下跌日）。这一层直接对应「大盘弱它依然强」，和 A 只有部分重叠。
+* **A 涨幅型**：t 日收盘的 20 日超额收益（个股复权收益 − 全市场等权收益）在当日
+  可买池内排十分位，第 10 层。
+* **B 抗跌型**：过去 40 个交易日里「**市场下跌日**」的超额收益均值，**要求窗口内
+  至少 8 个下跌日**；第 10 层。
+* **C 双强**：A 第 10 层且 B 第 9~10 层。
 
-判据（都不用胜率/盈亏比）
+2026-12-14 审计后的三处修（都不是可选项）
 ----
-1. 未来 5/20/60 日**超额收益**：中位（典型股票）与均值（等权持有一篮子）；
-   基准同时给「等权全市场」和「当日可买池」——两者差 1.3pp/20 日，混用会把
-   选样偏差读成 alpha。
-2. **横截面价差** D10−D1 / R10−R1：基准自消，是最干净的一列。
-3. **强者恒强**：20 日后仍在第 10 层的比例，对照池内 10% 的基数。
-4. 用户那两条行为：t−1 已成立，t 日随大盘涨跌分桶看跌幅/涨停率。
+1. **前瞻收益必须要求「出场日有价」**。原实现用 `lc_cum[t+N]-lc_cum[t]`，停牌/退市
+   的出场日累计值为 0 ⇒ 该样本被记成「0 收益 − 基准」，20 日 1.34%、60 日 2.16% 的
+   观测是编造值，且池均值一起被污染。现在 `fwd` 在 `valid[t+N]==False` 时置 NaN。
+2. **抗跌分的 8 个下跌日必须是窗口内的**。原实现用累计计数 `dcnt < 8`，通过后窗口内
+   只剩 0~7 个下跌日的样本照算（0 个时除 max(…,1) 直接记 0），12.7% 的观测不合格。
+3. **「大盘」桶按上证指数切，不按等权市场**。状态时钟是上证五态机，用户说的「大盘」
+   也是指数；两个标尺同表会让 49.8% 的交易日换桶。等权分桶作为稳健性对照保留。
 
-时钟与分批
+汇总口径
 ----
-上证五态机（`market_lifecycle.Lifecycle`，θ=25%）逐日因果重放；轮回编号来自
-`Lifecycle.cycles` **加上** `position.cycle`（2024-02 起那一轮不在 cycles 里）。
-一个轮回 = 一批；轮内按状态分格；跨轮次只报「逐轮一票」的分布，不把重叠的
-5,080 个交易日当独立样本。
+* 基准：当日可买池等权、**买入持有**（逐日减同期限 `pool{N}_mean`）。
+  注意池均值包含该层自身，故价差被压缩约 1/10，符号不受影响。
+* 一个轮回 = 一批；轮内按状态分格；跨轮只报「逐轮一票」。
+* 不做胜率/盈亏比、不拿无条件基线当反证、不用「整段极值 vs 最终去向」当判据。
 
 产物
 ----
 data/.scratch/strong/day_records.parquet
-data/.scratch/strong/summary.json
+data/.scratch/strong/summary.json          （STRONG_OUT 可改）
+data/.scratch/strong/report_<tag>.md       （表格，直接进文档）
 """
 from __future__ import annotations
 
@@ -52,9 +55,16 @@ HORIZONS = (5, 20, 60)
 MIN_LISTED = 250
 AMT_PCTL = float(os.environ.get("STRONG_AMT_PCTL", 0.20))
 DECILES = 10
-W = int(os.environ.get("STRONG_W", 20))   # 涨幅口径窗口（敏感性：60）
-W_RES = 40      # 抗跌口径窗口
-MIN_DOWN = 8    # 抗跌口径至少要有 8 个下跌日
+W = int(os.environ.get("STRONG_W", 20))
+W_RES = 40
+MIN_DOWN = 8
+DOWNLOAD = -0.005
+
+BUCKETS = [(-9.0, -0.02, "≤−2%"), (-0.02, -0.01, "−2~−1%"), (-0.01, 0.0, "−1~0"),
+           (0.0, 0.01, "0~1%"), (0.01, 0.02, "1~2%"), (0.02, 9.0, "≥2%")]
+STATES = ["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
+CN = {"uptrend": "上行", "top_forming": "顶部形成", "downtrend": "下行",
+      "bottom_forming": "底部形成", "range": "区间"}
 
 
 def limit_thr(symbols: list[str], dates: np.ndarray) -> np.ndarray:
@@ -125,6 +135,30 @@ def deciles(score: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return out
 
 
+def ic_series(xs: np.ndarray, fwd_at, steps) -> tuple[float, int]:
+    """秩相关（Spearman）抽样：每 5 个交易日一次，避免 5,080 个重叠窗口当独立样本。"""
+    vals = []
+    for t in steps:
+        m = np.isfinite(xs[t])
+        if m.sum() < 500:
+            continue
+        f = fwd_at(t)
+        ok = m & np.isfinite(f)
+        if ok.sum() < 500:
+            continue
+        rx = np.argsort(np.argsort(xs[t][ok].astype(float)))
+        ry = np.argsort(np.argsort(f[ok]))
+        vals.append(float(np.corrcoef(rx, ry)[0, 1]))
+    a = np.array(vals)
+    return float(a.mean()), int(len(a))
+
+
+def pct(v, d: int = 1) -> str:
+    if v is None or not np.isfinite(v):
+        return "—"
+    return f"{v * 100:+.{d}f}"
+
+
 def main() -> None:
     meta = json.loads((SCRATCH / "meta.json").read_text(encoding="utf-8"))
     dates: list[str] = meta["dates"]
@@ -141,6 +175,15 @@ def main() -> None:
     mkt = np.nan_to_num(np.nanmean(np.where(valid, ret, np.nan), axis=1))
     mlc = np.cumsum(np.log1p(mkt))
 
+    # 上证日收益（「大盘」的唯一标尺，与状态时钟同源）
+    idx = pl.read_parquet(ROOT / "data" / "index_history" / "000001.SH.parquet").sort("date")
+    idx = idx.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
+    sh_map = dict(zip(idx["date"].to_list(), idx["close"].to_list()))
+    sh_close = np.array([sh_map.get(d, np.nan) for d in dates], dtype=float)
+    sh_ret = np.full(T, np.nan)
+    sh_ret[1:] = sh_close[1:] / sh_close[:-1] - 1.0
+    print(f"上证对齐 {int(np.isfinite(sh_ret).sum())}/{T} 日")
+
     thr = limit_thr(symbols, np.array(dates))
     lim_up = ret >= thr - 0.003
 
@@ -149,28 +192,29 @@ def main() -> None:
     xsA[W:] = (lc_cum[W:] - lc_cum[:-W]) - (mlc[W:] - mlc[:-W])[:, None]
     xsA = np.where(cnt >= MIN_LISTED, xsA, np.nan).astype(np.float32)
 
-    # B：过去 40 日「市场下跌日」上的超额均值（抗跌）
-    ex = lr - mlc[:, None] * 0  # 占位，真正用逐日市场收益
+    # B：过去 40 日「市场下跌日」上的超额均值（窗口内 ≥8 个下跌日）
     ex = (lr - np.log1p(mkt)[:, None]).astype(np.float32)
-    down = mkt < -0.005
+    down = mkt < DOWNLOAD
     dsum = np.cumsum(np.where(down[:, None] & valid, ex, 0.0), axis=0, dtype=np.float32)
     dcnt = np.cumsum(down[:, None] & valid, axis=0, dtype=np.int32)
+    wsum = dsum[W_RES:] - dsum[:-W_RES]
+    wcnt = dcnt[W_RES:] - dcnt[:-W_RES]
     res = np.full((T, S), np.nan, dtype=np.float32)
-    res[W_RES:] = ((dsum[W_RES:] - dsum[:-W_RES]) /
-                   np.maximum(dcnt[W_RES:] - dcnt[:-W_RES], 1)).astype(np.float32)
-    res[dcnt < MIN_DOWN] = np.nan
+    res[W_RES:] = np.where(wcnt > 0, wsum / np.maximum(wcnt, 1), np.nan)
+    valid_cnt = np.concatenate([np.zeros((W_RES, S), dtype=np.int32), wcnt])
+    res[valid_cnt < MIN_DOWN] = np.nan
     res = np.where(cnt >= MIN_LISTED, res, np.nan).astype(np.float32)
     del ex, dsum
     print(f"市场下跌日 {int(down.sum())}/{T}；抗跌分可用格 {int(np.isfinite(res).sum()):,}")
 
-    # 可买池：上市 250 日、有成交、成交额 ≥ 当日 20 分位、当日非涨停
+    # 可买池
     amt_pos = np.where(np.isnan(amt) | (amt <= 0), np.nan, amt)
-    p20 = np.nanquantile(amt_pos, AMT_PCTL, axis=1)
+    with np.errstate(all="ignore"):
+        p20 = np.nanquantile(amt_pos, AMT_PCTL, axis=1)
     elig = (valid & (cnt >= MIN_LISTED) & (amt_pos >= p20[:, None]) & ~lim_up)
 
     decA = deciles(xsA, elig)
     decB = deciles(res, elig)
-    # C「双强」：涨幅第 10 层 **且** 抗跌第 9~10 层（民间口径同时要求两句）
     decC = (decA == DECILES) & (decB >= DECILES - 1)
 
     state, cyc, spans = lifecycle_clock(dates)
@@ -179,55 +223,59 @@ def main() -> None:
     for t in range(W, T):
         if not elig[t].any():
             continue
-        d = dates[t]
-        st = state.get(d)
+        st = state.get(dates[t])
         if st is None:
             continue
-        row = {"date": d, "cycle": cyc.get(d), "state": st,
+        row = {"date": dates[t], "cycle": cyc.get(dates[t]), "state": st,
                "n_elig": int(elig[t].sum()), "mkt_ret": float(mkt[t])}
         for N in HORIZONS:
             if t + N >= T:
                 continue
             fwd = (lc_cum[t + N] - lc_cum[t]) - (mlc[t + N] - mlc[t])
+            # 出场日无价（停牌/退市）⇒ 不是「0 收益」，是不知道
+            fwd = np.where(valid[t + N], fwd, np.nan)
             pool = fwd[elig[t]]
-            row[f"pool{N}_mean"] = float(np.mean(pool))
-            row[f"pool{N}_med"] = float(np.median(pool))
+            row[f"pool{N}_mean"] = float(np.nanmean(pool))
+            row[f"pool{N}_med"] = float(np.nanmedian(pool))
             for k in range(1, DECILES + 1):
                 sel = decA[t] == k
                 if not sel.any():
                     continue
                 v = fwd[sel]
-                row[f"a{N}_d{k}_mean"] = float(np.mean(v))
-                row[f"a{N}_d{k}_med"] = float(np.median(v))
+                row[f"a{N}_d{k}_mean"] = float(np.nanmean(v))
+                row[f"a{N}_d{k}_med"] = float(np.nanmedian(v))
             for k in (1, 5, 10):
                 sel = decB[t] == k
                 if not sel.any():
                     continue
                 v = fwd[sel]
-                row[f"b{N}_d{k}_mean"] = float(np.mean(v))
-                row[f"b{N}_d{k}_med"] = float(np.median(v))
-            if decC[t].any():
-                v = fwd[decC[t]]
-                row[f"c{N}_mean"] = float(np.mean(v))
-                row[f"c{N}_med"] = float(np.median(v))
-                row[f"c{N}_n"] = int(decC[t].sum())
+                row[f"b{N}_d{k}_mean"] = float(np.nanmean(v))
+                row[f"b{N}_d{k}_med"] = float(np.nanmedian(v))
+            sel = decC[t]
+            if sel.any():
+                v = fwd[sel]
+                row[f"c{N}_mean"] = float(np.nanmean(v))
+                row[f"c{N}_med"] = float(np.nanmedian(v))
+                row[f"c{N}_n"] = int(sel.sum())
         if t + 1 < T:
+            ok = valid[t + 1]
             lim1, r1 = lim_up[t + 1], ret[t + 1]
             for tag, dec in (("a", decA), ("b", decB)):
-                strong = dec[t] == DECILES
-                rest = (dec[t] > 0) & ~strong
+                strong = (dec[t] == DECILES) & ok
+                rest = (dec[t] > 0) & (dec[t] != DECILES) & ok
                 if not strong.any():
                     continue
                 row[f"{tag}_n1"] = int(strong.sum())
                 row[f"{tag}_next_ret"] = float(np.nanmean(r1[strong]))
                 row[f"{tag}_next_ret_rest"] = float(np.nanmean(r1[rest])) if rest.any() else np.nan
-                row[f"{tag}_next_limup"] = float(np.nanmean(lim1[strong]))
-                row[f"{tag}_next_limup_rest"] = float(np.nanmean(lim1[rest])) if rest.any() else np.nan
-            if decC[t].any():
-                cc = decC[t]
+                row[f"{tag}_next_limup"] = float(np.mean(lim1[strong]))
+                row[f"{tag}_next_limup_rest"] = float(np.mean(lim1[rest])) if rest.any() else np.nan
+            cc = decC[t] & ok
+            if cc.any():
                 row["c_next_ret"] = float(np.nanmean(r1[cc]))
-                row["c_next_limup"] = float(np.nanmean(lim1[cc]))
+                row["c_next_limup"] = float(np.mean(lim1[cc]))
             row["next_mkt"] = float(mkt[t + 1])
+            row["next_sh"] = float(sh_ret[t + 1])
         if t + 20 < T:
             for tag, dec in (("a", decA), ("b", decB)):
                 s0 = dec[t] == DECILES
@@ -240,35 +288,31 @@ def main() -> None:
 
     df = pd.DataFrame(recs)
     df.to_parquet(SCRATCH / "day_records.parquet", index=False)
-    print(f"逐日记录 {len(df)} 行；轮回 {len(spans)} 段；状态 {sorted(df['state'].unique())}")
+    print(f"逐日记录 {len(df)} 行；轮回 {len(spans)} 段")
 
-    # ── 汇总：基准一律换成「当日可买池等权、买入持有」 ──
-    # 早先拿「日收益等权累计」当基准，等于每天再平衡、零成本，2005 以来累计 35.6 倍
-    # （同期上证 2.9 倍），把所有 20 日收益整体压成 −1~−3pp —— 那是再平衡红利，
-    # 不是 alpha。现在逐日减去池内 20 日收益均值：基准可买、可持有、不产生假水平。
+    def rel(sub: pd.DataFrame, col: str, pool: str = "pool20_mean") -> float:
+        # 每个持有期必须减**同期限**的池均值
+        return float(np.nanmean(sub[col] - sub[pool]))
+
     out: dict = {
         "spans": spans, "as_of": dates[-1], "n_days": int(len(df)),
         "split_note": f"{len(meta['splits'])} 笔退市股拆分还原",
-        "benchmark": "当日可买池等权买入持有（逐日减 pool20_mean）",
+        "benchmark": "当日可买池等权买入持有（逐日减同期限 pool_mean）",
+        "params": {"W": W, "amt_pctl": AMT_PCTL, "min_down": MIN_DOWN,
+                   "bucket_market": "000001.SH"},
     }
     done = df[df["cycle"].notna()].copy()
-    st_order = ["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
-
-    def rel(sub: pd.DataFrame, col: str, pool: str = "pool20_mean") -> float:
-        # 每个持有期必须减**同期限**的池均值；早先全减 pool20 会把 5 日那列整体抬高 1pp、
-        # 60 日那列整体压低 2pp，看上去像「短期反转、长期更惨」，其实是错位。
-        return float(np.nanmean(sub[col] - sub[pool]))
 
     def grp(sub: pd.DataFrame) -> dict:
         r = {"n_days": int(len(sub))}
         r["A"] = {k: {"rel20": rel(sub, f"a20_d{k}_mean"),
                       "rel5": rel(sub, f"a5_d{k}_mean", "pool5_mean"),
-                      "rel60": rel(sub, f"a60_d{k}_mean", "pool60_mean"),
-                      "med20_raw": float(np.nanmedian(sub[f"a20_d{k}_med"]))}
+                      "rel60": rel(sub, f"a60_d{k}_mean", "pool60_mean")}
                   for k in range(1, 11)}
         r["B"] = {k: {"rel20": rel(sub, f"b20_d{k}_mean"),
                       "rel5": rel(sub, f"b5_d{k}_mean", "pool5_mean"),
-                      "rel60": rel(sub, f"b60_d{k}_mean", "pool60_mean")} for k in (1, 5, 10)}
+                      "rel60": rel(sub, f"b60_d{k}_mean", "pool60_mean")}
+                  for k in (1, 5, 10)}
         r["C"] = {"rel20": rel(sub, "c20_mean"), "rel5": rel(sub, "c5_mean", "pool5_mean"),
                   "rel60": rel(sub, "c60_mean", "pool60_mean"),
                   "n_avg": float(np.nanmean(sub["c20_n"]))}
@@ -289,16 +333,15 @@ def main() -> None:
             }
         return r
 
-    out["state"] = {st: grp(done[done["state"] == st]) for st in st_order
+    out["state"] = {st: grp(done[done["state"] == st]) for st in STATES
                     if (done["state"] == st).any()}
 
-    # 轮次 × 状态（一批一格）
     grid: dict = {}
     for c, g in done.groupby("cycle"):
         cell = {}
-        for st in st_order:
+        for st in STATES:
             s2 = g[g["state"] == st]
-            if len(s2) < 10:
+            if len(s2) < 5:
                 continue
             cell[st] = {
                 "n_days": int(len(s2)),
@@ -309,54 +352,104 @@ def main() -> None:
         grid[int(c)] = cell
     out["cycle_state"] = grid
 
-    # 行为分桶（t−1 已成立，t 日随大盘；这里给原始涨跌幅，不扣基准）
-    b = done.dropna(subset=["next_mkt"]).copy()
-    buckets = [(-9, -0.02, "≤−2%"), (-0.02, -0.01, "−2~−1%"), (-0.01, 0.0, "−1~0"),
-               (0.0, 0.01, "0~1%"), (0.01, 0.02, "1~2%"), (0.02, 9, "≥2%")]
+    # 行为分桶：主口径 = 上证；等权作稳健性对照
+    b = done.dropna(subset=["next_sh"]).copy()
     beh: dict = {}
-    for st in st_order:
+    agree = disagree = 0
+    for st in STATES:
         s2 = b[b["state"] == st]
         if s2.empty:
             continue
         cells = {}
-        for lo, hi, name in buckets:
-            s3 = s2[(s2["next_mkt"] > lo) & (s2["next_mkt"] <= hi)]
+        for lo, hi, name in BUCKETS:
+            s3 = s2[(s2["next_sh"] > lo) & (s2["next_sh"] <= hi)]
             if len(s3) < 20:
                 continue
             cells[name] = {
                 "n_days": int(len(s3)),
                 "a_ret": float(np.nanmean(s3["a_next_ret"])),
                 "a_rest": float(np.nanmean(s3["a_next_ret_rest"])),
-                "a_limup": float(np.nanmean(s3["a_next_limup"])),
-                "a_limup_rest": float(np.nanmean(s3["a_next_limup_rest"])),
+                "a_limup": float(np.mean(s3["a_next_limup"])),
+                "a_limup_rest": float(np.mean(s3["a_next_limup_rest"])),
                 "b_ret": float(np.nanmean(s3["b_next_ret"])),
                 "b_rest": float(np.nanmean(s3["b_next_ret_rest"])),
-                "b_limup": float(np.nanmean(s3["b_next_limup"])),
-                "b_limup_rest": float(np.nanmean(s3["b_next_limup_rest"])),
+                "b_limup": float(np.mean(s3["b_next_limup"])),
+                "b_limup_rest": float(np.mean(s3["b_next_limup_rest"])),
                 "c_ret": float(np.nanmean(s3["c_next_ret"])),
-                "c_limup": float(np.nanmean(s3["c_next_limup"])),
+                "c_limup": float(np.mean(s3["c_next_limup"])),
             }
+            s4 = s2[(s2["next_mkt"] > lo) & (s2["next_mkt"] <= hi)]
+            if len(s4) >= 20:
+                ew = float(np.nanmean(s4["a_next_ret"]) - np.nanmean(s4["a_next_ret_rest"]))
+                sh = cells[name]["a_ret"] - cells[name]["a_rest"]
+                agree += int(np.sign(ew) == np.sign(sh))
+                disagree += int(np.sign(ew) != np.sign(sh))
         beh[st] = cells
     out["behavior"] = beh
+    out["bucket_agreement"] = {"agree": agree, "disagree": disagree}
+
+    ic, ic_n = ic_series(
+        xsA,
+        lambda tt: np.where(valid[tt + 20],
+                            (lc_cum[tt + 20] - lc_cum[tt]) - (mlc[tt + 20] - mlc[tt]), np.nan),
+        list(range(200, T - 20, 5)),
+    )
+    out["ic"] = {"spearman_20d": ic, "n_days": ic_n}
 
     tag = os.environ.get("STRONG_OUT", "summary")
-    out["params"] = {"W": W, "amt_pctl": AMT_PCTL}
     (SCRATCH / f"{tag}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1),
                                          encoding="utf-8")
+    write_report(out, tag)
+    print(f"IC 20 日 {ic:+.3f}（{ic_n} 个抽样日）；分桶一致 {agree} / 不一致 {disagree}")
 
-    print("\nA 涨幅型：状态 × 十分位 | 20 日相对池均值（%）")
-    print("state".ljust(15) + "".join(f"D{k:<7}" for k in range(1, 11)))
+
+def write_report(out: dict, tag: str) -> None:
+    L: list[str] = []
+    L.append("#### 状态 × 十分位（20 日相对池均值，%）\n")
+    L.append("| 状态 | 天数 | " + " | ".join(f"D{k}" for k in range(1, 11)) + " |")
+    L.append("|---|---:|" + "---:|" * 10)
     for st, v in out["state"].items():
-        print(st.ljust(15) + "".join(f"{v['A'][k]['rel20']*100:<7.2f}" for k in range(1, 11)))
-    print("\nB 抗跌型 / C 双强：状态 | 20 日相对池均值（%）")
+        L.append(f"| {CN[st]} {st} | {v['n_days']:,} | "
+                 + " | ".join(pct(v["A"][k]["rel20"]) for k in range(1, 11)) + " |")
+    L.append("")
+    L.append("| 口径 | " + " | ".join(CN[s] for s in out["state"]) + " |")
+    L.append("|---|" + "---:|" * len(out["state"]))
+    for label, get in (
+        ("B10 抗跌型", lambda v: v["B"][10]["rel20"]),
+        ("B1", lambda v: v["B"][1]["rel20"]),
+        ("C 双强", lambda v: v["C"]["rel20"]),
+        ("A10 60 日", lambda v: v["A"][10]["rel60"]),
+    ):
+        L.append(f"| {label} | " + " | ".join(pct(get(v)) for v in out["state"].values()) + " |")
+    L.append("")
+    L.append("#### 轮次 × 状态（A10，20 日相对池均值，%）\n")
+    L.append("| 轮次 | 上行 | 顶部形成 | 下行 | 底部形成 |")
+    L.append("|---|---:|---:|---:|---:|")
+    for c, cell in out["cycle_state"].items():
+        rows = []
+        for st in ["uptrend", "top_forming", "downtrend", "bottom_forming"]:
+            v = cell.get(st)
+            rows.append("—" if v is None else f"{pct(v['a10'])} ({v['n_days']})")
+        L.append(f"| #{c} | " + " | ".join(rows) + " |")
+    L.append("")
+    L.append("#### 行为：t−1 已成立，t 日随上证\n")
+    for st, cells in out["behavior"].items():
+        L.append(f"**{CN[st]}**\n")
+        L.append("| 上证 | 日数 | A10 | 池内其他 | B10 | 池内其他 | 涨停率 A10/其他 | 涨停率 B10/其他 |")
+        L.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for name, v in cells.items():
+            L.append(f"| {name} | {v['n_days']} | {pct(v['a_ret'], 2)} | {pct(v['a_rest'], 2)} | "
+                     f"{pct(v['b_ret'], 2)} | {pct(v['b_rest'], 2)} | "
+                     f"{v['a_limup']*100:.2f}/{v['a_limup_rest']*100:.2f} | "
+                     f"{v['b_limup']*100:.2f}/{v['b_limup_rest']*100:.2f} |")
+        L.append("")
+    L.append("#### 强者恒强：20 日后仍在第 10 层\n")
+    L.append("| 状态 | A 涨幅型 | B 抗跌型 | 基数 |")
+    L.append("|---|---:|---:|---:|")
     for st, v in out["state"].items():
-        print(f"{st:<15}B1 {v['B'][1]['rel20']*100:+.2f}  B10 {v['B'][10]['rel20']*100:+.2f}  "
-              f"C {v['C']['rel20']*100:+.2f}(n={v['C']['n_avg']:.0f})  "
-              f"A10 {v['A'][10]['rel20']*100:+.2f}")
-    print("\n轮次 × 状态：A10 相对池均值（%）")
-    for c, cell in grid.items():
-        print(f"#{c:<3} " + " ".join(f"{st[:5]}:{v['a10']*100:+.1f}({v['n_days']})"
-                                     for st, v in cell.items()))
+        L.append(f"| {CN[st]} | {v['a_stay']['stay']*100:.1f}% | {v['b_stay']['stay']*100:.1f}% | "
+                 f"{v['a_stay']['base']*100:.0f}% |")
+    (SCRATCH / f"report_{tag}.md").write_text("\n".join(L), encoding="utf-8")
 
 
 if __name__ == "__main__":
