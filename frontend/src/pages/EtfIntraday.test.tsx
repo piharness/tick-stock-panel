@@ -368,7 +368,9 @@ function accountSettled(): EtfWatchAccount {
   return a
 }
 
-/** 已核销满仓的 payload：frozen 消失、六格真占用、腿 1 估算值置 0（页面不许用它）。 */
+/** 已核销满仓的 payload：frozen 消失、六格真占用、腿 1 估算值置 0（页面不许用它）。
+ *  bb242987 后闲置资金由后端 plan.idle 产出（target = 权益 − 腿1市值），
+ *  fixture 必须同步给 idle 段——组件只渲染、不再自己算「未投」。 */
 function payloadSettled(): EtfIntradayPayload {
   const d = payload()
   const bud = d.strategy!.budget
@@ -376,6 +378,11 @@ function payloadSettled(): EtfIntradayPayload {
   bud.used_slots = 6
   bud.free_slots = 0
   bud.leg1_value = 0
+  // accountSettled 的权益 593079.86 − 腿1 579395 = 13684.86 元 → 13 手 GC001
+  d.strategy!.idle = {
+    vehicle: '逆回购', symbol: 'GC001.SH', label: '国债逆回购 GC001',
+    target: 13684.86, lots: 13, fee_bp: 0.1, min: 1000,
+  }
   return d
 }
 
@@ -390,7 +397,7 @@ it('核销后满仓不再说「可下注」：候选都在账上，六格全在�
   expect(text).not.toContain('账本待核销')
 })
 
-it('腿 1 市值读账户事实（57.9 万），不读「格数 × 每格」的估算', async () => {
+it('腿 1 市值读账户事实（57.9 万），闲置零钱读 plan.idle 去 GC001', async () => {
   mockPayload = payloadSettled()
   mockAccount = accountSettled()
   window.location.hash = '#rules'
@@ -398,6 +405,12 @@ it('腿 1 市值读账户事实（57.9 万），不读「格数 × 每格」的�
   const text = host.textContent!
   // account.json 的 leg1.value = 579,395；payload 的 bud.leg1_value 被置成 0
   expect(text).toContain('57.9 万')
-  // 国债 0 但账上还有零钱：不写出来，读者会以为权益 = 腿 1
-  expect(text).toContain('未投')
+  // bb242987 后零钱的去处是 GC001（权益 − 腿1 = 1.37 万 → 13 手）：
+  // 不写出来，读者会以为权益 = 腿 1；「未投」是改造前的旧文案，不许回来
+  expect(text).toContain('闲置资金 · GC001')
+  expect(text).toContain('1.4 万')
+  expect(text).toContain('13 手 · 万 0.1/天 · 14:50 条件单出借')
+  expect(text).not.toContain('未投')
+  // 不是「满格」场景：满格=闲置为 0，这里账上有零钱
+  expect(text).not.toContain('满格，没有闲置资金')
 })
