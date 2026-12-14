@@ -1,9 +1,12 @@
-"""588170（科创半导体ETF华夏）生命周期体检。
+"""588170（科创半导体ETF华夏）生命周期判读 —— 复权版（2026-12-14 晚）。
 
-用途：查这只 ETF 在生命周期口径下有什么"猫腻"——
-① 数据里有没有不复权跳空（份额拆分）被读成暴跌；
-② 复权前后五态机、轮次结构差多少；
-③ 不足 500 日是否本该被判"不可判"。
+前提：`daily_adj.parquet` 已按份额拆分前复权（app/services/etf_adjust.py）。
+上一版把这个标的的 1:3 拆分读成 −80.15% 出清的结论已作废，本脚本用正式产物重判：
+
+  1. 五态读数与轮次结构（含每根 pivot 的确认滞后）
+  2. θ=25% 与它自身波动率的比例（尺子刻度问题）
+  3. 它在全市场 ETF 波动率分布里的位置
+  4. 轮次里"反弹"与"轮回"的区分（full_bull / regime）
 """
 
 from __future__ import annotations
@@ -13,71 +16,86 @@ from pathlib import Path
 
 import polars as pl
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from app.services.market_lifecycle import (  # noqa: E402
-    DEFAULT_THRESHOLD,
-    Lifecycle,
-)
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+from app.services.etf_adjust import load_adjusted, splits_of  # noqa: E402
+from app.services.market_lifecycle import DEFAULT_THRESHOLD, Lifecycle  # noqa: E402
 
 SYMBOL = "588170.SH"
-DAILY = Path("data/etf_lifecycle/daily.parquet")
-SPLIT_DATE = "2026-07-06"
-SPLIT_RATIO = 3.0
 
 
-def load() -> pl.DataFrame:
-    raw = pl.read_parquet(DAILY).filter(pl.col("symbol") == SYMBOL).sort("date")
-    raw = raw.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
-    return raw
+def ann_vol(closes: list[float], window: int | None = None) -> float | None:
+    s = closes[-(window + 1):] if window else closes
+    if len(s) < 30:
+        return None
+    rets = [s[i] / s[i - 1] - 1 for i in range(1, len(s)) if s[i - 1] > 0]
+    if len(rets) < 30:
+        return None
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
+    return (var ** 0.5) * (252 ** 0.5)
 
 
-def adjust(raw: pl.DataFrame) -> pl.DataFrame:
-    px = [pl.when(pl.col("date") < SPLIT_DATE).then(pl.col(c) / SPLIT_RATIO)
-          .otherwise(pl.col(c)).alias(c) for c in ("open", "high", "low", "close")]
-    vol = (pl.when(pl.col("date") < SPLIT_DATE).then(pl.col("volume") * SPLIT_RATIO)
-           .otherwise(pl.col("volume")).alias("volume"))
-    return raw.with_columns(px + [vol])
+def main() -> None:
+    daily = load_adjusted(ROOT / "data")
+    sp = splits_of(ROOT / "data", SYMBOL)
+    print(f"拆分事件：{sp.height} 次 {sp.select(['ex_date', 'ratio', 'gap']).to_dicts()}")
 
+    frame = daily.filter(pl.col("symbol") == SYMBOL).sort("date")
+    closes = frame["close"].to_list()
+    dates = frame["date"].to_list()
+    print(f"复权后 {frame.height} 个交易日 {dates[0]} ~ {dates[-1]}，"
+          f"区间 {min(closes):.3f} ~ {max(closes):.3f}")
 
-def report(tag: str, frame: pl.DataFrame) -> None:
+    sigma_full = ann_vol(closes)
+    sigma_250 = ann_vol(closes, 250)
+    print(f"年化波动：全样本 {sigma_full:.1%} / 近250日 {sigma_250:.1%}")
+    print(f"θ=25% 相当于 {0.25 / sigma_full:.2f}σ(全样本) / {0.25 / sigma_250:.2f}σ(近250日)")
+
+    vols = []
+    for sym, sub in daily.group_by("symbol"):
+        sym = sym[0] if isinstance(sym, tuple) else sym
+        c = sub.sort("date")["close"].to_list()
+        if len(c) < 260:
+            continue
+        v = ann_vol(c, 250)
+        if v:
+            vols.append((sym, v))
+    vols.sort(key=lambda x: x[1], reverse=True)
+    rank = next((i for i, (s, _) in enumerate(vols) if s == SYMBOL), None)
+    if rank is not None and vols:
+        print(f"近250日波动率排名：{rank + 1}/{len(vols)}（越高越靠前），"
+              f"中位 {vols[len(vols) // 2][1]:.1%}")
+
     lc = Lifecycle(SYMBOL, frame.select(["date", "close", "volume"]),
                    DEFAULT_THRESHOLD, with_stats=False)
     st = lc.state
     now = float(lc.close[-1])
-    print("=" * 68)
-    print(f"{tag}  rows={frame.height}  {frame['date'][0]} ~ {frame['date'][-1]}")
-    print(f"  state={st.state} label={st.label} since={st.since} age={st.age_days} stale={st.stale}")
-    print(f"  run_low={st.run_low} run_high={st.run_high} now={now:.3f}")
-    print(f"  ref={st.ref_date}@{st.ref_px} toward={st.toward_px} back={st.back_px}")
-    dl = now / st.run_low - 1 if st.run_low else float("nan")
-    dd = now / st.run_high - 1 if st.run_high else float("nan")
-    print(f"  dist_from_low={dl:+.2%} drawdown={dd:+.2%}")
-    print("  pivots:")
+    print(f"\n状态={st.state}({st.label}) since={st.since} age={st.age_days} stale={st.stale}")
+    print(f"run_low={st.run_low} run_high={st.run_high} now={now:.3f} "
+          f"距低{now / st.run_low - 1:+.1%} 回撤{now / st.run_high - 1:+.1%}")
+    if st.toward_px:
+        print(f"确认线 toward={st.toward_px}（再跌 {st.toward_px / now - 1:+.1%} 转 top_forming）"
+              f" 退回线 back={st.back_px}")
+
+    print("\npivot 与确认滞后（confirmed_index 是反向行程走完那天，不是极值日）：")
     for p in lc.pivots:
-        print(f"    {p.date} {p.kind:<4} {p.price:9.3f} conf_idx={p.confirmed_index}")
-    print(f"  cycles n={len(lc.cycles)}")
+        lag = (p.confirmed_index - p.index) if p.confirmed_index is not None else None
+        lag_s = "未确认（暂定）" if lag is None else f"{lag} 个交易日后确认"
+        print(f"  {p.date} {p.kind:<4} {p.price:9.3f} idx={p.index:>3}  {lag_s}")
+
+    print(f"\n轮次 n={len(lc.cycles)}")
     for c in lc.cycles:
-        up = c.up
-        dn = c.dn
-        dn_end = (dn.end.date if dn and dn.end else ("NOW" if dn else "-"))
+        up, dn = c.up, c.dn
+        dn_end = dn.end.date if dn and dn.end else ("NOW" if dn else "-")
         dn_ret = f"{dn.ret:+.1%}" if dn and dn.ret is not None else "-"
-        print(f"    #{c.no} up {up.start.date}->{up.end.date if up.end else 'NOW'} "
-              f"{up.ret:+.1%} {up.months:.1f}月 | dn {dn.start.date if dn else '-'}->{dn_end} {dn_ret}")
+        dn_months = f"{dn.months:.1f}月" if dn else "-"
+        print(f"  #{c.no} 上行 {up.start.date}→{up.end.date} {up.ret:+.1%} {up.months:.1f}月 "
+              f"{up.speed:+.1f}%/月 | 出清 →{dn_end} {dn_ret} {dn_months} | "
+              f"full_bull={c.full_bull} regime={c.regime} complete={c.complete}")
 
-
-def main() -> None:
-    raw = load()
-    print(f"raw rows={raw.height}  {raw['date'][0]} ~ {raw['date'][-1]}")
-    pdf = raw.to_pandas()
-    pdf["pc"] = pdf["close"].shift(1)
-    pdf["gap"] = pdf["open"] / pdf["pc"] - 1
-    jumps = pdf[pdf["gap"].abs() > 0.15]
-    print(f"跳空 >15% 的交易日：{len(jumps)}")
-    for _, r in jumps.iterrows():
-        print(f"  {r['date']} open={r['open']:.3f} prev_close={r['pc']:.3f} gap={r['gap']:+.1%} "
-              f"ratio={r['pc'] / r['open']:.4f}")
-    report("RAW 不复权", raw)
-    report("ADJ 1:3 前复权", adjust(raw))
+    print(f"\n最近这段反弹：{st.run_low} → 盘中高 0.938 / 收盘 {st.run_high}")
+    print(f"  从低点算 {0.938 / st.run_low - 1:+.1%}（收盘口径 {st.run_high / st.run_low - 1:+.1%}）")
 
 
 if __name__ == "__main__":
