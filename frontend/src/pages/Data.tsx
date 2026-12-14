@@ -438,29 +438,36 @@ export function Data() {
   )
 
   // 阶段 → 卡片 / 中文名由后端在写任务记录时定死（app/jobs/stages.py），
-  // 页面不再维护第二份映射表。
-  const activeCard = isRunning && job.data ? job.data.stage_card ?? null : null
+  // 页面不再维护第二份映射表。一个阶段可归属**多张**卡
+  // （sync_index 同时同步指数与 ETF 日K）——用集合判高亮；旧记录只有
+  // 单卡字段时回退成单元素集合。
+  const activeCards = new Set<string>(
+    isRunning && job.data
+      ? (job.data.stage_cards ?? (job.data.stage_card ? [job.data.stage_card] : []))
+      : [],
+  )
 
   const skippedCards = new Set(job.data?.result?.skipped_cards ?? [])
 
   const prevStageRef = useRef<string | null>(null)
-  const prevCardRef = useRef<string | null>(null)
+  const prevCardsRef = useRef<string[]>([])
   const [doneStages, setDoneStages] = useState<Set<string>>(new Set())
   useEffect(() => {
     const key = job.data?.stage_key
     if (!key || key === prevStageRef.current) return
-    const prevCard = prevCardRef.current
-    if (prevCard) setDoneStages((s) => new Set(s).add(prevCard))
+    const prevCards = prevCardsRef.current
+    if (prevCards.length) setDoneStages((s) => new Set([...s, ...prevCards]))
     prevStageRef.current = key
-    prevCardRef.current = job.data?.stage_card ?? null
+    prevCardsRef.current = job.data?.stage_cards
+      ?? (job.data?.stage_card ? [job.data.stage_card] : [])
     qc.invalidateQueries({ queryKey: QK.dataStatus })
-  }, [job.data?.stage_key, job.data?.stage_card])
+  }, [job.data?.stage_key, job.data?.stage_cards, job.data?.stage_card])
 
   useEffect(() => {
     if (!activeJobId) {
       setDoneStages(new Set())
       prevStageRef.current = null
-      prevCardRef.current = null
+      prevCardsRef.current = []
     }
   }, [activeJobId])
 
@@ -483,10 +490,10 @@ export function Data() {
             isInstrument
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'instruments'}
+            active={activeCards.has('instruments')}
             done={doneStages.has('instruments')}
             skipped={skippedCards.has('instruments')}
-            stagePct={activeCard === 'instruments' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('instruments') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="instruments"
             capLimits={mergedCaps}
             auto
@@ -502,10 +509,10 @@ export function Data() {
             fresh={freshOf.daily}
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'daily'}
+            active={activeCards.has('daily')}
             done={doneStages.has('daily')}
             skipped={skippedCards.has('daily')}
-            stagePct={activeCard === 'daily' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('daily') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="daily"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'daily')}
@@ -523,10 +530,10 @@ export function Data() {
             stats={s?.adj_factor}
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'adj_factor'}
+            active={activeCards.has('adj_factor')}
             done={doneStages.has('adj_factor')}
             skipped={skippedCards.has('adj_factor')}
-            stagePct={activeCard === 'adj_factor' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('adj_factor') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="adj_factor"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'adj_factor')}
@@ -545,10 +552,10 @@ export function Data() {
             fresh={freshOf.enriched}
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'enriched'}
+            active={activeCards.has('enriched')}
             done={doneStages.has('enriched')}
             skipped={skippedCards.has('enriched')}
-            stagePct={activeCard === 'enriched' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('enriched') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="enriched"
             capLimits={mergedCaps}
             auto
@@ -568,10 +575,10 @@ export function Data() {
             fresh={freshOf.index}
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'index_daily'}
+            active={activeCards.has('index_daily')}
             done={doneStages.has('index_daily')}
             skipped={skippedCards.has('index_daily')}
-            stagePct={activeCard === 'index_daily' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('index_daily') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="daily"
             capLimits={mergedCaps}
             auto={indexAuto}
@@ -595,6 +602,10 @@ export function Data() {
             fresh={freshOf.etf}
             loading={isLoading}
             statsPending={statsPending}
+            active={activeCards.has('etf')}
+            done={doneStages.has('etf')}
+            skipped={skippedCards.has('etf')}
+            stagePct={activeCards.has('etf') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="etf"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'daily')}
@@ -616,10 +627,10 @@ export function Data() {
             stats={s?.minute}
             loading={isLoading}
             statsPending={statsPending}
-            active={activeCard === 'minute'}
+            active={activeCards.has('minute')}
             done={doneStages.has('minute')}
             skipped={skippedCards.has('minute')}
-            stagePct={activeCard === 'minute' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('minute') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="minute"
             capLimits={mergedCaps}
             customProvider={routeProviderDisplay(matrix.data, 'minute')}
@@ -657,10 +668,10 @@ export function Data() {
             hint="每日环境状态 · 本地计算"
             stats={regimeCoverage.data ?? null}
             loading={regimeCoverage.isLoading}
-            active={activeCard === 'regime'}
+            active={activeCards.has('regime')}
             done={doneStages.has('regime')}
             skipped={skippedCards.has('regime')}
-            stagePct={activeCard === 'regime' ? (job.data?.stage_pct ?? 0) : 0}
+            stagePct={activeCards.has('regime') ? (job.data?.stage_pct ?? 0) : 0}
             tierKey="regime"
             capLimits={mergedCaps}
             auto={prefs.data?.pipeline_regime_enabled === true}

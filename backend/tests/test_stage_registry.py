@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from app.jobs.stages import PIPELINE_PREFIX, STAGES, skipped_cards, stage_key, stage_spec
+from app.jobs.stages import PIPELINE_PREFIX, STAGES, skipped_cards, stage_cards, stage_key, stage_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,7 +51,11 @@ def test_pipeline_prefix_is_normalised():
     assert stage_key("sync_daily") == "sync_daily"
     spec = stage_spec(f"{PIPELINE_PREFIX}sync_index")
     assert spec.label == "同步指数/ETF 日K"
-    assert spec.card == "index_daily"
+    # 一条 emit 驱动两张卡: 指数与 ETF（kline_index_daily + kline_etf_daily）
+    assert spec.card == ("index_daily", "etf")
+    assert stage_cards("pipeline:sync_index") == ["index_daily", "etf"]
+    assert stage_cards("sync_daily") == ["daily"]
+    assert stage_cards("done") == []
 
 
 def test_unknown_stage_degrades_to_raw_name():
@@ -63,6 +67,8 @@ def test_unknown_stage_degrades_to_raw_name():
 
 def test_skipped_cards_dedupes_and_keeps_order():
     assert skipped_cards(["sync_adj", "regime", "sync_adj"]) == ["adj_factor", "regime"]
+    assert skipped_cards(["sync_index"]) == ["index_daily", "etf"]
+    assert skipped_cards(["sync_index", "sync_daily"]) == ["index_daily", "etf", "daily"]
     assert skipped_cards([]) == []
 
 
@@ -79,6 +85,8 @@ def test_summary_fills_stage_display_for_old_records():
     assert out["stage_key"] == "sync_index"
     assert out["stage_label"] == "同步指数/ETF 日K"
     assert out["stage_card"] == "index_daily"
+    # 旧记录没有多卡列表, 现算把 ETF 也补上 —— 否则历史面板只亮指数不亮 ETF
+    assert out["stage_cards"] == ["index_daily", "etf"]
 
 
 def test_summary_keeps_written_display_fields():
@@ -87,12 +95,14 @@ def test_summary_keeps_written_display_fields():
     new = {
         "id": "x", "kind": "pipeline", "status": "running", "stage": "pipeline:sync_daily",
         "stage_key": "sync_daily", "stage_label": "同步日 K", "stage_card": "daily",
+        "stage_cards": ["daily"],
         "progress": 10, "stage_pct": 0, "started_at": None, "finished_at": None,
         "duration_s": None, "result": None, "error": None,
     }
     out = _summary(new)
     assert out["stage_label"] == "同步日 K"
     assert out["stage_card"] == "daily"
+    assert out["stage_cards"] == ["daily"]
 
 
 def test_dynamic_clear_stages_have_labels():

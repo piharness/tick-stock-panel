@@ -26,7 +26,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from app.jobs.stages import stage_key, stage_spec
+from app.jobs.stages import stage_cards, stage_key, stage_spec
 from app.services.job_context import current_job_id
 from app.services.pipeline_jobs import JobCancelledError, job_store
 
@@ -296,6 +296,7 @@ def _active_job() -> dict[str, Any] | None:
         "stage_key": stage_key(stage),
         "stage_label": spec.label,
         "stage_card": spec.card,
+        "stage_cards": stage_cards(stage),
         "progress": int(job.get("progress") or 0),
         "message": (log[-1].get("msg") if log else "") or "",
         "started_at": job.get("started_at"),

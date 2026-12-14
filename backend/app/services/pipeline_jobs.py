@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 from app.jobs import day_snapshot
-from app.jobs.stages import stage_key, stage_spec
+from app.jobs.stages import stage_cards, stage_key, stage_spec
 
 logger = logging.getLogger(__name__)
 
@@ -632,6 +632,7 @@ class JobStore:
                 "stage_key": "init",
                 "stage_label": stage_spec("init").label,
                 "stage_card": stage_spec("init").card,
+                "stage_cards": [],
                 "progress": 0,
                 "stage_pct": 0,
                 "log": [],
@@ -779,7 +780,11 @@ class JobStore:
             spec = stage_spec(stage)
             j["stage_key"] = stage_key(stage)
             j["stage_label"] = spec.label
-            j["stage_card"] = spec.card
+            # 一个阶段可归属多张卡（sync_index → 指数 + ETF）；stage_card 保留首卡
+            # 是给旧读方的兼容, 高亮请读 stage_cards。
+            cards = stage_cards(stage)
+            j["stage_cards"] = cards
+            j["stage_card"] = cards[0] if cards else None
             j["progress"] = max(0, min(100, int(pct)))
             j["last_progress_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
             if stage_pct is not None:
@@ -1060,6 +1065,7 @@ class JobStore:
 
 def _summary(j: dict[str, Any]) -> dict[str, Any]:
     spec = stage_spec(j["stage"])
+    computed_cards = stage_cards(j["stage"])
     return {
         "id": j["id"],
         # 旧记录没有 kind: 一律按 pipeline 读, 不能让历史面板把清库当成盘后同步
@@ -1070,7 +1076,14 @@ def _summary(j: dict[str, Any]) -> dict[str, Any]:
         # 阶段展示三件套: 新记录写入时已定死; 旧记录按 stage 现算(前缀也能正确归一)。
         "stage_key": j.get("stage_key") or stage_key(j["stage"]),
         "stage_label": j.get("stage_label") or spec.label,
-        "stage_card": j["stage_card"] if "stage_card" in j else spec.card,
+        # stage_card 是单卡兼容字段(读方未升级时仍可用): 旧记录现算时取首卡,
+        # 不把多卡 tuple 直接漏出去。
+        "stage_card": j["stage_card"] if "stage_card" in j else (
+            computed_cards[0] if computed_cards else None
+        ),
+        # 多卡归属: 新记录落过完整列表; 旧记录只有单卡字段, 按 stage 现算反而更全
+        # (sync_index 的旧记录只会带 index_daily, 现算把 etf 也补上)。
+        "stage_cards": j.get("stage_cards") or computed_cards,
         "progress": j["progress"],
         "stage_pct": j.get("stage_pct", 0),
         "started_at": j["started_at"],

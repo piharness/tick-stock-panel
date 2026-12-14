@@ -28,11 +28,13 @@ class StageSpec:
     """一个阶段的可展示信息。
 
     card: 该阶段在「数据画像」里对应哪张卡片（前端据此高亮/打勾）。None = 不归属
-          任何数据卡（决策、结算、视图刷新这类阶段）。
+          任何数据卡（决策、结算、视图刷新这类阶段）。一个阶段可以驱动**多张**卡
+          （`sync_index` 同时同步指数与 ETF 日K → ("index_daily", "etf")）；
+          取列表请走 `stage_cards()`，别自行处理 str/tuple 两种形态。
     """
 
     label: str
-    card: str | None = None
+    card: str | tuple[str, ...] | None = None
 
 
 #: 阶段 id → 展示信息。新增 `emit("xxx")` 必须同时在这里登记 ——
@@ -52,7 +54,10 @@ STAGES: dict[str, StageSpec] = {
     # 收敛循环的分钟缺口补拉（`_minute_completeness_reconciler_item`）。它不是
     # 「整表同步」而是「只补缺口标的」，单独一个阶段名，免得进度卡把它读成全量同步。
     "minute_fill": StageSpec("补拉分钟缺口", "minute"),
-    "sync_index": StageSpec("同步指数/ETF 日K", "index_daily"),
+    # 一条 emit 覆盖两个存储域（kline_index_daily + kline_etf_daily/…）：
+    # 同步进行中/完成/跳过，指数与 ETF 两张卡要同时亮，只挂 index_daily 会让
+    # ETF 卡在整个盘后管道里永远无反应。
+    "sync_index": StageSpec("同步指数/ETF 日K", ("index_daily", "etf")),
     "compute_regime": StageSpec("计算市场环境", "regime"),
     "compute_mainline": StageSpec("主线归因"),
     "paper_settle": StageSpec("纸面账户结算"),
@@ -70,6 +75,11 @@ STAGES: dict[str, StageSpec] = {
     "etf_watch": StageSpec("ETF 扫描"),
     "etf_intraday": StageSpec("ETF 决策台"),
     "etf_5min": StageSpec("ETF 5min 回补"),
+    # lifecycle 域的三个产出物（2026-12-13/14 起进了 reconciler 注册表）。
+    # 都是判定/读数计算, 不写行情表 → 不归属任何数据卡。
+    "stock_state": StageSpec("个股五态分布"),
+    "etf_lifecycle": StageSpec("ETF 五态判定"),
+    "etf_grid_dip": StageSpec("ETF 日内网格"),
     # 账户执行（目标 → 差额下单 → paper 账本投影）与前向登记：同属 ETF 账本链，
     # 但都不是「扫描/决策」那一步 —— 阶段名直接说出它在账本的哪一端。
     "etf_portfolio_run": StageSpec("账户执行与投影"),
@@ -105,11 +115,19 @@ def stage_spec(raw: str) -> StageSpec:
     return spec
 
 
+def stage_cards(raw: str) -> list[str]:
+    """阶段归属的**全部**数据卡（多数阶段一张，`sync_index` 两张）。"""
+    card = stage_spec(raw).card
+    if not card:
+        return []
+    return [card] if isinstance(card, str) else list(card)
+
+
 def skipped_cards(stages: list[str] | tuple[str, ...]) -> list[str]:
     """skipped_stages → 需要打「本次跳过」标记的数据卡 id（去重、保序）。"""
     out: list[str] = []
     for stage in stages:
-        card = stage_spec(stage).card
-        if card and card not in out:
-            out.append(card)
+        for card in stage_cards(stage):
+            if card not in out:
+                out.append(card)
     return out

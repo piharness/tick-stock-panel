@@ -7598,6 +7598,8 @@ export interface MaintenanceJob {
   stage_key?: string
   stage_label?: string
   stage_card?: string | null
+  /** 该阶段归属的全部数据卡（多卡阶段如 sync_index）；旧 payload 回退 stage_card。 */
+  stage_cards?: string[] | null
   progress: number
   message: string
   started_at: string | null
@@ -7707,6 +7709,8 @@ export interface PipelineJob {
   stage_label?: string
   /** 该阶段归属的数据卡片 id（数据画像高亮用）；null = 不归属任何卡。 */
   stage_card?: string | null
+  /** 该阶段归属的**全部**数据卡（sync_index 同时驱动指数与 ETF 两张）；旧记录回退 stage_card。 */
+  stage_cards?: string[] | null
   progress: number          // 0-100 整体进度
   stage_pct: number         // 0-100 当前阶段内进度
   log: { ts: string; stage: string; /** 阶段中文名（旧记录缺省，回退 stage） */ label?: string; msg: string }[]
