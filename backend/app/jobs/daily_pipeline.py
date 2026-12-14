@@ -3004,6 +3004,7 @@ def _stock_state_reconciler_item(repo):
     复权序列，跟 enriched 的前复权漂移无关）。
     """
     from app.jobs.reconciler import Item
+    from app.services import maintenance
 
     data_dir = repo.store.data_dir
     base = Path(data_dir)
@@ -3089,6 +3090,7 @@ def _etf_grid_dip_reconciler_item(repo):
     改了任何一个都会让下一轮按「缺」重产。
     """
     from app.jobs.reconciler import Item
+    from app.services import maintenance
 
     data_dir = repo.store.data_dir
     base = Path(data_dir)
@@ -3133,6 +3135,14 @@ def _etf_grid_dip_reconciler_item(repo):
                 except (OSError, json.JSONDecodeError):
                     need_lc = True
             if need_lc:
+                # 五态链的日K底座（sina 长历史）同样是手工种子、无增量写入方：
+                # 不先把尾部补进来，etf_lifecycle 的 as_of 会一直停在前一交易日，
+                # 本项就会以「网格用昨天的状态配今天的触发价」永远拒绝产出。
+                from app.services import long_history_sync
+
+                lc_added = long_history_sync.append_etf_daily(data_dir)
+                if lc_added.get("rows"):
+                    logger.info("etf_grid_dip: etf_lifecycle/daily 补齐 %s", lc_added)
                 maintenance.run_analysis_script(
                     Path(__file__).resolve().parents[2] / "analysis" / "etf_lifecycle.py",
                     progress=progress,
@@ -3705,10 +3715,23 @@ def _lifecycle_board_reconciler_item(repo):
 
     def _produce() -> bool:
         def _job(on_progress=None):
+            # index_history 是手工种的长历史底座，仓库里没有第二个写入方 ⇒ 先把
+            # 管道日K 的尾部增量并进去，否则面板 as_of 永远停在种子日、verify 必假
+            # （每个交易日后整夜退避重试）。只 append，不改历史段。
+            from app.services import long_history_sync
+
+            added = long_history_sync.append_index_history(data_dir)
+            if any(added.values()):
+                logger.info("lifecycle_board: index_history 补齐 %s", added)
             out = lb.build(data_dir)
             if not _verify():
-                raise RuntimeError("生命周期面板未覆盖到最近交易日")
-            return out
+                exp, _phase = _expected_session_and_phase(data_dir)
+                doc = lb.load(data_dir) or {}
+                raise RuntimeError(
+                    f"生命周期面板未覆盖到最近交易日：面板 as_of={doc.get('as_of')}，"
+                    f"预期 {exp}；index_history 本次补齐 {added}"
+                )
+            return {**out, "index_history_added": added}
 
         return _run_tracked(
             _job, "lifecycle_board", kind="lifecycle_board", source="lifecycle_board",

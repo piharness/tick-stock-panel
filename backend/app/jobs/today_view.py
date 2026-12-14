@@ -48,6 +48,11 @@ CN_TZ = timezone(timedelta(hours=8))
 #: 判据驱动产出物的 id → 任务记录里的 source（只有行情自愈这一项不同名）。
 _CRITERION_JOB_SOURCE = {"market_data": "reconciler_market"}
 
+#: 时刻表任务 id → 任务记录里的 source。只有 ETF 5min 回补不同名：cron 记录写的是
+#: `cron_etf_5min`（执行体叫 `etf_5min`），不映射就会把「15:40 跑成功」显示成
+#: 「已过点，无执行记录」—— 那是把一次成功的执行报成没跑。
+_CLOCK_JOB_SOURCE = {"etf_5min_fill": "cron_etf_5min"}
+
 #: 「承接上一交易日」只对**按交易日产出**的项成立。
 #:
 #: Lab 链的 claim 是周/月度节奏（周度挖掘、月度主动搜索），`produced_at` 不是今天
@@ -167,8 +172,12 @@ def build_today_view(
     # ── 1. 绝对时刻任务（盘前维表 / 盘口定稿 / 盘后管道 / 龙虎榜）
     for task in schedule.get("tasks", []):
         job_id = task["job_id"]
+        source = _CLOCK_JOB_SOURCE.get(job_id, job_id)
+        # 两个名字都登记：任务记录挂在 source 上，section 3 又按 source 排除，
+        # 只登记 job_id 会让同一次执行在「手动/其他」里再出现一条。
         clock_sources.add(job_id)
-        job = latest_by_source.get(job_id)
+        clock_sources.add(source)
+        job = latest_by_source.get(source)
         if job and job_today(job):
             rows.append(_row_from_job(
                 row_id=job_id, label=task["label"], origin="clock", job=job, at=task["at"],

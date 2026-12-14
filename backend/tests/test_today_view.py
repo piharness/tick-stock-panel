@@ -97,6 +97,30 @@ def test_yesterdays_job_does_not_count_for_today():
     assert _by_id(view)["daily_pipeline"]["state"] == "missing"
 
 
+def test_clock_task_whose_record_source_differs_is_still_done():
+    """ETF 5min 回补的 cron 记录写 `cron_etf_5min`，不是 job_id。
+
+    不映射的后果是「15:40 跑成功」被显示成「已过点，无执行记录」，同一次执行还会
+    在「手动/其他」里再出现一条（2026-12-14 /data 页实况）。
+    """
+    schedule = dict(_schedule())
+    schedule["tasks"] = [*schedule["tasks"], {
+        "job_id": "etf_5min_fill", "label": "ETF 5min 回补", "at": "15:40", "tracked": True,
+    }]
+    view = _view(
+        schedule=schedule,
+        jobs=[_job(id="j-fill", kind="etf_5min", source="cron_etf_5min",
+                   started_at="2026-12-04T07:40:00Z", finished_at="2026-12-04T07:40:22Z",
+                   duration_s=22, result={"asof": "2026-12-04"})],
+    )
+    row = _by_id(view)["etf_5min_fill"]
+    assert row["state"] == "done"
+    assert row["job_id"] == "j-fill"
+    assert row["duration_s"] == 22
+    # 同一次执行不得再作为「手动/其他」重复出现
+    assert [r for r in view["rows"] if r["origin"] == "manual"] == []
+
+
 def test_criterion_rows_come_from_reconciler_verdicts():
     rows = [
         {"id": "daily_slate", "label": "每日名单", "action": "ready", "produced_at": 1796373000.0},
