@@ -28,7 +28,8 @@ import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
 import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Prose, Button, Segmented, SubHeading, Tabs } from '@/components/ui'
 import { cn } from '@/lib/cn'
-import { STATE_TONE } from '@/lib/etfLifecycleState'
+import { STATE_TONE, STATE_CN } from '@/lib/etfLifecycleState'
+import { EtfCarriersView, EtfTakeProfitEvidence, GridDipView, GridRulesView, TakeProfitCallout } from './lifecycle/etfViews'
 
 const pct = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(d)}%`
@@ -573,9 +574,6 @@ function ScenarioCard({
 }
 
 const STOCK_STATES: LifecycleState[] = ['uptrend', 'top_forming', 'downtrend', 'bottom_forming', 'range']
-const STATE_CN: Record<string, string> = {
-  uptrend: '上行', top_forming: '顶部形成', downtrend: '下行', bottom_forming: '底部形成', range: '区间',
-}
 const stateBg = (s: string) => `bg-cat${STATE_TONE[s] ?? 6}`
 /** 谱的分段沿用五态的 cat 色；同一状态内用透明度分深浅——深 = 接近触发。 */
 const LADDER_BG: Record<string, string> = {
@@ -724,7 +722,19 @@ function sigGap(s: LifecycleSignal): string {
  * 历史分布、台账、跑道、精度全部挪到「证据」：它们是**支撑**，不是结论；
  * 首屏铺满表格，读者要先自己算一遍才知道该看什么。
  */
-function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals }) {
+const VIEW_BY_HASH: Record<string, 'verdict' | 'carriers' | 'evidence' | 'execution'> = {
+  verdict: 'verdict',
+  carriers: 'carriers', bottom: 'carriers', all: 'carriers',
+  evidence: 'evidence', proof: 'evidence',
+  execution: 'execution', grid: 'execution', rules: 'execution',
+}
+/** 融合后的旧链接兼容：/etf-lifecycle 的 5 个旧 hash 全部映射到新 tab（重定向保留原 hash）。 */
+function viewFromHash(): 'verdict' | 'carriers' | 'evidence' | 'execution' {
+  const h = window.location.hash.replace(/^#/, '')
+  return VIEW_BY_HASH[h] ?? 'verdict'
+}
+
+function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: LifecycleSignals; tpSlot?: React.ReactNode }) {
   const cur = d.current
   const seg = d.state_stats?.segment
   const scen = d.scenarios
@@ -822,7 +832,8 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
               ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，低点 ${cur.run_low?.toFixed(0)}；反弹过 ${cur.toward_px?.toFixed(0)} 才进底部形成。`
               : `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；回撤 ${pct(cur.drawdown)} 未到形成带。`}
       </p>
-
+      {/* 执行含义（D6）：这个状态在止盈上意味着什么——结论的一部分，不是操作页 */}
+      {tpSlot}
       <div className="mt-4">
         <SubHeading right={isTop ? <span>人工加权 · 2026-12-13 · 非模型输出</span> : <span>状态机的三个出口</span>}>
           {isTop ? '三条出路' : '三个出口'}
@@ -1239,8 +1250,38 @@ export function Lifecycle() {
   })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
-  // 默认落在「判定」：先给结论与条件，个股下钻与证据是另外两面。
-  const [view, setView] = useState<'verdict' | 'stocks' | 'evidence'>('verdict')
+  // 默认落在「判定」：先给结论与条件，截面/证据/执行是另外三面。
+  // hash 驱动（旧 /etf-lifecycle 的 5 个 hash 由 viewFromHash 映射），书签可深链。
+  const [view, setView] = useState<'verdict' | 'carriers' | 'evidence' | 'execution'>(viewFromHash)
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  // 上证@25% 的唯一前端来源（D5）：board 链的专取——判定 tab 的止盈结论（D6）与
+  // 截面 tab 的上证 IndexCell 都读它；ETF 快照的 market.sse 不再渲染。
+  const sseQ = useQuery({
+    queryKey: [...QK.lifecycle, 'sse25'],
+    queryFn: () => api.lifecycle({ symbol: '000001.SH', threshold: 0.25, quiet: true }),
+    staleTime: 60_000,
+    retry: false,
+  })
+  // ETF 载体截面 / 止盈证据共用一份快照（盘后产出物，页面只读）。
+  const etfQ = useQuery({
+    queryKey: QK.etfLifecycle,
+    queryFn: api.etfLifecycle,
+    staleTime: 60_000,
+    retry: false,
+  })
+  // 网格读数只有执行 tab 用（5min 统计较重，按需拉）。
+  const gridQ = useQuery({
+    queryKey: ['etf-grid-dip'],
+    queryFn: api.etfGridDip,
+    staleTime: 60_000,
+    enabled: view === 'execution',
+    retry: false,
+  })
 
   const cur = d?.current
   const peer = d?.peer
@@ -1330,9 +1371,9 @@ export function Lifecycle() {
 
   return (
     <PageFrame
-      width="full"
+      width={view === 'verdict' || view === 'evidence' ? 'full' : 'wide'}
       title="生命周期"
-      eyebrow="生命周期 · 牛熊轮回 · 位置决定含义"
+      eyebrow="生命周期 · 牛熊轮回 × 载体截面 · 位置决定含义"
       subtitle="结论在前，证据在后。概率是历史条件分布 + 人工加权，路径是推演——两者都标了日期与来源。"
       meta={(
         <>
@@ -1349,11 +1390,12 @@ export function Lifecycle() {
         <Tabs
           idPrefix="lc"
           value={view}
-          onChange={setView}
+          onChange={k => { setView(k as typeof view); window.location.hash = k }}
           items={[
-            { key: 'verdict', label: '判定', note: '结论 · 三条路 · 路径 · 信号' },
-            { key: 'stocks', label: '个股', note: '谱的下钻 · 分段 × 行业' },
-            { key: 'evidence', label: '证据', note: '分布 · 台账 · 跑道 · 精度' },
+            { key: 'verdict', label: '判定', note: '结论 · 三条出路 · 信号' },
+            { key: 'carriers', label: '截面', note: 'ETF 载体 · 个股广度' },
+            { key: 'evidence', label: '证据', note: '分布 · 台账 · 精度 · 执行证据' },
+            { key: 'execution', label: '执行', note: '日内网格 · 规则手册' },
           ]}
         />
       )}
@@ -1381,14 +1423,40 @@ export function Lifecycle() {
           />
           </>
           )}
-          <Button icon={RefreshCw} variant="outline" onClick={() => { void qc.invalidateQueries({ queryKey: QK.lifecycle }) }}>
+          <Button icon={RefreshCw} variant="outline" onClick={() => {
+            void qc.invalidateQueries({ queryKey: QK.lifecycle })
+            void qc.invalidateQueries({ queryKey: QK.etfLifecycle })
+            void qc.invalidateQueries({ queryKey: ['etf-grid-dip'] })
+          }}>
             <span className={cn(q.isFetching && 'animate-pulse')}>刷新</span>
           </Button>
         </div>
       )}
     >
-      {view === 'verdict' && <VerdictPanel d={d} sig={qs.data} />}
-      {view === 'stocks' && <StocksView />}
+      {view === 'verdict' && (
+        <VerdictPanel
+          d={d}
+          sig={qs.data}
+          tpSlot={etfQ.data ? (
+            <TakeProfitCallout
+              sseState={sseQ.data?.state?.state}
+              sseLabel={sseQ.data?.state?.state_label}
+              rule={etfQ.data.takeprofit.rule}
+            />
+          ) : undefined}
+        />
+      )}
+      {view === 'carriers' && (
+        <div className="space-y-6">
+          <EtfCarriersView
+            etf={etfQ.data}
+            etfLoading={etfQ.isLoading}
+            etfError={etfQ.error}
+            sseBoard={sseQ.data}
+          />
+          <StocksView />
+        </div>
+      )}
       {view === 'evidence' && (
         <>
       {cur && (
@@ -1868,6 +1936,9 @@ export function Lifecycle() {
         </div>
       </Panel>
 
+      {/* 执行证据（D6 的证据面）：ETF 快照链的预注册实测，归证据层；操作在「执行」tab */}
+      <EtfTakeProfitEvidence data={etfQ.data} />
+
       <SectionHeading title="不褪色的几条" right="四条不变量，每条挂一个数字；不挂数字的格言这里不写" />
       <div className="grid gap-4 lg:grid-cols-2">
         <Prose>
@@ -1928,8 +1999,17 @@ export function Lifecycle() {
       </div>
         </>
       )}
+      {view === 'execution' && (
+        <div className="space-y-6">
+          <GridDipView data={gridQ.data} loading={gridQ.isLoading} />
+          <div id="rules">
+            <SectionHeading title="规则手册" lead="四档软网格，照着下单；出现失效判据里的任一情况，停止使用。" />
+          </div>
+          <GridRulesView data={gridQ.data} loading={gridQ.isLoading} />
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。板块拥挤度（成交占比 / 相对换手）在市场环境，ETF 份额与出清在 ETF 生命周期——本页不借它们的数当判据</span>
+        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。板块拥挤度（成交占比 / 相对换手）在市场环境页；ETF 载体分布与止盈实测在本页「截面」与「证据 · 执行证据」节——它们由 ETF 快照链产出，不与指数轮回混算</span>
       </div>
     </PageFrame>
   )

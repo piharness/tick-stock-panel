@@ -58,7 +58,6 @@ import {
   IconDecision,
   IconChip,
   IconEtf,
-  IconEtfPhase,
   IconAsk,
   IconAnalysis,
   type BrandIconProps,
@@ -110,7 +109,7 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   // 筹码久期：研究结论页，左侧筹码堆 + 右侧平仓线（贴线点）。
   '/chip': IconChip,
   '/etf-intraday': IconEtf,
-  '/etf-lifecycle': IconEtfPhase,
+  // 2026-12-14 融合：/etf-lifecycle 并入 /lifecycle，侧栏只剩「生命周期」一项。
   // 问盘：对话气泡里的 K 线 —— 问一句，回一条带价格的判断。
   '/ai-qa': IconAsk,
 }

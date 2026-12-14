@@ -36,3 +36,9 @@ export const money = (v: number | null | undefined) => {
 /** 只给价格列用的涨跌色；结构位置（距低点/回撤）不许用它。 */
 export const tone = (v: number | null | undefined) =>
   v == null ? 'text-secondary' : v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-foreground'
+
+/** 五态的中文文案（前端兜底）。后端 `STATE_LABELS` 是唯一来源（payload.states），
+ *  这里只在组件拿不到 payload 时使用（如图例、本地映射）。 */
+export const STATE_CN: Record<string, string> = {
+  uptrend: '上行', top_forming: '顶部形成', downtrend: '下行', bottom_forming: '底部形成', range: '区间',
+}

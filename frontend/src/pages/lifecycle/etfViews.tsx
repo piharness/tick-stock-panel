@@ -1,10 +1,17 @@
 /**
- * ETF 生命周期 —— 全市场股票型 ETF 处在哪个阶段、谁离底部最近、现在该不该止盈。
+ * 生命周期融合页的 ETF 视图组件库（/lifecycle 的「截面 / 证据 / 执行」三个 tab 共用）。
  *
- * 这一页只回答三个问题，顺序就是提问顺序：
- *   1) 谁离底部最近（距本轮低点升序，带主题/成交额/收盘价，选中即出重仓股）；
- *   2) 五态各有多少、代表人物是谁（标签不分好坏，位置才分远近）；
- *   3) 当前阶段该不该做日内止盈（五态 × 阈值的实测收益）。
+ * 2026-12-14 融合：/etf-lifecycle 整页并入 /lifecycle，本文件从「独立页面」降级为
+ * 「视图组件库」——所有组件只收 props，不发请求（数据由 Lifecycle.tsx 按需拉取后传入），
+ * 与「API 不合并、融合只在前端路由层」的裁决一致（docs/lifecycle-fusion-plan-20261214.md）。
+ *
+ * 内容与它们的来源：
+ *   - EtfCarriersView       —— 旧「距底部」+「状态全景」两个 tab 的合体（一个 Segmented 三种密度）；
+ *                              上证 IndexCell 读 board 链（sseBoard prop），不再用 ETF 快照的 market.sse
+ *                              ——上证状态唯一前端来源（D5）。
+ *   - EtfTakeProfitEvidence —— 旧「止盈证据」tab 原样，挂到证据 tab 尾部。
+ *   - TakeProfitCallout     —— 旧页首屏的止盈结论 Callout，挂到判定 tab（hero 之后、出路之前）。
+ *   - GridDipView / GridRulesView —— 旧「日内网格」+「规则」两个 tab，合成执行 tab 的上下两节。
  *
  * 口径全部由 `analysis/etf_lifecycle.py` 算完落盘，页面只读 `/api/etf-lifecycle`：
  *   - 状态：每只 ETF 自身不复权收盘价跑 Lifecycle（θ=25%），confirmed_index 因果重放；
@@ -12,52 +19,35 @@
  *   - 成交额：官方 enriched 当日分区；主题：基金简称剥掉管理人后缀；
  *   - 止盈收益 = 卖在阈值 vs 当日收盘，扣双边 2bp（2024-01~2026-12，25 只主流 ETF）。
  *
- * 四条不要改回去：
+ * 四条不要改回去（沿承原页面）：
  *   1) 状态用 CatBadge（互斥类别），不用涨跌红绿 —— 红绿只给价格；
  *   2) 「距底部小」不等于会涨，这句话必须写在表头，不能只写在文末；
  *   3) 点行是「选中」不是「弹窗」：右侧卡同时承载位置读数与前十大重仓，
  *      权重股才是第二个可点对象（它打开个股 K 线）；一次点击只做一件事；
  *   4) 重仓股只写「前十大、按占比降序」—— 数据源不给权重数值，写占比就是编。
  */
-import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
 import {
-  ArrowDownRight, ChevronDown, ChevronsUpDown, ChevronUp, ExternalLink, Info, Loader2, RefreshCw,
+  ArrowDownRight, ChevronDown, ChevronsUpDown, ChevronUp, ExternalLink, Info, Loader2,
 } from 'lucide-react'
 import {
-  api,
+  type EtfGridDipPayload,
   type EtfLifecycleGroup,
   type EtfLifecycleGroups,
+  type EtfLifecycleIndexState,
   type EtfLifecycleItem,
   type EtfLifecyclePayload,
-  type EtfLifecycleIndexState,
-  type EtfGridDipPayload,
+  type LifecyclePayload,
 } from '@/lib/api'
-import { QK } from '@/lib/queryKeys'
 import {
-  Badge, Button, Callout, CatBadge, PageFrame, Panel, Segmented, SectionHeading, StatStrip, SubHeading, Tabs,
+  Badge, Button, Callout, CatBadge, Panel, Segmented, SectionHeading, StatStrip, SubHeading,
 } from '@/components/ui'
 import { EtfGroupTable } from '@/pages/EtfLifecycleGroups'
 import {
-  STATE_ORDER, STATE_TONE, money, price, signed, tone,
+  STATE_CN, STATE_ORDER, STATE_TONE, money, price, signed, tone,
 } from '@/lib/etfLifecycleState'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { cn } from '@/lib/cn'
-
-const TABS = [
-  { key: 'bottom', label: '距底部', note: '观察池 · 距低点仅描述，不进默认排序' },
-  { key: 'all', label: '状态全景', note: '五态分布' },
-  { key: 'proof', label: '止盈证据', note: '五态 × 阈值' },
-  { key: 'grid', label: '日内网格', note: '跌2~3%买 · +1.5%卖' },
-  { key: 'rules', label: '规则', note: '四档软网格 · 照着下单' },
-] as const
-type TabKey = (typeof TABS)[number]['key']
-
-const TAB_HASHES: Record<string, TabKey> = { bottom: 'bottom', all: 'all', proof: 'proof', grid: 'grid', rules: 'rules' }
-function tabFromHash(): TabKey {
-  const h = window.location.hash.replace(/^#/, '')
-  return TAB_HASHES[h] ?? 'bottom'
-}
 
 /** 表头排序：key 对应 items 字段；state 按五态顺序排而不是字典序。 */
 type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist_from_low' | 'drawdown' | 'excess_60d' | 'day_chg'
@@ -323,13 +313,413 @@ function Empty({ text }: { text: string }) {
   return <div className="px-3 py-10 text-center text-[11px] text-secondary">{text}</div>
 }
 
-/* ---------------------------------------------------------------- 日内网格 */
+/* ------------------------------------------------------------- 截面 · ETF 载体 */
+/** 截面 tab 的第一节：旧「距底部」+「状态全景」的合体。
+ *  上证读 board 链（sseBoard），有色读 ETF 快照链（唯一来源）；两链数据日不一致时显式告警。 */
+export function EtfCarriersView({
+  etf, etfLoading, etfError, sseBoard,
+}: {
+  etf?: EtfLifecyclePayload
+  etfLoading: boolean
+  etfError: unknown
+  /** board 链的上证@25% payload（与判定页同一来源；undefined = 还没到） */
+  sseBoard?: LifecyclePayload
+}) {
+  const [mode, setMode] = useState<'fold' | 'flat' | 'pool'>('fold')
+  const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
+  /** 流动性下限（元）。0 = 不过滤。只作用于观察池；结构视图保持全集。 */
+  const [liq, setLiq] = useState(5e7)
+  const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
+  /** 观察池的默认排序：按成交额降序（成本轴）。距低点**不进默认排序** ——
+   *  主题内去均值后位置类指标信息为 0（etf-lifecycle-shape-20261213.md §1），
+   *  给它默认排序等于邀请读者用它选品；列保留但仅描述。 */
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
+  /** 结构视图（折叠单只主题/全部标的）默认按成交额降序：同一指数的多个壳要能横向比成本 */
+  const [sortAll, setSortAll] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
+  const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
+
+  if (etfLoading) {
+    return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取 ETF 载体截面…
+    </div>
+  }
+  if (etfError || !etf) {
+    return (
+      <Callout tone="warn" title="还没有 ETF 快照">
+        先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py</code>，
+        它会把全市场股票型 ETF 的状态写到 <code className="font-mono text-[11px]">data/etf_lifecycle/latest.json</code>。
+        这一节缺失不影响判定与证据。
+      </Callout>
+    )
+  }
+
+  const data: EtfLifecyclePayload = etf
+  const items = data.items ?? []
+  const dist = data.distribution ?? {}
+  /** 交易视图（观察池）的候选池：先过流动性，再分状态。counts、表格、右卡都用这一份。 */
+  const liquid = useMemo(() => (liq <= 0 ? items
+    : items.filter(it => it.amount != null && it.amount >= liq)), [items, liq])
+  const byState = useMemo(() => {
+    const map: Record<string, EtfLifecycleItem[]> = {}
+    for (const it of liquid) (map[it.state] ??= []).push(it)
+    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
+    return map
+  }, [liquid])
+  /** 结构视图的代表标的：不受流动性筛选影响，与 distribution 同一口径。 */
+  const byStateAll = useMemo(() => {
+    const map: Record<string, EtfLifecycleItem[]> = {}
+    for (const it of items) (map[it.state] ??= []).push(it)
+    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
+    return map
+  }, [items])
+
+  const segItems = useMemo(() => [
+    { key: 'bottom' as const, label: '底部形成', count: byState.bottom_forming?.length ?? 0 },
+    { key: 'down' as const, label: '下行', count: byState.downtrend?.length ?? 0 },
+    { key: 'top' as const, label: '顶部形成', count: byState.top_forming?.length ?? 0 },
+    { key: 'up' as const, label: '上行', count: byState.uptrend?.length ?? 0 },
+    { key: 'all' as const, label: '全部', count: liquid.length },
+  ], [byState, liquid.length])
+
+  const liqItems = useMemo(() => LIQ_TIERS.map(t => ({
+    key: t.key as string, label: t.label,
+  })), [])
+
+  const visible = useMemo(() => {
+    const key = { bottom: 'bottom_forming', down: 'downtrend', top: 'top_forming', up: 'uptrend' } as const
+    if (filter === 'all') return liquid
+    return byState[key[filter]] ?? []
+  }, [filter, liquid, byState])
+
+  const onSort = (k: SortKey) =>
+    setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
+  const onSortAll = (k: SortKey) =>
+    setSortAll(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
+
+  const sorted = useMemo(() => sortItems(visible, sort), [visible, sort])
+  const sortedAll = useMemo(() => sortItems(items, sortAll), [items, sortAll])
+
+  /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
+  const groupsData: EtfLifecycleGroups | undefined = data.groups
+  const groups: EtfLifecycleGroup[] = groupsData?.groups ?? []
+  /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
+  const groupStateOf = useMemo(
+    () => new Map(items.map(it => [it.symbol, { state: it.state, label: it.state_label }])),
+    [items],
+  )
+  /** 只含 1 只、不生成组行的主题：全集里减掉已折叠的，单独列，避免折叠后凭空少 145 只 */
+  const singletons = useMemo(() => {
+    if (!groups.length) return []
+    const folded = new Set(groups.flatMap(g => g.members.map(m => m.symbol)))
+    return items.filter(it => !folded.has(it.symbol))
+  }, [groups, items])
+
+  /** 上证：board 链（与判定页同源）。ETF 快照的 market.sse 不再渲染——上证状态唯一前端来源（D5）。 */
+  const sseCell: EtfLifecycleIndexState = sseBoard?.state
+    ? {
+        symbol: '000001.SH',
+        available: true,
+        state: sseBoard.state.state,
+        label: sseBoard.state.state_label,
+        since: sseBoard.state.since,
+        age_days: sseBoard.state.age_days,
+        as_of: sseBoard.as_of,
+        dist_from_low: sseBoard.current?.gain_from_low ?? null,
+        drawdown: sseBoard.current?.drawdown ?? null,
+      }
+    : { symbol: '000001.SH', available: false }
+  /** 跨链 as_of 对齐：board 链（上证@25%）与本页 ETF 快照链各自独立重算，新鲜度不同步时显式告警。 */
+  const sseAsOf = sseBoard?.as_of ?? null
+  const etfAsOf = data.as_of
+  const asOfMismatch = sseAsOf != null && etfAsOf != null && sseAsOf !== etfAsOf
+
+  return (
+    <div className="space-y-6">
+      {asOfMismatch && (
+        <Callout tone="warn" title="指数层与 ETF 层数据日不一致">
+          指数层（board 链，判定页同源）是 <span className="font-mono tabular-nums">{sseAsOf}</span>，
+          ETF 快照链是 <span className="font-mono tabular-nums">{etfAsOf}</span>
+          ——两链各自独立重算，先重算的先显示。以数据日新的为准。
+        </Callout>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
+        <div className="rounded-card border border-border bg-surface/70 p-3">
+          <StatStrip
+            cols={3}
+            divider
+            items={[
+              { label: '上证 · 大盘', value: <IndexCell label="上证指数" s={sseCell} /> },
+              { label: '中证有色 · 512400 的母指数', value: <IndexCell label="中证有色 000819" s={data.market.nonferrous} /> },
+              {
+                label: '覆盖',
+                value: <span className="font-mono tabular-nums">{data.coverage.computed}<span className="text-[11px]"> 只可判</span></span>,
+                sub: `数据日 ${data.as_of} · 上市不足 500 日 ${data.coverage.insufficient} 只无法判定`,
+              },
+            ]}
+          />
+          <p className="mt-2 text-[10px] leading-relaxed text-secondary">
+            上证状态与「判定」tab 同一来源（board 链，θ=25%）；ETF 状态按每只自身不复权收盘 θ=25%——两处不是同一个 θ。
+            大盘与行业可以背离：这是 2026 上半年结构牛里 ETF 状态与宽基不同频的原因。
+          </p>
+        </div>
+        <Callout tone="neutral" title="三个宇宙，分母不同">
+          个股、ETF、指数是三个宇宙：同一个「底部形成」在个股（≈5500 只各自跑五态）、
+          ETF（本节 {items.length} 只）、指数（1 个，权重层的投影）里的分母不同，占比不可互比。
+          本节的分布只描述 ETF 载体层。
+        </Callout>
+      </div>
+
+      <SectionHeading
+        title="五态分布"
+        lead={<>2026-11-27 / 11-30 两天内有 275 只被同一波反弹一起推进入「底部形成」，标签本身区分度低。</>}
+      />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {(['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend'] as const).map(k => {
+          const n = dist[k] ?? 0
+          const ratio = items.length ? n / items.length : 0
+          const top = (byStateAll[k] ?? []).slice(0, 3)
+          return (
+            <div key={k} className="rounded-card border border-border bg-surface/70 p-3">
+              <div className="flex items-center justify-between">
+                <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
+                <span className="font-mono text-[11px] tabular-nums text-secondary">
+                  {n} · {Math.round(ratio * 100)}%
+                </span>
+              </div>
+              <div className="mt-2 h-1 w-full overflow-hidden rounded-chip bg-elevated">
+                <div className="h-full bg-accent/70" style={{ width: `${ratio * 100}%` }} />
+              </div>
+              <div className="mt-2 space-y-0.5">
+                {top.length ? top.map(it => (
+                  <button
+                    key={it.symbol}
+                    onClick={() => setPreview({ symbol: it.symbol, name: it.name })}
+                    className="flex w-full items-center justify-between rounded-chip px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-elevated"
+                  >
+                    <span className="truncate">{it.name}</span>
+                    <span className="ml-2 shrink-0 font-mono tabular-nums text-secondary">
+                      {signed(it.dist_from_low)}
+                    </span>
+                  </button>
+                )) : <span className="text-[11px] text-secondary">—</span>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* 密度切换始终可用：groups 缺失只影响「折叠」模式（降级为提示，平铺/观察池照常）——
+          折叠方案 §5 的降级纪律：缺 groups 不许把整张表藏掉。 */}
+      <Panel
+        title="ETF 载体截面"
+        hint={<span className="font-mono tabular-nums">{groupsData?.as_of ?? data.as_of} · {groups.length ? `${groupsData?.summary?.groups ?? groups.length} 组 / ${groupsData?.summary?.etfs ?? items.length} 只` : `${items.length} 只`}</span>}
+        flush
+        className="overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <Segmented
+            items={[
+              { key: 'fold' as const, label: '按主题折叠' },
+              { key: 'flat' as const, label: '全部标的' },
+              { key: 'pool' as const, label: '观察池' },
+            ]}
+            value={mode}
+            onChange={setMode}
+            size="sm"
+          />
+          <span className="text-[10px] leading-relaxed text-secondary">
+            费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
+          </span>
+        </div>
+
+        {mode === 'fold' && (
+          groups.length > 0 ? (
+            <>
+              <EtfGroupTable
+                groups={groups}
+                summary={groupsData?.summary}
+                stateOf={groupStateOf}
+                selectedSymbol={preview?.symbol ?? null}
+                onPick={(symbol, name) => setPreview({ symbol, name })}
+                labels={data.states}
+              />
+              {singletons.length > 0 && (
+                <div className="border-t border-border">
+                  <div className="px-3 pb-1 pt-2">
+                    <SubHeading right={<span className="font-mono text-[10px] tabular-nums">{singletons.length} 只</span>}>
+                      单只主题（没有「选哪只」的问题，不进组行）
+                    </SubHeading>
+                  </div>
+                  <Table
+                    rows={sortItems(singletons, sortAll)}
+                    selected={null}
+                    onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+                    sort={sortAll}
+                    onSort={onSortAll}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <Callout tone="warn" title="还没有主题分组">
+              {groupsData?.error
+                ?? '快照里没有 groups 键（老版本产出）。先跑 analysis/etf_lifecycle_groups.py 再刷新；切「全部标的」或「观察池」不受影响。'}
+            </Callout>
+          )
+        )}
+
+        {mode === 'flat' && (
+          <Table
+            rows={sortedAll}
+            selected={null}
+            onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+            sort={sortAll}
+            onSort={onSortAll}
+          />
+        )}
+
+        {mode === 'pool' && (
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_292px]">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+                <Segmented items={segItems} value={filter} onChange={setFilter} size="sm" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] text-secondary">成交额</span>
+                  <Segmented items={liqItems} value={String(liq)} onChange={v => setLiq(Number(v))} size="sm" />
+                  <span className="flex items-center gap-1 text-[10px] text-secondary">
+                    <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
+                  </span>
+                </div>
+              </div>
+              {sorted.length
+                ? <Table rows={sorted} selected={selected?.symbol ?? null} onSelect={setSelected}
+                    sort={sort} onSort={onSort} />
+                : <Empty text={liq <= 0 ? '这一档今天没有标的' : '这一档没有达标流动性的标的'} />}
+            </div>
+            <aside className="p-3 lg:sticky lg:top-[calc(var(--tf-header-h)+16px)] lg:self-start lg:p-0 lg:py-3 lg:pr-3">
+              <DetailCard
+                it={selected}
+                holdingsMeta={data.holdings_meta}
+                onOpen={it => setPreview({ symbol: it.symbol, name: it.name })}
+                onPickStock={(symbol, name) => setPreview({ symbol, name })}
+              />
+            </aside>
+          </div>
+        )}
+      </Panel>
+
+      <StockPreviewDialog
+        symbol={preview?.symbol ?? null}
+        name={preview?.name}
+        onClose={() => setPreview(null)}
+      />
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- 证据 · ETF 日内止盈 */
+/** 证据 tab 尾部的「执行证据」节：旧「止盈证据」tab 原样下移。 */
+export function EtfTakeProfitEvidence({ data }: { data?: EtfLifecyclePayload }) {
+  if (!data) {
+    return (
+      <Callout tone="warn" title="止盈证据缺 ETF 快照">
+        先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py</code>，
+        它会把全市场股票型 ETF 的状态写到 <code className="font-mono text-[11px]">data/etf_lifecycle/latest.json</code>。
+      </Callout>
+    )
+  }
+  return (
+    <div className="space-y-5">
+      <SectionHeading title="执行证据 · 五态 × 日内涨幅的 ETF 实测" />
+      <Callout tone="accent" title={`唯一可执行的一条：${data.takeprofit.rule.state === 'uptrend' ? '上行' : data.takeprofit.rule.state} + ${(data.takeprofit.rule.x * 100).toFixed(0)}%`}>
+        {data.takeprofit.rule.note}（每笔 <span className="font-mono">+{data.takeprofit.rule.bp.toFixed(1)}bp</span>，
+        t=<span className="font-mono">{data.takeprofit.rule.t.toFixed(2)}</span>，n=<span className="font-mono">{data.takeprofit.rule.n}</span>）
+      </Callout>
+
+      <Panel title="日内涨幅达到 x% 时卖在 x，相对当日收盘（bp）" hint={<span className="font-mono">{data.takeprofit.as_of}</span>} flush>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-border text-[10px] uppercase tracking-wider text-secondary">
+                <th className="py-2 pl-3 text-left font-normal">状态</th>
+                {data.takeprofit.grid.map(g => (
+                  <th key={g.x} className="px-2 py-2 text-right font-normal">{(g.x * 100).toFixed(0)}%</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {(['uptrend', 'top_forming', 'bottom_forming', 'downtrend'] as const).map(k => (
+                <tr key={k} className="border-b border-border/60">
+                  <td className="py-1.5 pl-3 pr-2">
+                    <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
+                  </td>
+                  {data.takeprofit.grid.map(g => {
+                    const v = g[k] as number
+                    return (
+                      <td key={g.x} className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(v))}>
+                        {v > 0 ? '+' : ''}{v.toFixed(1)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-border px-3 py-2 text-[10px] text-secondary">
+          {data.takeprofit.universe}，扣双边 {data.takeprofit.cost_bp}bp。{data.takeprofit.caveat}。
+        </div>
+      </Panel>
+
+      <SectionHeading title="口径与局限" />
+      <ul className="space-y-1.5 text-[11px] text-secondary">
+        {data.caveats.map((c, i) => (
+          <li key={i} className="flex gap-2"><Info className="mt-0.5 h-3 w-3 shrink-0" />{c}</li>
+        ))}
+        <li className="flex gap-2">
+          <Info className="mt-0.5 h-3 w-3 shrink-0" />
+          覆盖：分类 {data.coverage.classified} 只 → 拉到日K {data.coverage.fetched} 只 →
+          可判状态 {data.coverage.computed} 只；{data.coverage.insufficient} 只上市不足 500 个交易日。
+          已剔除债/货币/现金理财/跨境/商品，以及红利与银行风格。
+        </li>
+      </ul>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- 判定 · 止盈结论 */
+/** 判定 tab 的执行含义 Callout（D6）：上证状态来自 board 链（sseState），
+ *  止盈规则来自 ETF 快照的预注册字段（收益数字一律从 payload 读，不写死）。 */
+export function TakeProfitCallout({
+  sseState, sseLabel, rule,
+}: {
+  sseState?: string
+  sseLabel?: string
+  rule?: EtfLifecyclePayload['takeprofit']['rule']
+}) {
+  if (!rule) return null
+  const can = sseState === rule.state
+  const ruleLabel = STATE_CN[rule.state] ?? rule.state
+  return (
+    <Callout tone={can ? 'accent' : 'warn'} title={can ? '今天允许止盈' : '今天不该止盈'} className="mt-3">
+      {can
+        ? `指数处于「${ruleLabel}」，日内涨幅到 ${(rule.x * 100).toFixed(0)}% 才进入实测为正的区间（+${rule.bp.toFixed(1)}bp/次，t=${rule.t.toFixed(2)}）。`
+        : `上证当前是「${sseLabel ?? '—'}」。只有在「${ruleLabel}」状态下、日内涨幅达到 ${(rule.x * 100).toFixed(0)}% 时止盈，
+           才在 2024–2026 的样本里稳定为正；其余档位一律为负。`}
+    </Callout>
+  )
+}
+
+/* ------------------------------------------------------------- 执行 · 日内网格 */
 const GRID_TEXT =
   '只做「底部形成且 20 日收益仍为负」的股票型 ETF：成交额 ≥2 亿、20 日均振幅 ≥2%；盘中跌到昨收 −2%~−3% 买半仓，自入场价 +1.5% 卖出。跌超 −3% 不做，前一日刚触发过也不加。'
 const GRID_WHY =
   '状态按每只 ETF 自身收盘序列因果重放，不借用上证指数判断周期 —— 2026 上半年是科技结构牛，行业/主题与宽基不同频。'
 
-function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
+export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
   const [onlyShare, setOnlyShare] = useState(true)
   /** 网格总资金（元）：只算每档挂多少钱、多少股，不进 API。 */
   const [fund, setFund] = useState(100_000)
@@ -661,9 +1051,7 @@ function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boo
   )
 }
 
-
-
-/* ---------------------------------------------------------------- 规则手册 */
+/* ------------------------------------------------------------- 执行 · 规则手册 */
 type Align = 'l' | 'r'
 
 function RuleTable({ head, rows }: { head: [string, Align][]; rows: React.ReactNode[][] }) {
@@ -707,7 +1095,7 @@ function RuleTable({ head, rows }: { head: [string, Align][]; rows: React.ReactN
   )
 }
 
-function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
+export function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
   if (loading) {
     return <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-secondary">
       <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取规则参数…
@@ -930,411 +1318,5 @@ function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loading: b
         </div>
       </section>
     </div>
-  )
-}
-
-export function EtfLifecycle() {
-  const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
-  /** 跨链 as_of 对齐检查：/lifecycle 面板（board 链）与本页快照链各自独立重算上证状态，
-   *  新鲜度不同步时两页的「上证：顶部形成」会出现不同的 age_days——显式告警，
-   *  不让两个数字静默并存（两个真相）。两页融合后本 query 与告警一并删除。 */
-  const idxCheck = useQuery({
-    queryKey: ['etf-lifecycle', 'sse-asof-check'],
-    queryFn: () => api.lifecycle({ symbol: '000001.SH', threshold: 0.25, quiet: true }),
-    enabled: !!q.data?.market.sse.available,
-    retry: false,
-    staleTime: 60_000,
-  })
-  const [tab, setTab] = useState<TabKey>(tabFromHash)
-  const grid = useQuery({
-    queryKey: ['etf-grid-dip'],
-    queryFn: api.etfGridDip,
-    staleTime: 60_000,
-    enabled: tab === 'grid',
-    retry: false,
-  })
-  const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
-  /** 流动性下限（元）。0 = 不过滤。只作用于距底部这个交易视图；状态全景保持结构全集。 */
-  const [liq, setLiq] = useState(5e7)
-  const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
-  /** 交易视图（观察池）的默认排序：按成交额降序（成本轴）。距低点**不进默认排序** ——
-   *  主题内去均值后位置类指标信息为 0（etf-lifecycle-shape-20261213.md §1），
-   *  给它默认排序等于邀请读者用它选品；列保留但仅描述。 */
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
-  /** 状态全景的密度：折叠（默认）看「一个指数一个壳」，平铺看全集 */
-  const [density, setDensity] = useState<'fold' | 'all'>('fold')
-  /** 折叠视图里同一指数的 22 个壳要能横向比成本，所以默认按成交额降序，不用距低点 */
-  const [sortAll, setSortAll] = useState<{ key: SortKey; dir: SortDir }>({ key: 'amount', dir: 'desc' })
-  const [preview, setPreview] = useState<{ symbol: string; name: string } | null>(null)
-  const data: EtfLifecyclePayload | undefined = q.data
-
-  useEffect(() => {
-    const onHash = () => setTab(tabFromHash())
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
-  }, [])
-
-  const items = data?.items ?? []
-  /** 交易视图的候选池：先过流动性，再分状态。counts、表格、右卡都用这一份。 */
-  const liquid = useMemo(() => (liq <= 0 ? items
-    : items.filter(it => it.amount != null && it.amount >= liq)), [items, liq])
-  const byState = useMemo(() => {
-    const map: Record<string, EtfLifecycleItem[]> = {}
-    for (const it of liquid) (map[it.state] ??= []).push(it)
-    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
-    return map
-  }, [liquid])
-
-  /** 状态全景（结构视图）的代表标的：不受流动性筛选影响，与 distribution 同一口径。 */
-  const byStateAll = useMemo(() => {
-    const map: Record<string, EtfLifecycleItem[]> = {}
-    for (const it of items) (map[it.state] ??= []).push(it)
-    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
-    return map
-  }, [items])
-
-  const segItems = useMemo(() => [
-    { key: 'bottom' as const, label: '底部形成', count: byState.bottom_forming?.length ?? 0 },
-    { key: 'down' as const, label: '下行', count: byState.downtrend?.length ?? 0 },
-    { key: 'top' as const, label: '顶部形成', count: byState.top_forming?.length ?? 0 },
-    { key: 'up' as const, label: '上行', count: byState.uptrend?.length ?? 0 },
-    { key: 'all' as const, label: '全部', count: liquid.length },
-  ], [byState, liquid.length])
-
-  const liqItems = useMemo(() => LIQ_TIERS.map(t => ({
-    key: t.key as string, label: t.label,
-  })), [])
-
-  const visible = useMemo(() => {
-    const key = { bottom: 'bottom_forming', down: 'downtrend', top: 'top_forming', up: 'uptrend' } as const
-    if (filter === 'all') return liquid
-    return byState[key[filter]] ?? []
-  }, [filter, liquid, byState])
-
-  const onSort = (k: SortKey) =>
-    setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
-      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
-  const onSortAll = (k: SortKey) =>
-    setSortAll(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
-      : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
-
-  const sorted = useMemo(() => sortItems(visible, sort), [visible, sort])
-  const sortedAll = useMemo(() => sortItems(items, sortAll), [items, sortAll])
-
-  /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
-  const groupsData: EtfLifecycleGroups | undefined = data?.groups
-  const groups: EtfLifecycleGroup[] = groupsData?.groups ?? []
-  /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
-  const groupStateOf = useMemo(
-    () => new Map(items.map(it => [it.symbol, { state: it.state, label: it.state_label }])),
-    [items],
-  )
-  /** 只含 1 只、不生成组行的主题：全集里减掉已折叠的，单独列，避免折叠后凭空少 145 只 */
-  const singletons = useMemo(() => {
-    if (!groups.length) return []
-    const folded = new Set(groups.flatMap(g => g.members.map(m => m.symbol)))
-    return items.filter(it => !folded.has(it.symbol))
-  }, [groups, items])
-
-  const sse = data?.market.sse
-  const canTakeProfit = sse?.state === 'uptrend'
-  /** 跨链 as_of 对齐：board 链（/lifecycle 面板）与本页快照链的上证数据日 */
-  const sseAsOf = sse?.as_of ?? null
-  const boardAsOf = idxCheck.data?.as_of ?? null
-  const asOfMismatch = sseAsOf != null && boardAsOf != null && sseAsOf !== boardAsOf
-  const dist = data?.distribution ?? {}
-
-  if (q.isLoading) {
-    return (
-      <PageFrame title="ETF 生命周期" width="wide">
-        <div className="flex h-60 items-center justify-center gap-2 text-[11px] text-secondary">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取快照…
-        </div>
-      </PageFrame>
-    )
-  }
-
-  if (q.isError || !data) {
-    return (
-      <PageFrame title="ETF 生命周期" width="wide">
-        <Callout tone="warn" title="还没有快照">
-          先跑 <code className="font-mono text-[11px]">backend/.venv/Scripts/python.exe analysis/etf_lifecycle.py</code>，
-          它会把全市场股票型 ETF 的状态写到 <code className="font-mono text-[11px]">data/etf_lifecycle/latest.json</code>。
-        </Callout>
-      </PageFrame>
-    )
-  }
-
-  return (
-    <PageFrame
-      title="ETF 生命周期"
-      eyebrow="ETF 生命周期 · 谁在底部 · 现在该不该止盈"
-      subtitle="同一批股票型 ETF 处在完全不同的阶段；标签不分好坏，位置才分远近。"
-      meta={<>
-        <span className="font-mono">{data.as_of}</span>
-        <span>·</span>
-        <span className="font-mono">{data.coverage.computed}</span>
-        <span>只可判状态</span>
-      </>}
-      actions={<Button variant="outline" icon={RefreshCw} onClick={() => q.refetch()}>刷新</Button>}
-      tabs={<Tabs items={TABS.map(t => ({ ...t }))} value={tab}
-        onChange={k => { setTab(k); window.location.hash = k }} idPrefix="etflc" />}
-      width={tab === 'rules' ? 'reading' : 'wide'}
-    >
-      <div className="space-y-6">
-        <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
-          <div className="rounded-card border border-border bg-surface/70 p-3">
-            <StatStrip
-              cols={4}
-              divider
-              items={[
-                { label: '上证 · 大盘', value: <IndexCell label="上证指数" s={data.market.sse} /> },
-                { label: '中证有色 · 512400 的母指数', value: <IndexCell label="中证有色 000819" s={data.market.nonferrous} /> },
-                {
-                  label: '底部形成',
-                  value: <span className="font-mono tabular-nums">{dist.bottom_forming ?? 0}</span>,
-                  sub: `占 ${items.length ? Math.round((dist.bottom_forming ?? 0) / items.length * 100) : 0}%`,
-                },
-                {
-                  label: '上行',
-                  value: <span className="font-mono tabular-nums">{dist.uptrend ?? 0}</span>,
-                  sub: `顶部形成 ${dist.top_forming ?? 0} · 下行 ${dist.downtrend ?? 0}`,
-                },
-              ]}
-            />
-          </div>
-          <Callout tone={canTakeProfit ? 'accent' : 'warn'} title={canTakeProfit ? '今天允许止盈' : '今天不该止盈'}>
-            {canTakeProfit
-              ? '指数处于「上行」，日内涨幅到 6% 才进入实测为正的区间（+75.5bp/次，t=2.77）。'
-              : `上证当前是「${sse?.label ?? '—'}」。只有在「上行」状态下、日内涨幅达到 6% 时止盈，
-                 才在 2024–2026 的样本里稳定为正；其余档位一律为负。`}
-          </Callout>
-          {asOfMismatch && (
-            <Callout tone="warn" title="上证状态两条产出链数据日不一致">
-              /lifecycle 面板（board 链）是 <span className="font-mono tabular-nums">{boardAsOf}</span>，
-              本页快照链是 <span className="font-mono tabular-nums">{sseAsOf}</span>
-              ——两链各自独立重算，先重算的先显示。以数据日新的为准；两页融合后此告警消失。
-            </Callout>
-          )}
-        </div>
-
-        {tab === 'bottom' && (
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_292px]">
-            <Panel
-              title="股票型 ETF 观察池"
-              hint={<span className="font-mono">{sorted.length} 只 · 默认按成交额；距低点可手动排序，仅描述</span>}
-              flush
-              className="overflow-hidden"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-                <Segmented items={segItems} value={filter} onChange={setFilter} size="sm" />
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] text-secondary">成交额</span>
-                  <Segmented items={liqItems} value={String(liq)} onChange={v => setLiq(Number(v))} size="sm" />
-                  <span className="flex items-center gap-1 text-[10px] text-secondary">
-                    <ArrowDownRight className="h-3 w-3" /> 距低点小＝反弹得少，不等于会涨
-                  </span>
-                </div>
-              </div>
-              {sorted.length
-                ? <Table rows={sorted} selected={selected?.symbol ?? null} onSelect={setSelected}
-                    sort={sort} onSort={onSort} />
-                : <Empty text={liq <= 0 ? '这一档今天没有标的' : '这一档没有达标流动性的标的'} />}
-            </Panel>
-
-            <aside className="lg:sticky lg:top-[calc(var(--tf-header-h)+16px)] lg:self-start">
-              <DetailCard
-                it={selected}
-                holdingsMeta={data.holdings_meta}
-                onOpen={it => setPreview({ symbol: it.symbol, name: it.name })}
-                onPickStock={(symbol, name) => setPreview({ symbol, name })}
-              />
-            </aside>
-          </div>
-        )}
-
-        {tab === 'all' && (
-          <div className="space-y-5">
-            <SectionHeading
-              title="五态分布"
-              lead={<>2026-11-27 / 11-30 两天内有 275 只被同一波反弹一起推进入「底部形成」，标签本身区分度低。
-                个股、ETF、指数是三个宇宙：同一个「底部形成」在个股（≈5500 只各自跑五态）、
-                ETF（本页 {items.length} 只）、指数（1 个，权重层的投影）里的分母不同，
-                占比不可互比——本页的分布只描述 ETF 载体层。</>}
-            />
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {(['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend'] as const).map(k => {
-                const n = dist[k] ?? 0
-                const ratio = items.length ? n / items.length : 0
-                const top = (byStateAll[k] ?? []).slice(0, 3)
-                return (
-                  <div key={k} className="rounded-card border border-border bg-surface/70 p-3">
-                    <div className="flex items-center justify-between">
-                      <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
-                      <span className="font-mono text-[11px] tabular-nums text-secondary">
-                        {n} · {Math.round(ratio * 100)}%
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1 w-full overflow-hidden rounded-chip bg-elevated">
-                      <div className="h-full bg-accent/70" style={{ width: `${ratio * 100}%` }} />
-                    </div>
-                    <div className="mt-2 space-y-0.5">
-                      {top.length ? top.map(it => (
-                        <button
-                          key={it.symbol}
-                          onClick={() => setPreview({ symbol: it.symbol, name: it.name })}
-                          className="flex w-full items-center justify-between rounded-chip px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-elevated"
-                        >
-                          <span className="truncate">{it.name}</span>
-                          <span className="ml-2 shrink-0 font-mono tabular-nums text-secondary">
-                            {signed(it.dist_from_low)}
-                          </span>
-                        </button>
-                      )) : <span className="text-[11px] text-secondary">—</span>}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-
-            {groups.length > 0 ? (
-              <>
-                <SectionHeading
-                  title="同一指数的多个壳"
-                  lead={<>全市场 746 只里绝大多数挤在 138 个主题上（沪深300 22 只、中证500 17 只）。
-                    折叠之后一行是一个真实标的，展开才是「这只指数有哪几个壳、每个壳贵不贵」。</>}
-                />
-                <Panel
-                  title="主题组"
-                  hint={<span className="font-mono tabular-nums">{groupsData?.as_of} · {groupsData?.summary?.groups ?? groups.length} 组 / {groupsData?.summary?.etfs ?? items.length} 只</span>}
-                  flush
-                >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2">
-                    <Segmented
-                      items={[{ key: 'fold' as const, label: '按主题折叠' }, { key: 'all' as const, label: '全部标的' }]}
-                      value={density}
-                      onChange={setDensity}
-                      size="sm"
-                    />
-                    <span className="text-[10px] leading-relaxed text-secondary">
-                      费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
-                    </span>
-                  </div>
-
-                  {density === 'fold' ? (
-                    <>
-                      <EtfGroupTable
-                        groups={groups}
-                        summary={groupsData?.summary}
-                        stateOf={groupStateOf}
-                        selectedSymbol={preview?.symbol ?? null}
-                        onPick={(symbol, name) => setPreview({ symbol, name })}
-                        labels={data.states}
-                      />
-                      {singletons.length > 0 && (
-                        <div className="border-t border-border">
-                          <div className="px-3 pb-1 pt-2">
-                            <SubHeading right={<span className="font-mono text-[10px] tabular-nums">{singletons.length} 只</span>}>
-                              单只主题（没有「选哪只」的问题，不进组行）
-                            </SubHeading>
-                          </div>
-                          <Table
-                            rows={sortItems(singletons, sortAll)}
-                            selected={null}
-                            onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
-                            sort={sortAll}
-                            onSort={onSortAll}
-                          />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <Table
-                      rows={sortedAll}
-                      selected={null}
-                      onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
-                      sort={sortAll}
-                      onSort={onSortAll}
-                    />
-                  )}
-                </Panel>
-              </>
-            ) : (
-              <Callout tone="warn" title="还没有主题分组">
-                {groupsData?.error
-                  ?? '快照里没有 groups 键（老版本产出）。先跑 analysis/etf_lifecycle_groups.py 再刷新；这一块缺失不影响上面的五态分布。'}
-              </Callout>
-            )}
-          </div>
-        )}
-
-        {tab === 'proof' && (
-          <div className="space-y-5">
-            <Callout tone="accent" title={`唯一可执行的一条：${data.takeprofit.rule.state === 'uptrend' ? '上行' : data.takeprofit.rule.state} + ${(data.takeprofit.rule.x * 100).toFixed(0)}%`}>
-              {data.takeprofit.rule.note}（每笔 <span className="font-mono">+{data.takeprofit.rule.bp.toFixed(1)}bp</span>，
-              t=<span className="font-mono">{data.takeprofit.rule.t.toFixed(2)}</span>，n=<span className="font-mono">{data.takeprofit.rule.n}</span>）
-            </Callout>
-
-            <Panel title="日内涨幅达到 x% 时卖在 x，相对当日收盘（bp）" hint={<span className="font-mono">{data.takeprofit.as_of}</span>} flush>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[11px]">
-                  <thead>
-                    <tr className="border-b border-border text-[10px] uppercase tracking-wider text-secondary">
-                      <th className="py-2 pl-3 text-left font-normal">状态</th>
-                      {data.takeprofit.grid.map(g => (
-                        <th key={g.x} className="px-2 py-2 text-right font-normal">{(g.x * 100).toFixed(0)}%</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(['uptrend', 'top_forming', 'bottom_forming', 'downtrend'] as const).map(k => (
-                      <tr key={k} className="border-b border-border/60">
-                        <td className="py-1.5 pl-3 pr-2">
-                          <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
-                        </td>
-                        {data.takeprofit.grid.map(g => {
-                          const v = g[k] as number
-                          return (
-                            <td key={g.x} className={cn('px-2 py-1.5 text-right font-mono tabular-nums', tone(v))}>
-                              {v > 0 ? '+' : ''}{v.toFixed(1)}
-                            </td>
-                          )
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="border-t border-border px-3 py-2 text-[10px] text-secondary">
-                {data.takeprofit.universe}，扣双边 {data.takeprofit.cost_bp}bp。{data.takeprofit.caveat}。
-              </div>
-            </Panel>
-
-            <SectionHeading title="口径与局限" />
-            <ul className="space-y-1.5 text-[11px] text-secondary">
-              {data.caveats.map((c, i) => (
-                <li key={i} className="flex gap-2"><Info className="mt-0.5 h-3 w-3 shrink-0" />{c}</li>
-              ))}
-              <li className="flex gap-2">
-                <Info className="mt-0.5 h-3 w-3 shrink-0" />
-                覆盖：分类 {data.coverage.classified} 只 → 拉到日K {data.coverage.fetched} 只 →
-                可判状态 {data.coverage.computed} 只；{data.coverage.insufficient} 只上市不足 500 个交易日。
-                已剔除债/货币/现金理财/跨境/商品，以及红利与银行风格。
-              </li>
-            </ul>
-          </div>
-        )}
-
-        {tab === 'grid' && <GridDipView data={grid.data} loading={grid.isLoading} />}
-
-        {tab === 'rules' && <GridRulesView data={grid.data} loading={grid.isLoading} />}
-      </div>
-
-      <StockPreviewDialog
-        symbol={preview?.symbol ?? null}
-        name={preview?.name}
-        onClose={() => setPreview(null)}
-      />
-    </PageFrame>
   )
 }

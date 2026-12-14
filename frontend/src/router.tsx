@@ -32,8 +32,8 @@ const Decision = lazy(() => import('./pages/Decision').then(m => ({ default: m.D
 // 筹码久期是独立研究线（理论稿，未验证），不并进「事件低吸」图书馆：两者的对象与读者都不同。
 const ChipTheory = lazy(() => import('./pages/chip/ChipTheory').then(m => ({ default: m.ChipTheory })))
 const EtfIntraday = lazy(() => import('./pages/EtfIntraday').then(m => ({ default: m.EtfIntraday })))
-// 2026-12-12 新增 /etf-lifecycle（全市场股票型 ETF 的阶段位置 + 五态止盈实测）。
-const EtfLifecycle = lazy(() => import('./pages/EtfLifecycle').then(m => ({ default: m.EtfLifecycle })))
+// 2026-12-14 融合：/etf-lifecycle 整页并入 /lifecycle（判定/截面/证据/执行 四 tab），
+// 旧路径只做重定向并保留 hash；视图组件迁至 pages/lifecycle/etfViews.tsx。
 const AiQa = lazy(() => import('./pages/AiQa').then(m => ({ default: m.AiQa })))
 const Dev = lazy(() => import('./pages/Dev').then(m => ({ default: m.Dev })))
 // Onboarding 只在首次使用时进入, Auth 只在登录页用到 — 均改按需加载
@@ -91,6 +91,13 @@ function LegacyHandbookRedirect() {
   // 2026-12-03：/handbook 与 /library 已归档，全部旧锚点统一落到决策台。
   // 2026-12-04：口径页改名「数据」，理论类锚点落 #data。
   return <Navigate to={`/etf-intraday${DAILY_HASHES.has(h) || !h ? '#today' : '#data'}`} replace />
+}
+
+// 2026-12-14 融合：/etf-lifecycle → /lifecycle，旧 hash（bottom/all/proof/grid/rules）
+// 由 /lifecycle 的 viewFromHash 映射到新 tab，原样透传。
+function LegacyEtfLifecycleRedirect() {
+  const hash = window.location.hash
+  return <Navigate to={`/lifecycle${hash}`} replace />
 }
 
 // 旧链接兼容: 挖掘已并入因子页 (/factors?tab=mining), 保留 run/candidate 等参数重定向
@@ -181,7 +188,7 @@ export const router = createBrowserRouter([
     { path: 'library', element: <Navigate to="/etf-intraday#data" replace /> },
     { path: 'chip', element: <ChipTheory /> },
     { path: 'etf-intraday', element: <EtfIntraday /> },
-    { path: 'etf-lifecycle', element: <EtfLifecycle /> },
+    { path: 'etf-lifecycle', element: <LegacyEtfLifecycleRedirect /> },
     { path: 'ai-qa', element: <AiQa /> },
     { path: 'long-strategy', element: <LegacyHandbookRedirect /> },
     { path: 'structural-edge', element: <LegacyHandbookRedirect /> },

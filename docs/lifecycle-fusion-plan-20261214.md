@@ -156,6 +156,20 @@
 
 ## 6 实施步骤（两步各自可独立交付）
 
+### 第二步落地记录（2026-12-14 上午，路由融合已完成）
+
+| 项 | 改动 |
+|---|---|
+| 视图组件库 | `pages/EtfLifecycle.tsx` → `pages/lifecycle/etfViews.tsx`（mv 保留历史）：页面壳删除，`EtfCarriersView`（旧距底部+状态全景合体，一个 Segmented 三密度：折叠/全部标的/观察池）、`EtfTakeProfitEvidence`（旧止盈证据）、`TakeProfitCallout`（旧首屏止盈结论，D6）、`GridDipView`/`GridRulesView`（旧网格+规则）全部导出；组件只收 props 不发请求，与「API 不合并」一致 |
+| Lifecycle.tsx | Tabs 三值→四值（判定/截面/证据/执行），hash 驱动 + `viewFromHash` 兼容旧 5 个 hash；`sseQ`（board 链上证@25% 专取，上证状态唯一前端来源 D5 落地）、`etfQ`（ETF 快照）、`gridQ`（执行 tab 按需）；判定 tab 接 `TakeProfitCallout`（tpSlot 进 VerdictPanel hero 之后）；截面 tab = EtfCarriersView + StocksView（个股广度整体并入）；证据 tab 尾部接 `EtfTakeProfitEvidence`；执行 tab = GridDipView + `#rules` 锚点 + GridRulesView；宽度按 tab 切（full/wide）；刷新按钮 invalidate 三链；页脚口径句更新（ETF 份额与止盈实测改指本页截面/证据节） |
+| D5 收尾 | ETF 快照的 `market.sse` 不再被任何组件渲染；截面 IndexCell 的上证卡从 `sseBoard`（board 链 payload 的 state+current+as_of）构造；两链 as_of 不一致的告警移入截面视图，文案自注数据来源 |
+| 路由 | `/etf-lifecycle` → `LegacyEtfLifecycleRedirect`（保留 hash 透传 `/lifecycle`）；lazy import 删除 |
+| 导航 | `navOrder.ts` 三处清单删 `/etf-lifecycle`（CORE_NAV_PATHS/CORE_NAV_LABELS/DEFAULT_NAV_PATHS）；`Layout.tsx` 图标表、`MenuSettings.tsx` 归属表同步；`navOrder.test.ts` 长度断言 25→24 |
+| 降级修正 | 融合中把平铺/观察池误塞进 `groups.length>0` 分支——违反折叠方案 §5「缺 groups 降级为平铺」。已修：密度 Segmented 始终渲染，groups 缺失只影响折叠模式（显示提示，切「全部标的」/「观察池」不受影响） |
+| 测试 | `EtfLifecycle.test.tsx` → `lifecycle/etfViews.test.tsx`：从页面级（mock api + QueryClient）迁到组件级（直接 mount 收 props 的组件，无需 mock API），原 13 条断言语义全部保留（选择器适配新挂载点），新增止盈允许/证据/降级/一致静默 5 条；分布卡与观察池同屏后过滤断言限定到观察池表格区域 |
+
+验证：`tsc -b` 通过；`vitest run` 全量 **826/827**（唯一失败为既有已知红线 EtfIntraday「未投」，与本次无关）；`vite build` 通过。
+
 ### 第一步：还债与口径收敛（不动路由，半天）
 
 1. B5 修重复空态行；B6 改 `st.label` + items 徽章补 stale 标记（`EtfLifecycle.tsx` 状态徽章旁 `Badge tone="warn" variant="soft">过期`）。

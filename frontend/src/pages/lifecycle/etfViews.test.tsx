@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
 /**
- * ETF 生命周期页的结构测试 —— 只钉住五件容易回退的事：
- *   1) 表格默认按流动性 ≥5000 万过滤（交易视图），切「全部」才见全集；
- *      红利/银行/现金理财的剔除仍在产出脚本里，页面不做结构过滤；
- *   2) 当前不是「上行」时，判定条必须说「今天不该止盈」；
- *   3) 点行是「选中」而不是弹窗：右侧卡出位置读数与前十大重仓；
- *   4) 重仓股是第二个可点对象，点它打开的是个股（symbol 是股票代码）。
- * 数据用构造 payload，不读 data/ 下的真实产物。
+ * 生命周期融合页 · ETF 视图组件的结构测试（2026-12-14 融合后从页面级迁到组件级）。
+ *
+ * 组件只收 props、不发请求，所以测试直接 mount 组件 + 构造 payload，不需要 mock API。
+ * 只钉住几件容易回退的事：
+ *   1) 观察池默认按流动性 ≥5000 万过滤、按成交额降序；距低点不进默认排序；
+ *   2) stale 契约的显示面：label 用后端改写后的「区间」，徽章旁标「过期」；
+ *   3) 点行是「选中」而不是弹窗；重仓股是第二个可点对象，打开的是个股；
+ *   4) 上证状态读 board 链（sseBoard），两链数据日不一致时显式告警；
+ *   5) 止盈结论与证据的收益数字全部来自 payload，不写死；
+ *   6) 网格读数与规则手册的读数来自 payload。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { EtfLifecycle } from './EtfLifecycle'
+import {
+  EtfCarriersView, EtfTakeProfitEvidence, GridDipView, GridRulesView, TakeProfitCallout,
+} from './etfViews'
 import type { EtfGridDipPayload, EtfGridPlan, EtfLifecycleItem, EtfLifecyclePayload, LifecyclePayload } from '@/lib/api'
 
 function item(
@@ -95,6 +99,13 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
   }
 }
 
+/** board 链的上证@25% payload（EtfCarriersView 的 sseBoard / TakeProfitCallout 的来源）。 */
+const lifecycleFixture = (asOf = '2026-12-11') => ({
+  as_of: asOf,
+  state: { state: 'top_forming', state_label: '顶部形成', since: '2026-07-17', age_days: 99 },
+  current: { gain_from_low: 0.044, drawdown: -0.145 },
+}) as unknown as LifecyclePayload
+
 function gridPlan(close: number): EtfGridPlan {
   return {
     tiers: [-0.02, -0.04, -0.06, -0.08].map((lvl, i) => ({
@@ -154,41 +165,38 @@ function gridPayload(): EtfGridDipPayload {
   }
 }
 
-let mockPayload: EtfLifecyclePayload | null = payload()
-let mockGrid: EtfGridDipPayload | null = gridPayload()
-/** 跨链 as_of 检查用的 /lifecycle 面板 payload：只用到 as_of，其余字段与页面无关。 */
-const lifecycleFixture = () => ({ as_of: '2026-12-11' }) as LifecyclePayload
-let mockLifecycle: LifecyclePayload | null = lifecycleFixture()
-vi.mock('@/lib/api', () => ({
-  api: {
-    etfLifecycle: async () => mockPayload ?? payload(),
-    etfGridDip: async () => mockGrid ?? gridPayload(),
-    lifecycle: async () => mockLifecycle ?? lifecycleFixture(),
-  },
-}))
-
 // 详情弹窗是 lazy + echarts 重链，测试里换成可观察的替身，只验证「点了谁」。
 vi.mock('@/components/StockPreviewDialog', () => ({
   StockPreviewDialog: ({ symbol, name }: { symbol: string | null; name?: string }) =>
     symbol ? <div data-testid="preview" data-symbol={symbol}>{name}</div> : null,
 }))
 
-async function openAllTab() {
-  const tab = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '状态全景') as HTMLElement
-  expect(tab).toBeTruthy()
-  await act(async () => { tab.click() })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-}
-
 let host: HTMLDivElement
 let root: Root
 
-async function render() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  await act(async () => {
-    root.render(<QueryClientProvider client={client}><EtfLifecycle /></QueryClientProvider>)
-  })
+async function mountView(ui: React.ReactNode) {
+  await act(async () => { root.render(ui) })
   await act(async () => { await Promise.resolve() })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+}
+
+/** 载体截面默认落在「按主题折叠」；观察池相关测试先切到「观察池」密度。 */
+async function mountCarriers(over: Partial<Parameters<typeof EtfCarriersView>[0]> = {}) {
+  await mountView(
+    <EtfCarriersView
+      etf={payload()}
+      etfLoading={false}
+      etfError={null}
+      sseBoard={lifecycleFixture()}
+      {...over}
+    />,
+  )
+}
+
+async function clickButton(text: string) {
+  const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)
+  expect(btn, `按钮「${text}」应存在`).toBeTruthy()
+  await act(async () => { (btn as HTMLElement).click() })
   await act(async () => { await new Promise(r => setTimeout(r, 0)) })
 }
 
@@ -201,55 +209,78 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
-  mockPayload = payload()
-  mockGrid = gridPayload()
-  mockLifecycle = lifecycleFixture()
 })
 
-it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', async () => {
-  await render()
+it('观察池默认按成交额 ≥5000万 过滤，切「全部」才见全集；stale 显示「区间 + 过期」', async () => {
+  await mountCarriers()
+  await clickButton('观察池')
+  // 融合后分布卡与观察池同屏，过滤断言只看观察池的表格区域（有「超大盘」列头的那张表）
+  const poolTable = () =>
+    Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable(), '观察池表格应存在').toBeTruthy()
   // VRETF银华 900 万 < 5000 万：默认不可见
-  expect(host.textContent).not.toContain('VRETF银华')
-  expect(host.querySelectorAll('tbody tr').length).toBe(2)
-  expect(host.textContent).toContain('有色金属')
-  expect(host.textContent).toContain('2.80亿')
+  expect(poolTable().textContent).not.toContain('VRETF银华')
+  expect(poolTable().querySelectorAll('tbody tr').length).toBe(2)
+  expect(poolTable().textContent).toContain('有色金属')
+  expect(poolTable().textContent).toContain('2.80亿')
   // stale 契约的显示面：label 用后端改写后的「区间」（不是原态「底部形成」），徽章旁标「过期」
-  expect(host.textContent).toContain('过期')
-  expect(host.textContent).toContain('区间')
+  expect(poolTable().textContent).toContain('过期')
+  expect(poolTable().textContent).toContain('区间')
   const all = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '全部' && b.closest('th') === null)
   await act(async () => { (all as HTMLElement).click() })
-  expect(host.textContent).toContain('VRETF银华')
-  expect(host.querySelectorAll('tbody tr').length).toBe(3)
+  expect(poolTable().textContent).toContain('VRETF银华')
+  expect(poolTable().querySelectorAll('tbody tr').length).toBe(3)
 })
 
 it('超大盘列渲染 60 日超额与截面百分位', async () => {
-  await render()
+  await mountCarriers()
+  await clickButton('观察池')
   expect(host.textContent).toContain('超大盘')
   // 512400 fixture：rs_pct 0.5 → #50；159786 被流动性过滤，看不到它的 -12%
   expect(host.textContent).toContain('#50')
   expect(host.textContent).not.toContain('#5\n')
 })
 
-it('当前不是上行时，判定条说「今天不该止盈」', async () => {
-  await render()
+it('当前不是上行时，止盈结论说「今天不该止盈」（数字来自 payload，不写死）', async () => {
+  await mountView(
+    <TakeProfitCallout
+      sseState="top_forming"
+      sseLabel="顶部形成"
+      rule={payload().takeprofit.rule}
+    />,
+  )
   expect(host.textContent).toContain('今天不该止盈')
+  expect(host.textContent).toContain('顶部形成')
+  expect(host.textContent).toContain('6%')
   expect(host.textContent).not.toContain('今天允许止盈')
-  // 两条产出链数据日一致时，不出现跨链告警（默认 fixture 对齐）
-  expect(host.textContent).not.toContain('两条产出链数据日不一致')
 })
 
-it('上证状态跨链 as_of 不一致时显式告警，而不是让两页各说各话', async () => {
-  mockLifecycle = { as_of: '2026-12-10' } as LifecyclePayload
-  await render()
-  expect(host.textContent).toContain('两条产出链数据日不一致')
+it('上证处于规则状态时，止盈结论说「今天允许止盈」（bp/t 来自 payload）', async () => {
+  await mountView(
+    <TakeProfitCallout sseState="uptrend" sseLabel="上行" rule={payload().takeprofit.rule} />,
+  )
+  expect(host.textContent).toContain('今天允许止盈')
+  expect(host.textContent).toContain('+75.5bp/次')
+  expect(host.textContent).toContain('t=2.77')
+})
+
+it('上证状态跨链数据日不一致时显式告警，而不是让两个数字各说各话', async () => {
+  await mountCarriers({ sseBoard: lifecycleFixture('2026-12-10') })
+  expect(host.textContent).toContain('指数层与 ETF 层数据日不一致')
   expect(host.textContent).toContain('2026-12-10')
   expect(host.textContent).toContain('2026-12-11')
-  // IndexCell 显示本链数据日
+  // IndexCell 显示 board 链数据日
   expect(host.textContent).toContain('数据日 2026-12-11')
 })
 
+it('两链数据日一致时不出现告警', async () => {
+  await mountCarriers()
+  expect(host.textContent).not.toContain('指数层与 ETF 层数据日不一致')
+})
+
 it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接弹窗', async () => {
-  await render()
+  await mountCarriers()
+  await clickButton('观察池')
   const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('512400'))
   expect(row).toBeTruthy()
   await act(async () => { (row as HTMLElement).click() })
@@ -261,7 +292,8 @@ it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接�
 })
 
 it('观察池默认按成交额降序，点击表头翻转；距低点不进默认排序', async () => {
-  await render()
+  await mountCarriers()
+  await clickButton('观察池')
   const head = Array.from(host.querySelectorAll('thead button')).find(b => b.textContent?.includes('成交额'))
   expect(head).toBeTruthy()
   const firstSymbol = () => host.querySelector('tbody tr td')?.textContent ?? ''
@@ -273,7 +305,8 @@ it('观察池默认按成交额降序，点击表头翻转；距低点不进默�
 })
 
 it('重仓股可点，打开的是个股 symbol', async () => {
-  await render()
+  await mountCarriers()
+  await clickButton('观察池')
   const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('512400'))
   await act(async () => { (row as HTMLElement).click() })
   const stock = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('紫金矿业'))
@@ -282,13 +315,57 @@ it('重仓股可点，打开的是个股 symbol', async () => {
   expect(host.querySelector('[data-testid="preview"]')?.getAttribute('data-symbol')).toBe('601899.SH')
 })
 
+it('折叠视图：一组一壳，默认展开首组，收起后成员消失，组外标的单列', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  // 默认就在折叠密度
+  expect(host.textContent).toContain('ETF 载体截面')
+
+  // 组行：主题 + 只数；同态（覆盖 100%）只写态名不写计数
+  const groupRow = Array.from(host.querySelectorAll('tbody tr'))
+    .find(r => r.textContent?.includes('沪深300') && r.textContent?.includes('2'))
+  expect(groupRow).toBeTruthy()
+  expect(groupRow!.textContent).not.toContain('顶部形成 2')
+
+  // 默认展开首组 → 两只成员都在；份额条按组内最大归一
+  expect(host.textContent).toContain('510300.SH')
+  expect(host.textContent).toContain('510310.SH')
+
+  // 收起：成员消失，但「单只主题」里的 4 只不受影响
+  await act(async () => { (groupRow as HTMLElement).click() })
+  expect(host.textContent).not.toContain('510310.SH')
+  expect(host.textContent).toContain('单只主题')
+  expect(host.textContent).toContain('VRETF银华')
+})
+
+it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
+  await mountCarriers()
+  expect(host.textContent).toContain('五态分布')
+  expect(host.textContent).toContain('还没有主题分组')
+})
+
+it('全部标的平铺：按成交额降序，距低点不进默认排序', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  await clickButton('全部标的')
+
+  const first = host.querySelector('tbody tr td')?.textContent ?? ''
+  expect(first).toBe('512400.SH')   // 9 亿最大；不是距低点最近的 159786
+})
+
+it('止盈证据：唯一可执行的一条与 bp 表都在，数字来自 payload', async () => {
+  await mountView(<EtfTakeProfitEvidence data={payload()} />)
+  expect(host.textContent).toContain('执行证据')
+  expect(host.textContent).toContain('唯一可执行的一条：上行 + 6%')
+  expect(host.textContent).toContain('+75.5')
+  expect(host.textContent).toContain('条件期望，不是收益承诺')
+})
+
+it('止盈证据缺快照时降级为提示', async () => {
+  await mountView(<EtfTakeProfitEvidence data={undefined} />)
+  expect(host.textContent).toContain('止盈证据缺 ETF 快照')
+})
+
 it('日内网格：默认只列份额为正，四档与实测命中率可见', async () => {
-  await render()
-  const tabBtn = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '日内网格') as HTMLElement
-  expect(tabBtn).toBeTruthy()
-  await act(async () => { tabBtn.click() })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  await mountView(<GridDipView data={gridPayload()} loading={false} />)
 
   // 统计：n=1270、命中 45.9%、单次期望 +0.57%
   expect(host.textContent).toContain('1270')
@@ -309,20 +386,13 @@ it('日内网格：默认只列份额为正，四档与实测命中率可见', a
   expect(host.textContent).toContain('芯片ETF华夏')
   expect(host.textContent).not.toContain('地产ETF华宝')
 
-  const all = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '全部' && b.closest('th') === null) as HTMLElement
-  await act(async () => { all.click() })
+  await clickButton('全部')
   expect(host.textContent).toContain('地产ETF华宝')
   expect(host.textContent).toContain('样本不足')
 })
 
-it('规则页：一分钟版、四道门槛、最坏损失与失效判据都在', async () => {
-  await render()
-  const tabBtn = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '规则') as HTMLElement
-  expect(tabBtn).toBeTruthy()
-  await act(async () => { tabBtn.click() })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+it('规则手册：一分钟版、四道门槛、最坏损失与失效判据都在', async () => {
+  await mountView(<GridRulesView data={gridPayload()} loading={false} />)
 
   expect(host.textContent).toContain('一分钟版')
   expect(host.textContent).toContain('选标的：四道门槛')
@@ -331,68 +401,17 @@ it('规则页：一分钟版、四道门槛、最坏损失与失效判据都在'
   expect(host.textContent).toContain('时段门')
   expect(host.textContent).toContain('单标的最坏损失：净值 −1.6%')
   expect(host.textContent).toContain('失效判据')
-  // 读数来自 API，不是写死的
+  // 读数来自 payload，不是写死的
   expect(host.textContent).toContain('1270')
-})
-
-it('折叠视图：一组一壳，默认展开首组，收起后成员消失，组外标的单列', async () => {
-  mockPayload = payload({ items: ITEMS_FOLDED, groups: groupsPayload() })
-  await render()
-  await openAllTab()
-
-  // 组行：主题 + 只数；同态（覆盖 100%）只写态名不写计数
-  expect(host.textContent).toContain('同一指数的多个壳')
-  const groupRow = Array.from(host.querySelectorAll('tbody tr'))
-    .find(r => r.textContent?.includes('沪深300') && r.textContent?.includes('2'))
-  expect(groupRow).toBeTruthy()
-  expect(groupRow!.textContent).not.toContain('顶部形成 2')
-
-  // 默认展开首组 → 两只成员都在；份额条按组内最大归一
-  expect(host.textContent).toContain('510300.SH')
-  expect(host.textContent).toContain('510310.SH')
-
-  // 收起：成员消失，但「单只主题」里的 4 只不受影响
-  await act(async () => { (groupRow as HTMLElement).click() })
-  expect(host.textContent).not.toContain('510310.SH')
-  expect(host.textContent).toContain('单只主题')
-  expect(host.textContent).toContain('VRETF银华')
-})
-
-it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
-  await render()
-  await openAllTab()
-  expect(host.textContent).toContain('五态分布')
-  expect(host.textContent).toContain('还没有主题分组')
-})
-
-it('状态全景平铺：按成交额降序，距低点不进默认排序', async () => {
-  mockPayload = payload({ items: ITEMS_FOLDED, groups: groupsPayload() })
-  await render()
-  await openAllTab()
-
-  const flat = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '全部标的') as HTMLElement
-  expect(flat).toBeTruthy()
-  await act(async () => { flat.click() })
-
-  const first = host.querySelector('tbody tr td')?.textContent ?? ''
-  expect(first).toBe('512400.SH')   // 9 亿最大；不是距低点最近的 159786
 })
 
 it('网格加分项：日内池标的带标记，且不改变入池条件', async () => {
   // 地产份额为负（默认被「份额为正」筛掉），但它在日内池里 → 只该被提前，不该被放宽准入
   const g = gridPayload()
   g.watch[1].intraday = { industry: '地产', verdict: '核心', boost: true }
-  mockGrid = g
-  await render()
+  await mountView(<GridDipView data={g} loading={false} />)
 
-  const tabBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '日内网格') as HTMLElement
-  await act(async () => { tabBtn.click() })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-
-  const all = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '全部' && b.closest('th') === null) as HTMLElement
-  await act(async () => { all.click() })
+  await clickButton('全部')
 
   // 排序由产出脚本负责（payload 的 watch 顺序），页面不重排——这里只钉「标记 + 计数」
   expect(host.textContent).toContain('日内池加分 1')
@@ -400,8 +419,6 @@ it('网格加分项：日内池标的带标记，且不改变入池条件', asyn
     .find(r => r.textContent?.includes('地产ETF华宝'))
   expect(boosted?.textContent).toContain('日内')
   // 准入没变：两只都还在（份额为负的那只没有因为加分被放进「份额为正」视图）
-  const pos = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent === '份额为正' && b.closest('th') === null) as HTMLElement
-  await act(async () => { pos.click() })
+  await clickButton('份额为正')
   expect(host.textContent).not.toContain('地产ETF华宝')
 })
