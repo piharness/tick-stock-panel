@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EtfLifecycle } from './EtfLifecycle'
-import type { EtfGridDipPayload, EtfGridPlan, EtfLifecycleItem, EtfLifecyclePayload } from '@/lib/api'
+import type { EtfGridDipPayload, EtfGridPlan, EtfLifecycleItem, EtfLifecyclePayload, LifecyclePayload } from '@/lib/api'
 
 function item(
   symbol: string, name: string, dist: number, state = 'bottom_forming',
@@ -76,8 +76,8 @@ function payload(over: Partial<EtfLifecyclePayload> = {}): EtfLifecyclePayload {
     generated_at: '2026-12-12T23:00:00',
     coverage: { classified: 1361, fetched: 1208, computed: 4, insufficient: 517 },
     market: {
-      sse: { symbol: '000001.SH', available: true, state: 'top_forming', label: '顶部形成', since: '2026-07-17', age_days: 99 },
-      nonferrous: { symbol: '000819.SH', available: true, state: 'bottom_forming', label: '底部形成', since: '2026-12-01', age_days: 8 },
+      sse: { symbol: '000001.SH', available: true, state: 'top_forming', label: '顶部形成', since: '2026-07-17', age_days: 99, as_of: '2026-12-11' },
+      nonferrous: { symbol: '000819.SH', available: true, state: 'bottom_forming', label: '底部形成', since: '2026-12-01', age_days: 8, as_of: '2026-12-11' },
     },
     distribution: { bottom_forming: 3, downtrend: 0, range: 0, top_forming: 1, uptrend: 0 },
     states: { bottom_forming: '底部形成', downtrend: '下行', range: '区间', top_forming: '顶部形成', uptrend: '上行' },
@@ -156,10 +156,14 @@ function gridPayload(): EtfGridDipPayload {
 
 let mockPayload: EtfLifecyclePayload | null = payload()
 let mockGrid: EtfGridDipPayload | null = gridPayload()
+/** 跨链 as_of 检查用的 /lifecycle 面板 payload：只用到 as_of，其余字段与页面无关。 */
+const lifecycleFixture = () => ({ as_of: '2026-12-11' }) as LifecyclePayload
+let mockLifecycle: LifecyclePayload | null = lifecycleFixture()
 vi.mock('@/lib/api', () => ({
   api: {
     etfLifecycle: async () => mockPayload ?? payload(),
     etfGridDip: async () => mockGrid ?? gridPayload(),
+    lifecycle: async () => mockLifecycle ?? lifecycleFixture(),
   },
 }))
 
@@ -199,6 +203,7 @@ afterEach(() => {
   host.remove()
   mockPayload = payload()
   mockGrid = gridPayload()
+  mockLifecycle = lifecycleFixture()
 })
 
 it('表格默认按成交额 ≥5000万 过滤，切「全部」才见全集', async () => {
@@ -229,6 +234,18 @@ it('当前不是上行时，判定条说「今天不该止盈」', async () => {
   await render()
   expect(host.textContent).toContain('今天不该止盈')
   expect(host.textContent).not.toContain('今天允许止盈')
+  // 两条产出链数据日一致时，不出现跨链告警（默认 fixture 对齐）
+  expect(host.textContent).not.toContain('两条产出链数据日不一致')
+})
+
+it('上证状态跨链 as_of 不一致时显式告警，而不是让两页各说各话', async () => {
+  mockLifecycle = { as_of: '2026-12-10' } as LifecyclePayload
+  await render()
+  expect(host.textContent).toContain('两条产出链数据日不一致')
+  expect(host.textContent).toContain('2026-12-10')
+  expect(host.textContent).toContain('2026-12-11')
+  // IndexCell 显示本链数据日
+  expect(host.textContent).toContain('数据日 2026-12-11')
 })
 
 it('点行是选中：右侧卡出位置读数与前十大重仓，且不直接弹窗', async () => {

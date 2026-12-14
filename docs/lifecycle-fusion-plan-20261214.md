@@ -178,6 +178,16 @@
 
 验证：`tsc -b` 通过；`vitest run src/pages/EtfLifecycle.test.tsx` **12/12 通过**；`analysis/etf_lifecycle.py` 重跑成功（746 只、as_of=2026-12-11）。§5 的旧 hash 映射与 B2 行号经代码核实无误（`TAB_HASHES` 存在、hashchange 监听在）。
 
+### 补充落地（2026-12-14 上午，用户指令：B1 告警与 B3 文案提前）
+
+| 项 | 改动 | 形态判断 |
+|---|---|---|
+| B1（前半） | `etf_lifecycle.py::_index_state` 增加 `as_of`（本状态的指数数据日）；`api.ts` 的 `EtfLifecycleIndexState.as_of` 类型 + `lifecycle()` 支持 `quiet` 透传；ETF 页新增跨链检查 query（`api.lifecycle({symbol:'000001.SH', threshold:0.25, quiet:true})`），`IndexCell` 显示数据日，两链数据日不一致时显式 Callout 告警（「以数据日新的为准；两页融合后此告警消失」） | **过渡形态**：D5 的「上证状态唯一前端来源 = board」要在路由融合时才成立；融合前两页并存，自动比对 + 显式告警 + 告警自注生命周期，是当前形态下能做到的最诚实版本。两链用同一份 `index_history/{symbol}.parquet`，不一致只发生在「一条链重算了、另一条没重算」的窗口内。实测当前两链 as_of 均为 2026-12-11，告警正确静默 |
+| B1（后半，未做） | 判定页成为上证状态唯一来源，ETF 载体节不再重复渲染上证卡 | 留给路由融合（第二步），届时跨链 query 与告警一并删除 |
+| B3 | ETF 页「五态分布」lead 补三宇宙校准句（个股 ≈5500 各自跑五态 / ETF 本页 746 / 指数 1 个权重层投影，分母不同占比不可互比）；`Lifecycle.tsx` 判定页个股分布校准句补 ETF 层对偶（「ETF 载体层 746 只在 ETF 生命周期页」） | 补丁即完整（两页各自在自己的分布块旁边声明边界；融合后两句合为一处） |
+
+验证：`tsc -b` 通过；`vitest run src/pages/EtfLifecycle.test.tsx` **13/13 通过**（新增「跨链 as_of 不一致显式告警 + IndexCell 数据日」1 条）；`latest.json` 重跑带出 `as_of` 字段。
+
 ### 第二步：路由融合（一天）
 
 1. 新建 `frontend/src/pages/lifecycle/` 不必要——直接在 `Lifecycle.tsx` 里扩 Tabs（判定/截面/证据/执行），把 `EtfLifecycle.tsx` 的视图组件按 §2.2/§2.3/§2.4 搬入（组件名不改，import 路径改）。`EtfLifecycleGroups.tsx`、`etfLifecycleState.ts` 不动。

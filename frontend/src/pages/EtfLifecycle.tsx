@@ -117,6 +117,9 @@ function IndexCell({ label, s }: { label: string; s: EtfLifecycleIndexState }) {
       <div className="mt-1 font-mono text-[10px] tabular-nums text-secondary">
         距低点 {signed(s.dist_from_low)} · 回撤 {signed(s.drawdown)}
       </div>
+      {s.as_of && (
+        <div className="mt-0.5 font-mono text-[10px] tabular-nums text-secondary">数据日 {s.as_of}</div>
+      )}
     </div>
   )
 }
@@ -932,6 +935,16 @@ function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loading: b
 
 export function EtfLifecycle() {
   const q = useQuery({ queryKey: QK.etfLifecycle, queryFn: api.etfLifecycle, staleTime: 60_000 })
+  /** 跨链 as_of 对齐检查：/lifecycle 面板（board 链）与本页快照链各自独立重算上证状态，
+   *  新鲜度不同步时两页的「上证：顶部形成」会出现不同的 age_days——显式告警，
+   *  不让两个数字静默并存（两个真相）。两页融合后本 query 与告警一并删除。 */
+  const idxCheck = useQuery({
+    queryKey: ['etf-lifecycle', 'sse-asof-check'],
+    queryFn: () => api.lifecycle({ symbol: '000001.SH', threshold: 0.25, quiet: true }),
+    enabled: !!q.data?.market.sse.available,
+    retry: false,
+    staleTime: 60_000,
+  })
   const [tab, setTab] = useState<TabKey>(tabFromHash)
   const grid = useQuery({
     queryKey: ['etf-grid-dip'],
@@ -1025,6 +1038,10 @@ export function EtfLifecycle() {
 
   const sse = data?.market.sse
   const canTakeProfit = sse?.state === 'uptrend'
+  /** 跨链 as_of 对齐：board 链（/lifecycle 面板）与本页快照链的上证数据日 */
+  const sseAsOf = sse?.as_of ?? null
+  const boardAsOf = idxCheck.data?.as_of ?? null
+  const asOfMismatch = sseAsOf != null && boardAsOf != null && sseAsOf !== boardAsOf
   const dist = data?.distribution ?? {}
 
   if (q.isLoading) {
@@ -1092,6 +1109,13 @@ export function EtfLifecycle() {
               : `上证当前是「${sse?.label ?? '—'}」。只有在「上行」状态下、日内涨幅达到 6% 时止盈，
                  才在 2024–2026 的样本里稳定为正；其余档位一律为负。`}
           </Callout>
+          {asOfMismatch && (
+            <Callout tone="warn" title="上证状态两条产出链数据日不一致">
+              /lifecycle 面板（board 链）是 <span className="font-mono tabular-nums">{boardAsOf}</span>，
+              本页快照链是 <span className="font-mono tabular-nums">{sseAsOf}</span>
+              ——两链各自独立重算，先重算的先显示。以数据日新的为准；两页融合后此告警消失。
+            </Callout>
+          )}
         </div>
 
         {tab === 'bottom' && (
@@ -1133,7 +1157,10 @@ export function EtfLifecycle() {
           <div className="space-y-5">
             <SectionHeading
               title="五态分布"
-              lead={<>2026-11-27 / 11-30 两天内有 275 只被同一波反弹一起推进入「底部形成」，标签本身区分度低。</>}
+              lead={<>2026-11-27 / 11-30 两天内有 275 只被同一波反弹一起推进入「底部形成」，标签本身区分度低。
+                个股、ETF、指数是三个宇宙：同一个「底部形成」在个股（≈5500 只各自跑五态）、
+                ETF（本页 {items.length} 只）、指数（1 个，权重层的投影）里的分母不同，
+                占比不可互比——本页的分布只描述 ETF 载体层。</>}
             />
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {(['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend'] as const).map(k => {

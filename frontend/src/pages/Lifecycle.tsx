@@ -884,7 +884,9 @@ function VerdictPanel({ d, sig }: { d: LifecyclePayload; sig?: LifecycleSignals 
               return `一半以上的股票（${pct(curBf, 0)}）已进入底部形成——各自见底后反弹 ≥${Math.round((d.band_up ?? 0.1) * 100)}% 触发。` +
                 (peakAt != null ? `本页窗口内最多 ${pct(peakDn, 0)} 的股票同时在跌（${peakAt}）；` : '') +
                 (monthAgo != null ? `一个月前这个数字是 ${pct(monthAgo, 0)}。` : '') +
-                `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。`
+                `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。` +
+                `个股、ETF、指数是三个宇宙——同一个「底部形成」在三者里的分母不同（本页 ≈${d.stock_state!.n.toLocaleString()} 只个股、` +
+                `ETF 载体层 746 只在 ETF 生命周期页），占比不可互比。`
             })()}
           </p>
         </div>

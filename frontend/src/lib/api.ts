@@ -5843,7 +5843,7 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
-  lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number }) => {
+  lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number; quiet?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.symbol) p.set('symbol', opts.symbol)
     // 对照指数必须显式传：后端默认 peer 是 000905.SH，与页面默认主指数相同，
@@ -5851,7 +5851,7 @@ export const api = {
     if (opts?.peer) p.set('peer', opts.peer)
     if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
     const qs = p.toString()
-    return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`)
+    return request<LifecyclePayload>(`/api/lifecycle${qs ? `?${qs}` : ''}`, { quiet: opts?.quiet ?? false })
   },
   /** 个股明细：谱的分段 × 行业 × 个股（约 1MB，进「个股」视图才拉）。 */
   lifecycleStocks: () => request<LifecycleStocksDetail>('/api/lifecycle/stocks', { quiet: true }),
@@ -8967,6 +8967,8 @@ export interface EtfLifecycleIndexState {
   label?: string
   since?: string | null
   age_days?: number | null
+  /** 本状态的指数数据日（产出链自己的新鲜度；与 /lifecycle 面板独立） */
+  as_of?: string | null
   last?: number
   dist_from_low?: number | null
   drawdown?: number | null

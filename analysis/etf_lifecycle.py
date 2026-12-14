@@ -125,6 +125,9 @@ def _index_state(symbol: str, fallback_frame: pl.DataFrame | None = None) -> dic
         "label": st.label,
         "since": st.since,
         "age_days": st.age_days,
+        # 本状态的指数数据日：与 /lifecycle 面板（board 链）是两条独立产出链，
+        # 新鲜度各自滚动，页面前端用它做跨链 as_of 对齐告警。
+        "as_of": lc.dates[-1],
         "last": round(now, 3),
         "dist_from_low": round(now / st.run_low - 1, 4) if st.run_low else None,
         "drawdown": round(now / st.run_high - 1, 4) if st.run_high else None,
