@@ -66,3 +66,55 @@ export function groupParams(params: StrategyParamDef[]): ParamGroup[] {
   }
   return groups
 }
+
+export interface SavedStrategyBacktestConfig {
+  assetType?: string
+  selectedStrategy?: string | null
+  strategyConfigSignature?: string
+  params?: Record<string, any> | null
+  overrides?: Record<string, any> | null
+}
+
+export interface PendingCandidateConfig {
+  strategyId: string | null
+  assetType?: string | null
+  params?: Record<string, any> | null
+  overrides?: Record<string, any> | null
+}
+
+export type StrategyDetailInitAction = 'apply-candidate' | 'restore-saved' | 'reset-default'
+
+/**
+ * 策略详情到达时决定 params/overrides 的初始化来源。
+ *
+ * 优先级: 候选回填 > 上次运行恢复 > 策略默认值。候选回填必须最先判定,
+ * 否则从其他策略「载入复测」候选时, detail effect 会用新策略默认值覆盖刚回填的
+ * 候选 params/overrides; 手动切换策略(无 pending 候选)时仍按原逻辑恢复/重置默认。
+ */
+export function resolveStrategyDetailInit(input: {
+  assetType: string
+  detailId: string
+  configSignature: string
+  saved?: SavedStrategyBacktestConfig | null
+  pendingCandidate?: PendingCandidateConfig | null
+}): StrategyDetailInitAction {
+  const pending = input.pendingCandidate
+  if (
+    pending
+    && pending.strategyId === input.detailId
+    && (!pending.assetType || pending.assetType === input.assetType)
+  ) {
+    return 'apply-candidate'
+  }
+  const saved = input.saved
+  if (
+    saved
+    && saved.assetType === input.assetType
+    && saved.selectedStrategy === input.detailId
+    && saved.strategyConfigSignature === input.configSignature
+    && (saved.params || saved.overrides)
+  ) {
+    return 'restore-saved'
+  }
+  return 'reset-default'
+}

@@ -538,26 +538,50 @@ def build_market_overview(
     strong_up = sum(1 for v in pct_values if v >= 0.03)
     strong_down = sum(1 for v in pct_values if v <= -0.03)
 
-    limit_up = sum(1 for r in rows if bool(r.get("signal_limit_up")) or (_finite(r.get("consecutive_limit_ups")) or 0) > 0)
-    broken = sum(1 for r in rows if bool(r.get("signal_broken_limit_up")))
-    limit_down = sum(1 for r in rows if bool(r.get("signal_limit_down")))
-    max_boards = max([int(_finite(r.get("consecutive_limit_ups")) or 0) for r in rows], default=0)
-
-    # 五档 sealed 修正: 假涨停/假跌停不计入(需 Pro+ depth5.batch 能力)
+    # 五档 sealed 修正: 假涨停/假跌停不计入(需 Pro+ depth5.batch 能力)。
+    # 判据与 limit-ladder 相同: get_sealed_map(as_of, is_down=False) 中
+    # sealed is False 即假涨停(涨停价上卖一有量)。sealed_ready 为假(无五档/
+    # 历史未定版)时不做任何剔除, 保持原口径, 前端据 sealed_ready 显示"未修正"。
     sealed_ready = False
-    fake_up = 0
+    fake_up_symbols: set[str] = set()
     fake_down = 0
     if depth_service:
         up_map = depth_service.get_sealed_map(as_of, is_down=False)
         down_map = depth_service.get_sealed_map(as_of, is_down=True)
         sealed_ready = bool(up_map or down_map) and depth_service.is_sealed_ready(as_of)
-        if up_map:
-            fake_up = sum(1 for v in up_map.values() if v.get("sealed") is False)
-        if down_map:
+        if sealed_ready:
+            fake_up_symbols = {
+                str(sym) for sym, v in up_map.items() if v.get("sealed") is False
+            }
             fake_down = sum(1 for v in down_map.values() if v.get("sealed") is False)
-    if sealed_ready:
-        limit_up = max(0, limit_up - fake_up)
+
+    def _is_limit_up_row(row: dict) -> bool:
+        return (
+            bool(row.get("signal_limit_up"))
+            or (_finite(row.get("consecutive_limit_ups")) or 0) > 0
+        )
+
+    def _excluded_fake_up(row: dict) -> bool:
+        # 同一份假涨停集合必须同时作用于 limit_up / tiers / max_boards / tier2_count,
+        # 否则看板会出现「涨停 41 但梯队合计 42」(审计 2026-12-15 P1)。
+        return bool(fake_up_symbols) and str(row.get("symbol") or "") in fake_up_symbols
+
+    limit_up_raw = sum(1 for r in rows if _is_limit_up_row(r))
+    limit_up = sum(1 for r in rows if _is_limit_up_row(r) and not _excluded_fake_up(r))
+    # 实际被剔除的假涨停数(仅 sealed_ready 时非 0); limit_up + fake_up == limit_up_raw
+    fake_up = max(0, limit_up_raw - limit_up)
+    broken = sum(1 for r in rows if bool(r.get("signal_broken_limit_up")))
+    limit_down = sum(1 for r in rows if bool(r.get("signal_limit_down")))
+    if sealed_ready and fake_down:
         limit_down = max(0, limit_down - fake_down)
+    max_boards = max(
+        [
+            int(_finite(r.get("consecutive_limit_ups")) or 0)
+            for r in rows
+            if not _excluded_fake_up(r)
+        ],
+        default=0,
+    )
 
     seal_rate = limit_up / (limit_up + broken) * 100 if (limit_up + broken) > 0 else 0
 
@@ -594,6 +618,10 @@ def build_market_overview(
     tiers_map: dict[int, int] = {}
     tiers_stocks: dict[int, list] = {}
     for r in rows:
+        # 假涨停不计入梯队(含股票名单), 与上方 limit_up/max_boards 同一过滤集合,
+        # 保证 sum(tiers.count) == limit_up(无五档数据时 fake_up_symbols 为空)。
+        if _excluded_fake_up(r):
+            continue
         n = int(_finite(r.get("consecutive_limit_ups")) or 0)
         if n > 0:
             tiers_map[n] = tiers_map.get(n, 0) + 1

@@ -530,7 +530,7 @@ def _fmt_snapshot_block(snap: dict, label: str) -> str:
     if not snap:
         return f"### {label}\n(当时的结构化读数未留存，只能依据上面的原文与摘要)"
     idx = "、".join(
-        f"{i.get('name') or ''} {i.get('last'):.2f}（{(i.get('pct') or 0) * 100:+.2f}%）"
+        f"{i.get('name') or ''} {i.get('last'):.2f}（{(i.get('pct') or 0):+.2f}%）"
         if i.get("last") is not None else f"{i.get('name') or ''} —"
         for i in (snap.get("indices") or [])
     ) or "—"

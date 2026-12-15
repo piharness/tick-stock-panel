@@ -65,6 +65,11 @@ export interface StartWalkForwardParams {
   symbols?: string[] | null
   start?: string | null
   end?: string | null
+  matching?: string
+  fees_pct?: number
+  commission_pct?: number
+  stamp_tax_pct?: number
+  slippage_bps?: number
   mode?: 'position' | 'full'
 }
 
@@ -205,6 +210,29 @@ function postCancel(jobKey: string): void {
   }).catch(() => {})
 }
 
+/** 构建 walk-forward SSE 查询串 (纯函数, 供请求与回归测试共用)。 */
+export function buildWalkForwardQuery(params: StartWalkForwardParams): string {
+  return buildQuery({
+    strategy_id: params.strategy_id,
+    param_grid: JSON.stringify(params.param_grid),
+    objective: params.objective,
+    train_days: params.train_days,
+    test_days: params.test_days,
+    step_days: params.step_days,
+    params: params.params ? JSON.stringify(params.params) : undefined,
+    overrides: params.overrides ? JSON.stringify(params.overrides) : undefined,
+    symbols: params.symbols?.join(','),
+    start: params.start ?? undefined,
+    end: params.end ?? undefined,
+    matching: params.matching,
+    fees_pct: params.fees_pct,
+    commission_pct: params.commission_pct,
+    stamp_tax_pct: params.stamp_tax_pct,
+    slippage_bps: params.slippage_bps,
+    mode: params.mode,
+  })
+}
+
 export function startWalkForward(params: StartWalkForwardParams): void {
   if (eventSource) {
     eventSource.close()
@@ -218,20 +246,7 @@ export function startWalkForward(params: StartWalkForwardParams): void {
   current = { id, isPending: true, result: null, progress: null, error: null }
   emit()
 
-  const qs = buildQuery({
-    strategy_id: params.strategy_id,
-    param_grid: JSON.stringify(params.param_grid),
-    objective: params.objective,
-    train_days: params.train_days,
-    test_days: params.test_days,
-    step_days: params.step_days,
-    params: params.params ? JSON.stringify(params.params) : undefined,
-    overrides: params.overrides ? JSON.stringify(params.overrides) : undefined,
-    symbols: params.symbols?.join(','),
-    start: params.start ?? undefined,
-    end: params.end ?? undefined,
-    mode: params.mode,
-  })
+  const qs = buildWalkForwardQuery(params)
 
   localStorage.setItem(RECONNECT_KEY, qs)
   reportTaskRunning(TASK_KIND, { qs }, params.strategy_id)

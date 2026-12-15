@@ -11,8 +11,9 @@ import { QK } from '@/lib/queryKeys'
 // 缓存不存在 (首次/换标的池/换日) 时不带 since, 全量拉取。
 //
 // 大列表内存约束 (千只自选场景):
-// - 缓存 key 固定为 QK.minuteBatch() 单键, 数据按 symbol upsert — 不再把全量
+// - 缓存 key 默认固定为 QK.minuteBatch() 单键 (最新日), 数据按 symbol upsert — 不再把全量
 //   symbol 拼进 key (增删 1 只即换 key 整批重拉、新旧两份共存);
+// - 传入 date (如策略页历史 asOf) 时按日期分键, 历史日序列不与最新日互相增量污染;
 // - 请求按端点单请求上限分块 (值与后端校验同源, 见 lib/klineBatchLimits),
 //   串行发出避免并发多批同时放大服务端峰值;
 // - 缓存 symbol 数超过 MINUTE_CACHE_MAX_SYMBOLS 时按 LRU 淘汰视口外序列
@@ -104,15 +105,41 @@ const _lastTouch = new Map<string, number>()
 let _touchSeq = 0
 
 /**
+ * 分时批量 query 缓存键: date 为空 = 原固定单键 (最新日, 与自选页共享);
+ * 有 date = 按交易日分键, 避免历史 asOf 与最新日互相增量合并。
+ * 保持 'minute-batch' 前缀, 既有 invalidateQueries 前缀匹配不变。
+ */
+export function minuteBatchQueryKey(date?: string) {
+  return date ? (['minute-batch', 'date', date] as const) : QK.minuteBatch()
+}
+
+/** 请求指纹: 交易日 + 排序去重后的 symbol 集 (用于检测 symbol 集变化)。 */
+export function minuteBatchRequestSignature(date: string | undefined, symbols: readonly string[]): string {
+  return `${date ?? ''}|${[...new Set(symbols)].sort().join(',')}`
+}
+
+/**
+ * 同一日期下 symbol 集变化(切换策略/筛选后新增标的)是否需要显式 refetch:
+ * queryKey 只含 date (单 key 按 symbol 增量 upsert 的缓存设计), 闭包变化不会自动
+ * 触发 React Query 重取。日期变化本身会换 queryKey, 由 React Query 自动重取。
+ */
+export function shouldRefetchMinuteBatch(prev: string | null, next: string): boolean {
+  if (prev === null || prev === next) return false
+  return prev.split('|')[0] === next.split('|')[0]
+}
+
+/**
  * queryFn 用: 读缓存 → 按 300/块增量请求 → 逐块合并 → LRU 淘汰 → 返回
  * { data: 完整序列 } (保持端点响应形状, 下游零改动)。
+ * date: 可选交易日 (YYYY-MM-DD); 传入后按日分键并透传给后端 minute-batch。
  */
 export async function fetchMinuteBatchIncremental(
   qc: QueryClient,
   symbols: string[],
   preferLocal?: boolean,
+  date?: string,
 ): Promise<{ data: MinuteBatchData }> {
-  const cacheKey = QK.minuteBatch()
+  const cacheKey = minuteBatchQueryKey(date)
   const prev = qc.getQueryData<{ data: MinuteBatchData }>(cacheKey)?.data
   let data: MinuteBatchData = prev ?? {}
   const sinceOf = sinceBySymbol(data, symbols)
@@ -127,7 +154,7 @@ export async function fetchMinuteBatchIncremental(
       else groups.set(s, [sym])
     }
     for (const [since, group] of groups) {
-      const resp = await api.klineMinuteBatch(group, undefined, preferLocal, since)
+      const resp = await api.klineMinuteBatch(group, date, preferLocal, since)
       data = mergeInto(data, resp.data ?? {})
     }
   }

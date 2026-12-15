@@ -56,7 +56,10 @@ def get_index_daily(
     df = repo.get_index_daily(symbol, start, end)
     if not df.is_empty():
         from app.api.kline import _maybe_inject_live_candle
-        rows = _maybe_inject_live_candle(request, symbol, df.to_dicts(), "index")
+        # 与 /api/kline/daily 同口径: 只有请求区间包含实时蜡烛日期时才注入
+        rows = _maybe_inject_live_candle(
+            request, symbol, df.to_dicts(), "index", range_start=start, range_end=end,
+        )
         return {"symbol": symbol, "name": info.get("name"), "index_info": info, "rows": rows, "source": "index_enriched"}
 
     capset = request.app.state.capabilities

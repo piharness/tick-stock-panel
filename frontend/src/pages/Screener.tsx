@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { ScanSearch, Clock, TrendingUp, Star, Filter, Layers, Network, Sparkles, RefreshCw, Settings2, Store, RotateCcw, X, SlidersHorizontal, Radar } from 'lucide-react'
 import { api, genRuleId, type ScreenerStrategy, type ScreenerResult } from '@/lib/api'
-import { fetchMinuteBatchIncremental } from '@/lib/minuteBatchIncremental'
+import { fetchMinuteBatchIncremental, minuteBatchQueryKey, minuteBatchRequestSignature, shouldRefetchMinuteBatch } from '@/lib/minuteBatchIncremental'
 import { fetchDailyBatchChunked } from '@/lib/klineBatchChunked'
 import { DEFAULT_STRATEGY_NOTIFY_EVENTS } from '@/lib/strategyMonitorEvents'
 import { toast } from '@/components/Toast'
@@ -641,16 +641,34 @@ export function Screener() {
   )
 
   const minuteBatch = useQuery({
-    queryKey: QK.minuteBatch(),
+    // asOf 为空 = 最新日 (复用原 QK.minuteBatch() 单键); 历史 asOf 按日期分键并透传 date,
+    // 分时列与结果行同一交易日口径 (与同页扩展列 extSeries 的 asOf 取数一致)。
+    queryKey: minuteBatchQueryKey(asOf || undefined),
     // 增量轮询: 读缓存以最后一根为 since 只拉新增, 本地合并为完整序列
-    // (缓存 key 与自选页共享, 按 symbol 合并; 请求集已被截断到 batch 上限内)
-    queryFn: () => fetchMinuteBatchIncremental(qc, intradayRequestSymbols, fullMinuteHealthy),
+    // (缓存按日期+symbol 合并; 请求集已被截断到 batch 上限内)
+    queryFn: () => fetchMinuteBatchIncremental(qc, intradayRequestSymbols, fullMinuteHealthy, asOf || undefined),
     enabled: intradayVisible && intradayRequestSymbols.length > 0,
     staleTime: 10_000,
-    placeholderData: previousData => previousData,
+    // 仅同一日期内保留上一份数据占位; 切换 asOf 时不把旧交易日的分时挂在新结果行上
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as readonly unknown[] | undefined
+      return ((prevKey?.[2] ?? '') === (asOf || '')) ? previousData : undefined
+    },
     // 仅当开启分时刷新偏好 且 盘中实时行情运行时 才轮询 (省 rpm)
     refetchInterval: (intradayRefreshEnabled && realtimeRunning) ? intradayRefreshInterval * 1000 : false,
   })
+  // 同一日期下 symbol 集变化 (切换策略/筛选/失效行) 时显式补拉:
+  // queryKey 只含日期, 闭包变化不会自动触发 React Query 重取; 日期变化由换 key 自动重取。
+  const intradaySignature = minuteBatchRequestSignature(asOf || undefined, intradayRequestSymbols)
+  const lastIntradaySignatureRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!intradayVisible || intradayRequestSymbols.length === 0) return
+    const prev = lastIntradaySignatureRef.current
+    lastIntradaySignatureRef.current = intradaySignature
+    if (shouldRefetchMinuteBatch(prev, intradaySignature)) {
+      void minuteBatch.refetch()
+    }
+  }, [intradayVisible, intradaySignature, intradayRequestSymbols.length, minuteBatch.refetch])
   const minuteData = intradayVisible ? (minuteBatch.data?.data ?? {}) : {}
 
   // 日内多盘扩展列 (集合竞价等) 迷你图: 每个 bar/line 图列按可见页标的拉当天序列

@@ -47,6 +47,17 @@ export function signalCls(type: SignalType): string {
   return 'text-accent bg-accent/10'
 }
 
+// ===== 价格口径 =====
+
+/**
+ * 展示/筛选用市价（元）：原始未复权收盘价 `raw_close` 优先，缺失回退前复权 `close`。
+ * 收益/指标计算仍用复权 `close`；历史 asOf 下前复权价与交易所现价/涨跌停价不一致。
+ * 实时行情覆盖由后端 overlay 写入 close/raw_close，排序侧另保留 rt_price 优先。
+ */
+export function listPrice(r: any): any {
+  return r.raw_close ?? r.close
+}
+
 // ===== 排序 =====
 
 /** 不可参与数值/文本排序的内置列 key（渲染为标签/图表，无单一标量值） */
@@ -63,7 +74,7 @@ export function getSortValue(r: any, col: ColumnConfig): any {
   const key = col.source.key
   switch (key) {
     case 'symbol':        return r.symbol
-    case 'price':         return r.rt_price ?? r.close
+    case 'price':         return r.rt_price ?? listPrice(r)
     case 'pct':           return r.rt_pct ?? r.change_pct
     case 'change_amount': return r.change_amount
     case 'amplitude':     return r.amplitude
@@ -76,7 +87,10 @@ export function getSortValue(r: any, col: ColumnConfig): any {
     case 'volume':        return r.volume
     case 'turnover':      return r.turnover_rate
     case 'amount':        return r.rt_amount ?? r.amount
-    case 'float_val':     return r.float_shares && (r.rt_price ?? r.close) ? r.float_shares * (r.rt_price ?? r.close) : null
+    case 'float_val': {
+      const price = r.rt_price ?? listPrice(r)
+      return r.float_shares && price ? r.float_shares * price : null
+    }
     case 'vol_ratio':     return r.vol_ratio_5d
     case 'annual_vol':    return r.annual_vol_20d
     case 'ma5':           return r.ma5

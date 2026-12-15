@@ -1,12 +1,34 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { getSortValue } from './stock-table'
+import { getSortValue, listPrice } from './stock-table'
 import { resolveIntradayConfig, hasAuctionVolumeField, mergeColumns, resolveCandleConfig, resolveChartLink, refreshExtColumns, restoreColumnsFromBaseline } from './list-columns'
 import type { ColumnConfig } from './list-columns'
 
 function builtinCol(key: string): ColumnConfig {
   return { id: `builtin:${key}`, source: { type: 'builtin', key }, label: key, visible: false, align: 'center' }
 }
+
+describe('listPrice / getSortValue: 展示用市价优先 raw_close (未复权)', () => {
+  it('listPrice 优先 raw_close, 缺失 (null/undefined) 回退前复权 close', () => {
+    expect(listPrice({ raw_close: 10, close: 5 })).toBe(10)
+    expect(listPrice({ raw_close: null, close: 5 })).toBe(5)
+    expect(listPrice({ close: 5 })).toBe(5)
+  })
+
+  it('price 排序: rt_price > raw_close > close (实时优先不被破坏)', () => {
+    expect(getSortValue({ rt_price: 12, raw_close: 10, close: 5 }, builtinCol('price'))).toBe(12)
+    expect(getSortValue({ raw_close: 10, close: 5 }, builtinCol('price'))).toBe(10)
+    expect(getSortValue({ raw_close: null, close: 5 }, builtinCol('price'))).toBe(5)
+    expect(getSortValue({ close: 5 }, builtinCol('price'))).toBe(5)
+  })
+
+  it('float_val 市值排序用市价 (raw_close/rt_price), 前复权 close 仅兜底', () => {
+    expect(getSortValue({ float_shares: 1e8, raw_close: 10, close: 5 }, builtinCol('float_val'))).toBe(1e9)
+    expect(getSortValue({ float_shares: 1e8, rt_price: 12, raw_close: 10, close: 5 }, builtinCol('float_val'))).toBe(1.2e9)
+    expect(getSortValue({ float_shares: 1e8, raw_close: null, close: 5 }, builtinCol('float_val'))).toBe(5e8)
+    expect(getSortValue({ float_shares: 1e8, close: 5 }, builtinCol('float_val'))).toBe(5e8)
+  })
+})
 
 describe('getSortValue: 自选加入信息列', () => {
   it('added_at 返回北京时间完整串 (与展示同口径, 字典序即时间序)', () => {

@@ -39,6 +39,7 @@ vi.mock('@/lib/backtestTask', () => ({
   tryReconnect: vi.fn(() => false),
   clearBacktest: vi.fn(),
   useBacktestTask: () => null,
+  DEFAULT_BACKTEST_COST_INPUTS: { commissionBp: '2', stampTaxQian: '0.5', slippageBp: '5' },
 }))
 
 let host: HTMLDivElement

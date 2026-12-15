@@ -1,0 +1,92 @@
+"""生命周期轮次号唯一口径：board / ETF 信号 / 形态组合必须是同一个 #N。
+
+根因曾是 `Lifecycle` 直接使用传入的整段历史：board 走 `_load`（>=1996-01-01），
+ETF 信号日历与形态组合快照直接读 parquet，把 1990-1995 的 8 轮也编进去，
+同一份 000001.SH 同一天出现 `#12` 与 `#20`。这里用一份带 1991 年数据的最小
+夹具锁定三处口径一致。
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+from app.services import etf_theme_core as etc
+from app.services import k3_snapshot as k3
+from app.services import market_lifecycle as ml
+
+
+def _make_frame(start: date, prices: list[float]) -> pl.DataFrame:
+    return pl.DataFrame({
+        "date": [start + timedelta(days=i) for i in range(len(prices))],
+        "close": prices,
+    })
+
+
+def _build_data_dir(tmp_path: Path) -> Path:
+    # 1991 年：一轮完整上涨/下跌（若被计入，轮次号会整体后移）
+    pre = (
+        [100.0] * 10
+        + list(np.linspace(100, 200, 150))
+        + list(np.linspace(200, 120, 80))
+        + [120.0] * 60
+    )
+    # 1996 年起：>=500 行，含完整一轮 + 进行中的第二轮
+    post = (
+        [100.0] * 10
+        + list(np.linspace(100, 200, 200))
+        + list(np.linspace(200, 140, 120))
+        + list(np.linspace(140, 180, 200))
+        + list(np.linspace(180, 176, 70))
+    )
+    frame = pl.concat([_make_frame(date(1991, 1, 1), pre), _make_frame(date(1996, 1, 2), post)])
+    (tmp_path / "index_history").mkdir(parents=True, exist_ok=True)
+    frame.write_parquet(tmp_path / "index_history" / "000001.SH.parquet")
+    return tmp_path
+
+
+def test_lifecycle_constructor_filters_before_data_start(tmp_path: Path):
+    root = _build_data_dir(tmp_path)
+    raw = pl.read_parquet(root / "index_history" / "000001.SH.parquet").sort("date")
+    assert str(raw["date"].min())[:4] < "1996"
+    post = raw.filter(pl.col("date").cast(pl.Date) >= ml.DATA_START)
+
+    full_lc = ml.Lifecycle("000001.SH", raw, 0.25, with_stats=False)
+    post_lc = ml.Lifecycle("000001.SH", post, 0.25, with_stats=False)
+    assert full_lc.dates[0] == post_lc.dates[0]
+    assert [c.no for c in full_lc.cycles] == [c.no for c in post_lc.cycles]
+    assert full_lc.position is not None and post_lc.position is not None
+    assert full_lc.position.cycle.no == post_lc.position.cycle.no
+    assert full_lc.dates[0] >= "1996-01-01"
+
+    # 传入字符串日期（ETF 信号/形态页实际用法）也必须按同一数据域过滤
+    text = raw.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
+    text_lc = ml.Lifecycle("000001.SH", text, 0.25, with_stats=False)
+    assert [c.no for c in text_lc.cycles] == [c.no for c in post_lc.cycles]
+
+
+def test_calendar_board_and_k3_share_cycle_no(tmp_path: Path):
+    root = _build_data_dir(tmp_path)
+    ml._CACHE.clear()
+    etc._CAL_CACHE.clear()
+
+    payload = ml.build(
+        root, symbol="000001.SH", peer=None, threshold=0.25, allow_board=False,
+    )
+    assert payload["available"] is True
+    board_no = payload["current"]["cycle_no"]
+    as_of = payload["as_of"]
+
+    state_map, spans = etc.lifecycle_calendar(root)
+    assert etc.cycle_of(as_of, spans) == board_no
+    assert all(s["start"] >= "1996-01-01" for s in spans)
+    assert state_map.get(as_of) == payload["current"]["state"]
+
+    # 形态组合快照（k3_snapshot._lifecycle）用字符串日期直接构造 Lifecycle
+    hist = pl.read_parquet(root / "index_history" / "000001.SH.parquet").sort("date")
+    hist = hist.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
+    dates = hist["date"].to_list()
+    _state_map, lifecycle = k3._lifecycle(hist, dates[-300:], dates[-1])
+    assert lifecycle["cycle"] == board_no

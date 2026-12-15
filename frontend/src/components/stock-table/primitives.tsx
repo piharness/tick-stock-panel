@@ -11,7 +11,7 @@
 import type { ReactNode } from 'react'
 import { fmtPrice, fmtPct, fmtBigNum, fmtVolume, priceColorClass, cnDateFromUtc } from '@/lib/format'
 import type { ColumnConfig } from '@/lib/list-columns'
-import { NUM_CELL_CLASS } from '@/lib/stock-table'
+import { NUM_CELL_CLASS, listPrice } from '@/lib/stock-table'
 
 // ===== 板块标识（自选/策略页统一口径） =====
 
@@ -58,7 +58,7 @@ export function renderBuiltinDataCell(r: any, col: ColumnConfig): ReactNode | nu
   switch (key) {
     // 价格
     case 'price':
-      return <td key={col.id} className={`${numCls} text-secondary`}>{fmtMaybePrice(r.close)}</td>
+      return <td key={col.id} className={`${numCls} text-secondary`}>{fmtMaybePrice(listPrice(r))}</td>
     case 'pct':
       return <td key={col.id} className={`${numCls} font-medium ${priceColorClass(r.change_pct)}`}>{fmtPct(r.change_pct)}</td>
     case 'change_amount':
@@ -81,8 +81,10 @@ export function renderBuiltinDataCell(r: any, col: ColumnConfig): ReactNode | nu
       return <td key={col.id} className={`${numCls} text-secondary`}>{r.volume != null ? fmtVolume(r.volume) : '—'}</td>
     case 'amount':
       return <td key={col.id} className={`${numCls} text-secondary`}>{fmtBigNum(r.amount)}</td>
-    case 'float_val':
-      return <td key={col.id} className={`${numCls} text-secondary`}>{r.float_shares && r.close ? fmtBigNum(r.float_shares * r.close) : '—'}</td>
+    case 'float_val': {
+      const price = listPrice(r)
+      return <td key={col.id} className={`${numCls} text-secondary`}>{r.float_shares && price ? fmtBigNum(r.float_shares * price) : '—'}</td>
+    }
     case 'vol_ratio':
       return (
         <td key={col.id} className={numCls}>

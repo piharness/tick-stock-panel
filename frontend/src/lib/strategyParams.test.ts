@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { StrategyParamDef } from '@/lib/api'
-import { groupParams, isParamVisible, paramDisplayLabel, visibleParams } from '@/lib/strategyParams'
+import {
+  groupParams,
+  isParamVisible,
+  paramDisplayLabel,
+  resolveStrategyDetailInit,
+  visibleParams,
+} from '@/lib/strategyParams'
 
 const p = (id: string, extra: Partial<StrategyParamDef> = {}): StrategyParamDef => ({
   id,
@@ -101,5 +107,64 @@ describe('paramDisplayLabel', () => {
       .toBe('黄金 159934.SZ · 止盈')
     expect(paramDisplayLabel(p('m_days', { label: '动量窗口(交易日)' })))
       .toBe('动量窗口(交易日)')
+  })
+})
+
+describe('resolveStrategyDetailInit', () => {
+  const saved = {
+    assetType: 'stock',
+    selectedStrategy: 'old',
+    strategyConfigSignature: 'sig-old',
+    params: { n: 5 },
+    overrides: { stop_loss: 0.05 },
+  }
+
+  it('候选回填优先于上次运行恢复默认值（不同策略时候选参数不被 detail effect 覆盖）', () => {
+    const action = resolveStrategyDetailInit({
+      assetType: 'stock',
+      detailId: 'new',
+      configSignature: 'sig-new',
+      saved,
+      pendingCandidate: { strategyId: 'new', assetType: 'stock', params: { n: 20 } },
+    })
+    expect(action).toBe('apply-candidate')
+  })
+
+  it('手动切换策略（无 pending 候选）仍按原逻辑恢复或重置默认', () => {
+    const restored = resolveStrategyDetailInit({
+      assetType: 'stock',
+      detailId: 'old',
+      configSignature: 'sig-old',
+      saved,
+      pendingCandidate: null,
+    })
+    expect(restored).toBe('restore-saved')
+    const reset = resolveStrategyDetailInit({
+      assetType: 'stock',
+      detailId: 'new',
+      configSignature: 'sig-new',
+      saved,
+      pendingCandidate: null,
+    })
+    expect(reset).toBe('reset-default')
+  })
+
+  it('候选策略/资产类型不匹配时不会误应用候选', () => {
+    const wrongStrategy = resolveStrategyDetailInit({
+      assetType: 'stock',
+      detailId: 'other',
+      configSignature: 'sig-other',
+      saved,
+      pendingCandidate: { strategyId: 'new', assetType: 'stock' },
+    })
+    expect(wrongStrategy).toBe('reset-default')
+    const wrongAsset = resolveStrategyDetailInit({
+      assetType: 'etf',
+      detailId: 'new',
+      configSignature: 'sig-new',
+      saved,
+      pendingCandidate: { strategyId: 'new', assetType: 'stock' },
+    })
+    expect(wrongAsset).toBe('reset-default')
   })
 })

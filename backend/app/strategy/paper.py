@@ -1182,13 +1182,28 @@ def settle_day(data_dir: Path, day: str, account_id: str = DEFAULT_ACCOUNT_ID) -
 
 
 # ── 净值与总览 ──────────────────────────────────────────
-def latest_prices_from_daily(data_dir: Path, day: str, account_id: str = DEFAULT_ACCOUNT_ID) -> dict[str, float]:
-    """day 收盘后各持仓标的 raw_close (定版用)。"""
+def latest_prices_from_daily(
+    data_dir: Path,
+    day: str,
+    account_id: str = DEFAULT_ACCOUNT_ID,
+    *,
+    exact: bool = True,
+) -> dict[str, float]:
+    """各持仓标的 raw_close 映射。
+
+    exact=True 取 day 当日收盘 (定版 daily_nav 用, 缺当日行情不填);
+    exact=False 取 day 及之前最近一根 (非盘中/盘前/周末估值用, 与最近收盘口径一致)。
+    """
     out: dict[str, float] = {}
+    target = _date.fromisoformat(day)
     for symbol, pos in load_positions(data_dir, account_id).items():
         if pos["qty"] <= 0:
             continue
-        bar = read_daily_bar(data_dir, symbol, pos.get("asset_type", "stock"), day)
+        asset_type = pos.get("asset_type", "stock")
+        if exact:
+            bar = read_daily_bar(data_dir, symbol, asset_type, day)
+        else:
+            bar = _partition_bar(_daily_path(data_dir, asset_type), symbol, target, exact=False)
         if bar is not None:
             out[symbol] = bar["close"]
     return out
@@ -1246,20 +1261,45 @@ def load_nav(data_dir: Path, account_id: str = DEFAULT_ACCOUNT_ID) -> list[dict]
     return out
 
 
-def overview(data_dir: Path, price_map: dict[str, float] | None = None, account_id: str = DEFAULT_ACCOUNT_ID) -> dict:
-    """总览 (盘中实时估算): 现金 + 持仓市值 + 估算净值。"""
+def overview(
+    data_dir: Path,
+    price_map: dict[str, float] | None = None,
+    account_id: str = DEFAULT_ACCOUNT_ID,
+    *,
+    price_sources: dict[str, str] | None = None,
+) -> dict:
+    """总览 (盘中实时估算): 现金 + 持仓市值 + 估算净值。
+
+    价格口径:
+    - price_map 显式传入 (盘中实时快照 / 调用方指定): 命中项用该价, 缺该号按成本
+      并标记 priced=false / price_source="cost" (保守且留痕; decision gates 依赖
+      显式 price_map 不拿其它日期价格顶替)。
+    - price_map 为 None (非盘中/行情未就绪): 持仓按最近日线 raw close (≤ 今日最近
+      交易日) 估值, 与 daily_nav 收盘口径一致; 仍无行情才按成本并标记 priced=false。
+    """
     acc = get_account(data_dir, account_id)
     if acc is None:
         return {"initialized": False}
     positions = load_positions(data_dir, account_id)
     today = cn_today().isoformat()
+    explicit = price_map is not None
+    prices = price_map if explicit else latest_prices_from_daily(data_dir, today, account_id, exact=False)
     holdings = []
     mv = 0.0
+    unpriced: list[str] = []
     for symbol, pos in sorted(positions.items()):
         if pos["qty"] <= 0:
             continue
-        price = (price_map or {}).get(symbol)
-        last = price if price is not None else pos["avg_cost"]
+        price = (prices or {}).get(symbol)
+        if price is not None:
+            last = price
+            priced = True
+            source = (price_sources or {}).get(symbol, "snapshot") if explicit else "daily_close"
+        else:
+            last = pos["avg_cost"]
+            priced = False
+            source = "cost"
+            unpriced.append(symbol)
         mv += pos["qty"] * last
         holdings.append({
             "symbol": symbol,
@@ -1271,6 +1311,8 @@ def overview(data_dir: Path, price_map: dict[str, float] | None = None, account_
             "pnl": round(pos["qty"] * (last - pos["avg_cost"]), 2),
             "pnl_pct": round((last / pos["avg_cost"] - 1) * 100, 2) if pos["avg_cost"] else 0.0,
             "available_qty": _available_of(pos, today),
+            "priced": priced,
+            "price_source": source,
         })
     return {
         "initialized": True,
@@ -1283,7 +1325,9 @@ def overview(data_dir: Path, price_map: dict[str, float] | None = None, account_
         "total": round(float(acc["cash"]) + mv, 2),
         "total_pnl": round(float(acc["cash"]) + mv - float(acc["initial_cash"]), 2),
         "initial_cash": float(acc["initial_cash"]),
-        "estimating": price_map is not None,
+        "estimating": explicit,
+        "priced": not unpriced,
+        "unpriced": unpriced,
         "holdings": holdings,
     }
 

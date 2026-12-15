@@ -31,7 +31,7 @@ def test_arena_batch_create_accounts_and_rules(tmp_path: Path):
         "initial_cash": 200000,
         "name_prefix": "对比-",
         "sources": [
-            {"name": "均线多头", "match_kind": "strategy", "match_id": "sg_macd_golden"},
+            {"name": "均线多头", "match_kind": "strategy", "match_id": "sg_macd_golden", "side": "auto"},
             {"match_kind": "rule", "match_id": "mrule_high_volume", "side": "sell", "size_value": 20},
         ],
     })
@@ -51,11 +51,11 @@ def test_arena_batch_create_accounts_and_rules(tmp_path: Path):
         assert acc["initial_cash"] == 200000 and acc["status"] == "active"
         assert acc["commission_pct"] > 0  # 默认费用
 
-    # 各账户绑定的规则: 来源1 用默认 (买/10%权益/次日开盘), 来源2 覆盖 side/size
+    # 各账户绑定的规则: 来源1 为策略自动方向 (auto/10%权益/次日开盘), 来源2 覆盖 side/size
     r0 = c.get(f"/api/paper/auto_rules?account={ids[0]}").json()["rules"]
     assert len(r0) == 1 and r0[0]["enabled"] is True
     assert r0[0]["match_kind"] == "strategy" and r0[0]["match_id"] == "sg_macd_golden"
-    assert r0[0]["side"] == "buy" and r0[0]["size_mode"] == "pct_equity" and r0[0]["size_value"] == 10
+    assert r0[0]["side"] == "auto" and r0[0]["size_mode"] == "pct_equity" and r0[0]["size_value"] == 10
     r1 = c.get(f"/api/paper/auto_rules?account={ids[1]}").json()["rules"]
     assert r1[0]["side"] == "sell" and r1[0]["size_value"] == 20
 
@@ -74,7 +74,9 @@ def test_arena_batch_create_validates_before_writing(tmp_path: Path):
     for bad_sources in (
         [{"match_kind": "strategy", "match_id": ""}],                      # match_id 为空
         [{"match_kind": "nope", "match_id": "x"}],                         # match_kind 非法
-        [{"match_kind": "strategy", "match_id": "x", "size_value": -1}],   # size_value 非正
+        [{"match_kind": "strategy", "match_id": "x", "side": "auto", "size_value": -1}],   # size_value 非正
+        [{"match_kind": "strategy", "match_id": "x", "side": "buy"}],      # 策略来源固定方向 (fail-closed)
+        [{"match_kind": "strategy", "match_id": "x"}],                     # 缺省 side=buy 同样拒绝
     ):
         r = c.post("/api/paper/arena/batch_create", json={"initial_cash": 100000, "sources": bad_sources})
         assert r.status_code == 400, bad_sources

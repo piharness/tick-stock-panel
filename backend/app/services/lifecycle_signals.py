@@ -199,6 +199,91 @@ def _gap(value: float | None, target: float | None) -> float | None:
     return round(target / value - 1, 4)
 
 
+def _price_items(cur: dict, seg: dict | None, theta_dn: float) -> list[dict]:
+    """两条价格类信号（reclaim / confirm）：方向必须按当前状态分支。
+
+    `toward_px` 在不同状态里不是同一条线：
+      * top_forming：toward = 前高 × (1-θ_dn)，是「跌破即确认顶」的下方线，
+        lower_is_hit=True；
+      * uptrend：toward = 前高 × (1-band_dn)，维持原有口径；
+      * bottom_forming：toward = 前低 × (1+θ_up)，是**上方**的底确认线。
+        继续按 lower_is_hit=True 判，现价天然低于确认线，会把「底未确认」
+        误报成「顶被确认」。这里改写成底部假设对应的两条出口：站上确认线
+        （底被确认）与跌破前低（底假设作废），方向与 toward/back 一致；
+      * downtrend：顶已经被确认，此时 toward 是进底部形成的反弹线（在现价
+        上方/附近的低位），拿它按 lower_is_hit 判「跌破」会恒真；确认线用
+        本轮前高 run_high × (1-θ_dn) 还原。
+    """
+    state = cur.get("state")
+    now_px = cur.get("now_px")
+    toward = cur.get("toward_px")
+    back = cur.get("back_px")
+    base = seg.get("base_px") if isinstance(seg, dict) else None
+
+    if state == "bottom_forming":
+        return [
+            {
+                "id": "reclaim",
+                "label": "底部假设作废",
+                "rule": "收盘跌破前低",
+                "value": now_px,
+                "target": back,
+                "gap": _gap(now_px, back),
+                "state": _state(now_px, back, lower_is_hit=True) if back else "unknown",
+                "note": "跌破前低就退回「下行」，这是状态机自己的出口",
+                "source": "lifecycle",
+            },
+            {
+                "id": "confirm",
+                "label": "底被确认",
+                "rule": "收盘站上确认线",
+                "value": now_px,
+                "target": toward,
+                "gap": _gap(now_px, toward),
+                "state": _state(now_px, toward, lower_is_hit=False) if toward else "unknown",
+                "note": "站上就进「上行」，此后 20 日的前瞻统计换一套样本",
+                "source": "lifecycle",
+            },
+        ]
+
+    reclaim = round(base * 1.08, 2) if base else None
+    items = [
+        # ① 顶部假设作废：段首 +8%（不是收复前高——那要 +17%，等它出现已经晚了）。
+        {
+            "id": "reclaim",
+            "label": "顶部假设作废",
+            "rule": "收盘站上段首 +8%",
+            "value": now_px,
+            "target": reclaim,
+            "gap": _gap(now_px, reclaim),
+            "state": _state(now_px, reclaim, lower_is_hit=False) if reclaim else "unknown",
+            "note": "反弹到不了这一步，就还是派发形态；到了要重新算「这是回调不是顶」",
+            "source": "lifecycle",
+        },
+    ]
+
+    if state == "downtrend":
+        run_high = cur.get("run_high")
+        confirm_px = round(run_high * (1 - theta_dn), 2) if run_high else None
+    else:
+        confirm_px = toward
+    items.append(
+        # ② 顶确认：跌破 θ 确认线。这是状态机自己的出口，不是另设的门槛。
+        {
+            "id": "confirm",
+            "label": "顶被确认",
+            "rule": "收盘跌破确认线",
+            "value": now_px,
+            "target": confirm_px,
+            "gap": _gap(now_px, confirm_px),
+            "state": _state(now_px, confirm_px, lower_is_hit=True) if confirm_px else "unknown",
+            "note": "跌破就进「下行」，此后 20 日的前瞻统计换一套样本",
+            "source": "lifecycle",
+        }
+    )
+    return items
+
+
 def build(data_dir: Path, symbol: str = "000001.SH", threshold: float = 0.25) -> dict:
     """五条信号的当前值。lifecycle 的价格位从 payload 取，避免两处各算一遍。"""
     key = (str(data_dir), symbol, float(threshold))
@@ -217,42 +302,13 @@ def build(data_dir: Path, symbol: str = "000001.SH", threshold: float = 0.25) ->
     )
     seg = (payload.get("state_stats") or {}).get("segment") or {}
     cur = payload.get("current") or {}
-    base = seg.get("base_px")
-    toward = cur.get("toward_px")
-    back = cur.get("back_px")
-    now_px = cur.get("now_px")
 
     mk = _market(data_dir)
     ratio, bank, amt, share = mk["ratio"], mk["bank"], mk["amt"], mk["share"]
 
     items: list[dict] = []
-
-    # ① 顶部假设作废：段首 +8%（不是收复前高——那要 +17%，等它出现已经晚了）。
-    reclaim = round(base * 1.08, 2) if base else None
-    items.append({
-        "id": "reclaim",
-        "label": "顶部假设作废",
-        "rule": "收盘站上段首 +8%",
-        "value": now_px,
-        "target": reclaim,
-        "gap": _gap(now_px, reclaim),
-        "state": _state(now_px, reclaim, lower_is_hit=False) if reclaim else "unknown",
-        "note": "反弹到不了这一步，就还是派发形态；到了要重新算「这是回调不是顶」",
-        "source": "lifecycle",
-    })
-
-    # ② 顶确认：跌破 θ 确认线。这是状态机自己的出口，不是另设的门槛。
-    items.append({
-        "id": "confirm",
-        "label": "顶被确认",
-        "rule": "收盘跌破确认线",
-        "value": now_px,
-        "target": toward,
-        "gap": _gap(now_px, toward),
-        "state": _state(now_px, toward, lower_is_hit=True) if toward else "unknown",
-        "note": "跌破就进「下行」，此后 20 日的前瞻统计换一套样本",
-        "source": "lifecycle",
-    })
+    # ①② 价格类信号：方向按当前状态分支（见 `_price_items`）。
+    items.extend(_price_items(cur, seg, float(payload.get("theta_dn") or threshold)))
 
     # ③ 科技出清：相对换手降到 1.3 以下。这是「散户走了没有」唯一可量化的代理。
     items.append({

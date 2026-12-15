@@ -17,7 +17,7 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { setUiPref } from '@/lib/uiPrefs'
-import { groupParams, visibleParams } from '@/lib/strategyParams'
+import { groupParams, visibleParams, resolveStrategyDetailInit, type PendingCandidateConfig } from '@/lib/strategyParams'
 import { storage } from '@/lib/storage'
 import { fmtPct, fmtPrice, priceColorClass } from '@/lib/format'
 import { boardTag } from '@/lib/board'
@@ -27,7 +27,7 @@ import { toNavItems } from '@/lib/listNav'
 import { cnSignal } from '@/lib/signals'
 import { useCustomSignalNames } from '@/lib/useCustomSignalNames'
 import { SignalPicker } from '@/components/screener/SignalPicker'
-import { startBacktest, stopBacktest, tryReconnect, useBacktestTask } from '@/lib/backtestTask'
+import { startBacktest, stopBacktest, tryReconnect, useBacktestTask, DEFAULT_BACKTEST_COST_INPUTS } from '@/lib/backtestTask'
 import { useDataStatus, useCapabilities } from '@/lib/useSharedQueries'
 import { EmptyState } from '@/components/EmptyState'
 import { WarmupBadge } from '@/components/WarmupBadge'
@@ -989,9 +989,9 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
   const [exitFill, setExitFill] = useState<'close_t' | 'open_t+1' | 'signal_next_minute'>(
     saved ? (saved.exitFill ?? saved.matching ?? 'close_t') : 'open_t+1',
   )
-  const [fees, setFees] = useState(saved?.fees ?? '2')
-  const [stampTax, setStampTax] = useState(saved?.stampTax ?? '1')
-  const [slippage, setSlippage] = useState(saved?.slippage ?? '5')
+  const [fees, setFees] = useState(saved?.fees ?? DEFAULT_BACKTEST_COST_INPUTS.commissionBp)
+  const [stampTax, setStampTax] = useState(saved?.stampTax ?? DEFAULT_BACKTEST_COST_INPUTS.stampTaxQian)
+  const [slippage, setSlippage] = useState(saved?.slippage ?? DEFAULT_BACKTEST_COST_INPUTS.slippageBp)
   const [maxPositions, setMaxPositions] = useState(saved?.maxPositions ?? '10')
   const [maxExposure, setMaxExposure] = useState(saved?.maxExposure ?? '100')
   const [initialCapital, setInitialCapital] = useState(saved?.initialCapital ?? '1000000')
@@ -1032,11 +1032,29 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
   // 跨会话/拉新代码后自动渲染一个可能对应已失效策略的旧结果会造成困惑
   // (切页不卸载组件,内存中的 result 仍保留,无需靠 localStorage 恢复)。
   const [result, setResult] = useState<StrategyBacktestResult | null>(null)
+  // 候选回填后待 detail effect 消费的初始化信息 (见 resolveStrategyDetailInit)
+  const pendingCandidateRef = useRef<PendingCandidateConfig | null>(null)
 
   // 候选方案「载入复测」: 把保存的 23 项回测配置回填到表单 (字段缺失时保留当前值)
   useEffect(() => {
     if (!loadCandidate) return
     const cfg = (loadCandidate.config ?? {}) as Record<string, any>
+    const nextStrategy = cfg.strategy_id ? String(cfg.strategy_id) : selectedStrategy
+    const nextAssetType: 'stock' | 'etf' = cfg.asset_type === 'stock' || cfg.asset_type === 'etf'
+      ? cfg.asset_type
+      : assetType
+    const cachedDetail = nextStrategy
+      ? queryClient.getQueryData<StrategyDetail>(QK.strategyDetail(nextStrategy))
+      : undefined
+    const detailAlreadyLoaded = nextStrategy === selectedStrategy
+      && nextAssetType === assetType
+      && cachedDetail?.id === nextStrategy
+    pendingCandidateRef.current = detailAlreadyLoaded ? null : {
+      strategyId: nextStrategy,
+      assetType: nextAssetType,
+      params: cfg.params && typeof cfg.params === 'object' ? cfg.params : null,
+      overrides: cfg.overrides && typeof cfg.overrides === 'object' ? cfg.overrides : null,
+    }
     if (cfg.strategy_id) setSelectedStrategy(String(cfg.strategy_id))
     if (cfg.asset_type === 'stock' || cfg.asset_type === 'etf') setAssetType(cfg.asset_type)
     if (cfg.symbols != null) {
@@ -1191,14 +1209,31 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
     if (!detail) return
     const configSignature = strategyBacktestConfigSignature(detail)
     const configKey = `${assetType}:${detail.id}:${configSignature}`
-    if (loadedStrategyRef.current === configKey) return
+    const pending = pendingCandidateRef.current
+    const action = resolveStrategyDetailInit({
+      assetType,
+      detailId: detail.id,
+      configSignature,
+      saved,
+      pendingCandidate: pending,
+    })
+    if (loadedStrategyRef.current === configKey) {
+      // 同一策略的候选回填: detail 不会重初始化, 消费掉登记避免残留
+      if (action === 'apply-candidate') pendingCandidateRef.current = null
+      return
+    }
     loadedStrategyRef.current = configKey
-    if (
-      saved?.assetType === assetType
-      && saved.selectedStrategy === detail.id
-      && saved.strategyConfigSignature === configSignature
-      && (saved.params || saved.overrides)
-    ) {
+    if (action === 'apply-candidate' && pending) {
+      pendingCandidateRef.current = null
+      setStrategyParams(pending.params ?? strategyDefaultParams(detail))
+      setOverrides(pending.overrides ?? buildDefaultOverrides(detail))
+      return
+    }
+    if (pending && action !== 'apply-candidate' && selectedStrategy === detail.id) {
+      // 用户已手动切到其它策略/资产, 过期的候选登记丢弃
+      pendingCandidateRef.current = null
+    }
+    if (action === 'restore-saved' && saved) {
       setStrategyParams(mergeStrategyParams(detail, saved.params))
       setOverrides(normalizeStrategyOverrides(detail, saved.overrides ?? buildDefaultOverrides(detail)))
       return

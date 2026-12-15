@@ -1,5 +1,6 @@
 import { X, RotateCcw, Filter } from 'lucide-react'
 import { BOARDS, getBoardType } from '@/lib/board'
+import { listPrice } from '@/lib/stock-table'
 
 // ===== 筛选类型 =====
 
@@ -70,7 +71,7 @@ export function applyFilter(rows: any[], f: ScreenerFilter): any[] {
     }
     // ST: name 含 ST/*ST/退 的排除 (对齐后端口径 (?i)ST|退)
     if (f.excludeST && /ST|退/i.test(String(r.name ?? ''))) return false
-    const close = Number(r.close ?? 0)
+    const close = Number(listPrice(r) ?? 0)
     const v = (field: string) => num(field)
     // 现价
     if (v(f.priceMin) != null && close < v(f.priceMin)!) return false

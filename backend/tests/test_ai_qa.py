@@ -252,3 +252,20 @@ def test_append_update_empty_content_is_400(client):
         "session": "close", "content": "   ",
     })
     assert resp.status_code == 400
+
+
+def test_update_prompt_snapshot_does_not_rescale_index_pct():
+    """overview 的指数 change_pct 已是百分比点（0.096 = +0.096%），快照不能再乘 100。"""
+    overview = {
+        "as_of": "2026-12-14",
+        "indices": [{"name": "上证", "last_price": 3632.58, "change_pct": 0.096}],
+        "breadth": {"up": 1, "down": 1, "flat": 0, "up_pct": 50.0,
+                    "median_pct": 0.002, "strong_up": 0, "strong_down": 0},
+        "limit": {"limit_up": 86, "broken": 10, "limit_down": 2, "max_boards": 3, "seal_rate": 89.5},
+        "amount": {"total": 1.2e12},
+        "emotion": {"score": 60, "label": "偏暖"},
+    }
+    snap = ai_qa.build_snapshot(overview)
+    block = ai_qa._fmt_snapshot_block(snap, "早盘")
+    assert "上证 3632.58（+0.10%）" in block
+    assert "+9.60%" not in block

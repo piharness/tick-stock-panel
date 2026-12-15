@@ -13,7 +13,9 @@
   科创AI→科创人工智能、科创创业→科创创业50；剥管理人后缀与 XD/N 前缀；
 * 宽基分类只认显式宽基/板块指数名（创业板人工智能/算力/新能源等是主题）；
 * 主题合成 K 线：同主题全部股票型 ETF 复权 OHLC 比值等权平均（单成员主题=该 ETF）；
-* 上证生命周期日历（000001.SH 五态机 + 轮次 spans），按 data_dir 缓存。
+* 上证生命周期日历（000001.SH 五态机 + 轮次 spans），按 data_dir 缓存；
+  轮次 no 与 `/api/lifecycle` 的 `current.cycle_no` 同一编号（数据域见
+  `market_lifecycle.DATA_START`）。
 """
 from __future__ import annotations
 
@@ -169,7 +171,11 @@ _CAL_CACHE: dict[str, tuple[dict, list[dict]]] = {}
 
 
 def lifecycle_calendar(data_dir: str | Path = "data") -> tuple[dict, list[dict]]:
-    """返回 ({date: state}, spans)。spans 元素含 no/start/end/up_ret/dn_ret。"""
+    """返回 ({date: state}, spans)。spans 元素含 no/start/end/up_ret/dn_ret。
+
+    spans 的 `no` 与 `/api/lifecycle` 的 `current.cycle_no` 同一口径
+    （`Lifecycle` 内部统一按 `market_lifecycle.DATA_START` 截断）。
+    """
     key = str(Path(data_dir).resolve())
     hit = _CAL_CACHE.get(key)
     if hit is not None:

@@ -83,6 +83,8 @@ def test_index_daily_injects_live_candle(monkeypatch) -> None:
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: TODAY)
+    # 区间守卫以 indices 模块的 cn_today 为窗口右端，夹具日期必须同步钉住
+    monkeypatch.setattr(indices, "cn_today", lambda: TODAY, raising=False)
     repo = _IndexRepo()
     result = indices.get_index_daily(
         _index_request(repo), symbol="000001.SH", days=5, start_date=None, end_date=None,
@@ -133,6 +135,21 @@ def test_kline_daily_latest_reads_index_cache(monkeypatch) -> None:
     assert body["source"] == "live"
     assert body["row"]["close"] == 3040.0
     assert repo.latest_calls == [("index", False)]
+
+
+def test_index_daily_historical_range_does_not_inject_live_candle(monkeypatch) -> None:
+    """end_date 早于今天时不注入实时蜡烛（与 /api/kline/daily 同一个区间守卫）。"""
+    from app.api import kline as kline_api
+
+    monkeypatch.setattr(kline_api, "cn_today", lambda: TODAY)
+    repo = _IndexRepo()
+    result = indices.get_index_daily(
+        _index_request(repo), symbol="000001.SH", days=5,
+        start_date=YDAY.isoformat(), end_date=YDAY.isoformat(),
+    )
+    dates = [str(r["date"])[:10] for r in result["rows"]]
+    assert dates == [YDAY.isoformat()]
+    assert TODAY.isoformat() not in dates
 
 
 def test_index_daily_default_end_is_beijing_today(monkeypatch) -> None:

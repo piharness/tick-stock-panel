@@ -523,7 +523,18 @@ def get_daily(
         _take = getattr(repo, "take_scan_error", None)
         degraded = _take() if callable(_take) else None
         try:
-            raw = kline_sync.sync_daily_batch([symbol], count=days + 30)
+            if start_date or end_date:
+                # 显式日期区间: 上游按同一区间取数, 不能用 tail(days) 顶替
+                # (请求 2024 年区间却返回"最近 days 根"会静默错段)。
+                from datetime import datetime as _datetime
+
+                raw = kline_sync.sync_daily_batch(
+                    [symbol],
+                    start_time=_datetime.combine(start, _datetime.min.time()),
+                    end_time=_datetime.combine(end, _datetime.max.time()),
+                )
+            else:
+                raw = kline_sync.sync_daily_batch([symbol], count=days + 30)
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"TickFlow fetch failed: {e}") from e
         if raw.is_empty():
@@ -541,10 +552,31 @@ def get_daily(
         except Exception as e:  # noqa: BLE001
             logger.debug("单股除权因子拉取失败 %s: %s", symbol, e)
         enriched = compute_enriched(raw, factors=factors)
-        rows = enriched.tail(days).to_dicts()
-        # 即使 live 模式也尝试追加实时蜡烛
-        rows = _maybe_inject_live_candle(request, symbol, rows, asset_type)
+        if start_date or end_date:
+            # 按请求的起止日期截取(含端点); 不再用 tail(days) 顶替区间。
+            rows = (
+                enriched.filter(
+                    (pl.col("date").cast(pl.Date) >= start)
+                    & (pl.col("date").cast(pl.Date) <= end)
+                )
+                .sort("date")
+                .to_dicts()
+            )
+        else:
+            rows = enriched.tail(days).to_dicts()
+        # 即使 live 模式也尝试追加实时蜡烛(仅当请求区间包含该实时蜡烛日期)
+        rows = _maybe_inject_live_candle(
+            request, symbol, rows, asset_type, range_start=start, range_end=end,
+        )
         resp = {"symbol": symbol, "name": stock_name, "stock_info": stock_info, "rows": rows, "source": "live"}
+        if start_date or end_date:
+            # 注明请求区间与实际返回区间(上游可能缺段/停牌), 便于前端判断是否覆盖所选区间
+            resp["range"] = {
+                "requested_start": start.isoformat(),
+                "requested_end": end.isoformat(),
+                "actual_start": str(rows[0].get("date"))[:10] if rows else None,
+                "actual_end": str(rows[-1].get("date"))[:10] if rows else None,
+            }
         if degraded:
             resp["degraded_reason"] = f"本地读取失败, 已改用上游实时拉取 — {degraded}"
         return _gzip_payload(
@@ -555,8 +587,10 @@ def get_daily(
 
     rows = df.to_dicts()
 
-    # 追加/覆盖今日实时蜡烛
-    rows = _maybe_inject_live_candle(request, symbol, rows, asset_type)
+    # 追加/覆盖今日实时蜡烛(仅当请求区间包含该实时蜡烛日期)
+    rows = _maybe_inject_live_candle(
+        request, symbol, rows, asset_type, range_start=start, range_end=end,
+    )
 
     resp = {"symbol": symbol, "name": stock_name, "stock_info": stock_info, "rows": rows, "source": "enriched"}
     return _gzip_payload(
@@ -678,11 +712,33 @@ def _latest_live_candle(
     return live_row
 
 
-def _maybe_inject_live_candle(request: Request, symbol: str, rows: list[dict], asset_type: str = "stock") -> list[dict]:
-    """如果有当日实时 enriched 数据, 用实时数据生成今日蜡烛并追加/覆盖。"""
+def _maybe_inject_live_candle(
+    request: Request,
+    symbol: str,
+    rows: list[dict],
+    asset_type: str = "stock",
+    *,
+    range_start: date | None = None,
+    range_end: date | None = None,
+) -> list[dict]:
+    """如果有当日实时 enriched 数据, 用实时数据生成今日蜡烛并追加/覆盖。
+
+    range_start/range_end: 请求的日期区间(含端点)。实时蜡烛只在区间包含它时注入,
+    否则历史区间查询(end_date < 今天)会被凭空多塞一根今天的 K 线。
+    """
     live_row = _latest_live_candle(request, symbol, asset_type)
     if live_row is None:
         return rows
+
+    try:
+        live_day = date.fromisoformat(str(live_row.get("date"))[:10])
+    except ValueError:
+        live_day = None
+    if live_day is not None:
+        if range_start is not None and live_day < range_start:
+            return rows
+        if range_end is not None and live_day > range_end:
+            return rows
 
     # 如果已有今天的 enriched 行, 覆盖; 否则追加
     found = False

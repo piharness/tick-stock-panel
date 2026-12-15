@@ -370,6 +370,21 @@ class StrategyBacktestRequest(BaseModel):
     regime_filter: dict | None = None
 
 
+def _validate_position_policy(position_sizing: str, position_policy: str | None) -> None:
+    """显式选择自定义仓位策略时策略必须存在 (fail-closed 400, 不静默退化等权)。"""
+    if position_sizing != "policy":
+        return
+    from app.backtest import position_policies
+
+    if not position_policy or position_policies.get_policy(
+        settings.data_dir, position_policy
+    ) is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"仓位策略不存在或不可用: {position_policy!r}",
+        )
+
+
 def _guard_minute_strategy_backtest(
     request: Request, strategy_id: str, start: date, asset_type: str,
 ) -> None:
@@ -404,16 +419,7 @@ def strategy_run(req: StrategyBacktestRequest, request: Request):
     _guard_server_backtest_range(start, end)
     _guard_minute_strategy_backtest(request, req.strategy_id, start, req.asset_type)
 
-    if req.position_sizing == "policy":
-        from app.backtest import position_policies
-
-        if not req.position_policy or position_policies.get_policy(
-            settings.data_dir, req.position_policy
-        ) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"仓位策略不存在或不可用: {req.position_policy!r}",
-            )
+    _validate_position_policy(req.position_sizing, req.position_policy)
     cfg = StrategyBacktestConfig(
         strategy_id=req.strategy_id,
         symbols=req.symbols if req.symbols else None,
@@ -624,6 +630,7 @@ async def strategy_stream(
         start_date = date.fromisoformat(start) if start else None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"日期格式错误: {e}") from e
+    _validate_position_policy(position_sizing, position_policy)
     if start_date is None:
         # 空 start = 全部历史: 用本地最早日K日期, 查不到再回退到默认窗口
         earliest = request.app.state.repo.earliest_daily_date()

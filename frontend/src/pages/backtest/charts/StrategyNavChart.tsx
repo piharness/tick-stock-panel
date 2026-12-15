@@ -8,6 +8,36 @@ interface Props {
   result: StrategyBacktestResult
 }
 
+const moneyFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
+const valueFmt = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+/** 净值口径保留 4 位小数: 1.0 基点曲线不能被金额格式的 0 位小数取整成 1。 */
+const navFmt = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+const axisMoneyFmt = (v: number) => {
+  if (Math.abs(v) >= 100_000_000) return `${(v / 100_000_000).toFixed(1)}亿`
+  if (Math.abs(v) >= 10_000) return `${(v / 10_000).toFixed(0)}万`
+  return moneyFmt.format(v)
+}
+
+export type EquityCurveKind = 'nav' | 'capital'
+
+/**
+ * equity_curve 口径判定:
+ * - full 模式 (旧全量缓存 mode='full' 与 candidate_execution) 的 equity 从 1.0 复利,
+ *   是累计净值/累计收益, 不是账户资金;
+ * - 组合仓位模式 equity 是 initial_capital 起的账户权益 (元)。
+ */
+export function equityCurveKind(result: Pick<StrategyBacktestResult, 'stats'>): EquityCurveKind {
+  return result.stats?.mode === 'full' ? 'nav' : 'capital'
+}
+
+export function formatEquityAxisValue(kind: EquityCurveKind, v: number): string {
+  return kind === 'nav' ? navFmt.format(v) : axisMoneyFmt(v)
+}
+
+export function formatEquityTooltipValue(kind: EquityCurveKind, v: number): string {
+  return kind === 'nav' ? navFmt.format(v) : moneyFmt.format(v)
+}
+
 export function StrategyNavChart({ result }: Props) {
   const ct = useChartTheme()
   // 可点击隐藏的图例(series name 为 key)。策略净值/回撤保持常显。
@@ -30,13 +60,10 @@ export function StrategyNavChart({ result }: Props) {
     const zoomStart = prevZoom && typeof prevZoom.start === 'number' ? prevZoom.start : undefined
     const zoomEnd = prevZoom && typeof prevZoom.end === 'number' ? prevZoom.end : undefined
 
-    const moneyFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
-    const valueFmt = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    const axisMoneyFmt = (v: number) => {
-      if (Math.abs(v) >= 100_000_000) return `${(v / 100_000_000).toFixed(1)}亿`
-      if (Math.abs(v) >= 10_000) return `${(v / 10_000).toFixed(0)}万`
-      return moneyFmt.format(v)
-    }
+    const curveKind = equityCurveKind(result)
+    const isNav = curveKind === 'nav'
+    const strategyAxisName = isNav ? '累计净值' : '策略资金'
+    const strategyAxisFmt = (v: number) => formatEquityAxisValue(curveKind, v)
     const dates = result.equity_curve.map(r => r.date.slice(0, 10))
     const navValues = result.equity_curve.map(r => r.value)
     const benchmarkByDate = new Map((result.benchmark_curve ?? []).map(r => [r.date.slice(0, 10), r.close ?? r.value]))
@@ -85,12 +112,12 @@ export function StrategyNavChart({ result }: Props) {
         {
           type: 'value', gridIndex: 0,
           scale: true,
-          name: hasBenchmark ? '上证点位' : '策略资金',
+          name: hasBenchmark ? '上证点位' : strategyAxisName,
           nameTextStyle: { color: hasBenchmark ? ct.text : ct.text, fontSize: 10, padding: [0, 0, 4, 0] },
           axisLabel: {
             color: hasBenchmark ? ct.text : ct.text,
             fontSize: 10,
-            formatter: hasBenchmark ? ((v: number) => v.toFixed(0)) : axisMoneyFmt,
+            formatter: hasBenchmark ? ((v: number) => v.toFixed(0)) : strategyAxisFmt,
           },
           splitLine: { lineStyle: { color: ct.grid } },
           axisLine: { show: false },
@@ -99,13 +126,13 @@ export function StrategyNavChart({ result }: Props) {
           type: 'value', gridIndex: 0,
           position: 'right',
           scale: true,
-          name: hasBenchmark ? '策略资金' : '',
+          name: hasBenchmark ? strategyAxisName : '',
           nameTextStyle: { color: ct.text, fontSize: 10, padding: [0, 0, 4, 0] },
           axisLabel: {
             show: hasBenchmark,
             color: ct.text,
             fontSize: 10,
-            formatter: axisMoneyFmt,
+            formatter: strategyAxisFmt,
           },
           splitLine: { show: false },
           axisLine: { show: false },
@@ -178,7 +205,7 @@ export function StrategyNavChart({ result }: Props) {
                   ? `${(p.value as number).toFixed(2)}%`
                   : isBenchmark
                     ? `${valueFmt.format(p.value as number)} 点`
-                    : moneyFmt.format(p.value as number)
+                    : formatEquityTooltipValue(curveKind, p.value as number)
               }</span>
             </div>`
           }
@@ -242,7 +269,7 @@ export function StrategyNavChart({ result }: Props) {
         }] : []),
       ],
     } as any
-  }, [result.equity_curve, result.drawdown_curve, result.benchmark_curve, result.run_id, ct, hidden])
+  }, [result.equity_curve, result.drawdown_curve, result.benchmark_curve, result.run_id, result.stats?.mode, ct, hidden])
 
   const chartRef = useECharts(option, [result.run_id, ct], containerRef)
 

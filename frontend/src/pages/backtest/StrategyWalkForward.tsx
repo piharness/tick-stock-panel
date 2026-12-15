@@ -15,6 +15,7 @@ import {
   useWalkForwardTask,
 } from '@/lib/walkforwardTask'
 import { buildDefaultOverrides, applyStrategyParams } from '@/lib/strategyOverrides'
+import { DEFAULT_BACKTEST_COSTS } from '@/lib/backtestTask'
 import {
   INPUT_CLS,
   PRIMARY_OBJECTIVES,
@@ -121,6 +122,8 @@ export function StrategyWalkForward() {
       // 否则 walk-forward 优化的策略与用户实际回测的不一致 (同 PR #82 优化器修复)。
       params: sweep.selected?.params_defaults,
       overrides: sweep.selected ? buildDefaultOverrides(sweep.selected) : undefined,
+      // 与策略回测页/稳健优化共用同一份成本默认口径 (rolling 每折 IS/OOS 回测同成本)。
+      ...DEFAULT_BACKTEST_COSTS,
       start,
       end,
       mode,

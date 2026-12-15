@@ -18,7 +18,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as echarts from 'echarts'
 import { Banknote, ChevronDown, ChevronUp, CircleDollarSign, GitCompare, History, ListChecks, PieChart, Plus, RefreshCw, Settings, ShieldAlert, SlidersHorizontal, Snowflake, Trash2, TrendingUp, Wallet, X, Zap } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { api, type PaperCompareRow, type PaperFill, type PaperHolding, type PaperOrder, type PaperRound } from '@/lib/api'
+import { api, type PaperArenaSource, type PaperCompareRow, type PaperFill, type PaperHolding, type PaperOrder, type PaperRound } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useQuoteStatus } from '@/lib/useSharedQueries'
 import { cn } from '@/lib/cn'
@@ -1813,7 +1813,32 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
 // 批量创建对比账户弹窗: 同口径由构造保证 (同本金/同费率/同跟单参数)。
 // 来源行只带 名称+匹配目标; 方向/仓位/订单类型/冷却为全表共享参数。
 // ================================================================
-type BatchSourceRow = { name: string; kind: 'strategy' | 'rule'; matchId: string }
+export type BatchSourceRow = { name: string; kind: 'strategy' | 'rule'; matchId: string }
+export type BatchArenaForm = {
+  side: 'buy' | 'sell' | 'auto'
+  sizeMode: 'fixed_amount' | 'pct_equity'
+  sizeValue: string | number
+  orderType: 'market' | 'next_open' | 'close'
+  cooldown: string | number
+  maxPositions: string | number
+}
+/** 批量创建 sources 组装 (纯函数): 策略来源恒 auto (跟随策略信号方向, 卖出信号
+ *  才不会被固定 side 当成买入); 监控规则来源用表单方向, 规则不支持 auto 时回落
+ *  buy (与后端 validate_rule 一致)。按 kind 映射后, 共享 side 状态残留不再影响策略。 */
+export function buildArenaSources(rows: BatchSourceRow[], form: BatchArenaForm): PaperArenaSource[] {
+  const ruleSide = form.side === 'auto' ? 'buy' : form.side
+  return rows.map(r => ({
+    name: r.name.trim() || undefined,
+    match_kind: r.kind,
+    match_id: r.matchId.trim(),
+    side: r.kind === 'strategy' ? 'auto' : ruleSide,
+    size_mode: form.sizeMode,
+    size_value: Number(form.sizeValue),
+    order_type: form.orderType,
+    cooldown_days: Number(form.cooldown),
+    max_positions: Math.max(0, Math.round(Number(form.maxPositions) || 0)),
+  }))
+}
 
 function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (count: number) => void }) {
   const qc = useQueryClient()
@@ -1851,17 +1876,7 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
         commission_pct: Number(commissionWan) / 10000,   // 万 X → pct
         stamp_tax_pct: Number(stampQian) / 1000,         // 千 X → pct
         slippage_bps: Number(slippageBps),
-        sources: rows.map(r => ({
-          name: r.name.trim() || undefined,
-          match_kind: r.kind,
-          match_id: r.matchId.trim(),
-          side,
-          size_mode: sizeMode,
-          size_value: Number(sizeValue),
-          order_type: orderType,
-          cooldown_days: Number(cooldown),
-          max_positions: Math.max(0, Math.round(Number(maxPositions) || 0)),
-        })),
+        sources: buildArenaSources(rows, { side, sizeMode, sizeValue, orderType, cooldown, maxPositions }),
       }),
     onSuccess: r => {
       qc.invalidateQueries({ queryKey: QK.paperAll })
@@ -1874,7 +1889,8 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
   const addRow = (row: BatchSourceRow) => {
     setRows(prev => (prev.some(r => r.matchId === row.matchId) ? prev : [...prev, row]))
-    // 混入监控规则来源后 auto 不再合法 (后端校验拒绝), 落回买入
+    // side 只作用于监控规则来源 (策略来源在 buildArenaSources 里恒为 auto):
+    // 混入规则后 auto 不再合法, 落回买入让方向控件有选中态。
     if (row.kind === 'rule') setSide(s => (s === 'auto' ? 'buy' : s))
   }
   const addAllStrategies = () => {

@@ -190,8 +190,32 @@ async function connectSSE(url: string): Promise<void> {
   })
 }
 
-/** 启动一次 SSE 回测任务 */
-export function startBacktest(params: {
+/**
+ * 回测成本默认口径 (全站唯一来源): 佣金 2bp/边 + 卖出印花税 5bp(0.5‰) + 滑点 5bp/边,
+ * 与 docs/asymmetry-round3.md:41 的成本模型一致。策略回测页 / 稳健优化 / 滚动样本外
+ * 检验都必须引用这里, 不得在各页另写默认值 (历史上曾分叉为 10bp / 5bp / 0bp)。
+ */
+export const DEFAULT_BACKTEST_COST_BPS = {
+  commission: 2,
+  stampTax: 5,
+  slippage: 5,
+} as const
+
+/** 后端请求字段口径 (小数比例 / bp)。 */
+export const DEFAULT_BACKTEST_COSTS = {
+  commission_pct: DEFAULT_BACKTEST_COST_BPS.commission / 10000,
+  stamp_tax_pct: DEFAULT_BACKTEST_COST_BPS.stampTax / 10000,
+  slippage_bps: DEFAULT_BACKTEST_COST_BPS.slippage,
+} as const
+
+/** 策略回测页表单默认值 (UI 单位: 佣金 ‱=bp、印花税 ‰、滑点 ‱=bp)。 */
+export const DEFAULT_BACKTEST_COST_INPUTS = {
+  commissionBp: String(DEFAULT_BACKTEST_COST_BPS.commission),
+  stampTaxQian: String(DEFAULT_BACKTEST_COST_BPS.stampTax / 10),
+  slippageBp: String(DEFAULT_BACKTEST_COST_BPS.slippage),
+} as const
+
+export interface StartBacktestParams {
   strategy_id: string
   symbols?: string[] | null
   start?: string | null
@@ -207,6 +231,10 @@ export function startBacktest(params: {
   max_exposure_pct?: number
   initial_capital?: number
   position_sizing?: string
+  /** 自定义仓位策略 id (position_sizing=policy 时必须传, 后端 fail-closed 校验) */
+  position_policy?: string | null
+  /** 自定义仓位策略请求级参数覆盖 (JSON 序列化进 query) */
+  position_policy_params?: Record<string, string | number | boolean> | null
   params?: Record<string, any> | null
   overrides?: Record<string, any> | null
   mode?: 'position' | 'full'
@@ -216,17 +244,11 @@ export function startBacktest(params: {
   regime_filter?: { states?: string[]; min_score?: number } | null
   /** 忽略服务端同参数任务的结果缓存 (5 分钟), 必然重新计算; 重连/取消按 qs 对齐同一任务 */
   force?: boolean
-}): void {
-  // 关闭旧 SSE 连接 (断开不取消, 后端任务继续跑)
-  if (eventSource) {
-    eventSource.close()
-    eventSource = null
-  }
-  const id = ++taskSeq
-  current = { id, isPending: true, result: null, progress: null, error: null, reconnecting: false }
-  emit()
+}
 
-  const qs = buildQuery({
+/** 构建策略回测 SSE 查询串 (纯函数, 供请求与回归测试共用)。 */
+export function buildBacktestQuery(params: StartBacktestParams): string {
+  return buildQuery({
     strategy_id: params.strategy_id,
     symbols: params.symbols?.join(','),
     start: params.start ?? undefined,
@@ -242,6 +264,10 @@ export function startBacktest(params: {
     max_exposure_pct: params.max_exposure_pct,
     initial_capital: params.initial_capital,
     position_sizing: params.position_sizing,
+    position_policy: params.position_policy ?? undefined,
+    position_policy_params: params.position_policy_params
+      ? JSON.stringify(params.position_policy_params)
+      : undefined,
     params: params.params ? JSON.stringify(params.params) : undefined,
     overrides: params.overrides ? JSON.stringify(params.overrides) : undefined,
     mode: params.mode,
@@ -251,6 +277,20 @@ export function startBacktest(params: {
     regime_filter: params.regime_filter ? JSON.stringify(params.regime_filter) : undefined,
     force: params.force ? 1 : undefined,
   })
+}
+
+/** 启动一次 SSE 回测任务 */
+export function startBacktest(params: StartBacktestParams): void {
+  // 关闭旧 SSE 连接 (断开不取消, 后端任务继续跑)
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+  const id = ++taskSeq
+  current = { id, isPending: true, result: null, progress: null, error: null, reconnecting: false }
+  emit()
+
+  const qs = buildBacktestQuery(params)
 
   // 键上还挂着旧任务且新任务参数不同 (不同 job_key): 先取消旧任务, 否则它会
   // 占着重任务槽一直跑到自然结束。不看 prevPending — 重连放弃 (give-up) 分支

@@ -4,7 +4,10 @@ import {
   MINUTE_CACHE_MAX_SYMBOLS,
   fetchMinuteBatchIncremental,
   mergeInto,
+  minuteBatchQueryKey,
+  minuteBatchRequestSignature,
   pruneMinuteCache,
+  shouldRefetchMinuteBatch,
 } from './minuteBatchIncremental'
 import { getMinuteBatchChunkSize, resetKlineBatchLimits, setKlineBatchLimits } from './klineBatchLimits'
 import { QK } from './queryKeys'
@@ -161,5 +164,70 @@ describe('fetchMinuteBatchIncremental', () => {
     expect(mock).toHaveBeenCalledTimes(1)
     expect(mock.mock.calls[0][3]).toBeUndefined()
     expect(Object.keys(out.data).sort()).toEqual(['a', 'b'])
+  })
+
+  it('传入 date 时透传给 minute-batch 且按日期分键, 不与最新日缓存互相增量', async () => {
+    const qc = new QueryClient()
+    // 最新日单键里已有 'a' 的序列: 历史日请求不能把它当 since 基准/合并来源
+    qc.setQueryData(QK.minuteBatch(), { data: { a: bars(['09:31', '15:00']) } })
+    const mock = vi.mocked(api.klineMinuteBatch)
+    mock.mockResolvedValue({
+      data: { a: bars(['2026-12-10 09:31', '2026-12-10 09:32']) },
+      incremental: false,
+    } as any)
+
+    const out = await fetchMinuteBatchIncremental(qc, ['a'], true, '2026-12-10')
+
+    expect(mock.mock.calls[0][1]).toBe('2026-12-10')
+    expect(mock.mock.calls[0][2]).toBe(true)
+    expect(mock.mock.calls[0][3]).toBeUndefined()   // 无该日缓存 → 全天，不继承最新日 since
+    expect(out.data.a.map(r => r.datetime)).toEqual(['2026-12-10 09:31', '2026-12-10 09:32'])
+  })
+
+  it('日期分键的已有缓存可作该日 since 基准', async () => {
+    const qc = new QueryClient()
+    const dateKey = minuteBatchQueryKey('2026-12-10')
+    qc.setQueryData(dateKey, { data: { a: bars(['2026-12-10 09:31', '2026-12-10 09:40']) } })
+    const mock = vi.mocked(api.klineMinuteBatch)
+    mock.mockResolvedValue({ data: { a: bars(['2026-12-10 09:41']) }, incremental: true } as any)
+
+    const out = await fetchMinuteBatchIncremental(qc, ['a'], true, '2026-12-10')
+
+    expect(mock.mock.calls[0][1]).toBe('2026-12-10')
+    expect(mock.mock.calls[0][3]).toBe('2026-12-10 09:40')
+    expect(out.data.a.map(r => r.datetime)).toEqual([
+      '2026-12-10 09:31', '2026-12-10 09:40', '2026-12-10 09:41',
+    ])
+  })
+})
+
+describe('minuteBatchQueryKey / symbol 集变化指纹', () => {
+  it('asOf 为空复用原固定单键；有日期时 key 含日期且保留 minute-batch 前缀', () => {
+    expect(minuteBatchQueryKey(undefined)).toEqual(QK.minuteBatch())
+    const key = minuteBatchQueryKey('2026-12-10')
+    expect(key[0]).toBe('minute-batch')
+    expect(key).toContain('2026-12-10')
+    expect(minuteBatchQueryKey('2026-12-10')).not.toEqual(minuteBatchQueryKey('2026-12-11'))
+  })
+
+  it('请求指纹含日期与排序后的 symbol 集; 同日期 symbol 变化才需要显式 refetch', () => {
+    const a = minuteBatchRequestSignature('2026-12-10', ['600000.SH', '000001.SZ'])
+    const b = minuteBatchRequestSignature('2026-12-10', ['000001.SZ', '600000.SH'])
+    expect(a).toBe(b)   // 顺序无关
+    expect(minuteBatchRequestSignature(undefined, ['600000.SH'])).not.toBe(
+      minuteBatchRequestSignature('2026-12-10', ['600000.SH']),
+    )
+
+    expect(shouldRefetchMinuteBatch(null, a)).toBe(false)       // 首次挂载由 useQuery 自己取
+    expect(shouldRefetchMinuteBatch(a, a)).toBe(false)
+    expect(shouldRefetchMinuteBatch(a, b)).toBe(false)
+    expect(shouldRefetchMinuteBatch(
+      a,
+      minuteBatchRequestSignature('2026-12-10', ['600000.SH']),
+    )).toBe(true)                                               // 同日期新增/减少标的 → 补拉
+    expect(shouldRefetchMinuteBatch(
+      a,
+      minuteBatchRequestSignature('2026-12-11', ['600000.SH']),
+    )).toBe(false)                                              // 换日期由 queryKey 换键自动重取
   })
 })

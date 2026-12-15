@@ -110,8 +110,26 @@ def get_battlefield(
     什么」，这份回答「钱在哪条题材里打」。页面只读这一份，旧路径留给研究脚本与
     历史书签。
     """
+    data_dir = _data_dir(request)
     target = _parse_date(as_of)
-    raw, packed = shortline_field.get_field_serialized(_data_dir(request), target)
+    # 五档 sealed 修正: 盘中 depth_service 内存缓存优先（与看板/连梯同源），
+    # 无注入时 shortline_field 回退读已落盘 depth5 parquet；都没有则口径不变。
+    sealed_up = None
+    depth_svc = getattr(request.app.state, "depth_service", None)
+    if depth_svc is not None:
+        latest = shortline_field._resolve(shortline_field._enriched_days(data_dir), target)
+        if latest is not None:
+            try:
+                up_map = depth_svc.get_sealed_map(latest, is_down=False)
+                if up_map and depth_svc.is_sealed_ready(latest):
+                    sealed_up = {s: v.get("sealed") for s, v in up_map.items()}
+            except Exception:  # noqa: BLE001 — 五档修正失败不应让页面 500
+                sealed_up = None
+    if sealed_up is None:
+        # 保持旧调用签名（两参数），兼容已有 monkeypatch/调用方。
+        raw, packed = shortline_field.get_field_serialized(data_dir, target)
+    else:
+        raw, packed = shortline_field.get_field_serialized(data_dir, target, sealed_up=sealed_up)
     return _serialized_response(request, raw, packed)
 
 

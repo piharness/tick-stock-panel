@@ -174,3 +174,94 @@ def test_real_data_closure_and_exclusivity():
     # 同一份数据两次构建必须逐字节一致：概念投票的平票顺序曾让「疑似扩散」
     # 在两次构建之间从 16 变成 17。
     assert sf.build(_DATA) == out
+
+
+# ----------------------------------------------------------------------
+# 五档 sealed：假涨停从涨停计数/可炒池/最高连板统一剔除
+# ----------------------------------------------------------------------
+def _stub_build(monkeypatch, day):
+    """固定一天 hist：1 只 5 板假涨停 + 3 只真涨停(3/2/1 板) + 1 只炸板。"""
+    hist = pl.DataFrame({
+        "date": [day] * 5,
+        "symbol": ["603370.SH", "600001.SH", "000001.SZ", "300001.SZ", "600002.SH"],
+        "boards": [5, 3, 2, 1, 0],
+        "signal_limit_up": [True, True, True, True, False],
+        "signal_broken_limit_up": [False, False, False, False, True],
+        "amount": [1e8, 2e8, 3e8, 4e8, 5e7],
+        "change_pct": [0.10, 0.10, 0.10, 0.10, 0.05],
+        "turnover_rate": [5.0, 5.0, 5.0, 5.0, 5.0],
+        "raw_close": [11.0, 12.0, 13.0, 14.0, 10.0],
+    })
+    monkeypatch.setattr(sf, "_recompute_limit_state", lambda dd, days, inst: hist)
+    monkeypatch.setattr(sf, "load_lhb", lambda dd, d: {"trade_date": None, "reasons": {}, "seats": {}})
+    monkeypatch.setattr(sf.limit_up_pool, "load_day", lambda dd, d: {})
+    monkeypatch.setattr(sf.theme_history, "load", lambda dd, fam: {})
+
+
+def _make_day_dir(tmp_path: Path, day) -> None:
+    part = tmp_path / "kline_daily_enriched" / f"date={day.isoformat()}"
+    part.mkdir(parents=True, exist_ok=True)
+
+
+def test_build_excludes_fake_limit_up_from_injected_sealed(tmp_path: Path, monkeypatch):
+    from datetime import date
+
+    day = date(2026, 12, 15)
+    _make_day_dir(tmp_path, day)
+    _stub_build(monkeypatch, day)
+
+    out = sf.build(tmp_path, sealed_up={"603370.SH": False, "600001.SH": True})
+    s = out["summary"]
+
+    assert s["sealed_ready"] is True
+    assert s["fake_up"] == 1
+    assert s["limit_up"] == 3           # 原始 4 只涨停 - 1 只假涨停
+    assert s["eligible"] == 3
+    assert s["max_boards"] == 3         # 5 板假涨停被剔除
+    assert s["ge2"] == 2
+    assert s["broken"] == 1
+    assert s["seal_rate"] == 75.0       # 3 / (3 + 1)
+    # 闭口仍成立，且假涨停不在未归因名单里
+    assert len(out["unlabeled"]) == s["eligible"]
+    assert "603370.SH" not in {u["symbol"] for u in out["unlabeled"]}
+    assert "sealed_correction" in out["caliber"]
+
+
+def test_build_reads_persisted_depth5_when_not_injected(tmp_path: Path, monkeypatch):
+    from datetime import date
+
+    day = date(2026, 12, 15)
+    _make_day_dir(tmp_path, day)
+    _stub_build(monkeypatch, day)
+    depth_dir = tmp_path / "depth5" / f"date={day.isoformat()}"
+    depth_dir.mkdir(parents=True)
+    pl.DataFrame({
+        "symbol": ["603370.SH", "600001.SH"],
+        "sealed_up": [False, True],
+    }).write_parquet(depth_dir / "part.parquet")
+
+    out = sf.build(tmp_path)
+    s = out["summary"]
+
+    assert s["sealed_ready"] is True
+    assert s["fake_up"] == 1
+    assert s["limit_up"] == 3
+    assert s["max_boards"] == 3
+
+
+def test_build_without_sealed_data_keeps_raw_caliber(tmp_path: Path, monkeypatch):
+    from datetime import date
+
+    day = date(2026, 12, 15)
+    _make_day_dir(tmp_path, day)
+    _stub_build(monkeypatch, day)
+
+    out = sf.build(tmp_path)
+    s = out["summary"]
+
+    assert s["sealed_ready"] is False
+    assert s["fake_up"] == 0
+    assert s["limit_up"] == 4
+    assert s["eligible"] == 4
+    assert s["max_boards"] == 5
+    assert len(out["unlabeled"]) == 4

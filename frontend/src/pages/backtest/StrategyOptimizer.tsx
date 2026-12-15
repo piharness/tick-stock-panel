@@ -16,6 +16,7 @@ import {
   type RobustResultRow,
 } from '@/lib/robustTask'
 import { buildDefaultOverrides, applyStrategyParams } from '@/lib/strategyOverrides'
+import { DEFAULT_BACKTEST_COSTS } from '@/lib/backtestTask'
 import {
   INPUT_CLS,
   PRIMARY_OBJECTIVES,
@@ -108,6 +109,8 @@ export function StrategyOptimizer() {
       // 保证优化的就是用户实际回测的策略 (而非被剥离配置的裸策略)。
       params: sweep.selected?.params_defaults,
       overrides: sweep.selected ? buildDefaultOverrides(sweep.selected) : undefined,
+      // 与策略回测页共用同一份成本默认口径 (不得再让后端默认 stamp_tax=0 静默跑)。
+      ...DEFAULT_BACKTEST_COSTS,
       start,
       end,
       mode,

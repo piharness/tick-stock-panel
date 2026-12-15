@@ -39,6 +39,10 @@ from app.services import market_breadth, stock_state
 
 MONTH_DAYS = 30.4375
 DEFAULT_THRESHOLD = 0.25
+#: 轮次编号的统一数据域起点。`_load` 一直按这个日期截断（1990-12~1995-12 被剔除，
+#: 第一个 L 是序列首段极值）；服务端另两条直接读 parquet 的链（ETF 信号 / 形态组合）
+#: 也必须落在同一数据域，否则同一份 000001.SH 会多出 8 轮、出现 #20 与 #12 两套编号。
+DATA_START = date(1996, 1, 1)
 THRESHOLDS = (0.20, 0.25, 0.30)
 FULL_BULL_RET = 0.50
 FULL_BULL_MONTHS = 4.0
@@ -1431,6 +1435,16 @@ class Lifecycle:
         self.theta_dn = float(theta_dn) if theta_dn else threshold
         self.band_up = FORMING_BAND_K * self.theta_up
         self.band_dn = FORMING_BAND_K * self.theta_dn
+        # 轮次编号（cycle.no / position.cycle.no）的唯一数据域：与 `_load` 相同。
+        # 不在构造函数里统一，board（走 `_load`）与 ETF 信号/形态页（直接读 parquet
+        # 构造 Lifecycle）就会对同一指数给出两套编号。
+        if "date" in frame.columns:
+            dcol = (
+                pl.col("date").str.to_date()
+                if frame.schema["date"] == pl.Utf8
+                else pl.col("date").cast(pl.Date)
+            )
+            frame = frame.filter(dcol >= DATA_START)
         self.dates = [str(d)[:10] for d in frame["date"].to_list()]
         self.close = frame["close"].to_numpy().astype(float)
         self.volume = (
@@ -1975,7 +1989,7 @@ def _load(data_dir: Path, symbol: str) -> pl.DataFrame | None:
         return None
     df = pl.read_parquet(p).sort("date")
     # 真实 parquet 的 date 是 Datetime，合成/重存的可能是 Date；统一按日期比较
-    return df.filter(pl.col("date").cast(pl.Date) >= pl.date(1996, 1, 1))
+    return df.filter(pl.col("date").cast(pl.Date) >= DATA_START)
 
 
 def _resolve_peer(symbol: str, peer: str | None) -> str | None:

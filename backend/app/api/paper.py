@@ -84,6 +84,41 @@ def _last_close(data_dir: Path, symbol: str, asset_type: str) -> float | None:
     return bar["close"] if bar else None
 
 
+def _live_snapshot(request: Request) -> dict[str, float] | None:
+    """当日 enriched 快照的 raw_close 映射; 非今日/未就绪/失败返回 None。
+
+    仅当快照日期 == 今天才视为盘中实时价; 否则调用方必须走最近日线收盘口径,
+    不能把旧快照当现价。
+    """
+    qs = getattr(request.app.state, "quote_service", None)
+    if qs is None:
+        return None
+    try:
+        enriched, enriched_date = qs.get_enriched_today()
+        from app.market_time import cn_today
+        if not enriched.is_empty() and enriched_date == cn_today():
+            return dict(zip(enriched["symbol"].to_list(), enriched["raw_close"].to_list(), strict=False))
+    except Exception as e:  # noqa: BLE001 — 快照来源不定 (行情服务/数据缺失), 软失败降级日线口径
+        logger.warning("paper 实时快照不可用, 用最近日线收盘口径: %s", e)
+    return None
+
+
+def _overview_with_snapshot(data_dir: Path, account_id: str, snapshot: dict[str, float] | None) -> dict:
+    """快照就绪时用 raw_close 估算 (缺快照的持仓回落最近日线收盘); 否则直接走
+    paper.overview 的最近日线收盘口径。"""
+    if not snapshot:
+        return paper.overview(data_dir, account_id=account_id)
+    from app.market_time import cn_today
+    daily = paper.latest_prices_from_daily(
+        data_dir, cn_today().isoformat(), account_id=account_id, exact=False
+    )
+    merged = dict(daily)
+    sources = {sym: "daily_close" for sym in daily}
+    merged.update(snapshot)
+    sources.update({sym: "live" for sym in snapshot})
+    return paper.overview(data_dir, merged, account_id=account_id, price_sources=sources)
+
+
 @router.get("/accounts")
 def list_accounts(request: Request):
     """账户列表 (带最新净值摘要, 供前端切换器)。"""
@@ -130,30 +165,21 @@ def delete_account(request: Request, force: bool = False, account: str = Query(p
 def overview(request: Request, account: str = Query(paper.DEFAULT_ACCOUNT_ID)):
     """总览: 现金 + 持仓估值 + 账户状态。
 
-    盘中(交易时段且实时快照就绪)用当日实时 raw_close 估算 (estimating=true),
-    其余时刻用最近日线收盘价 (与收盘定版口径一致)。
+    盘中(交易时段且当日 enriched 快照就绪)用实时 raw_close 估算 (estimating=true),
+    其余时刻用最近日线收盘价 raw close (与收盘定版 daily_nav 口径一致)。缺行情的
+    持仓按成本价兜底并在响应中显式标记 (priced=false / price_source="cost")。
     """
     data_dir = _data_dir(request)
     acc_id = _acc(request, account)
     acc = paper.get_account(data_dir, acc_id)
     if acc is None:
         return {"initialized": False, "account_id": acc_id}
+    fees = {k: acc[k] for k in ("commission_pct", "stamp_tax_pct", "slippage_bps")}
     ov = paper.overview(data_dir, account_id=acc_id)
-    ov["fees"] = {k: acc[k] for k in ("commission_pct", "stamp_tax_pct", "slippage_bps")}
-
-    # 盘中实时估算: 从行情服务的当日 enriched 快照取 raw_close (软失败, 降级日线)
-    qs = getattr(request.app.state, "quote_service", None)
-    if qs is not None and acc.get("status") == "active":
-        try:
-            enriched, enriched_date = qs.get_enriched_today()
-            from app.market_time import cn_today
-            if not enriched.is_empty() and enriched_date == cn_today() and ov.get("holdings"):
-                snapshot = dict(zip(enriched["symbol"].to_list(), enriched["raw_close"].to_list(), strict=False))
-                live = paper.overview(data_dir, snapshot, account_id=acc_id)
-                live["fees"] = ov["fees"]
-                return live
-        except Exception as e:
-            logger.warning("paper overview 实时估算失败, 降级日线口径: %s", e)
+    snapshot = _live_snapshot(request) if acc.get("status") == "active" else None
+    if snapshot and ov.get("holdings"):
+        ov = _overview_with_snapshot(data_dir, acc_id, snapshot)
+    ov["fees"] = fees
     return ov
 
 
@@ -202,9 +228,18 @@ def list_trades(request: Request, account: str = Query(paper.DEFAULT_ACCOUNT_ID)
 
 @router.get("/positions")
 def list_positions(request: Request, account: str = Query(paper.DEFAULT_ACCOUNT_ID)):
+    """持仓明细: 与 /overview 同一价格口径 (当日快照 → 最近日线收盘 → 成本兜底并标记)。"""
     data_dir = _data_dir(request)
-    ov = paper.overview(data_dir, account_id=_acc(request, account))
-    return {"holdings": ov.get("holdings", []), "initialized": ov.get("initialized", False)}
+    acc_id = _acc(request, account)
+    acc = paper.get_account(data_dir, acc_id)
+    snapshot = _live_snapshot(request) if acc is not None and acc.get("status") == "active" else None
+    ov = _overview_with_snapshot(data_dir, acc_id, snapshot)
+    return {
+        "holdings": ov.get("holdings", []),
+        "initialized": ov.get("initialized", False),
+        "priced": ov.get("priced", True),
+        "unpriced": ov.get("unpriced", []),
+    }
 
 
 @router.get("/nav")
@@ -236,19 +271,8 @@ def compare_accounts(request: Request):
     data_dir = _data_dir(request)
 
     # 盘中实时估算: 当日 enriched 快照就绪时取一次 raw_close 映射, 之后每账户
-    # 纯内存 overview (与 /overview 实时口径一致); 失败降级定版口径
-    live_snapshot: dict[str, float] | None = None
-    qs = getattr(request.app.state, "quote_service", None)
-    if qs is not None:
-        try:
-            enriched, enriched_date = qs.get_enriched_today()
-            from app.market_time import cn_today
-            if not enriched.is_empty() and enriched_date == cn_today():
-                live_snapshot = dict(
-                    zip(enriched["symbol"].to_list(), enriched["raw_close"].to_list(), strict=False)
-                )
-        except Exception as e:  # noqa: BLE001 — 快照来源不定 (行情服务/数据缺失), 软失败降级定版口径
-            logger.warning("paper compare 实时快照不可用, 用定版口径: %s", e)
+    # overview (缺快照的持仓回落最近日线收盘); 非盘中/失败走最近日线收盘口径
+    live_snapshot = _live_snapshot(request)
 
     rows = []
     for acc_id in paper.list_account_ids(data_dir):
@@ -268,7 +292,7 @@ def compare_accounts(request: Request):
         # 盘中估算字段 (加法扩展): live_* 为快照价口径, 旧前端忽略不影响
         live_total = live_pnl_pct = None
         if live_snapshot is not None and acc.get("status") == "active":
-            live_ov = paper.overview(data_dir, live_snapshot, account_id=acc_id)
+            live_ov = _overview_with_snapshot(data_dir, acc_id, live_snapshot)
             if live_ov.get("initialized"):
                 live_total = live_ov.get("total")
                 if initial > 0:
@@ -286,6 +310,8 @@ def compare_accounts(request: Request):
             "cash": ov.get("cash"),
             "market_value": ov.get("market_value"),
             "total_pnl": ov.get("total_pnl"),
+            "priced": ov.get("priced", True),
+            "unpriced": ov.get("unpriced", []),
             "pnl_pct": round((ov.get("total_pnl") or 0) / initial * 100, 2) if initial > 0 else None,
             "rounds": st.get("rounds"),
             "win_rate": st.get("win_rate"),
@@ -436,6 +462,12 @@ def arena_batch_create(request: Request, body: ArenaBatchModel):
     try:
         prepared = []
         for src in body.sources:
+            # fail-closed: 策略来源自带方向语义 (sell_signal = 卖出), 固定方向会把
+            # 卖出信号当买入执行; 批量对比里策略来源必须显式 auto。
+            if src.match_kind == "strategy" and src.side != "auto":
+                raise ValueError(
+                    f"跟策略来源 side 必须为 auto (收到 {src.side!r}): 策略信号自带方向, 固定方向会颠倒买卖"
+                )
             rule = {
                 "name": f"对比·{(src.name or '').strip() or src.match_id}",
                 "match_kind": src.match_kind,

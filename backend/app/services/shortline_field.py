@@ -49,7 +49,8 @@ from app.services import reason_themes as rt
 logger = logging.getLogger(__name__)
 
 #: 载荷形状/口径变化时 +1：旧磁盘缓存自动失效。
-SCHEMA = 1
+#: 2: summary 增加 sealed_ready/fake_up；limit_up 等扣除五档假涨停。
+SCHEMA = 2
 
 #: 重算窗口（交易日）。连板最长记录远小于此；窗口越长冷启动越慢。
 WINDOW_DAYS = 12
@@ -83,7 +84,7 @@ _NO_SEAL = "99:99"
 
 _GZIP_LEVEL = 6
 _CACHE_LOCK = threading.Lock()
-_MEM_CACHE: dict[tuple[str, str | None], tuple[float, dict]] = {}
+_MEM_CACHE: dict[tuple[str, str | None, str], tuple[float, tuple[bytes, bytes]]] = {}
 _MEM_TTL_S = 1800.0
 _DISK_EPOCH = 0
 _CACHE_SLOTS = 4
@@ -193,6 +194,32 @@ def _recompute_limit_state(
     if "signal_limit_up" in out.columns:
         out = out.with_columns(pl.col("signal_limit_up").fill_null(False))
     return out
+
+
+# ======================================================================
+# 五档 sealed（真假涨停唯一判据：depth_service / limit-ladder 同源）
+# ======================================================================
+def _load_sealed_up(data_dir: Path, as_of: date_cls) -> tuple[dict[str, bool | None], bool]:
+    """读取当日已落盘的 depth5 sealed 字段: symbol → sealed_up。
+
+    与 depth_service._read_from_parquet / get_sealed_map(is_down=False) 同一份
+    parquet、同一判据: sealed_up is False = 假涨停(涨停价上卖一有量)。
+    文件不存在或读取失败 → ({}, False)，调用方保持「未经五档修正」口径。
+    """
+    path = Path(data_dir) / "depth5" / f"date={as_of.isoformat()}" / "part.parquet"
+    if not path.exists():
+        return {}, False
+    try:
+        df = pl.read_parquet(path)
+    except Exception as e:  # noqa: BLE001 — 五档是修正层，失败不能拖垮雷达
+        logger.warning("depth5 sealed 读取失败 %s: %s", as_of, e)
+        return {}, False
+    out: dict[str, bool | None] = {}
+    for row in df.to_dicts():
+        sym = row.get("symbol")
+        if sym:
+            out[str(sym)] = row.get("sealed_up")
+    return out, True
 
 
 # ======================================================================
@@ -410,6 +437,8 @@ def _empty(as_of: date_cls | None = None, reason: str = "no_data") -> dict:
             "battlefields": 0, "broken": 0, "seal_rate": None, "max_boards": 0,
             "ge2": 0, "first_seal_median": None, "hm_net": 0.0, "hm_buy": 0.0,
             "hm_stocks": 0, "hm_seats": 0,
+            # 五档 sealed 修正标记(空态: 未修正)
+            "sealed_ready": False, "fake_up": 0,
         },
         "battlefields": [],
         "singletons": [],
@@ -448,6 +477,10 @@ def caliber() -> dict:
             "mid": "题材别名概念中今日成交额最大、与成员同属一个一级行业的那只（通常不涨停；过半成员同行业时才给）",
             "rear": "其余按（板数, 成交额）降序，全部列出",
         },
+        # 假涨停口径: 与看板/连梯同一份 depth5 sealed_up 字段。有定版时
+        # summary.limit_up = 原始涨停 - summary.fake_up；缺失时 sealed_ready=False
+        # 保持原始口径(页面可据此标注「未经五档修正」)。
+        "sealed_correction": "limit_up/封板率/最高连板在存在当日 depth5 sealed 字段时扣除 sealed_up=False 的假涨停（与连板梯队/看板同一判据）；否则未修正，见 summary.sealed_ready 与 summary.fake_up",
         # 为什么没有「归属传播」：三种方法都在留出法上失败。数字必须跟着 payload 走，
         # 否则下一版很容易又把它当成一个「可以试试」的选项。
         "propagation_holdout": {
@@ -553,17 +586,31 @@ def merge_reason_sources(
     return out
 
 
-def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
+def build(
+    data_dir: Path,
+    as_of: date_cls | None = None,
+    sealed_up: dict[str, bool | None] | None = None,
+) -> dict:
     """构建当日战场载荷。任何一级数据缺失都降级，不抛异常。
 
     题材只由**个股自己的涨停原因**定义：没有原因 = 没有题材。概念仅用于两件事：
     战场别名（读者对照同花顺）与「疑似扩散」提示（不计入任何计数）。
+
+    sealed_up: 可选的当日五档封板判定 {symbol: bool|None}（通常来自
+    DepthService.get_sealed_map，含盘中内存缓存）；不传时回退读已落盘的
+    depth5/date=<latest>/part.parquet。拿到 sealed 数据时 sealed_up=False 的
+    假涨停从涨停计数/可炒池/最高连板中统一剔除（与看板/连梯同一判据）。
     """
     data_dir = Path(data_dir)
     days = _enriched_days(data_dir)
     latest = _resolve(days, as_of)
     if latest is None:
         return _empty(None, "no_kline")
+    # 五档修正: 注入优先(盘中内存)，否则读已落盘定版；都无 → 未修正口径。
+    if sealed_up is None:
+        sealed_map, sealed_ready = _load_sealed_up(data_dir, latest)
+    else:
+        sealed_map, sealed_ready = dict(sealed_up), True
     idx = days.index(latest)
     prev = days[idx - 1] if idx > 0 else None
 
@@ -578,6 +625,15 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         return _empty(latest, "no_kline")
 
     lu_all = day.filter(pl.col("signal_limit_up"))
+    # 假涨停(sealed_up=False)不算涨停: 先按五档判据从 lu_all 剔除, 再切 ST/BJ。
+    # 这样 limit_up / eligible / max_boards / ge2 与战场闭口都基于同一份「真涨停」。
+    fake_up = 0
+    if sealed_ready:
+        lu_syms_all = set(lu_all["symbol"].to_list()) if "symbol" in lu_all.columns else set()
+        fake_syms = {s for s in lu_syms_all if sealed_map.get(s) is False}
+        fake_up = len(fake_syms)
+        if fake_syms:
+            lu_all = lu_all.filter(~pl.col("symbol").is_in(sorted(fake_syms)))
     # 战场只在「可炒的那一池」里切：ST 是 5% 板的状态桶、北交所是 30% 的另一套生态。
     lu = (
         lu_all.join(inst.select(["symbol", "name", "float_shares"]), on="symbol", how="left")
@@ -903,6 +959,9 @@ def build(data_dir: Path, as_of: date_cls | None = None) -> dict:
         "hm_buy": _r(sum(r["net"] for r in seat_rows if r["net"] > 0), 0) if seat_rows else 0.0,
         "hm_stocks": len(lhb["seats"]),
         "hm_seats": len({r["seat"] for r in seat_rows}) if seat_rows else 0,
+        # 五档 sealed 修正: limit_up = 原始涨停 - fake_up；无数据时 sealed_ready=False。
+        "sealed_ready": sealed_ready,
+        "fake_up": fake_up,
     }
 
     return {
@@ -946,7 +1005,19 @@ def _cache_base(data_dir: Path, requested: date_cls | None) -> Path:
     return Path(data_dir) / "shortline" / "field-cache" / f"field-{slot}"
 
 
-def _fingerprint(data_dir: Path, requested: date_cls | None) -> str:
+def _sealed_sig(sealed_up: dict[str, bool | None] | None) -> str:
+    """注入 sealed 的缓存键签名；None=走已落盘 depth5（由 fingerprint 文件 stat 跟踪）。"""
+    if sealed_up is None:
+        return "auto"
+    h = hashlib.blake2b(digest_size=8)
+    for sym in sorted(sealed_up):
+        h.update(f"{sym}={sealed_up[sym]!r}|".encode("utf-8"))
+    return "inj:" + h.hexdigest()
+
+
+def _fingerprint(
+    data_dir: Path, requested: date_cls | None, sealed_sig: str = "auto",
+) -> str:
     h = hashlib.blake2b(digest_size=16)
     h.update(f"s{SCHEMA}|e{_DISK_EPOCH}|a{requested or 'latest'}".encode())
     days = _enriched_days(data_dir)
@@ -958,6 +1029,17 @@ def _fingerprint(data_dir: Path, requested: date_cls | None) -> str:
             h.update(f"|{d.isoformat()}:{st.st_size}:{st.st_mtime_ns}".encode())
         except OSError:
             h.update(f"|{d.isoformat()}:-".encode())
+    # 五档 depth5 定版参与结果(假涨停剔除)与缓存失效: 按解析出的最新日 stat 跟踪。
+    resolved = _resolve(days, requested)
+    if resolved is not None:
+        try:
+            st = (
+                Path(data_dir) / "depth5" / f"date={resolved.isoformat()}" / "part.parquet"
+            ).stat()
+            h.update(f"|depth5:{resolved.isoformat()}:{st.st_size}:{st.st_mtime_ns}".encode())
+        except OSError:
+            h.update(f"|depth5:{resolved.isoformat()}:-".encode())
+    h.update(f"|sealed:{sealed_sig}".encode())
     for rel in (
         "instruments/instruments.parquet",
         "ext_data/ext_gn_ths/part.parquet",
@@ -1026,9 +1108,17 @@ def _dump(payload: dict) -> bytes:
     ).encode("utf-8")
 
 
-def get_field_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple[bytes, bytes]:
-    """返回 (未压缩 JSON, gzip)。内存 TTL 30min + 磁盘槽位（指纹校验）。"""
-    key = (str(data_dir), as_of.isoformat() if as_of else None)
+def get_field_serialized(
+    data_dir: Path,
+    as_of: date_cls | None = None,
+    sealed_up: dict[str, bool | None] | None = None,
+) -> tuple[bytes, bytes]:
+    """返回 (未压缩 JSON, gzip)。内存 TTL 30min + 磁盘槽位（指纹校验）。
+
+    sealed_up 同 build()；注入 map 的内容进入缓存签名，盘中修正变化时自动失效。
+    """
+    sig = _sealed_sig(sealed_up)
+    key = (str(data_dir), as_of.isoformat() if as_of else None, sig)
     now = time.time()
     with _CACHE_LOCK:
         hit = _MEM_CACHE.get(key)
@@ -1036,10 +1126,10 @@ def get_field_serialized(data_dir: Path, as_of: date_cls | None = None) -> tuple
             return hit[1]
 
     base = _cache_base(data_dir, as_of)
-    fp = _fingerprint(data_dir, as_of)
+    fp = _fingerprint(data_dir, as_of, sig)
     cached = _read_disk(base, fp, as_of)
     if cached is None:
-        payload = build(Path(data_dir), as_of)
+        payload = build(Path(data_dir), as_of, sealed_up=sealed_up)
         raw = _dump(payload)
         cached = (raw, gzip.compress(raw, _GZIP_LEVEL))
         _write_disk(base, fp, as_of, cached[0], cached[1], payload)

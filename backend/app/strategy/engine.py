@@ -1774,26 +1774,34 @@ class StrategyEngine:
     def _basic_filter_expr(df: pl.DataFrame, bf: dict) -> pl.Expr | None:
         """构建基础过滤表达式。回测可复用为买入候选 mask，不删除行情行。"""
         exprs: list[pl.Expr] = []
+        # 价格/市值口径: 优先原始未复权价 raw_close (展示/选股市价口径), 缺失
+        # (老数据 / 分钟策略未联表) 回退前复权 close; 收益/指标仍用复权 close。
+        if "raw_close" in df.columns and "close" in df.columns:
+            price_col = pl.coalesce([pl.col("raw_close"), pl.col("close")])
+        elif "raw_close" in df.columns:
+            price_col = pl.col("raw_close")
+        else:
+            price_col = pl.col("close")
         if bf.get("price_min") is not None:
-            exprs.append(pl.col("close") >= bf["price_min"])
+            exprs.append(price_col >= bf["price_min"])
         if bf.get("price_max") is not None:
-            exprs.append(pl.col("close") <= bf["price_max"])
+            exprs.append(price_col <= bf["price_max"])
         if bf.get("market_cap_min") is not None and "total_shares" in df.columns:
             exprs.append(
-                pl.col("close") * pl.col("total_shares") >= bf["market_cap_min"]
+                price_col * pl.col("total_shares") >= bf["market_cap_min"]
             )
         if bf.get("market_cap_max") is not None and "total_shares" in df.columns:
             exprs.append(
-                pl.col("close") * pl.col("total_shares") <= bf["market_cap_max"]
+                price_col * pl.col("total_shares") <= bf["market_cap_max"]
             )
         # 流通市值
         if bf.get("float_cap_min") is not None and "float_shares" in df.columns:
             exprs.append(
-                pl.col("close") * pl.col("float_shares") >= bf["float_cap_min"]
+                price_col * pl.col("float_shares") >= bf["float_cap_min"]
             )
         if bf.get("float_cap_max") is not None and "float_shares" in df.columns:
             exprs.append(
-                pl.col("close") * pl.col("float_shares") <= bf["float_cap_max"]
+                price_col * pl.col("float_shares") <= bf["float_cap_max"]
             )
         if bf.get("amount_min") is not None:
             exprs.append(pl.col("amount") >= bf["amount_min"])
