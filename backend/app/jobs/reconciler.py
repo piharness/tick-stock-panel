@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -147,7 +148,21 @@ class Reconciler:
     #: 本来就可能没有任务记录（雷达体检 / Lab），猜不出来。
     last_rows: tuple[dict[str, Any], ...] = ()
     last_tick_at: float = 0.0
+    #: 生产循环必须为 True：产出物可能是 20 分钟的管道/16 分钟的分钟补拉。
+    #: 同步模式（默认）只给测试与显式同步调用方用 —— 一个长产出占住整轮 tick 时，
+    #: 其余 17 项巡检全部停摆，APScheduler 还会因为 max_instances=1 丢掉每一分钟
+    #: 的 tick（2026-12-15 16:00–16:13 连续 14 次 "maximum number of running
+    #: instances reached"）。
+    parallel: bool = False
     _states: dict[str, _State] = field(default_factory=dict)
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _inflight: dict[str, float] = field(default_factory=dict, repr=False)
+    #: 同一写域（共用同一个 busy 判定函数）的后台产出在跑时，本轮就不要再起第二个 ——
+    #: 并行 tick 里若两个域内项同时启动，它们会在建立任务记录前互相看不到 busy，
+    #: 后启动的那个会被 `_run_tracked` 的单飞挡下并误记为失败。
+    _inflight_groups: set = field(default_factory=set, repr=False)
+    #: 后台线程在 tick 组装快照期间完成时暂存结论，避免被本轮 "started" 覆盖。
+    _done_rows: dict[str, dict] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if self.state_path is None:
@@ -331,19 +346,183 @@ class Reconciler:
         out: list[dict] = []
         rows: list[dict] = []
         for item in self.items:
-            row = self._tick_one(item)
+            row = self._tick_one_parallel(item) if self.parallel else self._tick_one(item)
             out.append(row)
-            state = self._state(item.id)
-            rows.append({
-                **row,
-                "label": item.label,
-                "attempts": state.attempts,
-                "produced_at": state.produced_at or None,
-                "last_error": state.last_error or None,
-            })
-        self.last_rows = tuple(rows)
-        self.last_tick_at = self.clock()
+            with self._lock:
+                state = self._state(item.id)
+                rows.append({
+                    **row,
+                    "label": item.label,
+                    "attempts": state.attempts,
+                    "produced_at": state.produced_at or None,
+                    "last_error": state.last_error or None,
+                })
+        with self._lock:
+            # 后台线程可能在 tick 组装期间完成：合并暂存结论，避免被本轮
+            # "started" 快照覆盖（快速失败/快速成功都会命中）。
+            merged: list[dict] = []
+            for r in rows:
+                done = self._done_rows.pop(r["id"], None) if self.parallel else None
+                if done is not None and r.get("action") in ("started", "running"):
+                    r = done
+                merged.append(r)
+            self.last_rows = tuple(merged)
+            self.last_tick_at = self.clock()
         return out
+
+    @staticmethod
+    def _invalidate_probe_cache() -> None:
+        """产出写盘后作废维护探针的陈旧读数，再让 verify 读盘。
+
+        否则 `maintenance.status` 的 20s TTL + 陈旧可用会让「刚写完」被看成
+        「写之前」——2026-12-15 16:54 的现场：ETF/指数 12-15 已落盘，产出后的
+        即时 verify 仍读到 12-14，被判失败退避，2 分钟后下一轮才「已产出」。
+        """
+        try:
+            from app.services import maintenance
+
+            maintenance.reset_cache()
+        except Exception:  # noqa: BLE001 — 缓存失效失败不能中断巡检
+            logger.warning("reconciler: 维护探针缓存失效失败", exc_info=True)
+
+    def _tick_one_parallel(self, item: Item) -> dict:
+        """把 `produce` 放到后台线程：本轮立即返回，下一轮看到 `running` 跳过。
+
+        状态记账（attempts 先落盘再启动、失败退避从完成时刻起算）与同步路径
+        完全一致；区别只在于不再占住 tick 线程，其余产出物照常巡检。
+        """
+        group = item.busy if item.busy is not None else None
+        with self._lock:
+            if item.id in self._inflight:
+                return {"id": item.id, "action": "running"}
+            if group is not None and group in self._inflight_groups:
+                return {"id": item.id, "action": "busy"}
+
+        if item.busy is not None:
+            try:
+                if item.busy():
+                    return {"id": item.id, "action": "busy"}
+            except Exception:
+                logger.warning("reconciler: %s busy() 判定失败", item.id, exc_info=True)
+
+        try:
+            ready = item.verify()
+        except Exception:
+            logger.warning("reconciler: %s verify() 失败", item.id, exc_info=True)
+            ready = False
+
+        with self._lock:
+            state = self._state(item.id)
+        stale = self._stale_reason(item, state) if ready else None
+        if ready and stale is None:
+            with self._lock:
+                if not state.produced_at:
+                    state.produced_at = self.clock()
+                    self._save_states()
+                if state.attempts:
+                    logger.info("reconciler: %s 已产出（此前 %d 次尝试）",
+                                item.id, state.attempts)
+                    self._reset_attempts(state)
+                    self._save_states()
+                elif item.inputs is not None and state.inputs is None:
+                    self._capture_inputs(item, state)
+                    if state.inputs is not None:
+                        self._save_states()
+                        logger.info("reconciler: %s 首次看见成品，采纳当前输入为基线", item.id)
+            return {"id": item.id, "action": "ready"}
+        if stale is not None:
+            logger.info("reconciler: %s 产物还在但输入已变（%s），按缺处理", item.id, stale)
+
+        try:
+            due, reason = item.due()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("reconciler: %s due() 失败: %s", item.id, e)
+            return {"id": item.id, "action": "due_error", "reason": str(e)}
+        if not due:
+            if stale is not None:
+                return {"id": item.id, "action": "stale", "reason": stale, "due": reason}
+            return {"id": item.id, "action": "not_due", "reason": reason}
+
+        now = self.clock()
+        with self._lock:
+            if now < state.next_attempt_at:
+                return {"id": item.id, "action": "backoff",
+                        "retry_in_s": round(state.next_attempt_at - now, 1)}
+            # 先记尝试再进执行体：进程被杀不会走失败处理器，但这笔记录必须已经存在。
+            state.attempts += 1
+            state.last_attempt_at = now
+            self._save_states()
+            self._inflight[item.id] = now
+            if item.busy is not None:
+                self._inflight_groups.add(item.busy)
+        logger.info("reconciler: %s 缺失，开始产出（后台）", item.id)
+        threading.Thread(
+            target=self._produce_worker, args=(item,),
+            daemon=True, name=f"reconciler-{item.id}",
+        ).start()
+        return {"id": item.id, "action": "started"}
+
+    def _produce_worker(self, item: Item) -> None:
+        error: object | None = None
+        try:
+            ok = item.produce()
+            if not ok:
+                error = "produce 返回失败"
+        except Exception as e:  # noqa: BLE001 — 失败要退避，不能让线程异常静默丢失
+            error = e
+        if error is None:
+            self._invalidate_probe_cache()
+            try:
+                landed = bool(item.verify())
+            except Exception:
+                logger.warning("reconciler: %s 产出后复核 verify() 失败", item.id, exc_info=True)
+                landed = False
+            if not landed:
+                error = "produce 返回成功，但产物仍未通过 verify（本轮不算产出）"
+
+        with self._lock:
+            state = self._state(item.id)
+            if error is not None:
+                step = BACKOFF_STEPS_S[min(state.attempts, len(BACKOFF_STEPS_S)) - 1]
+                state.last_error = str(error)[:500]
+                state.last_attempt_at = self.clock()
+                self._save_states()
+                logger.warning("reconciler: %s 第 %d 次尝试失败，%ds 后再试: %s",
+                               item.id, state.attempts, step, error)
+                self._replace_last_row(item, {
+                    "id": item.id, "action": "failed", "attempts": state.attempts,
+                    "retry_in_s": step, "error": str(error),
+                })
+                # 最后才清 in-flight：清掉即表示状态/快照已写完。
+                self._inflight.pop(item.id, None)
+                if item.busy is not None:
+                    self._inflight_groups.discard(item.busy)
+                return
+            self._reset_attempts(state)
+            state.produced_at = self.clock()
+            self._capture_inputs(item, state)
+            self._save_states()
+            logger.info("reconciler: %s 本轮产出完成", item.id)
+            self._replace_last_row(item, {"id": item.id, "action": "produced"})
+            self._inflight.pop(item.id, None)
+            if item.busy is not None:
+                self._inflight_groups.discard(item.busy)
+
+    def _replace_last_row(self, item: Item, row: dict) -> None:
+        """后台产出完成时同步更新最近一轮快照，页面不必等到下次 tick。"""
+        state = self._state(item.id)
+        full = {
+            **row,
+            "label": item.label,
+            "attempts": state.attempts,
+            "produced_at": state.produced_at or None,
+            "last_error": state.last_error or None,
+        }
+        self._done_rows[item.id] = full
+        if any(r.get("id") == item.id for r in self.last_rows):
+            self.last_rows = tuple(
+                full if r.get("id") == item.id else r for r in self.last_rows
+            )
 
     def _tick_one(self, item: Item) -> dict:
         state = self._state(item.id)
@@ -411,6 +590,8 @@ class Reconciler:
 
         if not ok:
             return self._after_failure(item, state, "produce 返回失败")
+        # 产出写盘后先作废探针缓存，verify 才读得到刚写完的状态。
+        self._invalidate_probe_cache()
         # 一次产出要过两道闸：执行体说成功，还要产物自己说成立。
         #
         # 为什么不能只信返回值：`produce` 的常见写法是 `return _run_tracked(...)`，

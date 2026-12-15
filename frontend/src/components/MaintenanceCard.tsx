@@ -1,11 +1,14 @@
 /**
  * 自动维护卡（数据页顶部）—— 行情与投资手册两条链，一个按钮。
  *
- * 交互取舍（按「无感知 > 手动」排）：
- *   1. 进页面先看状态；落后就在后台跑一次，不弹窗、不挡操作；
- *   2. 每「应收盘日」只自动尝试一次：失败不自动重试，避免整页刷新时反复起任务；
- *   3. 任何重任务在跑（不限于本卡触发的）都接管显示，按钮禁用 —— 单飞由后端保证，
+ * 交互取舍：
+ *   1. 进页面只看状态，**不自动起任务** —— 盘后自动收敛已由后端 reconciler（60s
+ *      判据巡检）负责；页面自动起一次「全量维护」会在 ETF/指数源尚未发布时
+ *      （16:00–16:5x 常态）重复跑整条 20 分钟管道，并把正常等待渲染成失败；
+ *   2. 任何重任务在跑（不限于本卡触发的）都接管显示，按钮禁用 —— 单飞由后端保证，
  *      前端不重复实现锁，只负责「别让用户以为没反应」；
+ *   3. 手动「更新数据」仍可用：落后且源已发布时立即补，源未发布时后端直接返回
+ *      skipped/waiting，不创建空任务；
  *   4. 状态不可判（体检脚本不可用）按「需要更新」显示，不给一句假的「已是最新」。
  *
  * 为什么状态不自己算日期：交易日历只有一个定义点（analysis/trading_calendar.py），
@@ -17,9 +20,6 @@ import { AlertTriangle, Check, Loader2, RefreshCw } from 'lucide-react'
 import { api, type MaintenanceDomain } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
-
-/** 自动尝试的幂等键：按「应收盘日」隔离，第二天重新武装；失败后同一天不再自动跑。 */
-const autoKey = (expected: string | null) => `tsp:maintenance:auto:${expected ?? 'unknown'}`
 
 const PHASE: Record<string, string> = {
   closed: '已收盘',
@@ -49,18 +49,6 @@ export function MaintenanceCard() {
   const data = status.data
   const job = data?.job ?? null
   const running = !!job
-
-  // 无感更新：落后且没有任务在跑时，每个应收盘日自动跑一次。
-  // 盘中不自动跑：那时段落后通常是「昨天的链没跑」，自动补跑会和实时行情抢数据源；
-  // 收盘后/休市才自动，盘中留手动按钮。
-  useEffect(() => {
-    if (!data || running || run.isPending) return
-    if (!data.stale || data.phase === 'unknown' || data.phase === 'pre_close') return
-    const key = autoKey(data.expected)
-    if (sessionStorage.getItem(key)) return
-    sessionStorage.setItem(key, '1')
-    run.mutate()
-  }, [data, running, run])
 
   // 任务刚结束：行情与手册都可能变了，广域失效一次（与数据页「立即同步」完成时同策略）。
   const hadJob = useRef(false)
@@ -177,7 +165,7 @@ export function MaintenanceCard() {
       )}
 
       <p className="mt-2 text-[10px] leading-relaxed text-secondary/80">
-        落后时进入本页会自动补跑一次行情同步；行业 ETF 决策台在行情就绪后自动扫描与出表，无需手动触发。数据已是最新时不启动任何任务。
+        盘后自动收敛由后台调度负责（每 60 秒按产出判据补跑，无需停在本页）；这里的手动更新只在数据落后且数据源已发布时执行，数据已是最新时不启动任何任务。
       </p>
     </section>
   )

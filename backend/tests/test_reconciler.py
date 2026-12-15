@@ -74,6 +74,119 @@ def _mark(ready, calls=None, ok=True):
 
 # ── 引擎分支 ─────────────────────────────────────────────────────────
 
+def test_parallel_mode_does_not_block_the_tick_on_a_long_produce():
+    """长产出放后台：tick 立即返回，下一轮看到 running 跳过，完成后转 ready。"""
+    import threading
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+    ready = {"value": False}
+
+    def _produce():
+        started.set()
+        assert release.wait(3)
+        ready["value"] = True
+        return True
+
+    item = Item(
+        id="slow", label="慢产出",
+        due=lambda: (True, ""), verify=lambda: ready["value"],
+        produce=_produce, busy=lambda: False,
+    )
+    rec = Reconciler([item], parallel=True)
+
+    assert rec.tick()[0]["action"] == "started"
+    assert started.wait(1), "produce 应已在后台启动"
+    assert rec.tick()[0]["action"] == "running", "进行中的项不得重复启动"
+
+    release.set()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and rec._state("slow").attempts:
+        time.sleep(0.005)
+    assert rec.tick()[0]["action"] == "ready"
+    assert rec._state("slow").produced_at > 0
+
+
+def test_parallel_items_sharing_a_write_group_do_not_start_together():
+    """同一写域的两项在同一轮 tick 里只能起一个（否则单飞会把后来者误记失败）。"""
+    import threading
+    import time
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def _shared_busy():
+        return False
+
+    def _slow():
+        started.set()
+        release.wait(2)
+        return False
+
+    a, _ = _item(id="a", busy=_shared_busy, produce=_slow)
+    b, calls = _item(id="b", busy=_shared_busy)
+    rec = Reconciler([a, b], parallel=True)
+
+    out = rec.tick()
+
+    assert out[0]["action"] == "started"
+    assert out[1]["action"] == "busy", "同写域第二项本轮应跳过"
+    assert started.wait(1)
+    assert calls == []
+    release.set()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and rec._inflight:
+        time.sleep(0.005)
+    assert rec._inflight_groups == set()
+
+
+def test_parallel_failure_records_backoff_from_completion(tmp_path):
+    """后台产出失败仍要落退避，且不能把后续项一起挡掉。"""
+    import time
+
+    boom = {"n": 0}
+
+    def _produce():
+        boom["n"] += 1
+        raise RuntimeError("账本残缺")
+
+    item, _ = _item(id="bad", produce=_produce)
+    other, calls = _item(id="other")
+    rec = Reconciler([item, other], parallel=True, state_path=tmp_path / "s.json")
+
+    out = rec.tick()
+    # 后台线程可能在 tick 组装快照前已完成：第一项允许直接是 failed。
+    assert out[0]["action"] in ("started", "failed")
+    assert out[1]["action"] == "started", "后续项不得被前一慢产出挡住"
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and rec._inflight:
+        time.sleep(0.005)
+    assert calls == ["produce"], "前面一项在后台失败，后面的项照常产出"
+    row = {r["id"]: r for r in rec.last_rows}["bad"]
+    assert row["action"] == "failed" and "账本残缺" in row["last_error"]
+    assert rec.tick()[0]["action"] == "backoff"
+    assert boom["n"] == 1
+
+
+def test_post_produce_verify_invalidates_probe_cache(monkeypatch):
+    """产出写盘后先作废维护探针缓存，再 verify（否则刚写完会被旧快照判失败）。"""
+    from app.services import maintenance
+
+    events: list[str] = []
+    ready = {"value": False}
+    monkeypatch.setattr(maintenance, "reset_cache", lambda: events.append("reset"))
+
+    def _produce():
+        events.append("produce")
+        ready["value"] = True
+        return True
+
+    item, _ = _item(verify=lambda: ready["value"], produce=_produce)
+    assert Reconciler([item]).tick()[0]["action"] == "produced"
+    assert events == ["produce", "reset"]
+
+
 def test_ready_item_is_never_produced_again():
     """已经有了就不关心到没到点 —— 这是「产出判据」替代「时刻判据」的核心。"""
     item, calls = _item(verify=lambda: True, due=lambda: (False, "未到点"))

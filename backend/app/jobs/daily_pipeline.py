@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -272,6 +272,164 @@ def run_instruments_sync(repo: KlineRepository) -> dict:
         repo.clear_cache()
         repo.refresh_cache()
     return {"instruments_rows": rows}
+
+
+def _daily_source_allowed(capset: CapabilitySet) -> bool:
+    """日K数据源是否可用（TickFlow 能力 或 自定义源声明 daily 数据集）。"""
+    from app.data_providers import custom as custom_sources
+
+    daily_provider = _prefs.get_daily_data_provider()
+    return capset.has(Cap.KLINE_DAILY_BATCH) or (
+        daily_provider != "tickflow"
+        and custom_sources.provider_has_dataset(daily_provider, "daily")
+    )
+
+
+def _sync_index_etf_daily(
+    repo,
+    capset: CapabilitySet,
+    today: date,
+    *,
+    pull_index: bool,
+    pull_etf: bool,
+    override_start_date: date | None = None,
+    index_stale_day: date | None = None,
+    etf_stale_day: date | None = None,
+    emit: ProgressCb = _noop,
+) -> dict:
+    """指数 / ETF 日K同步（主流程与盘后定向补齐共用这**一份**实现）。
+
+    盘后主管道 15:35 起跑时官方源尚未发布 ETF/指数当日日K；reconciler 稍后只需
+    补这两张表，不应重跑整条管道（日K/复权/分钟/regime/决策阶段）。
+    返回 `{written_index_daily, written_etf_daily, index_count, etf_count,
+    etf_adj_symbols, skipped, errors}`；`errors` 由调用方决定上浮还是吞掉。
+    """
+    out: dict = {
+        "written_index_daily": 0,
+        "written_etf_daily": 0,
+        "index_count": 0,
+        "etf_count": 0,
+        "etf_adj_symbols": 0,
+        "skipped": False,
+        "errors": [],
+    }
+    if not (pull_index or pull_etf):
+        out["skipped"] = True
+        return out
+    if not _daily_source_allowed(capset):
+        out["skipped"] = True
+        return out
+
+    types: list[str] = []
+    if pull_index:
+        types.append("指数")
+    if pull_etf:
+        types.append("ETF")
+    emit("sync_index", 88, f"同步{'+'.join(types)}日K…")
+    try:
+        if pull_index:
+            emit("sync_index", 88, "同步指数维表…")
+            out["index_count"] = index_sync.sync_index_instruments(
+                repo, pull_index=True, pull_etf=False,
+                on_progress=lambda msg: emit("sync_index", 88, msg, skip_log=True),
+            )
+            emit("sync_index", 88, f"指数维表完成,{out['index_count']} 只")
+            index_dir = repo.store.data_dir / "kline_index_enriched"
+            index_dates = sorted(
+                d.name[5:] for d in index_dir.glob("date=*")
+                if d.is_dir() and d.name.startswith("date=")
+            ) if index_dir.exists() else []
+            if override_start_date:
+                index_start = override_start_date
+            else:
+                index_start = (
+                    date.fromisoformat(index_dates[-1]) if index_dates
+                    else today - timedelta(days=365)
+                )
+            if index_stale_day is not None and index_start > index_stale_day:
+                index_start = index_stale_day
+
+            def _index_chunk(cur: int, tot: int) -> None:
+                emit("sync_index", 88, f"指数日K批次 {cur}/{tot}",
+                     stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
+
+            out["written_index_daily"] = index_sync.sync_and_persist_index_daily(
+                repo, capset,
+                start_date=datetime.combine(index_start, datetime.min.time()),
+                end_date=datetime.combine(today, datetime.min.time()),
+                on_chunk_done=_index_chunk,
+            )
+            emit("sync_index", 88, f"指数日K完成,{out['written_index_daily']} 行")
+            _invalidate("index_instruments")
+            _invalidate("index_daily")
+            _invalidate("index_enriched")
+
+        if pull_etf:
+            emit("sync_index", 88, "同步 ETF 维表…")
+            out["etf_count"] = index_sync.sync_etf_instruments(repo)
+            emit("sync_index", 88, f"ETF 维表完成,{out['etf_count']} 只")
+            etf_symbols: list[str] = []
+            etf_inst = repo.get_etf_instruments()
+            if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
+                etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
+            if etf_symbols and capset.has(Cap.ADJ_FACTOR):
+                try:
+                    emit("sync_index", 88, "同步 ETF 除权因子…")
+                    adj_end = datetime.now()
+                    adj_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
+                    history_start = adj_end - timedelta(days=365)
+                    adj_start = index_sync.etf_adj_factor_window_start(adj_path, history_start)
+                    _, affected_etfs = index_sync.sync_etf_adj_factor(
+                        etf_symbols, repo, capset,
+                        start_time=adj_start, end_time=adj_end, scope="universe",
+                    )
+                    out["etf_adj_symbols"] = len(affected_etfs)
+                    emit("sync_index", 88, f"ETF 除权因子完成,{out['etf_adj_symbols']} 只")
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("ETF adj_factor skipped: %s", e)
+                    out["errors"].append(f"ETF adj_factor: {e}")
+            etf_dir = repo.store.data_dir / "kline_etf_enriched"
+            etf_dates = sorted(
+                d.name[5:] for d in etf_dir.glob("date=*")
+                if d.is_dir() and d.name.startswith("date=")
+            ) if etf_dir.exists() else []
+            if override_start_date is not None:
+                etf_start = override_start_date
+            else:
+                etf_start = (
+                    date.fromisoformat(etf_dates[-1]) if etf_dates
+                    else today - timedelta(days=365)
+                )
+            if etf_stale_day is not None and etf_start > etf_stale_day:
+                etf_start = etf_stale_day
+
+            def _etf_chunk(cur: int, tot: int) -> None:
+                emit("sync_index", 88, f"ETF 日K批次 {cur}/{tot}",
+                     stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
+
+            out["written_etf_daily"] = index_sync.sync_and_persist_etf_daily(
+                repo, capset,
+                start_date=datetime.combine(etf_start, datetime.min.time()),
+                end_date=datetime.combine(today, datetime.min.time()),
+                on_chunk_done=_etf_chunk,
+            )
+            emit("sync_index", 88, f"ETF 日K完成,{out['written_etf_daily']} 行")
+            _invalidate("etf_instruments")
+            _invalidate("etf_daily")
+
+        repo.refresh_index_views()
+        emit(
+            "sync_index",
+            89,
+            f"同步完成,指数 {out['index_count']} 只/{out['written_index_daily']} 行, "
+            f"ETF {out['etf_count']} 只/{out['written_etf_daily']} 行"
+            + (f", ETF复权 {out['etf_adj_symbols']} 只" if out["etf_adj_symbols"] else ""),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("sync_index/etf failed: %s", e)
+        emit("sync_index", 89, f"指数/ETF同步失败:{e}")
+        out["errors"].append(f"index/etf sync: {e}")
+    return out
 
 
 def run_now(
@@ -700,139 +858,23 @@ def run_now(
     enriched_total_days = warn_if_enriched_too_thin(repo.store.data_dir)
 
     # Step 2.3: 指数 / ETF 同步 — 物理分开存储；ETF 可复权，指数不复权。
-    written_index_daily = 0
-    written_etf_daily = 0
-    index_count = 0
-    etf_count = 0
-    etf_adj_symbols = 0
     pull_index = _prefs.get_pipeline_pull_index()
     pull_etf = _prefs.get_pipeline_pull_etf()
-
-    from app.data_providers import custom as custom_sources
-    daily_provider = _prefs.get_daily_data_provider()
-    daily_allowed = capset.has(Cap.KLINE_DAILY_BATCH) or (
-        daily_provider != "tickflow" and custom_sources.provider_has_dataset(daily_provider, "daily")
+    index_etf = _sync_index_etf_daily(
+        repo, capset, today,
+        pull_index=pull_index, pull_etf=pull_etf,
+        override_start_date=override_start_date,
+        index_stale_day=index_stale_day,
+        etf_stale_day=etf_stale_day,
+        emit=emit,
     )
-    if daily_allowed and (pull_index or pull_etf):
-        _types = []
-        if pull_index:
-            _types.append("指数")
-        if pull_etf:
-            _types.append("ETF")
-        emit("sync_index", 88, f"同步{'+'.join(_types)}日K…")
-        # 子阶段进度分配: 88.0(开始) → 89.0(完成), 指数占前半, ETF 占后半
-        try:
-            if pull_index:
-                emit("sync_index", 88, "同步指数维表…")
-                index_count = index_sync.sync_index_instruments(
-                    repo, pull_index=True, pull_etf=False,
-                    # 免费接口超时是这一段「不动」的主因: 逐交易所回报, 至少能看见
-                    # 它是在重试而不是死了。
-                    on_progress=lambda msg: emit("sync_index", 88, msg, skip_log=True),
-                )
-                emit("sync_index", 88, f"指数维表完成,{index_count} 只")
-                index_dir = repo.store.data_dir / "kline_index_enriched"
-                index_dates = sorted(
-                    d.name[5:] for d in index_dir.glob("date=*")
-                    if d.is_dir() and d.name.startswith("date=")
-                ) if index_dir.exists() else []
-                # 数据修正模式下用传入起点; 否则用本地指数最新日期补到今天;
-                # 完整性修复时起点再提前到最早坏日 (实时写过今天的指数分区时,
-                # "最新日期=今天"会让停机日的快照/缺口永久留存)
-                if override_start_date:
-                    index_start = override_start_date
-                else:
-                    index_start = _date.fromisoformat(index_dates[-1]) if index_dates else today - _td(days=365)
-                if index_stale_day is not None and index_start > index_stale_day:
-                    index_start = index_stale_day
-
-                def _index_chunk(cur: int, tot: int) -> None:
-                    emit("sync_index", 88, f"指数日K批次 {cur}/{tot}",
-                         stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
-
-                written_index_daily = index_sync.sync_and_persist_index_daily(
-                    repo,
-                    capset,
-                    start_date=_dt.combine(index_start, _dt.min.time()),
-                    end_date=_dt.combine(today, _dt.min.time()),
-                    on_chunk_done=_index_chunk,
-                )
-                emit("sync_index", 88, f"指数日K完成,{written_index_daily} 行")
-                _invalidate("index_instruments")
-                _invalidate("index_daily")
-                _invalidate("index_enriched")
-
-            if pull_etf:
-                emit("sync_index", 88, "同步 ETF 维表…")
-                etf_count = index_sync.sync_etf_instruments(repo)
-                emit("sync_index", 88, f"ETF 维表完成,{etf_count} 只")
-                etf_symbols: list[str] = []
-                etf_inst = repo.get_etf_instruments()
-                if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
-                    etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
-                if etf_symbols and capset.has(Cap.ADJ_FACTOR):
-                    try:
-                        emit("sync_index", 88, "同步 ETF 除权因子…")
-                        from datetime import datetime, timedelta
-                        adj_end = datetime.now()
-                        adj_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
-                        # 首次无文件时与 ETF 日K 默认一年窗口对齐, 不要只拉 30 天。
-                        history_start = adj_end - timedelta(days=365)
-                        adj_start = index_sync.etf_adj_factor_window_start(adj_path, history_start)
-                        _, affected_etfs = index_sync.sync_etf_adj_factor(
-                            etf_symbols,
-                            repo,
-                            capset,
-                            start_time=adj_start,
-                            end_time=adj_end,
-                            # 清单来自 ETF 工具表, 是全量: 透传一层不能替调用方改口。
-                            scope="universe",
-                        )
-                        etf_adj_symbols = len(affected_etfs)
-                        emit("sync_index", 88, f"ETF 除权因子完成,{etf_adj_symbols} 只")
-                    except Exception as e:  # noqa: BLE001
-                        logger.warning("ETF adj_factor skipped: %s", e)
-                        stage_errors.append(f"ETF adj_factor: {e}")
-                etf_dir = repo.store.data_dir / "kline_etf_enriched"
-                etf_dates = sorted(
-                    d.name[5:] for d in etf_dir.glob("date=*")
-                    if d.is_dir() and d.name.startswith("date=")
-                ) if etf_dir.exists() else []
-                if override_start_date is not None:
-                    etf_start = override_start_date
-                else:
-                    etf_start = _date.fromisoformat(etf_dates[-1]) if etf_dates else today - _td(days=365)
-                # 同指数: 完整性修复时把 ETF 起点提前到最早坏日
-                if etf_stale_day is not None and etf_start > etf_stale_day:
-                    etf_start = etf_stale_day
-
-                def _etf_chunk(cur: int, tot: int) -> None:
-                    emit("sync_index", 88, f"ETF 日K批次 {cur}/{tot}",
-                         stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
-
-                written_etf_daily = index_sync.sync_and_persist_etf_daily(
-                    repo,
-                    capset,
-                    start_date=_dt.combine(etf_start, _dt.min.time()),
-                    end_date=_dt.combine(today, _dt.min.time()),
-                    on_chunk_done=_etf_chunk,
-                )
-                emit("sync_index", 88, f"ETF 日K完成,{written_etf_daily} 行")
-                _invalidate("etf_instruments")
-                _invalidate("etf_daily")
-
-            repo.refresh_index_views()
-            emit(
-                "sync_index",
-                89,
-                f"同步完成,指数 {index_count} 只/{written_index_daily} 行, ETF {etf_count} 只/{written_etf_daily} 行"
-                + (f", ETF复权 {etf_adj_symbols} 只" if etf_adj_symbols else ""),
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.warning("sync_index/etf failed: %s", e)
-            emit("sync_index", 89, f"指数/ETF同步失败:{e}")
-            stage_errors.append(f"index/etf sync: {e}")
-    else:
+    written_index_daily = index_etf["written_index_daily"]
+    written_etf_daily = index_etf["written_etf_daily"]
+    index_count = index_etf["index_count"]
+    etf_count = index_etf["etf_count"]
+    etf_adj_symbols = index_etf["etf_adj_symbols"]
+    stage_errors.extend(index_etf["errors"])
+    if index_etf["skipped"]:
         skipped.append("sync_index")
 
     # Step 2.5: 分钟 K 同步(可选) — 未启用或无 capability 时静默跳过(不 emit)
@@ -1157,6 +1199,77 @@ def run_pipeline_guarded(repo, capset, on_progress: ProgressCb | None = None, **
         # 仍需刷进内存缓存。放 finally 保证部分成功也生效；异常继续上抛，由调用方
         # 的任务记账标记 failed。
         repo.refresh_cache()
+        # 管道写完之后，维护探针里的旧结论（audit/market_parts，20s TTL + 陈旧可用）
+        # 必须作废：reconciler 紧接着的 verify 若读到「写之前」的快照，会把一次成功的
+        # 产出判成失败并退避（2026-12-15 16:54 现场：etf/index 12-15 已落盘，仍报
+        # produce 成功但 verify 未通过，2 分钟后才「已产出」）。
+        try:
+            from app.services import maintenance as _maintenance
+
+            _maintenance.reset_cache()
+        except Exception:  # noqa: BLE001 — 探针失效不能让管道本身的结论变坏
+            logger.warning("maintenance 探针缓存失效失败", exc_info=True)
+
+
+def run_market_tail(
+    repo,
+    capset: CapabilitySet,
+    parts: list[str] | tuple[str, ...],
+    on_progress: ProgressCb | None = None,
+) -> dict:
+    """只补齐**落后的指数/ETF 日K** —— 盘后主管道的定向收尾。
+
+    这两张表的官方源发布晚于 15:35 管道（实测 16:2x–16:5x，指数偶尔更晚），
+    旧自愈把「只差它们」等同于「管道没跑」，每次重跑整条 20 分钟管道
+    （日K/复权/enriched/分钟/regime/主线/决策阶段全部重来一遍）。
+    这里只调用与主管道同一份 `_sync_index_etf_daily`。
+    """
+    emit = on_progress or _noop
+    want_index = "index" in parts
+    want_etf = "etf" in parts
+    if not (want_index or want_etf):
+        return {"skipped": True, "parts": list(parts)}
+    if not _daily_source_allowed(capset):
+        raise RuntimeError("日K数据源不可用，无法补齐指数/ETF 日K")
+    labels = "+".join(
+        lbl for lbl, on in (("指数", want_index), ("ETF", want_etf)) if on
+    )
+    today = cn_today()
+    emit("sync_index", 5, f"补齐{labels}日K（{today}）…")
+    out = _sync_index_etf_daily(
+        repo, capset, today,
+        pull_index=want_index, pull_etf=want_etf, emit=emit,
+    )
+    if out["skipped"]:
+        raise RuntimeError("指数/ETF 拉取未启用或数据源不可用")
+    if out["errors"]:
+        raise PipelineStageError(out["errors"])
+    return out
+
+
+def run_market_tail_guarded(
+    repo,
+    capset: CapabilitySet,
+    parts: list[str] | tuple[str, ...],
+    on_progress: ProgressCb | None = None,
+) -> dict:
+    """定向补齐的信封：与 `run_pipeline_guarded` 同语义（暂停行情/刷缓存/失效探针）。"""
+    app_state = _get_app_state()
+    capset_live = getattr(app_state, "capabilities", None) or capset
+    qs = getattr(app_state, "quote_service", None) if app_state else None
+    try:
+        if qs is not None and not qs.is_paused():
+            with qs.paused():
+                return run_market_tail(repo, capset_live, parts, on_progress=on_progress)
+        return run_market_tail(repo, capset_live, parts, on_progress=on_progress)
+    finally:
+        repo.refresh_cache()
+        try:
+            from app.services import maintenance as _maintenance
+
+            _maintenance.reset_cache()
+        except Exception:  # noqa: BLE001
+            logger.warning("maintenance 探针缓存失效失败", exc_info=True)
 
 
 def run_adj_factor_sync(
@@ -3239,6 +3352,25 @@ def _instruments_reconciler_item(repo):
     )
 
 
+def _depth_finalize_ready(data_dir: Path) -> tuple[bool, str]:
+    """盘口定稿的上游就绪判据：enriched 必须已到预期交易日。
+
+    盘口定稿用 enriched 里的涨跌停名单 + 当日五档快照；enriched 还停在昨天时
+    它会把「今天收盘后的快照」写进昨天日期的分区（2026-12-15 15:30 现场：
+    date=2026-12-14 的 depth5 被 15:30 的定版覆写），并且 verify 因
+    date=2026-12-15 不存在必假。门控放在上游数据日上，不靠固定时刻猜。
+    """
+    from app.services import maintenance
+
+    exp, _phase = _expected_session_and_phase(data_dir)
+    if exp is None:
+        return False, "交易日历不可用"
+    asof = maintenance.fresh_market_parts(data_dir).get("enriched")
+    if not asof or asof < exp:
+        return False, f"等待 enriched 落盘到 {exp}（当前 {asof or '缺失'}）"
+    return True, ""
+
+
 def _depth_finalize_reconciler_item(repo):
     """盘口 sealed 定版的判据兜底 —— cron 15:02 主跑错过/失败时补。
 
@@ -3260,6 +3392,9 @@ def _depth_finalize_reconciler_item(repo):
             return False, "休市"
         if (now.hour, now.minute) < _DEPTH_FINALIZE_BACKSTOP_HM:
             return False, "未到盘口定稿兜底时刻 15:30"
+        ok, why = _depth_finalize_ready(data_dir)
+        if not ok:
+            return False, why
         return True, ""
 
     def _verify() -> bool:
@@ -3296,45 +3431,6 @@ def _depth_finalize_reconciler_item(repo):
     )
 
 
-#: ETF 日K 源发布探测：代表标的、缓存窗口、缓存槽。
-#:
-#: 代表标的用沪深300ETF —— 沪深规模最大、流动性最好，源侧最后才缺；探测只问
-#: 「源最新发到哪天」，不落盘、不进任何分区。
-_ETF_SOURCE_PROBE_SYMBOL = "510300.SH"
-_ETF_SOURCE_PROBE_TTL_S = 300.0
-_ETF_SOURCE_PROBE: dict[str, object] = {"latest": None, "ts": 0.0}
-
-
-def _etf_source_latest() -> str | None:
-    """ETF 日K 源当前发布到哪个交易日；None = 判不了。
-
-    为什么要探：ETF 当日日K 只走官方源（`realtime_pull_etf` 默认关，且扶摇快照
-    实测不返回 ETF），发布时刻实测在 16:2x–16:5x（`kline_etf_daily` 历史分区 mtime
-    16:31–16:56，11-27 到过 18:26）；而管道 15:35 起跑、15:55 就走 ETF 阶段，
-    必然拉不到当日 ⇒ `market_data` verify 失败 ⇒ reconciler 重跑**整条**管道
-    （约 18 分钟/次，12-10 跑了两次）。只差这一张表时，先问源比反复重跑便宜
-    几个数量级。
-
-    判不了返回 None —— 调用方按「源可能已发布」处理（去补跑），不拿探测失败
-    当「可以等」的理由。
-    """
-    now = time.time()
-    cached = _ETF_SOURCE_PROBE.get("latest")
-    cached_at = float(_ETF_SOURCE_PROBE.get("ts") or 0.0)
-    if cached and now - cached_at < _ETF_SOURCE_PROBE_TTL_S:
-        return str(cached)
-    try:
-        frame = kline_sync.sync_daily_batch([_ETF_SOURCE_PROBE_SYMBOL], count=5)
-    except Exception:  # noqa: BLE001 — 探测失败不该把巡检打断
-        logger.warning("ETF 源发布探测失败", exc_info=True)
-        return None
-    if frame.is_empty() or "date" not in frame.columns:
-        return None
-    latest = str(frame["date"].max())[:10]
-    _ETF_SOURCE_PROBE.update({"latest": latest, "ts": now})
-    return latest
-
-
 def _market_data_reconciler_item(repo, capset):
     """行情管道这一件产出物的判据 —— 自愈补跑安全网。
 
@@ -3367,20 +3463,22 @@ def _market_data_reconciler_item(repo, capset):
         domain = (st.get("domains") or [{}])[0]
         if not domain.get("stale"):
             return True, ""
-        # 只差 ETF/指数时先问源发布了没有：ETF 当日日K 只走官方源，实测 16:2x
-        # 前后才发布，而管道 15:55 就到 ETF 阶段 ⇒ 那一轮注定拉不到 ⇒ verify 失败
-        # ⇒ 退避重跑整条管道。用一次单只探测换掉一轮 18 分钟的重跑，是这个分支
-        # 存在的全部理由。
-        #
-        # 边界：daily/enriched 也在落后时**不走这里** —— 个股缺当日是真缺，必须
-        # 立刻补；探测只服务「只差 ETF/指数」这一种形态。
+        # 只差 ETF/指数时先问源发布了没有：这两张表的官方源在 16:2x–16:5x 才发布
+        # （指数偶尔更晚），而管道 15:35 起跑、15:55 就到指数/ETF 阶段 ⇒ 那一轮注定
+        # 拉不到 ⇒ verify 失败 ⇒ 退避重跑整条管道。探测按**每个落后的资产**分别问、
+        # 且走与真实同步相同的路由；daily/enriched 也在落后时**不走这里**（真缺，
+        # 必须立刻补），探测只服务「只差盘后发布资产」这一种形态。
         expected = str(st.get("expected") or "")
-        lagging = [p for p in (domain.get("parts") or []) if p.get("stale")]
-        lagging_ids = {str(p.get("id") or "") for p in lagging}
-        if expected and lagging and lagging_ids <= {"etf", "index"}:
-            latest = _etf_source_latest()
-            if latest is not None and latest < expected:
-                return False, f"等待数据源发布 {expected}（ETF 日K 源最新 {latest}）"
+        parts = {
+            str(p.get("id") or ""): p.get("asof")
+            for p in (domain.get("parts") or [])
+        }
+        if expected and parts:
+            from app.services import market_publish
+
+            waiting = market_publish.wait_reason(parts, expected, capset)
+            if waiting:
+                return False, waiting
         return True, ""
 
     def _verify() -> bool:
@@ -3419,6 +3517,28 @@ def _market_data_reconciler_item(repo, capset):
         return True
 
     def _produce() -> bool:
+        from app.services import market_publish
+
+        # 只差盘后发布资产（ETF/指数）时走定向补齐，不重跑整条管道；
+        # 任何其它落后（日K/enriched/regime/对账洞）仍然走完整管道。
+        try:
+            parts = maintenance.fresh_market_parts(data_dir)
+            exp, _phase = _expected_session_and_phase(data_dir)
+            expected = str(exp or "")
+            lagging = market_publish.lagging_late_parts(parts, expected) if expected else []
+            other_behind = [
+                pid for pid, asof in parts.items()
+                if pid not in market_publish.LATE_PARTS and (asof or "") < expected
+            ] if expected else ["daily"]
+        except Exception:  # noqa: BLE001 — 状态判不了就退回完整管道
+            lagging, other_behind = [], ["daily"]
+        if lagging and not other_behind:
+            return _run_tracked(
+                lambda on_progress=None: run_market_tail_guarded(
+                    repo, capset, lagging, on_progress,
+                ),
+                "market_tail", kind="pipeline", source="reconciler_market",
+            )
         return _run_tracked(
             _pipeline_task(repo, capset), "market_data", kind="pipeline",
             source="reconciler_market",
@@ -3580,6 +3700,13 @@ def _minute_completeness_reconciler_item(repo, capset):
             return False, "休市"
         if (now.hour, now.minute) < _POSTCLOSE_EARLIEST_HM:
             return False, "未到收盘定稿"
+        # 分钟补拉要拿日线有成交集当清单；日K还没落盘时开跑只会失败并烧掉
+        # 5→10→30 分钟退避档位（2026-12-15 15:10/15:16/15:27 三次空跑）。
+        from app.services import maintenance
+
+        daily_asof = maintenance.fresh_market_parts(data_dir).get("daily")
+        if not daily_asof or daily_asof < exp:
+            return False, f"等待日K落盘到 {exp}（当前 {daily_asof or '缺失'}）"
         return True, ""
 
     def _verify() -> bool:
@@ -3756,8 +3883,8 @@ def _register_reconciler(scheduler, repo, capset=None):
     from app.jobs.reconciler import TICK_SECONDS, Reconciler
 
     # 顺序有意：涨停池不依赖行情且页面要早看，排在可能跑 33–73 分钟的管道之前；
-    # 行情管道是其余行情下游的最前一项，其后按依赖关系。单个 tick 串行执行，管道那
-    # 33–73 分钟会占住这一轮，下游项本就因「上游未就绪」判 not_due，等下一轮再收敛。
+    # 行情管道是其余行情下游的最前一项，其后按依赖关系。Reconciler 以 parallel=True
+    # 运行：长产出在后台线程执行，tick 本身只做判据检查，其余项照常巡检。
     #
     # ETF 三件必须按「扫描 → 决策台 → 账户投影 → 前向登记」排：2026-12-09 起
     # `账户执行与投影` 的 asof 取自决策台 `latest.json` 的 `today.asof`，把它排在
@@ -3790,6 +3917,8 @@ def _register_reconciler(scheduler, repo, capset=None):
             _dragon_tiger_reconciler_item(repo),
         ],
         state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
+        # 长产出放后台线程：一轮巡检不再被 20 分钟的管道/16 分钟的分钟补拉占住。
+        parallel=True,
     )
 
     def _tick() -> None:
@@ -4070,9 +4199,18 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     depth_sched = preferences.get_depth_finalize_time()
 
     def _depth_finalize():
-        depth_svc = getattr(_get_app_state(), "depth_service", None) if _get_app_state() else None
-        if depth_svc:
-            depth_svc.finalize()
+        state = _get_app_state()
+        depth_svc = getattr(state, "depth_service", None) if state else None
+        if not depth_svc:
+            return
+        # 与 reconciler 的 depth_finalize 同一上游判据：enriched 未到预期交易日
+        # 就跳过（15:02/15:30 早于管道写 enriched，旧代码会把当日快照写进昨日分区）。
+        if repo is not None:
+            ok, why = _depth_finalize_ready(repo.store.data_dir)
+            if not ok:
+                logger.info("depth finalize cron skipped: %s", why)
+                return
+        depth_svc.finalize()
 
     scheduler.add_job(
         _only_trading_days("depth_finalize", _depth_finalize),

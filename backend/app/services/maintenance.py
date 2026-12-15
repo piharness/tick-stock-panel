@@ -221,6 +221,19 @@ def _compute_market_parts(data_dir: Path) -> dict[str, str | None]:
     return parts
 
 
+def fresh_market_parts(data_dir: Path) -> dict[str, str | None]:
+    """绕过 TTL 槽直接读盘（产出前/判定时的权威读，不用陈旧可用值）。
+
+    调度侧据此决定「只差 ETF/指数 → 走定向补齐还是完整管道」；用陈旧槽会把
+    刚由别的入口写好的表看成落后，或反之。
+    """
+    try:
+        return _compute_market_parts(data_dir)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("maintenance: 读取行情链覆盖失败（fresh）：%s", exc)
+        return {}
+
+
 def market_parts(data_dir: Path) -> dict[str, str | None]:
     """带 TTL 的行情链产物数据日（状态每 2s 被轮询，读盘不能跟着放大）。"""
     def _load() -> dict[str, str | None]:
@@ -396,10 +409,32 @@ def build_plan(st: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _snapshot(data_dir: Path) -> dict[str, Any]:
-    """当前状态快照（不带任务信息，供执行体内部复核）。"""
+    """当前状态快照（不带任务信息，供执行体内部复核）。
+
+    读盘必须绕过 TTL 槽：执行体在「跑之前 / 跑之后」各取一次，拿陈旧可用值会把
+    刚写完的表看成落后（或反之）。
+    """
+    parts = fresh_market_parts(data_dir)
+    kline_last = min(parts.values()) if parts and all(parts.values()) else None
     return build_status(
-        audit_snapshot(ttl=0), _kline_last(data_dir), None, None, market_parts(data_dir),
+        audit_snapshot(ttl=0), kline_last, None, None, parts,
     )
+
+
+def _market_waiting(st: dict[str, Any], *, capset=None) -> tuple[bool, str]:
+    """落后是否只是「源还没发布」—— 是则返回 (True, 原因)，不该重跑管道/报失败。"""
+    from app.services import market_publish
+
+    expected = str(st.get("expected") or "")
+    domain = (st.get("domains") or [{}])[0]
+    parts = {
+        str(p.get("id") or ""): p.get("asof")
+        for p in (domain.get("parts") or [])
+    }
+    if not expected or not parts:
+        return False, ""
+    reason = market_publish.wait_reason(parts, expected, capset)
+    return (bool(reason), reason or "")
 
 
 def status(data_dir: Path) -> dict[str, Any]:
@@ -566,6 +601,14 @@ def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
         reset_cache()
         return {**out, "executed": [], "converged": None}
 
+    # 只差盘后发布资产（ETF/指数）且源还没发：现在跑也拉不到。重跑整条 20 分钟
+    # 管道只会再失败一次，并把正常等待渲染成红色「失败」。等待不是故障。
+    waiting, wait_reason = _market_waiting(st, capset=capset)
+    if waiting:
+        progress("maintenance", 100, f"{wait_reason}，本轮不重复拉取")
+        return {**out, "executed": [], "converged": False,
+                "waiting": True, "waiting_reason": wait_reason}
+
     if state["domains"][0]["stale"]:
         progress("pipeline", 1, "行情同步：开始")
 
@@ -584,6 +627,14 @@ def _run_plan(repo, capset, data_dir: Path, progress) -> dict[str, Any]:
         state = _snapshot(data_dir)
         out["post_pipeline"] = state["domains"][0]
         if state["domains"][0]["stale"]:
+            waiting, wait_reason = _market_waiting(state, capset=capset)
+            if waiting:
+                # 管道跑完时源仍未发布：如实标记等待，不记为失败。
+                progress("maintenance", _PIPE_MAX, f"{wait_reason}，等待下一轮")
+                out["converged"] = False
+                out["waiting"] = True
+                out["waiting_reason"] = wait_reason
+                return out
             raise MaintenanceNotConverged(
                 f"行情链未补齐（{state['domains'][0]['detail']}）。"
                 "若这张表本就不该有（数据源没有该能力），请在 设置 → 数据源 关闭对应拉取开关"

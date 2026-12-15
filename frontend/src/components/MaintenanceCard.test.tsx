@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// 自动维护卡的三条契约：
+// 自动维护卡的契约：
 //   1. 已最新 → 不启动任务（空任务会占单飞槽）；
-//   2. 落后 → 自动跑一次，且同一「应收盘日」不重复（失败后也不自动重试）；
+//   2. 落后 → 打开页面也不自动起任务（盘后由后端 reconciler 收敛，避免源未发布时空跑）；
 //   3. 有任务在跑 → 接管显示进度，按钮不可再点。
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -69,18 +69,14 @@ it('已最新时不启动任务，按钮显示「已是最新」', async () => {
   expect(host.textContent).toContain('已是最新')
 })
 
-it('落后时自动跑一次，同一应收盘日不重复', async () => {
+it('落后时也不自动起任务，只显示手动按钮（自动收敛由后端负责）', async () => {
   vi.mocked(api.maintenance).mockResolvedValue(stale)
-  vi.mocked(api.maintenanceRun).mockResolvedValue({ skipped: false, job_id: 'j1', status: stale })
   await render()
-  expect(api.maintenanceRun).toHaveBeenCalledTimes(1)
-
-  await act(async () => { await client.invalidateQueries() })
-  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-  expect(api.maintenanceRun).toHaveBeenCalledTimes(1)
+  expect(api.maintenanceRun).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('更新数据')
 })
 
-it('盘中的落后不自动跑（避免与实时行情抢数据源），留手动按钮', async () => {
+it('盘中的落后同样不自动跑，留手动按钮', async () => {
   vi.mocked(api.maintenance).mockResolvedValue({ ...stale, phase: 'pre_close' })
   await render()
   expect(api.maintenanceRun).not.toHaveBeenCalled()

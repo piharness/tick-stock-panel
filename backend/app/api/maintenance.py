@@ -36,6 +36,12 @@ async def run_maintenance(request: Request) -> dict:
     # 全最新就不建任务：空任务会占住单飞槽，让真正的更新排不上。
     if not st["stale"]:
         return {"skipped": True, "status": st}
+    # 只差盘后发布资产且源还没发：等待不是故障，不建一个必然「失败」的任务。
+    waiting, reason = maintenance._market_waiting(
+        st, capset=getattr(request.app.state, "capabilities", None),
+    )
+    if waiting:
+        return {"skipped": True, "waiting": True, "reason": reason, "status": st}
 
     repo = request.app.state.repo
     capset = request.app.state.capabilities

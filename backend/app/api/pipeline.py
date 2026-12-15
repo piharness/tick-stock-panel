@@ -84,7 +84,9 @@ async def trigger_pipeline_job(repo, capset, quote_service=None) -> dict:
     """
     return await _submit_job(
         repo, quote_service,
-        lambda progress: (lambda: daily_pipeline.run_now(repo, capset, on_progress=progress)),
+        lambda progress: (
+            lambda: daily_pipeline.run_pipeline_guarded(repo, capset, on_progress=progress)
+        ),
     )
 
 
@@ -164,6 +166,13 @@ async def _submit_job(
             invalidate_storage_cache()
         finally:
             release_run_slot(job_id)
+            # 任何入口的手动任务写完行情后，都要作废维护探针的陈旧结论。
+            try:
+                from app.services import maintenance
+
+                maintenance.reset_cache()
+            except Exception:  # noqa: BLE001
+                logger.warning("maintenance 探针缓存失效失败", exc_info=True)
 
     asyncio.create_task(task())
     return {"job_id": job_id, "reused": False}

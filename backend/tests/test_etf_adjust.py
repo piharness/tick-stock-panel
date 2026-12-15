@@ -12,6 +12,7 @@ from app.services.etf_adjust import (
     apply_adjust,
     build_splits_table,
     detect_splits,
+    load_adjusted,
 )
 
 
@@ -118,3 +119,27 @@ def test_plain_symbols_pass_through():
     adj = apply_adjust(fr, detect_splits(fr))
     assert adj["close"].to_list() == [1.0, 1.1, 1.2]
     assert adj["adj_factor"].to_list() == [1.0, 1.0, 1.0]
+
+
+def test_load_adjusted_rebuilds_when_daily_tail_is_appended(tmp_path):
+    """底座 append 新交易日之后，复权层必须跟着重建，不能继续读旧 daily_adj。
+
+    2026-12-15 现场：long_history_sync 把 12-15 追加进 daily.parquet，
+    daily_adj.parquet 仍是 12-14；旧 load_adjusted 只在产物缺失时 rebuild，
+    导致 etf_lifecycle / etf_grid_dip 的 as_of 永远停在昨天。
+    """
+    base = tmp_path / "etf_lifecycle"
+    base.mkdir(parents=True)
+    first = _frame([1.0, 1.1])
+    first.write_parquet(base / "daily.parquet")
+
+    assert load_adjusted(tmp_path)["date"].max() == "2026-03-02"
+
+    # 模拟 long_history_sync 只 append 尾部（不复权底座）
+    tail = pl.DataFrame({
+        "symbol": ["510300.SH"], "date": ["2026-03-03"],
+        "open": [1.2], "high": [1.2], "low": [1.2], "close": [1.2], "volume": [1000],
+    })
+    pl.concat([first, tail]).write_parquet(base / "daily.parquet")
+
+    assert load_adjusted(tmp_path)["date"].max() == "2026-03-03"

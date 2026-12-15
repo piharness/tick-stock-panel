@@ -268,11 +268,17 @@ def rebuild(data_dir: Path, *, force: bool = False) -> dict[str, object]:
 
 
 def load_adjusted(data_dir: Path) -> pl.DataFrame:
-    """读前复权日K。产物缺失/过期时现场重建（`rebuild` 内部按 daily 指纹判断）。"""
+    """读前复权日K。先校验缓存（`rebuild` 是 stat 级检查，命中时零重算）。
+
+    必须每次都进 `rebuild`：`long_history_sync.append_etf_daily` 每天只往
+    `daily.parquet` append 尾部，而旧实现只在 `daily_adj.parquet` 不存在时才重建。
+    于是新 appended 的交易日永远进不了复权层 —— 2026-12-15 现场：
+    daily 到 12-15、daily_adj 停在 12-14，`etf_lifecycle`/`etf_grid_dip` 的 as_of
+    停在昨天，reconciler 每轮重跑脚本仍写回 12-14，退避到 30 分钟也不收敛。
+    """
     base = Path(data_dir) / "etf_lifecycle"
     adj_path = base / ADJ_FILE
-    if not adj_path.exists():
-        rebuild(data_dir)
+    rebuild(data_dir)
     if not adj_path.exists():  # daily.parquet 本身缺失：回落到不复权读法，不静默写坏盘
         return pl.read_parquet(base / "daily.parquet")
     return pl.read_parquet(adj_path)

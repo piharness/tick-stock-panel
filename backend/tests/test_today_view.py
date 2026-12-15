@@ -472,3 +472,11 @@ def test_snapshot_day_follows_started_at_not_finished_at(tmp_path):
     day_snapshot.record_terminal(job, tmp_path)
     assert day_snapshot.load(tmp_path, "2026-12-03")
     assert not day_snapshot.load(tmp_path, "2026-12-04")
+
+def test_started_criterion_row_is_running():
+    """parallel 产出的「started/running」在今日读模型里必须显示为执行中。"""
+    view = _view(reconciler_rows=[{
+        "id": "market_data", "label": "行情管道（自愈）", "action": "started",
+    }])
+    row = _by_id(view)["market_data"]
+    assert row["state"] == "running"

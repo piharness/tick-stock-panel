@@ -40,6 +40,7 @@ def _hm(scheduler, job_id: str) -> str:
 
 def test_reconciler_registers_all_items_in_dependency_order():
     rec = dp._register_reconciler(_sched(), _repo(), capset=None)
+    assert rec.parallel is True, "生产循环必须后台产出，否则长任务会占住整轮巡检"
     assert [item.id for item in rec.items] == [
         "instruments", "limit_up_pool", "depth_finalize", "market_data", "lifecycle_board",
         "daily_slate",
@@ -509,3 +510,45 @@ def test_depth_finalize_verify_reads_the_depth5_partition(monkeypatch, tmp_path)
     p.mkdir(parents=True)
     (p / "part.parquet").write_bytes(b"x")
     assert item.verify() is True
+
+
+def test_depth_finalize_due_waits_for_enriched_of_expected_session(monkeypatch, tmp_path):
+    """enriched 还停在昨天时不许定版 —— 否则会把当日快照写进昨日分区。"""
+    from datetime import datetime
+
+    from app.services import maintenance
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-15", "closed"))
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 15, 16, 30))
+    item = dp._depth_finalize_reconciler_item(repo)
+
+    monkeypatch.setattr(maintenance, "fresh_market_parts",
+                        lambda _d: {"enriched": "2026-12-14"})
+    due, reason = item.due()
+    assert due is False and "enriched" in reason
+
+    monkeypatch.setattr(maintenance, "fresh_market_parts",
+                        lambda _d: {"enriched": "2026-12-15"})
+    assert item.due() == (True, "")
+
+
+def test_minute_completeness_due_waits_for_daily_of_expected_session(monkeypatch, tmp_path):
+    """日K还没落盘就开跑分钟补拉只会失败并烧掉退避档位。"""
+    from datetime import datetime
+
+    from app.services import maintenance
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-15", "closed"))
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 15, 15, 10))
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+
+    monkeypatch.setattr(maintenance, "fresh_market_parts",
+                        lambda _d: {"daily": "2026-12-14"})
+    due, reason = item.due()
+    assert due is False and "日K" in reason
+
+    monkeypatch.setattr(maintenance, "fresh_market_parts",
+                        lambda _d: {"daily": "2026-12-15"})
+    assert item.due() == (True, "")

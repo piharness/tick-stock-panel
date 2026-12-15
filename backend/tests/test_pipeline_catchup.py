@@ -154,6 +154,72 @@ def test_market_data_neither_reruns_nor_lies_when_the_audit_is_unavailable(
     assert "判不了" in reason
 
 
+def test_market_data_produce_uses_targeted_tail_when_only_late_tables_lag(tmp_path, monkeypatch):
+    """只差 ETF/指数 → 走定向补齐，不重跑整条管道。"""
+    monkeypatch.setattr(
+        maintenance, "fresh_market_parts",
+        lambda _d: {"daily": "2026-12-15", "enriched": "2026-12-15",
+                    "etf": "2026-12-14", "index": "2026-12-14"},
+    )
+    monkeypatch.setattr(
+        daily_pipeline, "_expected_session_and_phase",
+        lambda _d: ("2026-12-15", "closed"),
+    )
+    seen: dict = {}
+
+    def _fake_tracked(fn, label, *, kind="pipeline", source=None):
+        seen["label"] = label
+        seen["kind"] = kind
+        seen["source"] = source
+        if label == "market_tail":
+            fn(on_progress=None)
+        return True
+
+    def _fake_tail(repo, capset, parts, on_progress=None):
+        seen["parts"] = list(parts)
+        return {"ok": True}
+
+    monkeypatch.setattr(daily_pipeline, "_run_tracked", _fake_tracked)
+    monkeypatch.setattr(daily_pipeline, "run_market_tail_guarded", _fake_tail)
+    monkeypatch.setattr(
+        daily_pipeline, "run_pipeline_guarded",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该重跑整条管道")),
+    )
+
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+    assert item.produce() is True
+    assert seen == {"label": "market_tail", "kind": "pipeline",
+                    "source": "reconciler_market", "parts": ["etf", "index"]}
+
+
+def test_market_data_produce_uses_full_pipeline_when_stock_daily_is_behind(tmp_path, monkeypatch):
+    """日K/enriched 也落后 → 仍然走完整管道。"""
+    monkeypatch.setattr(
+        maintenance, "fresh_market_parts",
+        lambda _d: {"daily": "2026-12-14", "enriched": "2026-12-14",
+                    "etf": "2026-12-14", "index": "2026-12-14"},
+    )
+    monkeypatch.setattr(
+        daily_pipeline, "_expected_session_and_phase",
+        lambda _d: ("2026-12-15", "closed"),
+    )
+    seen: dict = {}
+
+    def _fake_tracked(fn, label, *, kind="pipeline", source=None):
+        seen["label"] = label
+        return True
+
+    monkeypatch.setattr(daily_pipeline, "_run_tracked", _fake_tracked)
+    monkeypatch.setattr(
+        daily_pipeline, "run_market_tail_guarded",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该走定向补齐")),
+    )
+
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+    assert item.produce() is True
+    assert seen["label"] == "market_data"
+
+
 def test_market_data_needs_catchup_when_regime_behind(tmp_path, monkeypatch):
     """行情齐了但 regime 还停在上一交易日 → 判未齐（regime 是软失败，不会自愈）。"""
     today = cn_today()
@@ -193,17 +259,20 @@ def _status_with_parts(expected: str, *, stale_ids: set[str]) -> dict:
     }
 
 
-def _due_env(monkeypatch, *, expected: str, stale_ids: set[str], probe_latest: str | None):
-    """把 `_due` 的外部依赖钉死，返回探测调用计数器。"""
-    from datetime import date as _date
+def _due_env(monkeypatch, *, expected: str, stale_ids: set[str], probe_latest: str | None = None,
+             probe_map: dict[str, str | None] | None = None):
+    """把 `_due` 的外部依赖钉死，返回探测调用计数器（按资产类型记录）。"""
     from datetime import datetime as _datetime
 
-    calls: list[list[str]] = []
+    from app.services import market_publish
 
-    def _probe(symbols, count=None):  # noqa: ARG001
-        calls.append(list(symbols))
-        days = [_date.fromisoformat(probe_latest)] if probe_latest else []
-        return pl.DataFrame({"date": days, "symbol": ["x"] * len(days)})
+    calls: list[str] = []
+
+    def _probe(asset_type, capset=None, *, refresh=False):
+        calls.append(asset_type)
+        if probe_map is not None:
+            return probe_map.get(asset_type)
+        return probe_latest
 
     monkeypatch.setattr(daily_pipeline, "cn_now", lambda: _datetime(2026, 12, 11, 16, 0))
     monkeypatch.setattr(daily_pipeline, "_skip_non_trading_day", lambda _l: False)
@@ -211,8 +280,7 @@ def _due_env(monkeypatch, *, expected: str, stale_ids: set[str], probe_latest: s
                         lambda: {"hour": 15, "minute": 35})
     monkeypatch.setattr(maintenance, "status",
                         lambda _d: _status_with_parts(expected, stale_ids=stale_ids))
-    monkeypatch.setattr(daily_pipeline, "_ETF_SOURCE_PROBE", {"latest": None, "ts": 0.0})
-    monkeypatch.setattr(daily_pipeline.kline_sync, "sync_daily_batch", _probe)
+    monkeypatch.setattr(market_publish, "latest_published", _probe)
     return calls
 
 
@@ -226,7 +294,7 @@ def test_market_data_waits_for_the_etf_source_instead_of_rerunning(tmp_path, mon
 
     assert due is False, "源还没发当日数据，重跑整条管道只会再失败一次"
     assert "等待数据源发布" in reason and "2026-12-10" in reason
-    assert calls, "该问一次源，而不是凭本地缺文件直接判"
+    assert calls == ["etf"], "该问一次源，而不是凭本地缺文件直接判"
 
 
 def test_market_data_reruns_as_soon_as_the_etf_source_publishes(tmp_path, monkeypatch):
@@ -257,3 +325,40 @@ def test_market_data_reruns_when_the_etf_probe_is_unavailable(tmp_path, monkeypa
     item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
 
     assert item.due()[0] is True
+
+
+def test_market_data_waits_when_only_the_index_source_has_not_published(tmp_path, monkeypatch):
+    """只差指数时问的是**指数**源，不是拿早已发布的 ETF 探测结果放行全量重跑。"""
+    calls = _due_env(
+        monkeypatch, expected="2026-12-11", stale_ids={"index"},
+        probe_map={"etf": "2026-12-11", "index": "2026-12-10"},
+    )
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    due, reason = item.due()
+
+    assert due is False
+    assert "等待数据源发布 2026-12-11" in reason and "指数" in reason
+    assert calls == ["index"], "只有指数落后时不该去问 ETF 的发布状态"
+
+
+def test_market_data_waits_until_both_etf_and_index_are_published(tmp_path, monkeypatch):
+    """ETF 已发、指数未发 → 仍要等（否则指数那一半注定再失败一次）。"""
+    calls = _due_env(
+        monkeypatch, expected="2026-12-11", stale_ids={"etf", "index"},
+        probe_map={"etf": "2026-12-11", "index": "2026-12-10"},
+    )
+    item = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+
+    due, reason = item.due()
+
+    assert due is False and "指数" in reason
+    assert calls == ["etf", "index"]
+
+    # 负控：两个源都发了 → 立刻补
+    _due_env(
+        monkeypatch, expected="2026-12-11", stale_ids={"etf", "index"},
+        probe_map={"etf": "2026-12-11", "index": "2026-12-11"},
+    )
+    item2 = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
+    assert item2.due()[0] is True

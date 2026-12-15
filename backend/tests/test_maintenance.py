@@ -252,6 +252,79 @@ def test_run_all_stops_when_market_not_converged(monkeypatch):
     assert "ETF 2026-11-23" in str(exc.value)
 
 
+def test_run_all_waits_for_late_publishing_tables_instead_of_failing(monkeypatch):
+    """只差 ETF/指数且源还没发 → 不跑管道、不报失败，返回 waiting。"""
+    from app.services import market_publish
+
+    stale = {
+        "phase": "closed",
+        "expected": "2026-12-15",
+        "stale": True,
+        "domains": [{
+            "id": "kline", "label": "行情数据", "stale": True,
+            "detail": "落后：ETF 2026-12-14、指数 2026-12-14",
+            "parts": [
+                {"id": "daily", "asof": "2026-12-15", "stale": False},
+                {"id": "enriched", "asof": "2026-12-15", "stale": False},
+                {"id": "etf", "asof": "2026-12-14", "stale": True},
+                {"id": "index", "asof": "2026-12-14", "stale": True},
+            ],
+        }],
+    }
+    calls = _run_all(monkeypatch, [stale])
+    monkeypatch.setattr(market_publish, "latest_published", lambda *a, **k: "2026-12-14")
+
+    out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
+
+    assert calls == [], "源未发布时不该重跑整条管道"
+    assert out["waiting"] is True and out["converged"] is False
+    assert "等待数据源发布 2026-12-15" in out["waiting_reason"]
+
+
+def test_run_all_marks_waiting_after_pipeline_if_source_still_not_published(monkeypatch):
+    """管道跑完源仍未发：结果标 waiting，不抛 MaintenanceNotConverged。"""
+    from app.jobs import daily_pipeline
+    from app.services import market_publish
+
+    stale = {
+        "phase": "closed", "expected": "2026-12-15", "stale": True,
+        "domains": [{
+            "id": "kline", "label": "行情数据", "stale": True,
+            "detail": "落后：ETF 2026-12-14、指数 2026-12-14",
+            "parts": [
+                {"id": "daily", "asof": "2026-12-15", "stale": False},
+                {"id": "enriched", "asof": "2026-12-15", "stale": False},
+                {"id": "etf", "asof": "2026-12-14", "stale": True},
+                {"id": "index", "asof": "2026-12-14", "stale": True},
+            ],
+        }],
+    }
+    # 第一次快照给 daily 落后（触发管道）；第二次仍只差 ETF/指数且源未发。
+    first = {
+        **stale,
+        "domains": [{**stale["domains"][0], "parts": [
+            {"id": "daily", "asof": "2026-12-14", "stale": True},
+            {"id": "enriched", "asof": "2026-12-14", "stale": True},
+            {"id": "etf", "asof": "2026-12-14", "stale": True},
+            {"id": "index", "asof": "2026-12-14", "stale": True},
+        ]}],
+    }
+    seq = iter([first, stale])
+    monkeypatch.setattr(svc, "_snapshot", lambda _d: next(seq))
+    monkeypatch.setattr(market_publish, "latest_published", lambda *a, **k: "2026-12-14")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        daily_pipeline, "run_pipeline_guarded",
+        lambda *a, **k: calls.append("pipeline") or {},
+    )
+
+    out = svc.run_all(None, None, Path("."), lambda *a, **k: None)
+
+    assert calls == ["pipeline"]
+    assert out["waiting"] is True and out["converged"] is False
+    assert "等待数据源发布 2026-12-15" in out["waiting_reason"]
+
+
 def test_run_all_skips_when_nothing_stale(monkeypatch):
     calls = _run_all(monkeypatch, [_domain_status(kline_stale=False)])
 

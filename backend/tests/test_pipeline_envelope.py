@@ -103,6 +103,41 @@ def test_envelope_refreshes_even_when_pipeline_raises(monkeypatch):
     assert events == ["pause", "run", "resume", "refresh"]
 
 
+def test_market_tail_guarded_only_syncs_requested_parts(monkeypatch):
+    """ETF/指数定向补齐：只拉请求的 part，仍走暂停+刷缓存信封；阶段错误要上浮。"""
+    events: list[str] = []
+    _install(monkeypatch, events)
+    monkeypatch.setattr(dp, "_daily_source_allowed", lambda _c: True)
+    seen: dict = {}
+
+    def _fake_sync(repo, capset, today, *, pull_index, pull_etf, **kw):
+        seen.update(pull_index=pull_index, pull_etf=pull_etf)
+        return {
+            "written_index_daily": 1, "written_etf_daily": 0,
+            "index_count": 1, "etf_count": 0, "etf_adj_symbols": 0,
+            "skipped": False, "errors": [],
+        }
+
+    monkeypatch.setattr(dp, "_sync_index_etf_daily", _fake_sync)
+
+    out = dp.run_market_tail_guarded(_FakeRepo(events), "LIVE", ["index"])
+
+    assert seen == {"pull_index": True, "pull_etf": False}
+    assert out["written_index_daily"] == 1
+    assert events == ["pause", "resume", "refresh"]
+
+    def _failing_sync(repo, capset, today, *, pull_index, pull_etf, **kw):
+        return {
+            "written_index_daily": 0, "written_etf_daily": 0,
+            "index_count": 0, "etf_count": 0, "etf_adj_symbols": 0,
+            "skipped": False, "errors": ["index/etf sync: boom"],
+        }
+
+    monkeypatch.setattr(dp, "_sync_index_etf_daily", _failing_sync)
+    with pytest.raises(dp.PipelineStageError):
+        dp.run_market_tail_guarded(_FakeRepo(events), "LIVE", ["etf"])
+
+
 def test_envelope_without_quote_service_still_refreshes(monkeypatch):
     """没有行情服务（CLI/测试/降级）时不能因为少了暂停就跳过刷新。"""
     events: list[str] = []

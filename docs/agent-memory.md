@@ -36,8 +36,11 @@
 
 ## ETF 日K 时点（2026-12-11 实测）
 - **ETF 当日日K 只走官方源，约 16:2x–16:5x 才发布**；`realtime_pull_etf` 默认 False。**没有可用的 ETF 实时快照，是数据源能力边界**（扶摇 `snapshot_all()` 0 只 ETF；`price_snapshot_batch` 报 3001；TickFlow 免费档不支持）。
-- 管道 15:35 起、ETF 阶段约 15:55 ⇒ 每天必然拉不到当日。**已修**：`_market_data_reconciler_item._due` 在「只差 etf/index」时先探源（`_etf_source_latest`，5 分钟缓存），未发则 not_due。
-- 「行情链未补齐（落后：ETF 昨日）」在 16:00–16:50 是常态；**不要关 `pipeline_pull_etf`**。
+- 管道 15:35 起、ETF 阶段约 15:55 ⇒ 每天必然拉不到当日。**已修（2026-12-15 重构）**：`app/services/market_publish.py` 按与真实同步相同的路由**分别探 ETF/指数**（5 分钟缓存），`_market_data_reconciler_item._due` 在「只差 etf/index 且源未发」时 not_due；源发布后 `produce` 只走 `run_market_tail_guarded` 定向补这两张表（`_sync_index_etf_daily` 与主管道同一份实现），不再重跑整条 20 分钟管道。
+- 「行情链未补齐（落后：ETF 昨日）」在 16:00–16:50 是常态；**不要关 `pipeline_pull_etf`**。维护链 `_market_waiting` 对此返回 `waiting`（不是失败），`/api/maintenance/run` 直接 skipped；`MaintenanceCard` 不再进页面自动起任务。
+- reconciler 生产以 `parallel=True` 运行：长产出在后台线程，`last_rows` 里是 `started/running`（今日读模型映射为 running），不再占住 60s 巡检；产出后 `verify` 前会 `maintenance.reset_cache()`（否则 TTL 槽的陈旧可用会把刚写完判成失败）。
+- `etf_adjust.load_adjusted` 每次都进 `rebuild`（stat 级检查）：`long_history_sync` 只 append `daily.parquet` 尾部，旧实现只在产物缺失时重建 ⇒ `daily_adj` 停在昨天、`etf_lifecycle`/`etf_grid_dip` 的 as_of 永远追不上（12-15 现场）。
+- `depth_finalize` 与 `minute_completeness` 的 due 都要求上游落盘到预期交易日（enriched / daily）；盘口定稿 cron 同样门控，避免把当日快照写进昨日 depth5 分区。
 - ETF 链 `_due` 复用「行情已齐」⇒ 市场未齐时 `etf_watch` 不开工，是正确行为。
 
 ## ETF 决策台（/etf-intraday）

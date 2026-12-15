@@ -223,7 +223,7 @@ def build_today_view(
         state, reason, error = "waiting", item.get("reason"), None
         if action in ("ready", "produced"):
             state = "done"
-        elif action == "busy":
+        elif action in ("busy", "started", "running"):
             state, reason = "running", "正在执行"
         elif action == "backoff":
             state = "retrying"
