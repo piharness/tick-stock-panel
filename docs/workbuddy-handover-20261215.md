@@ -162,7 +162,7 @@
 
 | 验证 | 命令 | 结果 |
 |---|---|---|
-| autosync 安装/状态 | `backend/.venv/Scripts/python.exe scripts/git_autosync.py --install --status` | 仓库钩子已安装；DSH Stop 已写入 `~/.dsh/hooks.json`；`--status` 显示 `post-commit ✓  DSH Stop ✓  桥 ✓  快照 refs/autosync/checkpoints @ 92588827 共 340 条` |
+| autosync 安装/状态 | `backend/.venv/Scripts/python.exe scripts/git_autosync.py --install --status` | 仓库钩子已安装；DSH Stop 已写入 `~/.dsh/hooks.json`；`--status` 显示 `post-commit ✓  DSH Stop ✓  桥 ✓  快照 refs/autosync/checkpoints 共 341 条`（迁移的 340 条历史 + 本次提交新增 1 条） |
 | DSH 组合配置 | `dsh --profile web --dump-config` | 含 `- id: hooks-claude-code`（configPath hooks.json）与 `defaultPreset: workspace-write`；无报错 |
 | hooks 配置合法性 | `json.load(open('C:/Users/ontod/.dsh/hooks.json'))` | `{'Stop': 1, 'PreToolUse': 1}` |
 | 浏览器策略 | 3 个样例 stdin 调 `browser_policy.py` | Chrome headless 样例 exit 2（stderr 给出理由）；`ls Chrome 目录` exit 0；非 shell 工具 exit 0 |
