@@ -1,0 +1,244 @@
+"""3 根 K 线组合的定义（预注册、纯向量化）。
+
+所有特征只用「当日 OHLC 比值」与复权日收益 `ret`：
+    oc = open/close, hc = high/close, lc = low/close
+    body = ln(close/open) = -ln(oc)
+    scale = 前 20 个交易日 |ret| 的均值（不含当日，缺失日不计）
+因此不需要跨分区复权价水平，也不受前复权基准逐分区漂移影响。
+
+三层组合：
+1. 经典命名组合（18 个）：严格按中文技术分析常用定义落成可执行不等式；
+2. 阴阳序列（8 个）：3 根 K 线 close vs open 的全组合（阳/阴）；
+3. 形态语法（125 个）：每根 K 线按实体大小分 {大阳,小阳,十字,小阴,大阴}，
+   大实体阈值 = 1.5×scale，十字 = |实体| ≤ 0.15×scale，其余为小实体。
+
+所有阈值都是事前固定，不做网格搜索。
+"""
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+
+CAT_NAMES = ("大阳", "小阳", "十字", "小阴", "大阴")
+DIR_NAMES = ("阳", "阴")
+
+
+def _rolling_scale(ret: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """前 20 个交易日 |ret| 均值（shift 1），至少 15 个有效日。"""
+    T, S = ret.shape
+    absr = np.where(valid, np.abs(ret), 0.0).astype(np.float64)
+    csum = np.zeros((T + 1, S), dtype=np.float64)
+    csum[1:] = np.cumsum(absr, axis=0)
+    ccnt = np.zeros((T + 1, S), dtype=np.int32)
+    ccnt[1:] = np.cumsum(valid.astype(np.int32), axis=0)
+    scale = np.full((T, S), np.nan, dtype=np.float32)
+    if T > 20:
+        # t 日使用 [t-20, t-1]
+        s = csum[20:T] - csum[0:T - 20]
+        c = ccnt[20:T] - ccnt[0:T - 20]
+        ok = c >= 15
+        out = np.full_like(s, np.nan)
+        out[ok] = s[ok] / c[ok]
+        scale[20:] = out.astype(np.float32)
+    return scale
+
+
+def build_features(ret: np.ndarray, oc: np.ndarray, hc: np.ndarray, lc: np.ndarray,
+                   thr: np.ndarray) -> dict:
+    T, S = ret.shape
+    finite = (np.isfinite(ret) & np.isfinite(oc) & np.isfinite(hc) & np.isfinite(lc)
+              & (oc > 0) & (hc > 0) & (lc > 0))
+    consistent = finite & (hc >= lc - 1e-6) & (hc >= np.maximum(oc, 1.0) - 1e-6) \
+                 & (lc <= np.minimum(oc, 1.0) + 1e-6)
+    # 交易所规则过滤：信号窗口内出现超过板块涨跌停上限的「无涨跌幅/复牌/重组」日不参与
+    bar_std = consistent & (np.abs(ret) <= thr + 0.015)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        body = (-np.log(oc)).astype(np.float32)
+        rng = (hc - lc).astype(np.float32)
+        body_top = np.maximum(oc, 1.0)
+        body_bot = np.minimum(oc, 1.0)
+        ush = np.where(rng > 1e-8, (hc - body_top) / rng, np.nan).astype(np.float32)
+        lsh = np.where(rng > 1e-8, (body_bot - lc) / rng, np.nan).astype(np.float32)
+        lower_len = (body_bot - lc).astype(np.float32)
+        upper_len = (hc - body_top).astype(np.float32)
+        o_rel_prev = (oc * (1.0 + ret)).astype(np.float32)   # open_t / close_{t-1}
+        low_adj = (lc * (1.0 + ret)).astype(np.float32)      # low_t / close_{t-1}
+        high_adj = (hc * (1.0 + ret)).astype(np.float32)     # high_t / close_{t-1}
+    scale = _rolling_scale(ret, consistent)
+    ok = bar_std & np.isfinite(scale) & (scale > 0) & np.isfinite(body)
+
+    # 语法分类（互斥）
+    cat = np.full((T, S), -1, dtype=np.int8)
+    big = 1.5 * scale
+    doji = 0.15 * scale
+    big_y = ok & (body >= big)
+    small_y = ok & (body > doji) & ~big_y
+    doji_c = ok & (np.abs(body) <= doji)
+    big_n = ok & (body <= -big)
+    small_n = ok & (body < -doji) & ~big_n
+    cat[big_y] = 0
+    cat[small_y] = 1
+    cat[doji_c] = 2
+    cat[small_n] = 3
+    cat[big_n] = 4
+
+    return {
+        "T": T, "S": S, "ret": ret.astype(np.float32), "oc": oc.astype(np.float32),
+        "hc": hc.astype(np.float32), "lc": lc.astype(np.float32),
+        "body": body, "rng": rng, "ush": ush, "lsh": lsh,
+        "lower_len": lower_len, "upper_len": upper_len,
+        "o_rel_prev": o_rel_prev, "low_adj": low_adj, "high_adj": high_adj,
+        "scale": scale, "bar_ok": ok, "cat": cat,
+        "consistent": consistent, "bar_std": bar_std,
+    }
+
+
+def _emit(shape, mask3: np.ndarray, base3: np.ndarray, family: str, code: str, cn: str):
+    out = np.zeros(shape, dtype=bool)
+    out[2:] = mask3 & base3
+    return family, code, cn, out
+
+
+def iter_patterns(feat: dict):
+    """逐个生成 (family, code, cn, mask[T,S] bool)。调用方用完一个丢一个以控内存。"""
+    T, S = feat["T"], feat["S"]
+    ret = feat["ret"]
+    oc, hc, lc = feat["oc"], feat["hc"], feat["lc"]
+    body, rng, ush, lsh = feat["body"], feat["rng"], feat["ush"], feat["lsh"]
+    scale = feat["scale"]
+    ok = feat["bar_ok"]
+    cat = feat["cat"]
+    o_rel = feat["o_rel_prev"]
+    low_adj, high_adj = feat["low_adj"], feat["high_adj"]
+    lower_len, upper_len = feat["lower_len"], feat["upper_len"]
+
+    base3 = ok[:-2] & ok[1:-1] & ok[2:]
+    # 切片：bar1 = t-2, bar2 = t-1, bar3 = t
+    r1, r2, r3 = ret[:-2], ret[1:-1], ret[2:]
+    oc1, oc2 = oc[:-2], oc[1:-1]
+    hc1, hc3 = hc[:-2], hc[2:]
+    lc1, lc3 = lc[:-2], lc[2:]
+    b1, b2, b3 = body[:-2], body[1:-1], body[2:]
+    s1, s2, s3 = scale[:-2], scale[1:-1], scale[2:]
+    ush1, ush2, ush3 = ush[:-2], ush[1:-1], ush[2:]
+    lsh1, lsh2, lsh3 = lsh[:-2], lsh[1:-1], lsh[2:]
+    rng1, rng2, rng3 = rng[:-2], rng[1:-1], rng[2:]
+    or1, or2, or3 = o_rel[:-2], o_rel[1:-1], o_rel[2:]
+    la2 = low_adj[1:-1]
+    ha2 = high_adj[1:-1]
+    ll1, ll2, ll3 = lower_len[:-2], lower_len[1:-1], lower_len[2:]
+    ul1, ul2, ul3 = upper_len[:-2], upper_len[1:-1], upper_len[2:]
+
+    shape = (T, S)
+
+    def emit(mask3, family, code, cn):
+        return _emit(shape, mask3, base3, family, code, cn)
+
+    # ---- 1. 经典命名组合 -------------------------------------------------
+    # 红三兵 / 三只乌鸦
+    open_in_prev_2 = (or2 >= np.minimum(oc1, 1.0)) & (or2 <= np.maximum(oc1, 1.0))
+    open_in_prev_3 = (or3 >= np.minimum(oc2, 1.0)) & (or3 <= np.maximum(oc2, 1.0))
+    rng_pos = (rng1 > 1e-8) & (rng2 > 1e-8) & (rng3 > 1e-8)
+    red3 = (rng_pos & (b1 >= 0.5 * s1) & (b2 >= 0.5 * s2) & (b3 >= 0.5 * s3)
+            & (r1 > 0) & (r2 > 0) & (r3 > 0)
+            & (ush1 <= 1 / 3) & (ush2 <= 1 / 3) & (ush3 <= 1 / 3)
+            & open_in_prev_2 & open_in_prev_3)
+    yield emit(red3, "classic", "red_three_soldiers", "红三兵")
+    crow3 = (rng_pos & (b1 <= -0.5 * s1) & (b2 <= -0.5 * s2) & (b3 <= -0.5 * s3)
+             & (r1 < 0) & (r2 < 0) & (r3 < 0)
+             & (lsh1 <= 1 / 3) & (lsh2 <= 1 / 3) & (lsh3 <= 1 / 3)
+             & open_in_prev_2 & open_in_prev_3)
+    yield emit(crow3, "classic", "three_black_crows", "三只乌鸦")
+
+    # 早/黄昏之星：大阴/大阳 = |body| ≥ 1.5×scale；小实体 ≤0.5×scale；跳空 = 真缺口
+    close3_rel_c1 = (1.0 + r2) * (1.0 + r3)
+    mid1 = (1.0 + oc1) / 2.0
+    big_y1 = b1 >= 1.5 * s1
+    big_y3 = b3 >= 1.5 * s3
+    big_n1 = b1 <= -1.5 * s1
+    big_n3 = b3 <= -1.5 * s3
+    small2 = np.abs(b2) <= 0.5 * s2
+    doji2 = np.abs(b2) <= 0.15 * s2
+    gap_down2 = ha2 < lc1      # 上影/最高 < 前低 ⇒ 向下跳空缺口
+    gap_up2 = la2 > hc1        # 最低 > 前高 ⇒ 向上跳空缺口
+    yield emit(big_n1 & small2 & gap_down2 & big_y3 & (close3_rel_c1 > mid1),
+               "classic", "morning_star_gap", "早晨之星(跳空)")
+    yield emit(big_n1 & small2 & (r2 < 0) & big_y3 & (close3_rel_c1 > mid1),
+               "classic", "morning_star_nogap", "早晨之星(无跳空)")
+    yield emit(big_n1 & doji2 & gap_down2 & big_y3 & (close3_rel_c1 > mid1),
+               "classic", "morning_doji_gap", "早晨十字星(跳空)")
+    yield emit(big_y1 & small2 & gap_up2 & big_n3 & (close3_rel_c1 < mid1),
+               "classic", "evening_star_gap", "黄昏之星(跳空)")
+    yield emit(big_y1 & small2 & (r2 > 0) & big_n3 & (close3_rel_c1 < mid1),
+               "classic", "evening_star_nogap", "黄昏之星(无跳空)")
+    yield emit(big_y1 & doji2 & gap_up2 & big_n3 & (close3_rel_c1 < mid1),
+               "classic", "evening_doji_gap", "黄昏十字星(跳空)")
+
+    # 多方炮 / 空方炮：两阳夹一阴（中间阴线实体更小且被第一根包容，第三根收盘破第一根收盘）
+    contained2 = (ha2 <= hc1) & (la2 >= lc1)
+    y1 = (b1 >= 0.5 * s1)
+    y3 = (b3 >= 0.5 * s3)
+    n1 = (b1 <= -0.5 * s1)
+    n3 = (b3 <= -0.5 * s3)
+    cannon_bull = y1 & (b2 < 0) & (np.abs(b2) < b1) & contained2 & y3 & (close3_rel_c1 > 1.0)
+    yield emit(cannon_bull, "classic", "bullish_cannon", "多方炮")
+    cannon_bear = n1 & (b2 > 0) & (b2 < np.abs(b1)) & contained2 & n3 & (close3_rel_c1 < 1.0)
+    yield emit(cannon_bear, "classic", "bearish_cannon", "空方炮")
+
+    # 三空阳线 / 三空阴线：连续 3 日开盘跳空（open vs 前收）+ 收阳/收阴
+    gap_open_up = (or1 > 1.0) & (or2 > 1.0) & (or3 > 1.0)
+    gap_open_dn = (or1 < 1.0) & (or2 < 1.0) & (or3 < 1.0)
+    yield emit((b1 > 0) & (b2 > 0) & (b3 > 0) & gap_open_up,
+               "classic", "three_gap_up", "三空阳线")
+    yield emit((b1 < 0) & (b2 < 0) & (b3 < 0) & gap_open_dn,
+               "classic", "three_gap_down", "三空阴线")
+
+    # 三连阳 / 三连阴（只看收盘价连续抬高/降低）
+    yield emit((r1 > 0) & (r2 > 0) & (r3 > 0), "classic", "three_up", "三连阳")
+    yield emit((r1 < 0) & (r2 < 0) & (r3 < 0), "classic", "three_down", "三连阴")
+
+    # 三针探底 / 三针探顶：三根长下影/上影，且低点/高点聚在 1.5×scale 内
+    low1_rel = lc1
+    low2_rel = la2
+    low3_rel = lc3 * (1.0 + r3) * (1.0 + r2)
+    high1_rel = hc1
+    high2_rel = ha2
+    high3_rel = hc3 * (1.0 + r3) * (1.0 + r2)
+    lows_lo = np.minimum(np.minimum(low1_rel, low2_rel), low3_rel)
+    lows_hi = np.maximum(np.maximum(low1_rel, low2_rel), low3_rel)
+    highs_lo = np.minimum(np.minimum(high1_rel, high2_rel), high3_rel)
+    highs_hi = np.maximum(np.maximum(high1_rel, high2_rel), high3_rel)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lows_spread = lows_hi / lows_lo - 1.0
+        highs_spread = highs_hi / highs_lo - 1.0
+    pin_bottom = (rng_pos & (lsh1 >= 0.5) & (lsh2 >= 0.5) & (lsh3 >= 0.5)
+                  & (ll1 >= 0.5 * s1) & (ll2 >= 0.5 * s2) & (ll3 >= 0.5 * s3)
+                  & (lows_spread <= 1.5 * s3))
+    yield emit(pin_bottom, "classic", "three_pin_bottom", "三针探底")
+    pin_top = (rng_pos & (ush1 >= 0.5) & (ush2 >= 0.5) & (ush3 >= 0.5)
+               & (ul1 >= 0.5 * s1) & (ul2 >= 0.5 * s2) & (ul3 >= 0.5 * s3)
+               & (highs_spread <= 1.5 * s3))
+    yield emit(pin_top, "classic", "three_pin_top", "三针探顶")
+
+    # 倒三阳 / 倒三阴：三根阳线但收盘逐日降低（反之）
+    yield emit((b1 > 0) & (b2 > 0) & (b3 > 0) & (r1 < 0) & (r2 < 0) & (r3 < 0),
+               "classic", "inverted_three_up", "倒三阳")
+    yield emit((b1 < 0) & (b2 < 0) & (b3 < 0) & (r1 > 0) & (r2 > 0) & (r3 > 0),
+               "classic", "inverted_three_down", "倒三阴")
+
+    # ---- 2. 阴阳序列 8 个 -------------------------------------------------
+    up1, up2, up3 = b1 > 0, b2 > 0, b3 > 0
+    dn1, dn2, dn3 = b1 < 0, b2 < 0, b3 < 0
+    for a, b, c in itertools.product(DIR_NAMES, repeat=3):
+        m = (up1 if a == "阳" else dn1) & (up2 if b == "阳" else dn2) & (up3 if c == "阳" else dn3)
+        code = f"dir_{'U' if a == '阳' else 'D'}{'U' if b == '阳' else 'D'}{'U' if c == '阳' else 'D'}"
+        yield emit(m, "vocab", code, f"{a}-{b}-{c}")
+
+    # ---- 3. 形态语法 125 个 ----------------------------------------------
+    c1, c2, c3 = cat[:-2], cat[1:-1], cat[2:]
+    for a, b, c in itertools.product(range(5), repeat=3):
+        m = (c1 == a) & (c2 == b) & (c3 == c)
+        name = f"{CAT_NAMES[a]}-{CAT_NAMES[b]}-{CAT_NAMES[c]}"
+        yield emit(m, "grammar", f"g_{a}{b}{c}", name)
