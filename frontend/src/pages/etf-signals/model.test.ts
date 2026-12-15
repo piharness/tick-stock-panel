@@ -42,6 +42,11 @@ function snap() {
   const s2 = sig({
     tier: 'avoid', reasons: ['hist_neg_confirmed'], pattern: 'g_223', pattern_cn: '十字-小阴-大阴', horizon: 3,
     theme: '人工智能', category: 'sector', recent: { n: 9, days: 4, themes_n: 9, mean_pct: -0.7, median_pct: -0.5, t: -1.4, h1_pct: -0.2, h1_days: 2, h2_pct: -1.1, h2_days: 2 },
+    exec: {
+      symbol: '159819.SZ', name: '人工智能ETF易方达', theme: '人工智能', category: 'sector',
+      close: 1.355, change_pct: 0.07, amount_yi: 2.73, amt20_yi: 3.73,
+      bars: 200, insufficient_history: false, theme_members_pool: 1,
+    },
     baseline: { n: 400, days: 260, themes_n: 60, mean_pct: -0.2, median_pct: -0.15, t: -2.2, pos_cycles: 1, n_cycles: 4, state_mean_pct: null, state_t: null, state_days: null },
   })
   const s3 = sig({

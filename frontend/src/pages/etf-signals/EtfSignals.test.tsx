@@ -77,6 +77,8 @@ let root: Root
 let qc: QueryClient
 
 beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.clearAllMocks()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -88,10 +90,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  act(() => root.unmount())
+afterEach(async () => {
+  await act(async () => root.unmount())
+  qc.clear()
   host.remove()
-  vi.clearAllMocks()
 })
 
 async function render() {
@@ -104,17 +106,13 @@ async function render() {
       </MemoryRouter>,
     )
   })
-  // 等按需快照的 query resolve 并完成渲染（act 内逐轮 flush microtask）
-  for (let i = 0; i < 30 && !host.textContent.includes('分层规则'); i++) {
-    await act(async () => { await Promise.resolve() })
-  }
-  expect(host.textContent).toContain('分层规则')
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
 }
 
 function clickText(text: string) {
-  const btn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes(text))
-  expect(btn, `button ${text} 不存在`).toBeTruthy()
-  btn!.click()
+  const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)
+  expect(btn, `按钮 ${text}`).toBeTruthy()
+  act(() => { btn!.click() })
 }
 
 it('渲染页头统计与四个分层区块（含空层）', async () => {
@@ -143,7 +141,7 @@ it('点击候选行展开基线轮次/状态明细', async () => {
 
 it('切到全名单：执行载体 ★ 与说明列', async () => {
   await render()
-  clickText('全名单')
+  clickText('全名单 2')
   expect(host.textContent).toContain('全部成交额 > 1 亿股票型 ETF')
   expect(host.textContent).toContain('★')
   expect(host.textContent).toContain('20日均额(亿)')
