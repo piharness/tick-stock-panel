@@ -27,9 +27,9 @@ import {
 // 2026-12-08 明确决策: /ai-qa（问盘）追加在 /etf-intraday 之后 —— 它是「随口问一句」的入口，
 //   不挤进每日固定动线（策略 → 因子 → 数据 → 决策），所以排在最后而不是中间。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个；2026-12-15 新增 /kline-patterns 后共 25 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(25)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(25)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个；2026-12-15 新增 /kline-patterns 后共 25 个；同日新增 /etf-signals 后共 26 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(26)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(26)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -48,8 +48,10 @@ describe('navOrder: 迁移前默认排序基准', () => {
     // 2026-12-03: /handbook 与 /library 归档，同日删除 /common-sense、/battle、/case-lab；/chip 前移，同日删除 /narrative。
     expect(DEFAULT_NAV_PATHS[22]).toBe('/chip')
     expect(DEFAULT_NAV_PATHS[23]).toBe('/etf-intraday')
+    // 2026-12-15: /etf-signals（ETF 信号）紧随 ETF 决策台 —— 同一套形态语言，信号对象是 ETF 主题。
+    expect(DEFAULT_NAV_PATHS[24]).toBe('/etf-signals')
     // 2026-12-14: /etf-lifecycle 融合进 /lifecycle，不再占默认序（旧路径在 router 里重定向）。
-    expect(DEFAULT_NAV_PATHS[24]).toBe('/ai-qa')
+    expect(DEFAULT_NAV_PATHS[25]).toBe('/ai-qa')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {

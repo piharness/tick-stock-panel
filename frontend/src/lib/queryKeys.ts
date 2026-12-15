@@ -213,6 +213,7 @@ export const QK = {
   regimeStates:         (days: number) => ['regime-states', days] as const,
   // 形态组合（3 根 K 线 × 生命周期 × 近 3 个月趋势）—— 按数据日按需计算，不进 SSE 刷新
   klinePatterns:       ['kline-patterns'] as const,
+  etfSignals:          ['etf-signals'] as const,
   lifecycle:            ['lifecycle'] as const,
   regimeCoverage:       ['regime-coverage'] as const,
   regimePhases:         (start?: string, end?: string) => ['regime-phases', start ?? '', end ?? ''] as const,

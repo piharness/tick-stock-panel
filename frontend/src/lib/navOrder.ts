@@ -15,6 +15,9 @@ export const CORE_NAV_PATHS = [
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
   '/etf-intraday',
+  // 2026-12-15 新增 /etf-signals（ETF 信号）：主题合成 K 线 × 小样本超额 × 历史基线分层
+  // —— 与 /kline-patterns 同一套形态语言，但信号对象是 ETF 主题；紧随 ETF 决策台。
+  '/etf-signals',
   // 2026-12-14 融合：/etf-lifecycle（ETF 生命周期，2026-12-12 新增）整页并入 /lifecycle
   // ——同一台五态机、同一套词汇，读者的问题是同一个（docs/lifecycle-fusion-plan-20261214.md）。
   // 侧栏只剩「生命周期」一项，旧路径在 router 里重定向。
@@ -47,6 +50,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/decisions': '决策账本',
   '/chip': '筹码久期',
   '/etf-intraday': 'ETF 决策台',
+  '/etf-signals': 'ETF 信号',
   '/ai-qa': '问盘',
 }
 
@@ -80,6 +84,9 @@ export const DEFAULT_NAV_PATHS = [
   // 升级为「理论稿（未验证）」，仍放在理论沉淀之后作为收尾。
   '/chip',
   '/etf-intraday',
+  // 2026-12-15 新增 /etf-signals（ETF 信号）：主题合成 K 线 × 小样本超额 × 历史基线分层，
+  // 与 /kline-patterns 同一套形态语言但信号对象是 ETF 主题；接在 ETF 决策台之后成组。
+  '/etf-signals',
   // 2026-12-15 新增 /kline-patterns（形态组合）：接在 /lifecycle 之后 —— 同一套五态机，
   // 形态的 edge 本身按轮次 × 状态分层；它属于研究/工具页，不插进每日数据动线。
   // 2026-12-14 融合：/etf-lifecycle 并入 /lifecycle（见 CORE_NAV_PATHS 注释），不再占默认序。

@@ -314,6 +314,17 @@ export const IconPattern = make(
   </>,
 )
 
+/** ETF 信号 — 三根递升柱 + 顶部信号点（主题合成 × 分层） */
+export const IconEtfSignals = make(
+  <>
+    <line x1="5.5" y1="19" x2="5.5" y2="13" />
+    <line x1="10.5" y1="19" x2="10.5" y2="10" />
+    <line x1="15.5" y1="19" x2="15.5" y2="7" />
+    <circle cx="20" cy="4.5" r="1.6" fill="currentColor" stroke="none" />
+    <path d="M3.5 21h17" strokeWidth="1.5" strokeOpacity="0.55" />
+  </>,
+)
+
 /** 行业 ETF 日内执行 — 方框内的分时曲线 + 一条基准线（VWAP / 收盘） */
 export const IconEtf = make(
   <>

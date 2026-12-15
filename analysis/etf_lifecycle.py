@@ -22,18 +22,19 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, "backend")
 
-import polars as pl  # noqa: E402
-
-from app.services.etf_adjust import load_adjusted  # noqa: E402
-from app.services.market_lifecycle import (  # noqa: E402
-    DEFAULT_THRESHOLD, Lifecycle, STATE_LABELS, _load,
+import polars as pl
+from app.services.etf_adjust import load_adjusted
+from app.services.market_lifecycle import (
+    DEFAULT_THRESHOLD,
+    STATE_LABELS,
+    Lifecycle,
+    _load,
 )
 
 DAILY = Path("data/etf_lifecycle/daily.parquet")
@@ -62,35 +63,9 @@ TAKEPROFIT = {
 }
 
 
-# 管理人后缀：从名称尾部剥离（长的在前，避免「工银」先截掉「工银瑞信」）
-MANAGERS = sorted([
-    "华泰柏瑞", "易方达", "南方", "华夏", "嘉实", "富国", "银华", "招商", "博时", "工银瑞信",
-    "工银", "国泰", "天弘", "鹏华", "汇添富", "广发", "景顺长城", "景顺", "平安", "中金",
-    "华安", "华宝", "西部利得", "东财", "国联安", "浦银安盛", "浦银", "建信", "华富",
-    "方正富邦", "泰康", "万家", "汇安", "民生加银", "中银", "兴业", "兴证全球", "华商",
-    "前海开源", "诺安", "融通", "大成", "中欧", "交银施罗德", "申万菱信", "中信保诚",
-    "国投瑞银", "长城", "长信", "永赢", "鑫元", "红土创新", "摩根", "华泰紫金", "国寿安保",
-    "西部", "泰达宏利", "九泰", "金鹰", "中海", "新华", "东吴", "德邦", "国金", "华润元大",
-], key=len, reverse=True)
-
-BROAD = re.compile(
-    r"沪深300|中证500|中证1000|中证2000|中证A50|中证A500|上证50|上证180|上证380|"
-    r"创业板|科创50|科创100|科创200|科创综指|深证100|深300|深证50|A50|A500|北证50|双创|MSCI"
-)
-
-
-def theme_of(name: str) -> str:
-    """从基金简称提取主题：剥掉 ETF/LOF/指数 与管理人后缀，剩下的就是标的主题。"""
-    s = re.sub(r"(ETF|etf|LOF|lof|基金|指数)", "", name).strip("·- ")
-    for m in MANAGERS:
-        if s.endswith(m):
-            s = s[: -len(m)].strip("·- ")
-            break
-    return s or name
-
-
-def category_of(theme: str) -> str:
-    return "broad" if BROAD.search(theme) else "sector"
+# 管理人/主题/宽基分类：唯一实现在 backend/app/services/etf_theme_core.py，
+# 本脚本与 /etf-signals 快照共用（2026-12-15 起；EXCLUDE 是本页自己的口径：用户不要红利、银行）。
+from app.services.etf_theme_core import BROAD, MANAGERS, category_of, theme_of  # noqa: F401
 
 
 def _classify() -> pl.DataFrame:
@@ -146,7 +121,7 @@ def _nonferrous_index() -> pl.DataFrame | None:
         return pl.read_parquet(cache).select(["date", "close", "volume"])
     try:
         sys.path.insert(0, "D:/DSH/_vendor_ak")
-        import akshare as ak  # noqa: PLC0415
+        import akshare as ak
         raw = ak.index_zh_daily_sina(symbol="sh000819")
         fr = pl.from_pandas(raw).with_columns(
             pl.col("date").cast(pl.Utf8).str.slice(0, 10)
@@ -278,9 +253,9 @@ def main() -> None:
         "holdings_meta": holdings_meta,
         "items": items,
         "caveats": [
-            "状态按每只 ETF 自身份额拆分前复权后的收盘价计算（θ=25%）；121 只历史上有 1:2~1:5 "
-            "拆分（2026 年 5–8 月为主），按「单日 −30% 以下裂口 + 份额台阶佐证」识别后前复权。"
-            "不复权的裂口会把回撤读成 −70% 以上、并凭空造出拐点",
+            ("状态按每只 ETF 自身份额拆分前复权后的收盘价计算（θ=25%）；121 只历史上有 1:2~1:5 "
+             "拆分（2026 年 5–8 月为主），按「单日 −30% 以下裂口 + 份额台阶佐证」识别后前复权。"
+             "不复权的裂口会把回撤读成 −70% 以上、并凭空造出拐点"),
             "距本轮低点小 = 反弹得少，不等于会涨；本表是结构位置，不是买入信号",
             "同一波反弹会在同一天把大批 ETF 批量推入底部形成（2026-11-27/30 共 275 只），标签本身区分度低",
             "上市不足 500 个交易日的 ETF 无法判定状态，已计入 insufficient",

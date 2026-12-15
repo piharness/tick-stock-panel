@@ -4987,6 +4987,109 @@ export interface K3Snapshot {
   }
 }
 
+export type EtfTier = 'executable' | 'candidate' | 'watch' | 'avoid'
+
+export interface EtfExec {
+  symbol: string
+  name: string
+  theme: string
+  category: string
+  close: number
+  change_pct: number | null
+  amount_yi: number
+  amt20_yi: number | null
+  bars: number
+  insufficient_history: boolean
+  theme_members_pool: number
+}
+
+export interface EtfBaselineView {
+  n: number
+  days: number
+  themes_n: number
+  mean_pct: number | null
+  median_pct: number | null
+  t: number | null
+  pos_cycles: number
+  n_cycles: number
+  state_mean_pct: number | null
+  state_t: number | null
+  state_days: number | null
+  cycles?: Record<string, [number, number, number]>
+  states?: Record<string, [number, number, number, number | null]>
+}
+
+export interface EtfSignal {
+  tier: EtfTier
+  reasons: string[]
+  pattern: string
+  pattern_cn: string
+  family: string
+  horizon: number
+  recent: {
+    n: number
+    days: number
+    themes_n: number
+    mean_pct: number | null
+    median_pct: number | null
+    t: number | null
+    h1_pct: number | null
+    h1_days: number
+    h2_pct: number | null
+    h2_days: number
+  }
+  theme: string
+  category: string
+  exec: EtfExec
+  baseline: EtfBaselineView | null
+  matured_through: string
+}
+
+export interface EtfListingRow {
+  symbol: string
+  name: string
+  theme: string
+  category: string
+  close: number
+  change_pct: number | null
+  amount_yi: number
+  amt20_yi: number | null
+  bars: number
+  insufficient_history: boolean
+  in_adj: boolean
+  is_exec: boolean
+}
+
+export interface EtfSignalsSnapshot {
+  version: number
+  as_of: string
+  window: { start: string; end: string; trading_days: number }
+  matured_through: Record<string, string>
+  lifecycle: { cycle: number | null; state: string | null }
+  baseline: {
+    cutoff?: string | null
+    as_of?: string | null
+    start?: string | null
+    complete_cycles?: number[] | null
+    tested_cells?: number | null
+    aligned: boolean
+  }
+  gates: Record<string, number | number[]>
+  rules: Record<string, string | number | number[] | Record<string, string>>
+  universe_count: number
+  theme_count: number
+  category_count: Record<string, number>
+  signals: Record<EtfTier, EtfSignal[]>
+  listing: EtfListingRow[]
+  data_quality: Record<string, number>
+  meta: {
+    elapsed_s: number
+    built_at?: string
+    stamp?: string
+    schema_version?: number
+  }
+}
+
 export const api = {
   // ===== 决策账本 =====
   decisionOverview: (asOf?: string) =>
@@ -5938,6 +6041,12 @@ export const api = {
   /** 手动重建快照：唯一强制刷新口子；成功后直接返回新快照。 */
   refreshKlinePatterns: () =>
     request<K3Snapshot>('/api/kline-patterns/refresh', { method: 'POST', timeoutMs: 120_000 }),
+  /** ETF 信号：主题合成 K 线 × 小样本超额 × 历史基线分层（按数据日按需计算）。 */
+  etfSignals: (opts?: { quiet?: boolean }) =>
+    request<EtfSignalsSnapshot>('/api/etf-signals', { quiet: opts?.quiet ?? false }),
+  /** 手动重建 ETF 信号快照：唯一强制刷新口子；成功后直接返回新快照。 */
+  refreshEtfSignals: () =>
+    request<EtfSignalsSnapshot>('/api/etf-signals/refresh', { method: 'POST', timeoutMs: 120_000 }),
   lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number; quiet?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.symbol) p.set('symbol', opts.symbol)

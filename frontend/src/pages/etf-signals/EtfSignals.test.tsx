@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { EtfSignalsSnapshot } from '@/lib/api'
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    etfSignals: vi.fn(),
+    refreshEtfSignals: vi.fn(),
+  },
+}))
+
+import { api } from '@/lib/api'
+import { EtfSignals } from './EtfSignals'
+
+function signal(partial: Partial<import('@/lib/api').EtfSignal>): import('@/lib/api').EtfSignal {
+  return {
+    tier: 'candidate', reasons: ['bl_weak_t'],
+    pattern: 'g_143', pattern_cn: '小阳-大阴-小阴', family: 'grammar', horizon: 5,
+    recent: { n: 10, days: 5, themes_n: 8, mean_pct: 0.42, median_pct: 0.35, t: 1.09, h1_pct: 0.08, h1_days: 3, h2_pct: 0.6, h2_days: 5 },
+    theme: '沪深300', category: 'broad',
+    exec: {
+      symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad',
+      close: 4.07, change_pct: 0.07, amount_yi: 35.76, amt20_yi: 75.11,
+      bars: 271, insufficient_history: false, theme_members_pool: 6,
+    },
+    baseline: {
+      n: 125, days: 109, themes_n: 20, mean_pct: -0.11, median_pct: -0.09, t: -1.7,
+      pos_cycles: 0, n_cycles: 4, state_mean_pct: -0.1, state_t: -1.2, state_days: 38,
+      cycles: { '20': [-0.148, 32, 44] },
+      states: { top_forming: [-0.098, 38, 46, -1.16] },
+    },
+    matured_through: '2026-11-30',
+    ...partial,
+  }
+}
+
+function snapshot(): EtfSignalsSnapshot {
+  return {
+    version: 3, as_of: '2026-12-14',
+    window: { start: '2026-09-09', end: '2026-12-14', trading_days: 63 },
+    matured_through: { '5': '2026-12-07' },
+    lifecycle: { cycle: 20, state: 'top_forming' },
+    baseline: { cutoff: '2026-09-08', aligned: true, complete_cycles: [17, 18, 19, 20], tested_cells: 1208 },
+    gates: { bl_t_min: 2.0, bl_state_t_min: 2.0 },
+    rules: { pool: 'point-in-time：每个交易日当日成交额 > 1 亿的股票型 ETF', entry: 't 收盘信号 → t+1 开盘 → t+H 收盘' },
+    universe_count: 2, theme_count: 2, category_count: { broad: 1, sector: 1 },
+    signals: {
+      executable: [],
+      candidate: [signal({})],
+      avoid: [signal({
+        tier: 'avoid', reasons: ['hist_neg_confirmed'], pattern: 'g_223', pattern_cn: '十字-小阴-大阴', horizon: 3,
+        theme: '人工智能', category: 'sector',
+        recent: { n: 9, days: 4, themes_n: 9, mean_pct: -0.7, median_pct: -0.5, t: -1.4, h1_pct: -0.2, h1_days: 2, h2_pct: -1.1, h2_days: 2 },
+        exec: {
+          symbol: '159819.SZ', name: '人工智能ETF易方达', theme: '人工智能', category: 'sector',
+          close: 1.355, change_pct: 0.07, amount_yi: 2.73, amt20_yi: 3.73,
+          bars: 200, insufficient_history: false, theme_members_pool: 1,
+        },
+      })],
+      watch: [],
+    },
+    listing: [
+      { symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad', close: 4.07, change_pct: 0.07, amount_yi: 35.76, amt20_yi: 75.11, bars: 271, insufficient_history: false, in_adj: true, is_exec: true },
+      { symbol: '159227.SZ', name: '航空航天ETF华夏', theme: '航空航天', category: 'sector', close: 0.826, change_pct: 0.36, amount_yi: 1.03, amt20_yi: 1.47, bars: 200, insufficient_history: false, in_adj: true, is_exec: true },
+    ],
+    data_quality: { adj_covered: 1260, non_adj_in_pool: 0, insufficient_history_in_pool: 0 },
+    meta: { elapsed_s: 1.9, built_at: '2026-12-15 14:00:00', schema_version: 1 },
+  } as EtfSignalsSnapshot
+}
+
+let host: HTMLDivElement
+let root: Root
+let qc: QueryClient
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.mocked(api.etfSignals).mockResolvedValue(snapshot())
+  vi.mocked(api.refreshEtfSignals).mockImplementation(async () => {
+    const s = snapshot()
+    return s
+  })
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.clearAllMocks()
+})
+
+async function render() {
+  await act(async () => {
+    root.render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <EtfSignals />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  })
+  // 等按需快照的 query resolve 并完成渲染（act 内逐轮 flush microtask）
+  for (let i = 0; i < 30 && !host.textContent.includes('分层规则'); i++) {
+    await act(async () => { await Promise.resolve() })
+  }
+  expect(host.textContent).toContain('分层规则')
+}
+
+function clickText(text: string) {
+  const btn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes(text))
+  expect(btn, `button ${text} 不存在`).toBeTruthy()
+  btn!.click()
+}
+
+it('渲染页头统计与四个分层区块（含空层）', async () => {
+  await render()
+  expect(host.textContent).toContain('ETF 信号')
+  expect(host.textContent).toContain('可执行信号')
+  expect(host.textContent).toContain('候选观察')
+  expect(host.textContent).toContain('回避候选')
+  expect(host.textContent).toContain('沪深300ETF华泰柏瑞')
+  expect(host.textContent).toContain('+0.42%')
+  expect(host.textContent).toContain('历史显著负确认')
+  expect(host.textContent).toContain('数据 2026-12-14')
+})
+
+it('点击候选行展开基线轮次/状态明细', async () => {
+  await render()
+  const row = [...host.querySelectorAll('tr')].find(tr => tr.textContent?.includes('小阳-大阴-小阴'))
+  expect(row).toBeTruthy()
+  act(() => { row!.click() })
+  expect(host.textContent).toContain('历史基线（宽基，2013 起）')
+  expect(host.textContent).toContain('基线轮次')
+  expect(host.textContent).toContain('#20')
+  expect(host.textContent).toContain('基线状态条件')
+  expect(host.textContent).toContain('顶部形成')
+})
+
+it('切到全名单：执行载体 ★ 与说明列', async () => {
+  await render()
+  clickText('全名单')
+  expect(host.textContent).toContain('全部成交额 > 1 亿股票型 ETF')
+  expect(host.textContent).toContain('★')
+  expect(host.textContent).toContain('20日均额(亿)')
+})
+
+it('切到口径与门槛：门槛常量由后端下发渲染', async () => {
+  await render()
+  clickText('口径与门槛')
+  expect(host.textContent).toContain('门槛常量')
+  expect(host.textContent).toContain('bl_t_min')
+  expect(host.textContent).toContain('2')
+})

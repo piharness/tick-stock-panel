@@ -68,6 +68,7 @@ const CORE_ARCH: Record<CoreNavPath, { kind: ArchKind; reason: string }> = {
   '/backtest':       { kind: 'core', reason: '回测引擎 — 矩阵回测与优化' },
   '/lifecycle':      { kind: 'core', reason: '生命周期 — 牛熊轮回的当前定位、寿命分布与可比历史' },
   '/kline-patterns': { kind: 'core', reason: '形态组合 — 3 根 K 线形态 × 生命周期 × 近 3 个月小样本趋势' },
+  '/etf-signals': { kind: 'core', reason: 'ETF 信号 — 主题合成 K 线 × 小样本超额 × 历史基线分层' },
   '/regime':         { kind: 'core', reason: '环境数据生产 — 回测/挖掘/归因共用的市场状态口径' },
   '/indices':        { kind: 'core', reason: '行情数据底座 — 指数日K/分时出口' },
   '/data':           { kind: 'core', reason: '数据底座 — 同步管道与数据源路由' },

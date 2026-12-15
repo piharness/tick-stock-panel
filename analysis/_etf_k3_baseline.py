@@ -2,7 +2,7 @@
 
 读 `data/etf_lifecycle/daily_adj.parquet`（2005 起 1310 只，含 volume/adj_factor），
 从 2013-01-01 起聚合到**近 3 月窗口前一日**（与 `_etf_small_sample_watch.py` 的
-窗口不重叠），产出 `analysis/etf_k3_baseline.json`：
+窗口不重叠），产出 `backend/app/services/etf_k3_baseline.json`：
 
   patterns[code].cats[broad|sector][h] = {
       n, days, themes_n, mean, median, t,          # 全样本（事件=主题-日；mean/t 均为事件日均值口径）
@@ -20,7 +20,8 @@
   pos_cycles 只统计完整轮次 #17–#20（与股票版 #14–#20 同规则：partial 不计）。
 
 用法：backend/.venv/Scripts/python.exe analysis/_etf_k3_baseline.py
-（窗口前进后重跑以消除"基线已截止、窗口未覆盖"的空档。）
+（窗口前进后重跑以消除"基线已截止、窗口未覆盖"的空档；
+`/etf-signals` 页面经 `backend/app/services/etf_signal_snapshot.py` 读取该基线。）
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ import _etf_theme_core as core
 from app.services.k3_patterns import build_features, iter_patterns
 
 START = "2013-01-01"
-OUT = ROOT / "analysis" / "etf_k3_baseline.json"
+OUT = ROOT / "backend" / "app" / "services" / "etf_k3_baseline.json"
 MIN_CYCLE_DAYS = 3  # 轮次计入 pos_cycles/n_cycles 的最小事件日数
 N_PATTERNS = 151    # 18 经典 + 8 阴阳 + 125 语法（与 k3_patterns 一致）
 STATES = ["uptrend", "top_forming", "downtrend", "bottom_forming"]
