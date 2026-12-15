@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """把「要不要提交」从会话里拿掉：本仓的 commit / push 由这一个脚本独家负责。
 
-## 为什么需要它（2026-11-28）
+## 为什么需要它（2026-11-28，2026-12-15 迁移到 DSH）
 
 这台机器上的 WorkBuddy 要频繁切换账号（`~/.workbuddy/settings.json` 的
 `claw.users` 里已经躺着 7 个 UID）。切换之后**会话内容与账号相关配置都会重置**，
@@ -14,26 +14,26 @@
 2026-11-28 11:52 的 FinalStop 事件里，最后一条助手消息的结尾正是「要提交吗？」——
 那个问号就是本脚本要消灭的东西。
 
-本仓的提交者只有 WorkBuddy（2026-11-24 已在 `check_analysis_untracked.py` 里
-明确写下这个前提）。**唯一使用者 = 唯一维护者**，所以 git 的写权限可以整体
-托管，不存在并发协商问题。
+本仓的提交者只有 AI agent（2026-11-24 已在 `check_analysis_untracked.py` 里
+明确写下这个前提；2026-12-15 起主 agent 从 WorkBuddy 切换为 DeepSeek Harness）。
+**唯一使用者 = 唯一维护者**，所以 git 的写权限可以整体托管，不存在并发协商问题。
 
 ## 职责边界
 
-- **只提交，不裁决内容。** 消息优先取 `.workbuddy/git/commit-msg.txt`（会话
+- **只提交，不裁决内容。** 消息优先取 `.dsh/autosync/commit-msg.txt`（会话
   在交付前写下"这次改了什么"）；没有就退化成 `chore(autosync)` + 文件分布。
   **判断是可选的，留存不是。**
 - **不改写历史。** 不做 merge，不做 `reset --hard`，**永不 force push**。远端
   分叉时只尝试一次 `pull --rebase --autostash`，失败就停下报告。
 - **任何状态都不破坏仓库。** 合并/变基/冲突/游离 HEAD/index.lock 一律拒绝
-  **提交**，但仍会写**快照**（`refs/wb/checkpoints`）—— 守卫拦的是 main 的
+  **提交**，但仍会写**快照**（`refs/autosync/checkpoints`）—— 守卫拦的是 main 的
   整洁，不该连内容本身的留存也拦掉。
 
 ## 为什么快照用独立引用，而不是多提交几次 main
 
 main 的历史是给人读的（一条提交 = 一个可解释的工作单元）。自动提交如果直接
 落在 main 上，会把"每 20 秒一次"的机械记录混进研究编年史。所以快照走
-`refs/wb/checkpoints`：用**临时 index**（`GIT_INDEX_FILE`）读树、`commit-tree`
+`refs/autosync/checkpoints`：用**临时 index**（`GIT_INDEX_FILE`）读树、`commit-tree`
 造提交、`update-ref` 移动引用 —— 全程不碰工作区、不碰 `.git/index`、不碰 HEAD。
 代价是它不能替代 main 的提交；收益是**它在任何仓库状态下都能跑**，包括冲突中。
 
@@ -55,8 +55,12 @@ main 的历史是给人读的（一条提交 = 一个可解释的工作单元）
 
 ## 三道触发（按"账号切换后还活着"排序）
 
-1. `~/.wb-switch/hook.sh` 里追加的一段（Stop / FinalStop）—— **机器级，不随账号
-   重置**。这是主力。安装：`--install`。
+1. `~/.dsh/hooks.json` 里的 Stop 钩子（2026-12-15 起，取代 WorkBuddy 的
+   `~/.wb-switch/hook.sh`）—— **机器级，不随会话/账号重置**。这是主力：DSH 的
+   `dsh-hooks-claude-code` 桥在每次 run 即将停止时调用
+   `scripts/dsh_hooks/stop_autosync.py`，它只在会话 cwd 属于本仓时触发
+   `--hook`。安装：`--install`（同时保证 profile 已挂载桥）。旧 WorkBuddy 的
+   Stop 段仍调用本脚本 `--hook`，作为回退保留。
 2. 仓库 `.git/hooks/post-commit`（推送）与 `pre-commit`（出处检查）—— 随 clone
    丢失，由 `AGENTS.md` 的会话开始协议补回。
 3. `AGENTS.md` 里的一段协议 —— 账号切换后唯一必然还在的东西是**仓库本身**，
@@ -67,8 +71,8 @@ main 的历史是给人读的（一条提交 = 一个可解释的工作单元）
     python scripts/git_autosync.py                 # 提交 + 推送（人用）
     python scripts/git_autosync.py --status        # 只报告，不改任何东西
     python scripts/git_autosync.py --checkpoint    # 只写快照
-    python scripts/git_autosync.py --install       # 装仓库钩子 + Stop 钩子（幂等）
-    python scripts/git_autosync.py --uninstall     # 只摘掉 Stop 钩子那一段
+    python scripts/git_autosync.py --install       # 装仓库钩子 + DSH Stop 钩子（幂等）
+    python scripts/git_autosync.py --uninstall     # 只摘掉 DSH Stop 钩子那一段
     python scripts/git_autosync.py --hook          # 钩子调用：静默、恒 0、按签名去重
     python scripts/git_autosync.py --dry-run       # 说清会做什么，不做
 """
@@ -88,12 +92,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-#: 快照引用。放在 `refs/wb/` 下而不是 `refs/heads/`：它不是一个分支，不该出现在
-#: 任何人的 `git branch` 列表或 PR 里。
-CHECKPOINT_REF = "refs/wb/checkpoints"
+#: 快照引用。放在 `refs/autosync/` 下而不是 `refs/heads/`：它不是一个分支，不该出现在
+#: 任何人的 `git branch` 列表或 PR 里。（2026-12-15 由 `refs/wb/` 迁移。）
+CHECKPOINT_REF = "refs/autosync/checkpoints"
 
-#: 状态目录（日志/锁/消息暂存）。`.workbuddy/` 已被 gitignore，不会污染提交。
-STATE_REL = Path(".workbuddy") / "git"
+#: 状态目录（日志/锁/消息暂存）。`.dsh/` 已被 gitignore，不会污染提交。
+STATE_REL = Path(".dsh") / "autosync"
 
 #: 快照保留条数。200 条覆盖数天的活跃工作；更老的只是占对象库。
 MAX_CHECKPOINTS = 200
@@ -124,10 +128,11 @@ SECRET_PATTERNS = (
 #: 密钥扫描的豁免：示例文件与测试夹具本来就要放假 key。
 SECRET_EXEMPT = re.compile(r"(?:\.example|\.sample|\.template)$|(?:^|/)tests?/fixtures?/")
 
-#: Stop 钩子那段脚本的边界标记。`--install` 靠它做幂等，`--uninstall` 靠它摘除。
-STUB_BEGIN = "# >>> workbuddy git-autosync >>>"
-STUB_END = "# <<< workbuddy git-autosync <<<"
-STUB_PATH = Path.home() / ".wb-switch" / "hook.sh"
+#: DSH 的 Claude-Code 兼容 hooks 配置。`--install` 只在这里维护 Stop 条目，
+#: 保留 PreToolUse（浏览器策略）等别人的条目；`--uninstall` 只摘自己那一条。
+DSH_HOOKS_PATH = Path.home() / ".dsh" / "hooks.json"
+DSH_HOOK_MARKER = "dsh_hooks/stop_autosync.py"
+DSH_PROFILE_PATCH = Path.home() / ".dsh" / "profiles" / "web" / "cordis.patch.yml"
 
 
 # ── git 基础 ──────────────────────────────────────────────────────────
@@ -309,7 +314,7 @@ def whitespace_warnings(repo: Repo) -> list[str]:
 
 
 def checkpoint(repo: Repo, *, reason: str, dry: bool = False) -> str | None:
-    """把当前工作区写成一条快照提交，只动 `refs/wb/checkpoints`。
+    """把当前工作区写成一条快照提交，只动 `refs/autosync/checkpoints`。
 
     用临时 index 而不是 `git stash create`：stash 会写 `refs/stash` 并在某些
     状态下拒绝执行；这里读树 + commit-tree 是纯读操作。
@@ -390,8 +395,9 @@ def _prune(repo: Repo, *, keep: int = MAX_CHECKPOINTS) -> None:
 def _consume(path: Path) -> None:
     """消费掉一份一次性文件（提交消息）。
 
-    不删：本机安全策略会拦截删除并把进程杀掉。改名同样达到"下次读不到"的效果，
-    而且内容还在（可以追查某条提交的消息是从哪来的），失败再退化成清空。
+    不删：WorkBuddy 时期的安全策略会拦截删除并把进程杀掉（DSH 下已无此限制）。
+    改名同样达到"下次读不到"的效果，而且内容还在（可以追查某条提交的消息是从哪
+    来的），失败再退化成清空。
     """
     try:
         path.replace(path.with_name(path.name + ".used"))
@@ -421,7 +427,7 @@ def auto_message(entries: list[tuple[str, str]], checkpoint_sha: str | None) -> 
         f"改动分布：{scope}",
         "",
         "无人工在场的兜底提交：消息由 scripts/git_autosync.py 生成。",
-        "要更好的历史就把结论写进 .workbuddy/git/commit-msg.txt —— 判断是可选的，留存不是。",
+        "要更好的历史就把结论写进 .dsh/autosync/commit-msg.txt —— 判断是可选的，留存不是。",
     ]
     if checkpoint_sha:
         body.append(f"写入快照：{CHECKPOINT_REF} @ {checkpoint_sha[:8]}")
@@ -552,10 +558,10 @@ def _log(repo: Repo, payload: dict) -> None:
 def _lock(repo: Repo):
     """进程间互斥（Stop 与 FinalStop 会背靠背触发，两个进程同时 `git add` 会抢 index）。
 
-    刻意**不用**「建文件=持锁 / 删文件=释放」那套：本机的安全策略会拦截删除动作并
-    把进程无声杀掉（实测 `Path.unlink` 让进程直接退出 1、连异常栈都不留），而崩溃
-    残留的锁文件会让后面每一次同步空转十分钟。改用操作系统级建议锁：句柄一关就
-    释放，进程被 kill 也不留残骸。
+    刻意**不用**「建文件=持锁 / 删文件=释放」那套：WorkBuddy 时期的安全策略会拦截
+    删除动作并把进程无声杀掉（实测 `Path.unlink` 让进程直接退出 1、连异常栈都不留），
+    而崩溃残留的锁文件会让后面每一次同步空转十分钟。改用操作系统级建议锁：
+    句柄一关就释放，进程被 kill 也不留残骸。
     """
     try:
         repo.state_dir.mkdir(parents=True, exist_ok=True)
@@ -662,59 +668,97 @@ def sync(
 # ── 安装 ──────────────────────────────────────────────────────────────
 
 
-def _stub_block(repo: Repo) -> str:
-    """生成追加到 `~/.wb-switch/hook.sh` 的那段。
+def dsh_hook_command(repo: Repo) -> str:
+    """DSH Stop 钩子的命令行。hooks 桥用 bash 执行，路径用单引号包住。
 
-    路径写死是**故意的**：安装器本来就是机器相关的产物，而 `$payload` 里的
-    JSON 用反斜杠转义，靠 sed 抠 `cwd` 迟早出错。用仓库目录名做一次廉价过滤，
-    避免在别的项目里也触发。
+    走 python 直接调用 `scripts/dsh_hooks/stop_autosync.py`，不依赖 PATH 上的
+    `sh`/`python`——本机 PATH 上曾优先命中 WorkBuddy 自带的 PortableGit 与 Python。
     """
-    root = repo.root.as_posix()
-    python = repo.root / "backend" / ".venv" / "Scripts" / "python.exe"
-    return f"""{STUB_BEGIN}
-# 由 `python scripts/git_autosync.py --install` 写入（2026-11-28）。
-# 每次 Stop / FinalStop 把 tick-stock-panel 的改动作业提交并推送：这台机器频繁
-# 切换账号，会话会被重置，git 是唯一还活着的记忆。摘除：--uninstall。
-case "$payload" in
-*{repo.root.name}*)
-    if [ -x '{python.as_posix()}' ]; then
-        ( cd '{root}' && '{python.as_posix()}' scripts/git_autosync.py --hook ) >/dev/null 2>&1
-    fi
-    ;;
-esac
-{STUB_END}
-"""
+    python = (repo.root / "backend" / ".venv" / "Scripts" / "python.exe").as_posix()
+    script = (repo.root / "scripts" / "dsh_hooks" / "stop_autosync.py").as_posix()
+    return f"'{python}' '{script}'"
 
 
-def install_stub(repo: Repo) -> tuple[bool, str]:
-    if not STUB_PATH.is_file():
-        return False, f"未找到 {STUB_PATH}（本机没有账号切换器，跳过；仓库钩子仍有效）"
-    text = STUB_PATH.read_text(encoding="utf-8", errors="replace")
-    block = _stub_block(repo)
-    if STUB_BEGIN in text:
-        start = text.index(STUB_BEGIN)
-        end = text.find(STUB_END, start)
-        end = len(text) if end < 0 else end + len(STUB_END)
-        current = text[start:end].rstrip()
-        if current == block.rstrip():
-            return True, "Stop 钩子已是最新"
-        STUB_PATH.write_text(text[:start] + block + text[end:], encoding="utf-8", newline="\n")
-        return True, "Stop 钩子已更新"
-    STUB_PATH.write_text(text.rstrip("\n") + "\n\n" + block, encoding="utf-8", newline="\n")
-    return True, "Stop 钩子已写入"
+def _load_hooks() -> tuple[dict | None, str | None]:
+    """读取 `~/.dsh/hooks.json`；缺文件当空配置，坏 JSON 明确失败不覆盖。"""
+    if not DSH_HOOKS_PATH.is_file():
+        return {"hooks": {}}, None
+    try:
+        data = json.loads(DSH_HOOKS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"读取 {DSH_HOOKS_PATH} 失败：{exc}"
+    if not isinstance(data, dict):
+        return None, f"{DSH_HOOKS_PATH} 顶层不是 JSON 对象"
+    hooks = data.get("hooks")
+    if hooks is None:
+        data["hooks"] = {}
+    elif not isinstance(hooks, dict):
+        return None, f"{DSH_HOOKS_PATH} 的 hooks 不是 JSON 对象"
+    return data, None
 
 
-def uninstall_stub() -> tuple[bool, str]:
-    if not STUB_PATH.is_file():
-        return False, f"未找到 {STUB_PATH}"
-    text = STUB_PATH.read_text(encoding="utf-8", errors="replace")
-    if STUB_BEGIN not in text:
-        return True, "Stop 钩子里没有本工具的段落，无需处理"
-    start = text.index(STUB_BEGIN)
-    end = text.find(STUB_END, start)
-    end = len(text) if end < 0 else end + len(STUB_END)
-    STUB_PATH.write_text((text[:start] + text[end:]).rstrip() + "\n", encoding="utf-8", newline="\n")
-    return True, "Stop 钩子段落已摘除"
+def _ours(group: object) -> bool:
+    """只认自己的 Stop 条目（命令里带 stop_autosync.py 标记）。"""
+    if not isinstance(group, dict):
+        return False
+    for hook in group.get("hooks") or []:
+        if isinstance(hook, dict) and DSH_HOOK_MARKER in str(hook.get("command", "")):
+            return True
+    return False
+
+
+def _hook_group(repo: Repo) -> dict:
+    return {
+        "matcher": "",
+        "hooks": [{"type": "command", "command": dsh_hook_command(repo), "timeout": 180}],
+    }
+
+
+def _write_hooks(data: dict) -> None:
+    DSH_HOOKS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DSH_HOOKS_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def dsh_bridge_installed() -> bool:
+    """profile 是否已挂 dsh-hooks-claude-code 且指向 ~/.dsh/hooks.json。"""
+    try:
+        text = DSH_PROFILE_PATCH.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "dsh-hooks-claude-code" in text and "hooks.json" in text
+
+
+def install_dsh_hook(repo: Repo) -> tuple[bool, str]:
+    data, error = _load_hooks()
+    if data is None:
+        return False, f"{error}（未改动；修好 JSON 再跑 --install）"
+    stop = data["hooks"].get("Stop")
+    if not isinstance(stop, list):
+        stop = []
+    ours = [g for g in stop if _ours(g)]
+    if len(ours) == 1 and ours[0] == _hook_group(repo):
+        return True, f"DSH Stop 钩子已是最新（{DSH_HOOKS_PATH}）"
+    data["hooks"]["Stop"] = [g for g in stop if not _ours(g)] + [_hook_group(repo)]
+    _write_hooks(data)
+    return True, ("DSH Stop 钩子已更新" if ours else "DSH Stop 钩子已写入") + f"（{DSH_HOOKS_PATH}）"
+
+
+def uninstall_dsh_hook() -> tuple[bool, str]:
+    data, error = _load_hooks()
+    if data is None:
+        return False, error or "读取 hooks 失败"
+    stop = data["hooks"].get("Stop")
+    if not isinstance(stop, list) or not any(_ours(g) for g in stop):
+        return True, "DSH Stop 钩子里没有本工具的段落，无需处理"
+    data["hooks"]["Stop"] = [g for g in stop if not _ours(g)]
+    if not data["hooks"]["Stop"]:
+        data["hooks"].pop("Stop", None)
+    if not data["hooks"]:
+        data.pop("hooks", None)
+    _write_hooks(data)
+    return True, f"DSH Stop 钩子段落已摘除（{DSH_HOOKS_PATH}）"
 
 
 def install(repo: Repo) -> list[str]:
@@ -727,8 +771,13 @@ def install(repo: Repo) -> list[str]:
         lines.append(("仓库钩子：" if ok else "仓库钩子失败：") + message)
     except Exception as exc:  # noqa: BLE001 — 安装器坏了不该让整个安装失败
         lines.append(f"仓库钩子安装异常：{exc}")
-    ok, message = install_stub(repo)
-    lines.append(("Stop 钩子：" if ok else "Stop 钩子跳过：") + message)
+    ok, message = install_dsh_hook(repo)
+    lines.append(("DSH Stop 钩子：" if ok else "DSH Stop 钩子失败：") + message)
+    if ok and not dsh_bridge_installed():
+        lines.append(
+            f"提示：{DSH_PROFILE_PATCH} 尚未挂载 @deepseek-ai/dsh-hooks-claude-code"
+            "（且 configPath 指向 hooks.json）；挂载并重启 dsh web 后 Stop 钩子才生效。"
+        )
     return lines
 
 
@@ -754,9 +803,10 @@ def report(repo: Repo) -> str:
             checkpoint_count = git(repo.root, "rev-list", "--count", CHECKPOINT_REF, timeout=60)
         except (OSError, subprocess.SubprocessError):
             checkpoint_count = "?"
-    stub_ok = STUB_PATH.is_file() and STUB_BEGIN in STUB_PATH.read_text(
-        encoding="utf-8", errors="replace"
-    )
+    hooks_data, _ = _load_hooks()
+    stop = (hooks_data or {}).get("hooks", {}).get("Stop", [])
+    stop_ok = isinstance(stop, list) and any(_ours(g) for g in stop)
+    bridge_ok = dsh_bridge_installed()
     post_hook = repo.git_dir / "hooks" / "post-commit"
 
     dirs = Counter((path.split("/")[0] if "/" in path else "(根目录)") for _, path in entries)
@@ -768,7 +818,8 @@ def report(repo: Repo) -> str:
         + (f"：{' | '.join(f'{k} {v}' for k, v in dirs.most_common(5))}" if entries else ""),
         f"阻断    {'、'.join(reasons) if reasons else '无'}",
         f"钩子    post-commit {'✓' if post_hook.is_file() else '✗'}"
-        f"   Stop 段 {'✓' if stub_ok else '✗'}（{STUB_PATH}）",
+        f"   DSH Stop {'✓' if stop_ok else '✗'}（{DSH_HOOKS_PATH}）"
+        f"   桥 {'✓' if bridge_ok else '✗'}（{DSH_PROFILE_PATCH}）",
         f"快照    {CHECKPOINT_REF} {('@ ' + checkpoint_sha[:8] + f'  共 {checkpoint_count} 条') if checkpoint_sha else '(空)'}",
     ]
     return "\n".join(lines)
@@ -781,8 +832,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="本仓 git 的唯一维护入口")
     parser.add_argument("--status", action="store_true", help="只报告，不改任何东西")
     parser.add_argument("--checkpoint", action="store_true", help="只写快照，不提交不推送")
-    parser.add_argument("--install", action="store_true", help="安装仓库钩子与 Stop 钩子（幂等）")
-    parser.add_argument("--uninstall", action="store_true", help="摘除 Stop 钩子段落")
+    parser.add_argument("--install", action="store_true", help="安装仓库钩子与 DSH Stop 钩子（幂等）")
+    parser.add_argument("--uninstall", action="store_true", help="摘除 DSH Stop 钩子段落")
     parser.add_argument("--post-commit", action="store_true", help="post-commit 钩子用：只推送")
     parser.add_argument("--hook", action="store_true", help="钩子模式：静默、恒 0、按签名去重")
     parser.add_argument("--no-push", action="store_true", help="只提交不推送")
@@ -802,7 +853,7 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         return 0
     if args.uninstall:
-        ok, message = uninstall_stub()
+        ok, message = uninstall_dsh_hook()
         print(message, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 2
     if args.status:

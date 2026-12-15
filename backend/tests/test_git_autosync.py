@@ -3,22 +3,24 @@
 背景（2026-11-28）：这台机器的 WorkBuddy 要频繁切换账号，切换后会话与账号配置
 重置，于是"要不要提交"这个判断每次都要重做，而且**没人在场时不会被做**
 （2026-11-28 11:52 的 FinalStop 记录里，最后一条助手消息的结尾就是「要提交吗？」）。
-本仓提交者只有 WorkBuddy，所以 git 托管给它。
+本仓提交者只有 AI agent；2026-12-15 起主 agent 从 WorkBuddy 切换为 DSH，
+状态目录改为 `.dsh/autosync`，Stop 钩子改为 `~/.dsh/hooks.json`。
 
 判据：
-  1. 有改动 → 提交，消息优先取 `.workbuddy/git/commit-msg.txt`，取完即消费；
+  1. 有改动 → 提交，消息优先取 `.dsh/autosync/commit-msg.txt`，取完即消费；
   2. 无改动 → 不制造空提交（Stop 与 FinalStop 背靠背触发，靠签名去重）；
   3. 合并/变基/冲突/游离 HEAD → **不提交**，但**要写快照**（守卫拦的是 main 的
      整洁，不该连内容留存也拦掉）；
   4. 命中密钥 → 不提交、快照仍在、文件原样留在盘上；
   5. 超过 20 MB 的未跟踪文件 → 跳过并点名，不拖累其余改动；
   6. 无远端 → 仍提交，只是不推送；
-  7. 安装器幂等，`--uninstall` 只摘自己那段，不动别人的内容；
+  7. DSH hooks 安装器幂等，`--uninstall` 只摘自己那段，不动 PreToolUse 等别人的条目；
   8. **本仓的 post-commit 必须已安装** —— `.git/hooks/` 不随仓库分发，这是唯一
      的"换机器后忘了装"检测点。
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -51,8 +53,8 @@ def repo(tmp_path: Path, monkeypatch) -> Path:
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "t@t")
     _git(root, "config", "user.name", "t")
-    # 真实仓库里 `.workbuddy/` 已被忽略；临时仓库必须同样处理，否则状态文件自己会被提交
-    (root / ".gitignore").write_text(".workbuddy/\n", encoding="utf-8")
+    # 真实仓库里 `.dsh/` 已被忽略；临时仓库必须同样处理，否则状态文件自己会被提交
+    (root / ".gitignore").write_text(".dsh/\n", encoding="utf-8")
     (root / "seed.txt").write_text("seed\n", encoding="utf-8")
     _git(root, "add", ".")
     _git(root, "commit", "-q", "-m", "init")
@@ -90,7 +92,7 @@ def test_dirty_tree_is_committed(repo: Path):
 
 def test_intent_message_is_used_and_consumed(repo: Path):
     (repo / "notes.md").write_text("x\n", encoding="utf-8")
-    intent = repo / ".workbuddy" / "git" / "commit-msg.txt"
+    intent = repo / ".dsh" / "autosync" / "commit-msg.txt"
     intent.parent.mkdir(parents=True)
     intent.write_text("feat(probe): 换成同列口径\n\n正文\n", encoding="utf-8")
 
@@ -251,25 +253,69 @@ def test_post_commit_hook_pushes_quietly_when_nothing_to_do(repo: Path):
     assert completed.stdout == ""
 
 
-def test_stub_install_is_idempotent_and_reversible(repo: Path, monkeypatch, tmp_path: Path):
-    stub = tmp_path / "hook.sh"
-    original = "#!/bin/sh\npayload=$(cat)\nprintf '{}'\n"
-    stub.write_text(original, encoding="utf-8")
-    monkeypatch.setattr(autosync, "STUB_PATH", stub)
+def test_dsh_hook_install_is_idempotent_and_reversible(repo: Path, monkeypatch, tmp_path: Path):
+    hooks = tmp_path / "hooks.json"
+    hooks.write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "", "hooks": [{"type": "command", "command": "echo browser-guard"}]}
+                    ],
+                    "Stop": [
+                        {"matcher": "", "hooks": [{"type": "command", "command": "echo other-stop"}]}
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(autosync, "DSH_HOOKS_PATH", hooks)
 
-    ok, message = autosync.install_stub(autosync.discover())
+    ok, message = autosync.install_dsh_hook(autosync.discover())
     assert ok, message
-    first = stub.read_text(encoding="utf-8")
-    assert autosync.STUB_BEGIN in first
-    assert "printf '{}'" in first, "别人的那段必须原样保留"
+    first = hooks.read_text(encoding="utf-8")
+    data = json.loads(first)
+    assert "browser-guard" in first and "other-stop" in first, "别人的条目必须原样保留"
+    ours = [g for g in data["hooks"]["Stop"] if autosync._ours(g)]
+    assert len(ours) == 1
+    assert autosync.DSH_HOOK_MARKER in ours[0]["hooks"][0]["command"]
+    assert "python.exe" in ours[0]["hooks"][0]["command"]
 
-    ok, message = autosync.install_stub(autosync.discover())
+    ok, message = autosync.install_dsh_hook(autosync.discover())
     assert ok and "已是最新" in message
-    assert stub.read_text(encoding="utf-8") == first
+    assert hooks.read_text(encoding="utf-8") == first
 
-    ok, message = autosync.uninstall_stub()
+    ok, message = autosync.uninstall_dsh_hook()
     assert ok, message
-    assert stub.read_text(encoding="utf-8").strip() == original.strip()
+    after = json.loads(hooks.read_text(encoding="utf-8"))
+    assert not any(autosync._ours(g) for g in after["hooks"].get("Stop", []))
+    assert "other-stop" in hooks.read_text(encoding="utf-8")
+    assert "browser-guard" in hooks.read_text(encoding="utf-8")
+
+
+def test_dsh_hook_refuses_to_overwrite_broken_json(repo: Path, monkeypatch, tmp_path: Path):
+    hooks = tmp_path / "hooks.json"
+    hooks.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(autosync, "DSH_HOOKS_PATH", hooks)
+
+    ok, message = autosync.install_dsh_hook(autosync.discover())
+
+    assert not ok and "hooks.json" in message
+    assert hooks.read_text(encoding="utf-8") == "{not json", "坏配置必须原样保留，不能静默覆盖"
+
+
+def test_dsh_stop_hook_scopes_to_this_repo():
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "dsh_hooks"))
+    import stop_autosync  # noqa: E402
+
+    root = autosync.discover()
+    assert root is not None
+    assert stop_autosync._is_this_repo(str(root.root)) is True
+    assert stop_autosync._is_this_repo(str(root.root / "backend")) is True
+    assert stop_autosync._is_this_repo(str(root.root / ".worktrees" / "x")) is False
+    assert stop_autosync._is_this_repo("C:/some/other/project") is False
+    assert stop_autosync._is_this_repo("") is False
 
 
 # ── 换机器后忘了装钩子：靠这条测试抓 ────────────────────────────────

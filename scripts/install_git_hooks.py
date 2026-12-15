@@ -54,11 +54,11 @@ exit 0
 #: 换台机器/换个账号看不到任何东西。把它挪到 post-commit 上，任何一条提交
 #: （不管是谁提交的）都会顺手推一次，不变式变成"本地永远等于 origin"。
 #:
-#: 静默是硬要求：钩子失败绝不能打断提交。细节落 `.workbuddy/git/autosync.log`。
+#: 静默是硬要求：钩子失败绝不能打断提交。细节落 `.dsh/autosync/autosync.log`。
 POST_COMMIT_TEMPLATE = """#!/bin/sh
 # {marker}
-# 提交后把当前分支推到 origin（永不 force）。摘除：WB_AUTOSYNC_NO_PUSH=1 或删本文件。
-[ "x$WB_AUTOSYNC_NO_PUSH" = "x1" ] && exit 0
+# 提交后把当前分支推到 origin（永不 force）。摘除：AUTOSYNC_NO_PUSH=1 或删本文件。
+[ "x$AUTOSYNC_NO_PUSH" = "x1" ] && exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -n "$root" ] || exit 0
 script="$root/scripts/git_autosync.py"
@@ -72,7 +72,7 @@ done
 exit 0
 """
 
-MARKER = f"{OWNER_PREFIX}3"
+MARKER = f"{OWNER_PREFIX}4"
 
 #: 安装器自己认的"无事可做"文案。`install()` 汇总多条钩子时靠它判断全都没变。
 UP_TO_DATE = "已是最新，无需改动"

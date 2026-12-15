@@ -46,7 +46,7 @@
 ### 2.2 返工吃掉了三分之一：109 处「前视 / 修正后」
 
 `docs/` 里 32 篇文档出现 109 处「前视 / 未来函数 / 口径错 / 推翻 / 修正后」。
-`.workbuddy/memory/MEMORY.md` 里沉淀了 **10 条复发母题**，每条背后至少一次真实返工：
+历史工作记忆（原件归档在 `D:\DSH\_archive\workbuddy-2026-12-15\memory\MEMORY.md`，已蒸馏进 `docs/agent-memory.md`）里沉淀了 **10 条复发母题**，每条背后至少一次真实返工：
 
 | 母题 | 代价 |
 |---|---|
@@ -219,5 +219,4 @@ ls analysis/*.py | wc -l                                   # 319
 ls analysis/*result*.json | wc -l                          # 111
 ls docs/*.md docs/*/*.md | wc -l                            # 79
 grep -c "前视\|未来函数\|口径错\|推翻\|修正后" docs/*.md      # 32 篇 / 109 处
-grep "^[0-9]" .workbuddy/memory/MEMORY.md | wc -l          # 10 条母题
 ```

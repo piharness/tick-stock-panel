@@ -1337,7 +1337,7 @@ import 闸门、也不在 §5.2 的拦截表里。v12 的「清单必须对写�
 | 版本 | v13b（2026-11-06） |
 | 改的是 | `probe_net_diff.py` 新增单点定义 `CONFIRM_GATE = MDE_GATE * CONFIRM_CALIB[0]`（=176.0）；`evaluate_series` 增 `gate: float = MDE_GATE` 透传（默认裸门，探索路径不传值）；新增 `backend/tests/test_decision_confirm_gate.py`（7 条）；`PREREG_VERSION` v13a→v13b；§12 变更表补 v13b 行 |
 | 没改的是 | `classify()` 四格结构与 ECON± 格、`gate_tag` 与 §6 打印带、阈值 200bp、成本 19bp、样本区间（截到 2026-10-08）、停止规则 250 天、Holm 族、`MIN_BLOCKS=8`、B=40、六个缓存、其余五个脚本任何一行 |
-| 探索段逐位不变 | 改动前后 `probe_net_diff.py`（主表/配对/位移/块长扫描/预算一整条输出）、`probe_cohort_check.py`、`probe_basis_calibration.py` 三份输出 `diff` 逐位相同（基线存 `.workbuddy/tmp/v13b_baseline/`） |
+| 探索段逐位不变 | 改动前后 `probe_net_diff.py`（主表/配对/位移/块长扫描/预算一整条输出）、`probe_cohort_check.py`、`probe_basis_calibration.py` 三份输出 `diff` 逐位相同（基线存 `docs/archive/v13b-baseline/`） |
 | 验收 | §12.10 表 7 条全绿：刀锋左沿 176.0/176.0+ε、方向单调（无 UNDERPOWERED→FAIL）、ECON 格免疫、默认参数钉裸门 200、`CONFIRM_GATE==176.0` 字面钉住、单点定义唯一、四格结构不变 |
 | 签字时分析窗 | **326** 个决策日，末日 **2026-10-08** |
 | 签字时确认时钟 | **0 / 250** |
@@ -1419,7 +1419,7 @@ import 闸门、也不在 §5.2 的拦截表里。v12 的「清单必须对写�
 | 刀锋左沿 | 经入口路径复用 v13b 断言 | mde=176.0 判 FAIL、176.0+ε 判 UNDERPOWERED | 判定没走 classify |
 | 样本规则 | 缺失 12 天放行并打印；缺失 13 天拒绝；混入 2026-10-08 及更早的键被剔除、首样本日 == 2026-10-09 | 全部按 §5 | 窗口规则没有执行点 |
 | 只读不写 | 入口运行前后 6 产物 + SERIES 哈希 | 全部不变，唯一变化是 read-log +1 行 | 入口成了第七条写盘通路 |
-| 探索段逐位不变 | 三条脚本输出与 v13b 封签下 `diff` | 逐位相同（基线沿用 `.workbuddy/tmp/v13b_baseline/`） | 入口改动泄漏进探索路径 |
+| 探索段逐位不变 | 三条脚本输出与 v13b 封签下 `diff` | 逐位相同（基线沿用 `docs/archive/v13b-baseline/`） | 入口改动泄漏进探索路径 |
 | 既有测试 | `pytest -k decision` | 全绿（231 + 新增） | 回归 |
 | 封签 | 历史第 11 行 v13c，`prev=ebdfbe85…`；`verify-seal` ✓（14 文件） | 改动已签字 | — |
 
@@ -1481,7 +1481,7 @@ v13b→v13c；新增 `backend/tests/test_decision_probe_confirm.py`（12 条）�
 | 刀锋左沿 | 经入口路径捕获的门：mde=176.0 判 FAIL、176.0+ε 判 UNDERPOWERED、裸门 200 下 176 已是 FAIL ✓ |
 | 样本规则 | 缺失 12 天放行并打印缺失清单与 `n_used=238`；缺失 13 天拒绝报「顺延」；混入 2025-06-05/2026-10-08 的键被剔除，首样本日 == 2026-10-09 ✓ |
 | 只读不写 | 运行前后 6 产物 + SERIES 哈希全部不变；唯一变化是 read-log +1 行，行内 `script=probe_confirm`、首末决策日正确、附 SERIES 哈希、链完整 ✓ |
-| 探索段逐位不变 | `probe_net_diff.py` / `probe_cohort_check.py` / `probe_basis_calibration.py`（backend venv）输出与 v13b 封签下基线 `.workbuddy/tmp/v13b_baseline/*_after.txt` **diff 逐位相同** ✓ |
+| 探索段逐位不变 | `probe_net_diff.py` / `probe_cohort_check.py` / `probe_basis_calibration.py`（backend venv）输出与 v13b 封签下基线 `docs/archive/v13b-baseline/*_after.txt` **diff 逐位相同** ✓ |
 | 既有测试 | `pytest -k decision`（backend venv）：**243 passed**（231 + 新增 12） |
 | 封签 | 历史第 11 行 v13c，`prev=ebdfbe85…`；`verify-seal` ✓（**14 文件**）；封签哈希 `9f07b926be053a381046c1f91718ba2b56d5efd774ebd9d92a534eb49ee63b77` |
 

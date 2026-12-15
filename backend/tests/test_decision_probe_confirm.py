@@ -6,7 +6,7 @@
 pytest 里：
 
 * 「探索段逐位不变」——三条脚本输出与 v13b 封签下基线 `diff`，属实现轮
-  一次性复核（基线在 `.workbuddy/tmp/v13b_baseline/`，随会话留存）；
+  一次性复核（基线在 `docs/archive/v13b-baseline/`，随仓库留存）；
 * 「封签上链」——历史第 11 行 v13c 的落款由 `decision_gate.py seal` 写出，
   由 `test_live_seal_verifies` / `test_prereg_records_the_seal_hash` 兜底。
 

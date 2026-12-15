@@ -1,0 +1,92 @@
+# tick-stock-panel · 工作记忆（DSH 版）
+
+> 来源：WorkBuddy 时期 `.workbuddy/memory/MEMORY.md`（2026-11-05 至 2026-12-15 每日记忆的蒸馏），
+> 2026-12-15 主 agent 切换为 DSH 时迁入仓库。原始每日记忆、完整归档版、automation 记录在
+> `D:\DSH\_archive\workbuddy-2026-12-15\memory\`（不进 git，可回查）。
+>
+> 完整方法/裁决见 `docs/*.md`；本文只留**会重复踩的硬约束**。与 `AGENTS.md` / `CONTRIBUTING.md`
+> 冲突时以后两者为准。
+
+## 验收与工具
+- 容器 `TickFlow_Stock_Panel`:3018；backend/analysis/前端烘焙进镜像，只挂 `./data`；改代码须 `docker compose up -d --build`，构建完 `docker image prune -f` + `docker builder prune -f`；源码没变不 build；有构建/管道在跑时不要重启 Docker。
+- pytest：`backend/.venv/Scripts/python.exe -m pytest tests/<目录> --junitxml=.pytest_tmp/x.xml`；全量加 `--ignore=tests/backtest`。基线 43 failed / 5931（12-12，别重复追）。**判读只看 junit**——safe-delete 钩子会让退出码非 0 但用例全过。前端 `vitest run` 长期 1 红：`EtfIntraday` 断言「未投」，`bb242987` 改 GC001 后断言没跟上。
+- git 唯一入口 `scripts/git_autosync.py`：会话开始 `backend/.venv/Scripts/python.exe scripts/git_autosync.py --install --status`；交付前消息写 `.dsh/autosync/commit-msg.txt` 再跑。不手写 add/commit/push；退出码 2 先修根因。快照在 `refs/autosync/checkpoints`（2026-12-15 由 `refs/wb/checkpoints` 迁移，340 条保留）。
+- **工作区曾静默回退（WorkBuddy 时期）**，autosync 会把回退提成「删除提交」：会话开始除 `--status` 外看 `git log --oneline -5`；发现异常删除先 `git show <sha>^:<path>` 找回，复跑脚本复核数字，不重写结论。
+- 前端样式先读 `docs/ui-design-language.md`，组件只在 `frontend/src/components/ui/`；溢出只看 DOM `scrollWidth > clientWidth`。
+
+## 调度与判据
+- 管道唯一入口 `daily_pipeline.run_pipeline_guarded`；决策 `_run_decision_stage_in_domain`；失败边界 `_run_tracked`。判据看产出而非跑完。
+- 互斥按写集：`pipeline_jobs._WRITE_DOMAINS` + `run_job()`。
+- 盘后产出统一走 `app/jobs/reconciler.py`：60s 巡检 busy→verify→due/produce，退避 5→10→30，状态在 `data/user_data/reconciler_state.json`（改后须重启容器，退避在进程内存），时钟禁 monotonic。**produce 成功框架强制再 verify** ⇒「执行体说成功」≠「产物成立」。
+- 4 条 cron（盘前维表 09:10、管道 15:35、盘口定稿 15:02、ETF 5min 15:40）**每条都有 reconciler 兜底**：`instruments`(09:40)、`market_data`、`depth_finalize`(15:30)、`etf_5min`(16:00)。龙虎榜已迁 Item（19:10–23:30）。
+- 「判不了」不许写成「已满足」：`shortline_audit`、`market_data` 体检不可用均 verify=False 且 `_due` 同步挡住（避免重跑付费管道）。`daily_slate` mtime 不可知是例外。
+- 「被单飞/执行槽挡下」= 跳过不是失败：`job_store.fail(..., stage="skipped")`。
+- `/api/pipeline/today` 的 criterion 带 `carried_from` 标「承接」；`lab` 是周/月节奏，排除。`lab` 判据唯一入口 `lab_schedule.expected_claims`；守护关闭≠已完成。
+- 5min 补尾唯一实现 `app/services/five_min_fill.py`；手工 `analysis/_fill_5min_from_1min.py`。
+
+## 数据表口径
+- 日K 时间列 `date`、分钟 `datetime`、adj_factor `trade_date`。展示用市价，收益用复权，禁止混算。
+- 月分区 `kline_daily/date=YYYY-MM/` 的 `date` 是月标识；**日粒度读 `kline_daily_enriched/date=YYYY-MM-DD/part.parquet`**（5578 只/日）。enriched `close` 前复权且基准逐分区漂移，跨分区不可比 close 比值；单日收益用 `change_pct`。无 `raw_open`（`raw_close × open/close`）。主板 ST 实测 10% 不是 5%。
+- `instruments.limit_up/limit_down` 全空，涨停按板规则自算（主板10/创业科创20/北交所30）。
+- `kline_index_daily/enriched` 只有 2025-11 起 13 个月；长历史用 `analysis/_scratch_fetch_index_history.py` → `data/.scratch/analog/idx/`。
+- `kline_etf_minute` 为空（ETF 分钟走 `kline_minute`）；`kline_etf_enriched` 2025-11-04 起、1747 只。`data/adj_factor_etf/all.parquet` **为空** ⇒ ETF `close`=`raw_close`，收益不可假称含分红。
+- `regime_history.index_pct` 2026-12-02 后恒 0；`up_ratio` 是涨跌家数比，上涨占比要 `r/(1+r)`。
+- **每个分区里有 `manifest.json`**（`kline_daily*`、`kline_minute`）：`pyarrow.dataset(目录)` / `pl.scan_parquet(目录)` 都会炸。读法永远给 `*.parquet` glob；`app/parquet.py` 已自动改写，`backtest/matrix.py` 用显式文件清单（逐分区列全部 `*.parquet`，`kline_daily` 月分区是 `part-stream-N.parquet`）。`_paper_pledge_line_forward.py` 仍是老读法。
+- **挂载盘单次 stat ≈ 2ms**：禁逐日 read_parquet、禁整树 walk 算指纹；用 `scan_parquet` + `include_file_paths`；指纹唯一实现 `app/services/data_fingerprint.py`。`/playbook`、`/bj30` 范式：缓存按指纹失效 + 10 分钟保活。
+
+## ETF 日K 时点（2026-12-11 实测）
+- **ETF 当日日K 只走官方源，约 16:2x–16:5x 才发布**；`realtime_pull_etf` 默认 False。**没有可用的 ETF 实时快照，是数据源能力边界**（扶摇 `snapshot_all()` 0 只 ETF；`price_snapshot_batch` 报 3001；TickFlow 免费档不支持）。
+- 管道 15:35 起、ETF 阶段约 15:55 ⇒ 每天必然拉不到当日。**已修**：`_market_data_reconciler_item._due` 在「只差 etf/index」时先探源（`_etf_source_latest`，5 分钟缓存），未发则 not_due。
+- 「行情链未补齐（落后：ETF 昨日）」在 16:00–16:50 是常态；**不要关 `pipeline_pull_etf`**。
+- ETF 链 `_due` 复用「行情已齐」⇒ 市场未齐时 `etf_watch` 不开工，是正确行为。
+
+## ETF 决策台（/etf-intraday）
+- 5min 源 `data/etf_5min_sina/etf_5min.parquet`（新浪，1617 只）；回补用 `analysis/_fetch_etf_5min_incremental.py`（增量 append）；**不要重跑 `fetch_5min_sina.py`**（覆盖写 + checkpoint，会把历史截成 21 天）。落后看 `/api/etf-intraday` 的 `lag_sessions`。
+- 5min 已挂 cron 15:40 + reconciler `etf_5min` 16:00 兜底；回补后 `etf_intraday` 因指纹变化自动重算，不必手动跑 `etf_intraday.py`。
+- 首屏三态由 `account.meta.pending_fills` 决定；`used_slots=0` 且 `free_slots=0` 合法（`free=0 if frozen`）。
+- 收益读 `/api/etf-intraday/prereg` 的 `baseline`。`prereg` 缺席：协议缺失=404；进度缺失=200+`forward=None`。
+- 同一批腿三处三种定性（`pending_fills.note` / `etf_strategy` skipped / 账户清空后 100% 国债），须并排摊开。
+- 核销三步：判成交（限价=信号收盘×1.03，开盘≤限价即成交）→ 回写 `leg1.positions` + 删 `pending_fills` → open intent 置 `invalidated`。漏第三步挡到 60 日。
+- **实盘下单只认「当日资格段首」**（`etf_watch.seg_first_today()`，60 冷却），不认 verdict；`etf_strategy.plan` 缺 `seg_first_today` 则 fail-closed。
+- 盘后闭环顺序：`etf_watch → etf_intraday（写 today.asof）→ etf_watch_settle → etf_prereg_forward`；`settle._due` 有显式上游判据；`etf_intraday.due` 在 `open_orders.json` 存在时 not_due。
+
+## 生命周期（/lifecycle，12-14 已与 ETF 页融合）
+- 类图 `docs/lifecycle-domain-model.md`；ETF 侧 `analysis/etf_lifecycle.py` 直接 `from app.services.market_lifecycle import Lifecycle`（同一台状态机、θ=25%）。`app/services/lifecycle_board.py` 是加速不是来源，lookup 失败必须回落现场算。
+- 五态机**路径依赖**：`since`=进入状态那天（不是极值日）；形成带=`0.4θ`；退出靠 `back_px`（收复前高/跌破前低）；`stale` 超同态 p90 改 label「区间」但 `state` 不改；历史序列必须用 `Pivot.confirmed_index` 重放。改状态机先跑 `test_market_lifecycle_state.py`。
+- **统计样本不得复用绘图裁剪**（`after_top` 与 `curves` 共用 `[-6:]` 把 1996-12 踢出分母）；出清段分母按 `phase.regimes[regime]` 分组。
+- 裁决：**距低点/回撤不进默认排序**（主题内信息 0，±2bp、t<1）；`bottom_forming` 20 日前瞻中位 −0.45%（基线 +0.79%）⇒**状态是滞后标签不是买点**；唯一实测为正的执行含义是「`uptrend` + 日内涨幅 ≥6%」止盈（+75.5bp/次，t=2.77，n=132）。
+- **`etf_lifecycle/daily.parquet` 不复权，含份额拆分 ⇒ 状态机把拆分读成暴跌**。12-14 已落地复权层：`app/services/etf_adjust.py`（单日 −30% 以下裂口 + `round(prev_close/open)∈2..5` + 份额台阶佐证 → 前复权），产物 `splits.parquet` + `daily_adj.parquet`（指纹= daily mtime/size + 口径代码 mtime/size）。**底座永不改写**（`long_history_sync` 每天 append 不复权尾部）。识别 121 只 / 126 次，confirmed 71 / null 55 / false 0；净效应 2 只五态翻转、30 只回撤差 >10pp。**任何新增 ETF 日K 读方必须走 `load_adjusted`**，直接 `read_parquet(daily.parquet)` 等于把 121 只历史读错。`adj_factor_etf` 为空，没有现成因子。
+- 两份手工种的长历史底座：`data/index_history/{sym}.parquet`、`data/etf_lifecycle/daily.parquet`。尾部补齐唯一实现 `app/services/long_history_sync.py`（只 append `date > max`，**volume 手→股 ×100**）；别手工 seed、别重跑 scratch、别拿 13 个月管道数据当长历史。
+
+## 龙虎榜 / 涨停池
+- `pull_latest` **必须显式传目标日**（fuyao 省略 date 会滞后一交易日）；显式失败（1002/1003）才回退。
+- 告警是**状态**不是事件：`alerts.jsonl` append-only，可自愈必须自愈时收回（`alert_store.delete_matching`，先删旧再写、重试那次 `notify=False`）。
+- 涨停池：同花顺优先、龙虎榜兜底；**只收录部分封板**（实测 47 vs 日K自算 64），别当权威。verify=`quality_report`（`rows≥1` + `reason_rate≥0.90`）。
+- 首封/开板用涨停池；连板数由近 12 日重算，`consecutive_limit_ups` 不可信。
+- 2025-11-19 前历史仅 Tushare `limit_list_ths`（缺 token）；东财/韭研/问财已证伪。不做概念→题材传播；计数闭口 `Σ战场+孤证+未归因`。
+
+## 研究裁决（只留不可再犯）
+- 先读 `docs/structural-edge/one-trick-theory.md`：三把锁 负和/反身性/容量。**停止在个股侧找 ETF 分布等价物**。
+- 底仓 T 是**倒 T（先卖后买）**；正 T −0.3%/笔。20 年长历史宽基算总账为负，只有煤炭两段都正。**ER20 无前瞻持续性（ρ≈0）⇒ 是滞后停手线不是 gate**。
+- 三态机（`mean-reversion-algo-20261211.md`）：恐慌=正T低吸+20日时间盒；震荡=倒T；单边=零暴露。「以倒T为主」只覆盖较弱一半。
+- **禁止**：胜率/盈亏比（只止盈不止损 ⇒ 已实现胜率恒 100%）；无条件基线当反证；宽口径数字判窄口径策略；**用「整段/整窗口极值 vs 最终去向」当判据**（路径必然性，不是预测力，12-13 踩过）。
+- 会计：佣金双边 0.01%；T+1 卖出额度=昨日结存 ⇒ 日周转 ≤ 隔夜持仓。缺口：无 L2、ETF 分钟无长历史、无实盘回单、无 IOPV。
+
+## 波动定价
+- `data/option_iv/chain.parquet` → `etf_opt_vol.py` → `data/etf_intraday/vol.json` → `GET /api/etf-intraday/vol`。分位/波动路径/`state_ref` 只用「每月首个交易日」。
+- 已踩：`z − rolling_median` 当收益（锚漂移）；`σ√T` 写成 `√(T/252)`；`rebuild()` 拆出没在 `main()` 接上。**IV 低于 RV 不是错价**，高波状态 IV÷RV 中位 0.87。
+
+## 其他易复发
+- `today_view` 的时刻表 `job_id` 与任务记录 `source` 可不同名（`etf_5min_fill`→`cron_etf_5min`），新增别名要同时进 `_CLOCK_JOB_SOURCE` 与 `clock_sources`。
+- 盘后冻结根因是 `sync_minute` 占满 GIL，已出进程 `minute_fetch_proc`；分钟落盘用 `_write_minute_partition(replace_symbols=)`。
+- 当日日K（个股）来自 QuoteService 收盘快照；官方源傍晚才发布，15:35 补当日官方日K会白跑。
+- 主线增量把「无≥3家涨停」的交易日永久当缺日；审计 cross-midnight 后 expected 前进一天，缺日看 holes。
+- 性能与并发见 `docs/system-optimization.md`；DuckDB 读并发 3，anyio 池 40，请求账本 `data/logs/requests-*.jsonl`。
+
+## 交接遗留（2026-12-15 提取，未做）
+- ETF 历史基线（`daily_adj` 2013 起 1310 只可建）与证据分层（t/轮次/多重检验）、单主题自身历史统计（12-15 14:52 记录）。
+- `etf_watch_settle_fills` 的旧状态仍留在 `reconciler_state.json`（无害，未做未知 id 清理）。
+- scheduler 告警 type 仍是 `start_failed` 且不收回、推送频率放大 6 倍；`dragon_tiger` 在 `_CARRYABLE_ITEMS` 里是死项；「披露更晚永久漏一天」表述不准（`_backfill_prev_gap` 次日补回，真缺口是连续两天）。
+- 生命周期：θ 顶底不对称（需要第二条 pivot 序列，否则状态机与台账打架）；波动率归一化阈值（θ_i=k×σ_i）——换尺子必须重跑止盈证据。
+- `/etf-lifecycle` 旧书签自动 301 到 `/lifecycle` 待容器重建后验证；页面级真实视觉验收（首屏观感）待用户浏览器确认。
+- WorkBuddy 的 4 条运维型定时任务（面板停摆闹钟、行业 ETF 盘后扫描、01-05 两条 dd 监控/盘中预览）已暂停，完整 prompt/rrule 归档在 `D:\DSH\_archive\workbuddy-2026-12-15\automations-export-20261215.json` 与迁移报告；如需在 DSH 重建见该报告。

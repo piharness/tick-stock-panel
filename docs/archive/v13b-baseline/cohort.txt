@@ -1,0 +1,44 @@
+样本 326 天；cohort 步长 20、窗长 250、起点步长 10；重抽 1000 次
+
+一、n=326：块重抽（B=40）与 cohort 的 se（bp）
+策略                  se_块  se_cohort      比值    MDE_块  MDE_cohort   k
+momentum_20        234.2      232.3    0.99    582.1       577.6  15
+reversal_20         79.3       75.8    0.96    197.1       188.4  15
+low_turnover        88.4       90.1    1.02    219.7       224.0  15
+high_turnover      148.8      146.6    0.99    369.8       364.4  15
+比值 1.00 = 块长把记忆收全了；<1 = 块重抽偏窄，它报的 MDE 与 p 都过于乐观。
+
+二、n=250（8 个起点）：块重抽 se / cohort se
+策略                B      中位      最差    5% 分位
+momentum_20      20    0.89     14%     0.86
+momentum_20      40    0.94      9%     0.91
+momentum_20      60    0.86     18%     0.82
+reversal_20      20    0.94     14%     0.86
+reversal_20      40    0.96     20%     0.80
+reversal_20      60    0.74     44%     0.56
+low_turnover     20    0.90     16%     0.84
+low_turnover     40    0.88     19%     0.81
+low_turnover     60    0.61     44%     0.56
+high_turnover    20    0.89     33%     0.86
+high_turnover    40    0.97     43%     0.92
+high_turnover    60    0.99     39%     0.88
+
+三、同一个 n=250、不同 B 的判定标签（每个起点一格）
+策略                B     标签种类  明细
+momentum_20      20        2  ECON+:1 UNDERPOWERED:7
+momentum_20      40        2  ECON+:1 UNDERPOWERED:7
+reversal_20      20        1  ECON+:8
+reversal_20      40        1  ECON+:8
+low_turnover     20        2  ECON+:5 UNDERPOWERED:3
+low_turnover     40        2  ECON+:6 UNDERPOWERED:2
+high_turnover    20        1  ECON−:8
+high_turnover    40        1  ECON−:8
+种类 >1 即：§4 的标签是「取哪一个 250 天窗」的函数，不是数据的函数。
+
+四、250 天上 MDE≤200（§4 的 FAIL 分支）能不能到达
+策略               MDE@326    @250 中位   ≤200 窗数
+momentum_20        577.6      730.0       0/8
+reversal_20        188.4      176.2       5/8
+low_turnover       224.0      250.2       0/8
+high_turnover      364.4      450.2       0/8
+只有 reversal 在部分窗上够得着，且是 3/8——FAIL 不是「分辨率够了」，是抽到了窄的那一段。其余三档在任何窗上都到不了：那不是分辨率不足，是这一格在 250 天上为空。
