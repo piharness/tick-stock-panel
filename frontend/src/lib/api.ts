@@ -755,6 +755,8 @@ export interface ScreenerResult {
   rows: any[]
   total: number
   elapsed_ms: number
+  /** 数据不足/暖机不足提示 (#303); 随结果与盘后缓存返回 */
+  warnings?: string[]
 }
 
 export interface ScreenerResultSummary {
@@ -783,6 +785,8 @@ export interface ScreenerRunAllSummary {
   complete?: boolean
   /** 后台执行出错时的错误信息 (部分结果仍会返回) */
   error?: string | null
+  /** 逐策略执行失败信息: { strategy_id: message } */
+  errors?: Record<string, string>
   /** 本次执行起点 (Unix ms, 后端时钟), 用于判断缓存结果是否属于本轮 */
   started_at?: number | null
   /** 已跳过的失效策略 ID (策略池残留, 前端应从池中移除) */
@@ -6008,13 +6012,21 @@ export const api = {
         : `/api/screener/cached-result/${encodeURIComponent(strategyId)}`,
     ),
   screenerCached: (extColumns?: string) =>
-    request<{ as_of: string | null; results: Record<string, { total: number; as_of: string; rows: any[] }>; today_ever_matched: Record<string, string[]> | null; today_ever_rows: Record<string, Record<string, any>> | null; updated_at: number | null }>(
+    request<{ as_of: string | null; results: Record<string, { total: number; as_of: string; rows: any[]; warnings?: string[] }>; today_ever_matched: Record<string, string[]> | null; today_ever_rows: Record<string, Record<string, any>> | null; updated_at: number | null }>(
       extColumns
         ? `/api/screener/cached?ext_columns=${encodeURIComponent(extColumns)}`
         : '/api/screener/cached',
     ),
-  marketSnapshot: () =>
-    request<{ as_of: string | null; rows: MarketSnapshotRow[] }>('/api/screener/market-snapshot'),
+  // 兼容直接作为 queryFn 使用的旧调用方 (React Query 会把 QueryFunctionContext 传入首参):
+  // 仅 string 日期参数才拼 as_of, 其余按无日期(最新快照)处理。
+  marketSnapshot: (asOf?: string | { queryKey?: unknown }) => {
+    const date = typeof asOf === 'string' ? asOf : ''
+    return request<{ as_of: string | null; rows: MarketSnapshotRow[] }>(
+      date
+        ? `/api/screener/market-snapshot?as_of=${encodeURIComponent(date)}`
+        : '/api/screener/market-snapshot',
+    )
+  },
   overviewMarket: (asOf?: string) => request<OverviewMarket>(`/api/overview/market${asOf ? `?as_of=${asOf}` : ''}`),
 
   // 概念涨幅轮动矩阵: 每列(日期)各自把所有概念按当天涨幅从高到低排序

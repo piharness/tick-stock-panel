@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { EChartsCandlestick, type OHLC } from './EChartsCandlestick'
+import { EChartsCandlestick, resolveTurnoverRate, type OHLC } from './EChartsCandlestick'
+import { toOHLC } from './StockDailyKChart'
 
 const chart = vi.hoisted(() => ({
   handlers: {} as Record<string, (event?: any) => void>,
@@ -112,4 +113,64 @@ it('切股后鼠标未离开图表, 竖虚线重新命中即恢复「至今/周�
   // 移出图表区 → 重新收起
   await act(async () => { surface.dispatchEvent(new MouseEvent('mouseleave')) })
   expect(host.textContent).not.toContain('至今')
+})
+
+it('resolveTurnoverRate 优先用后端行内 turnover_rate，缺失时才按当前股本估算', () => {
+  expect(resolveTurnoverRate({ volume: 100, turnover_rate: 2.5 }, 100_000))
+    .toEqual({ value: 2.5, estimated: false })
+  // 缺失行内字段时回退：100 手 × 100 / 100000 股 × 100 = 10%
+  expect(resolveTurnoverRate({ volume: 100 }, 100_000))
+    .toEqual({ value: 10, estimated: true })
+  expect(resolveTurnoverRate({ volume: 1 }, undefined)).toBeNull()
+})
+
+it('toOHLC 保留行内 turnover_rate，缺失行映射为 null', () => {
+  const res = toOHLC([
+    { date: '2026-12-15', open: 10, high: 11, low: 9, close: 10.5, volume: 100, turnover_rate: 1.23 },
+    { date: '2026-12-16', open: 10, high: 11, low: 9, close: 10.5, volume: 100 },
+  ])
+  expect(res[0].turnover_rate).toBe(1.23)
+  expect(res[1].turnover_rate).toBeNull()
+})
+
+it('信息栏：行内有 turnover_rate 时用后端历史股本口径，不用当前 float_shares 重算', async () => {
+  const data = rows(10)
+  data[data.length - 1] = { ...data[data.length - 1], volume: 100, turnover_rate: 2.34 }
+  await act(async () => root.render(
+    <EChartsCandlestick
+      data={data}
+      symbol="600000"
+      height={400}
+      visibleBars="all"
+      stockInfo={{ float_shares: 100_000 }}
+    />,
+  ))
+  expect(host.textContent).toContain('换手')
+  expect(host.textContent).toContain('2.34%')
+  expect(host.textContent).not.toContain('换手(估)')
+  // 若误用当前股本：100*100/100000*100 = 10.00%
+  expect(host.textContent).not.toContain('10.00%')
+})
+
+it('信息栏：行内缺 turnover_rate 时回退估算并标注「估」', async () => {
+  const data = rows(10)
+  data[data.length - 1] = { ...data[data.length - 1], volume: 100 }
+  await act(async () => root.render(
+    <EChartsCandlestick
+      data={data}
+      symbol="600000"
+      height={400}
+      visibleBars="all"
+      stockInfo={{ float_shares: 100_000 }}
+    />,
+  ))
+  expect(host.textContent).toContain('换手(估)')
+  expect(host.textContent).toContain('10.00%')
+})
+
+it('信息栏：无 turnover_rate 且无股本（指数场景）时不显示换手也不报错', async () => {
+  await act(async () => root.render(
+    <EChartsCandlestick data={rows(10)} symbol="000001.SH" height={400} visibleBars="all" />,
+  ))
+  expect(host.textContent).not.toContain('换手')
 })

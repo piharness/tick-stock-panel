@@ -1,8 +1,10 @@
 // 新建策略「默认基础参数」设置: 策略页右上角齿轮入口。
 // 保存后, 之后新建的策略 (自定义模板 + AI 生成) 的 META.basic_filter 默认使用这套值。
-// 「一键应用到全部策略」: 二次确认后把当前参数 PATCH 到所有股票策略的 override
-// (只动 basic_filter, 不碰各策略已调的 params/评分), 并同步存为默认配置。
-import { useEffect, useState } from 'react'
+// 「一键应用到全部策略」: 二次确认后把当前参数 PATCH 到所有「股票 + 日线」策略的
+// override (只动 basic_filter, 不碰各策略已调的 params/评分), 并同步存为默认配置。
+// 股票口径的 basic_filter (板块/ST/换手率) 不能作用到 ETF/分钟策略: 同时含 etf 或
+// 含 1m 的策略分支也排除, 只选证券类型与周期都仅含 stock/1d 的策略。
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SlidersHorizontal, RotateCcw, Save, Zap } from 'lucide-react'
 import { Modal } from '@/components/Modal'
@@ -28,6 +30,14 @@ export function loadDefaultBasicFilter(): DefaultStrategyBasicFilter {
   return saved ? { ...BUILTIN_DEFAULT_BASIC_FILTER, ...saved } : { ...BUILTIN_DEFAULT_BASIC_FILTER }
 }
 
+/** 仅「纯股票 + 纯日线」策略受影响: 缺省字段与后端默认一致 (stock / 1d)。 */
+export function isStockDailyStrategy(p: { asset_types?: string[]; timeframes?: string[] }): boolean {
+  const assets = p.asset_types ?? ['stock']
+  const timeframes = p.timeframes ?? ['1d']
+  return assets.length > 0 && assets.every(a => a === 'stock')
+    && timeframes.length > 0 && timeframes.every(t => t === '1d')
+}
+
 interface Props {
   show: boolean
   onClose: () => void
@@ -46,7 +56,11 @@ export function DefaultStrategyParamsDialog({ show, onClose }: Props) {
     queryFn: () => api.screenerStrategies(undefined, 'all'),
     enabled: show,
   })
-  const strategyCount = strategiesQuery.data?.presets?.length ?? 0
+  const targetStrategies = useMemo(
+    () => (strategiesQuery.data?.presets ?? []).filter(isStockDailyStrategy),
+    [strategiesQuery.data],
+  )
+  const strategyCount = targetStrategies.length
 
   // 重新打开时重置表单与一键应用状态
   useEffect(() => {
@@ -69,7 +83,7 @@ export function DefaultStrategyParamsDialog({ show, onClose }: Props) {
   }
 
   const applyToAll = async () => {
-    const ids = (strategiesQuery.data?.presets ?? []).map(p => p.id)
+    const ids = targetStrategies.map(p => p.id)
     if (!ids.length) return
     setApplyPhase('applying')
     setApplyProgress({ done: 0, total: ids.length, failed: 0 })
@@ -89,9 +103,9 @@ export function DefaultStrategyParamsDialog({ show, onClose }: Props) {
     qc.invalidateQueries({ queryKey: ['screener-strategies'] })
     setApplyPhase('idle')
     if (failed === 0) {
-      toast(`已应用到全部 ${ids.length} 个策略，并保存为默认配置；重跑后生效`, 'success')
+      toast(`已应用到全部 ${ids.length} 个股票日线策略，并保存为默认配置；重跑后生效`, 'success')
     } else {
-      toast(`已应用 ${ids.length - failed}/${ids.length} 个策略（${failed} 个失败），并保存为默认配置`, 'error')
+      toast(`已应用 ${ids.length - failed}/${ids.length} 个股票日线策略（${failed} 个失败），并保存为默认配置`, 'error')
     }
   }
 
@@ -147,18 +161,21 @@ export function DefaultStrategyParamsDialog({ show, onClose }: Props) {
       <div className="px-4 py-3 border-t border-border/50">
         {applyPhase === 'idle' && (
           <button onClick={() => setApplyPhase('confirm')} disabled={!strategyCount}
-            title="把当前参数写入全部股票策略的基础参数（不影响各策略已调的其他配置）"
+            title="把当前参数写入全部股票日线策略的基础参数（不含 ETF/分钟策略，也不影响各策略已调的其他配置）"
             className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-btn text-xs font-medium
               border border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20
               transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
             <Zap className="h-3 w-3" />
-            一键应用到全部策略{strategyCount ? `（${strategyCount} 个）` : ''}
+            一键应用到全部股票日线策略{strategyCount ? `（${strategyCount} 个）` : ''}
           </button>
+        )}
+        {applyPhase === 'idle' && !strategyCount && (
+          <p className="mt-1 text-[10px] text-muted">没有可应用的股票日线策略</p>
         )}
         {applyPhase === 'confirm' && (
           <div className="flex items-center gap-2">
             <span className="flex-1 text-[11px] text-muted leading-tight">
-              将覆盖全部 <span className="text-amber-500 font-medium">{strategyCount}</span> 个策略的基础参数（只动基础过滤，不碰各策略的参数/评分），重跑后生效。
+              将覆盖全部 <span className="text-amber-500 font-medium">{strategyCount}</span> 个股票日线策略的基础参数（不含 ETF/分钟策略，只动基础过滤，不碰各策略的参数/评分），重跑后生效。
             </span>
             <button onClick={() => setApplyPhase('idle')}
               className="px-2.5 py-1.5 rounded-btn text-xs text-secondary border border-border hover:text-foreground transition-colors cursor-pointer shrink-0">取消</button>

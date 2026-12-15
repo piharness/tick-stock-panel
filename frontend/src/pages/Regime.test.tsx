@@ -2,10 +2,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type RegimeRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { Regime } from './Regime'
+import { Regime, resolveDays, REGIME_STATES_MAX_DAYS } from './Regime'
 
 const fixtures = vi.hoisted(() => ({
   charts: [] as { dom: HTMLElement; option: any; disposed: boolean; resize: ReturnType<typeof vi.fn>; setOption: ReturnType<typeof vi.fn> }[],
@@ -182,6 +182,50 @@ it('旧数据缺少最新阶段时给出缺失说明, 不默认显示修复阶�
   await click('情绪周期')
   expect(panel().textContent).toContain('最新交易日暂无情绪阶段数据')
   expect(panel().querySelector('[aria-label="当前情绪阶段"]')).toBeNull()
+})
+
+it('「全部」按真实覆盖天数请求状态分布, 标题显示实际覆盖天数', async () => {
+  const big = 5331
+  vi.mocked(api.regimeCoverage).mockResolvedValue({ rows: big, earliest_date: '2005-01-04', latest_date: '2026-12-15' })
+  vi.mocked(api.regimeStates).mockResolvedValue({ days: big, distribution: [
+    { state: 'strong', label: '强势', count: 2, pct: 40 }, { state: 'weak', label: '弱势', count: 3, pct: 60 },
+  ] })
+  await render()
+  await click('全部')
+  expect(api.regimeHistory).toHaveBeenLastCalledWith('2005-01-04', '2026-12-15', undefined)
+  expect(api.regimeStates).toHaveBeenLastCalledWith(big)
+  expect(host.textContent).toContain(`近 ${big} 天`)
+})
+
+it('页面显式声明与看板情绪评分的口径差异', async () => {
+  await render()
+  const text = host.textContent ?? ''
+  expect(text).toContain('口径说明')
+  expect(text).toContain('环境状态')
+  expect(text).toContain('情绪评分')
+  expect(text).toContain('不可互相替代')
+  expect(text).toContain('最新环境状态')
+})
+
+describe('resolveDays 边界', () => {
+  it('普通范围与自定义按原语义', () => {
+    expect(resolveDays('1y', undefined)).toBe(250)
+    expect(resolveDays('2y', undefined)).toBe(500)
+    expect(resolveDays({ custom: 90 }, undefined)).toBe(90)
+    expect(resolveDays({ custom: 0 }, undefined)).toBe(1)
+    expect(resolveDays({ custom: 5000 }, undefined)).toBe(1000)
+  })
+
+  it('全部取 coverage 覆盖行数, 超过后端上限时夹取', () => {
+    expect(resolveDays('all', { rows: 5331 })).toBe(5331)
+    expect(resolveDays('all', { rows: REGIME_STATES_MAX_DAYS + 1 })).toBe(REGIME_STATES_MAX_DAYS)
+  })
+
+  it('coverage 缺失/为空时回退合法值', () => {
+    expect(resolveDays('all', undefined)).toBe(1000)
+    expect(resolveDays('all', { rows: 0 })).toBe(1000)
+    expect(resolveDays('all', { rows: -5 })).toBe(1000)
+  })
 })
 
 it.each(['loading', 'empty', 'error'] as const)('加载状态 %s 有明确反馈与恢复入口', async state => {

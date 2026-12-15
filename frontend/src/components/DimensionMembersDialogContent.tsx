@@ -85,9 +85,11 @@ export function DimensionMembersDialogContent({ target, onClose, onStockClick }:
     staleTime: 5 * 60_000,
   })
 
+  // 历史日期弹窗按 target.date 取行情快照; 无日期时保持原 key/请求 (最新快照)。
+  const snapshotDate = target.date || ''
   const marketQuery = useQuery({
-    queryKey: QK.marketSnapshot,
-    queryFn: api.marketSnapshot,
+    queryKey: snapshotDate ? [...QK.marketSnapshot, snapshotDate] : QK.marketSnapshot,
+    queryFn: () => api.marketSnapshot(target.date || undefined),
     enabled: (membersQuery.data?.rows.length ?? 0) > 0,
     staleTime: 60_000,
   })

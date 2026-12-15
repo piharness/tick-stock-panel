@@ -163,6 +163,11 @@ export function Screener() {
   // run_all 渐进式返回后仍在后台计算的策略 (startedAt 为后端时钟, 用于判断缓存新旧)
   const [pendingRun, setPendingRun] = useState<{ ids: string[]; startedAt: number } | null>(null)
   const pendingRunIds = useMemo(() => new Set(pendingRun?.ids ?? []), [pendingRun])
+  // 逐策略执行失败信息 (run_all 渐进式返回的 errors): { strategy_id: message }
+  const [runErrors, setRunErrors] = useState<Record<string, string>>({})
+  // 当前资产类型 ref: 异步回调返回时若已切到 ETF, 不再把股票结果写入卡片计数
+  const assetTypeRef = useRef(assetType)
+  assetTypeRef.current = assetType
 
   // 筛选条件变化时同步到 map（供切换策略时读取最新值）
   useEffect(() => {
@@ -208,6 +213,15 @@ export function Screener() {
   // 弹窗的实时价对不上。摘要没有价格字段, 仍只在 run_all 未完成时轮询。
   const quoteStatus = useQuoteStatus()
   const inTradingSession = quoteStatus.data?.is_trading_hours !== false
+  const dataStatus = useDataStatus({ staleTime: 0 })
+  const latestDataDate = dataStatus.data?.enriched?.latest_date ?? ''
+  // 「全部」模式只读股票日线盘后缓存 (且只覆盖最新交易日):
+  // ETF / 分钟 / 历史 asOf 下无有效缓存结果, 禁用该模式避免空白或残留。
+  const showAllSupported = assetType === 'stock'
+    && tfFilter !== '1m'
+    && !!asOf
+    && (!latestDataDate || asOf === latestDataDate)
+
   const summaryQuery = useQuery({
     queryKey: QK.screenerCachedSummary,
     queryFn: api.screenerCachedSummary,
@@ -218,7 +232,7 @@ export function Screener() {
   const fullCachedQuery = useQuery({
     queryKey: QK.screenerCached(asOf, extColumnsParam),
     queryFn: () => api.screenerCached(extColumnsParam || undefined),
-    enabled: assetType === 'stock' && tfFilter !== '1m' && showAll,
+    enabled: showAllSupported && showAll,
     // 交易时段跟随行情轮询; 收盘后价格不再变, 降为 60s 仅兜底数据修正
     refetchInterval: inTradingSession ? 6_000 : 60_000,
   })
@@ -234,8 +248,6 @@ export function Screener() {
     // 与 fullCachedQuery 同口径: 列表与详情共享同一份实时覆盖后的价格
     refetchInterval: inTradingSession ? 6_000 : 60_000,
   })
-
-  const dataStatus = useDataStatus({ staleTime: 0 })
 
   // 默认日期 = enriched 最新日期（始终跟随最新）
   useEffect(() => {
@@ -360,12 +372,14 @@ export function Screener() {
         assetType,
       ),
     onSuccess: (data) => {
+      if (assetTypeRef.current !== 'stock') return
       if (data.as_of) setAsOf(data.as_of)
       const counts: Record<string, number> = {}
       for (const [id, item] of Object.entries(data.results)) {
         counts[id] = item.total
       }
       setHitCounts(prev => ({ ...prev, ...counts }))
+      setRunErrors(data.errors ?? {})
       // 渐进式返回: 慢策略后台继续算, 开启摘要轮询逐个点亮
       setPendingRun(
         data.pending?.length
@@ -391,11 +405,13 @@ export function Screener() {
     mutationFn: (strategyIds: string[]) =>
       api.screenerRunAll(undefined, strategyIds, assetType, '1m'),
     onSuccess: (data) => {
+      if (assetTypeRef.current !== 'stock') return
       const counts: Record<string, number> = {}
       for (const [id, item] of Object.entries(data.results)) {
         counts[id] = item.total
       }
       if (Object.keys(counts).length) setHitCounts(prev => ({ ...prev, ...counts }))
+      setRunErrors(data.errors ?? {})
       setPendingRun(
         data.pending?.length
           ? { ids: [...data.pending], startedAt: data.started_at ?? 0 }
@@ -430,8 +446,10 @@ export function Screener() {
     })
   }, [runAll])
 
-  // 摘要只同步当前日期的卡片数量，避免旧日期缓存短暂显示成当前结果。
+  // 摘要只同步当前日期的卡片数量，避免旧日期缓存短暂显示成当前结果；
+  // 摘要接口是股票日线缓存语义，ETF 模式下不得把股票计数写回卡片。
   useEffect(() => {
+    if (assetType !== 'stock') return
     if (!summaryQuery.data || !asOf) return
     const counts: Record<string, number> = {}
     const expired: Record<string, number> = {}
@@ -468,7 +486,7 @@ export function Screener() {
         setPendingRun(rest.length ? { ...pendingRun, ids: rest } : null)
       }
     }
-  }, [summaryQuery.data, asOf, pendingRun, strategyMap])
+  }, [summaryQuery.data, asOf, pendingRun, strategyMap, assetType])
 
   // 渐进式兜底: 后台计算最长等 8 分钟, 防止异常时无限轮询
   useEffect(() => {
@@ -493,6 +511,18 @@ export function Screener() {
       .filter(([, item]) => item.as_of === asOf)
     return Object.fromEntries(entries)
   }, [fullCachedQuery.data, asOf])
+
+  // 数据不足/暖机不足提示: 单策略取 result.warnings; 全部模式合并各策略缓存去重
+  const dataWarnings = useMemo(() => {
+    if (showAll) {
+      const seen = new Set<string>()
+      for (const r of Object.values(effectiveResults ?? {})) {
+        for (const w of r.warnings ?? []) seen.add(w)
+      }
+      return [...seen]
+    }
+    return result?.warnings ?? []
+  }, [showAll, effectiveResults, result])
 
   // symbol → 所属策略列表。单策略接口同时返回轻量归属映射，保留策略列原有展示。
   const symbolStrategyMap = useMemo(() => {
@@ -547,8 +577,9 @@ export function Screener() {
   // 表头排序（受控）：用户点击列则按该列；未点时下方按评分默认降序
   const { sort, toggle, sortRows } = useTableSort()
 
-  // 当前显示的行数据 (全部模式 或 单策略模式) + 失效行
-  const displayRows = useMemo(() => {
+  // 当前命中的行数据 (全部模式 或 单策略模式), 已按表头排序 + 显示上限截断。
+  // 失效行不进入此数组: 标题/批量动作/批量取数/统计只针对当前命中。
+  const currentRows = useMemo(() => {
     let rows = showAll
       ? applyFilter(allRows, filter)
       : filteredRows
@@ -559,16 +590,24 @@ export function Screener() {
     const limit = !showAll && activeStrategy
       ? strategyLimits[activeStrategy] ?? null
       : null
-    const mainRows = limit != null ? rows.slice(0, limit) : rows
+    return limit != null ? rows.slice(0, limit) : rows
+  }, [showAll, allRows, filteredRows, filter, activeStrategy, strategyLimits, sort, sortRows, columns])
 
-    // 追加当前策略的失效行 (灰色)
-    if (!showAll && activeStrategy) {
-      if (expiredRows.length > 0) {
-        return [...mainRows, ...expiredRows]
-      }
-    }
-    return mainRows
-  }, [showAll, allRows, filteredRows, filter, activeStrategy, strategyLimits, expiredRows, sort, sortRows, columns])
+  // 当前命中的总行数 (未受前端筛选/显示上限影响):
+  // 单策略用后端 result.total, 全部模式用合并去重后的 allRows.length。
+  const currentTotal = showAll ? allRows.length : (result?.total ?? 0)
+
+  // 仅单策略模式展示失效行 (灰色); 全部模式无失效行概念
+  const visibleExpiredRows = useMemo(
+    () => (!showAll && activeStrategy ? expiredRows : []),
+    [showAll, activeStrategy, expiredRows],
+  )
+
+  // 结果表实际渲染行: 当前命中 (含 limit 截断) + 失效行 (灰显, 仅展示)
+  const displayRows = useMemo(
+    () => (visibleExpiredRows.length > 0 ? [...currentRows, ...visibleExpiredRows] : currentRows),
+    [currentRows, visibleExpiredRows],
+  )
 
   // 日k列是否启用 → 决定是否加载批量 kline 数据
   const candleColumn = useMemo(() =>
@@ -583,8 +622,8 @@ export function Screener() {
 
   // 批量日k数据 (仅当蜡烛图可见时加载，省请求)
   const dailyKSymbols = useMemo(
-    () => [...new Set(displayRows.map((r: any) => r.symbol as string))].sort(),
-    [displayRows],
+    () => [...new Set(currentRows.map((r: any) => r.symbol as string))].sort(),
+    [currentRows],
   )
   const resultSymbolsKey = dailyKSymbols.join(',')
   const klineBatch = useQuery({
@@ -626,8 +665,8 @@ export function Screener() {
   const intradayRefreshInterval = prefs?.minute_intraday_refresh_interval ?? 6
 
   const allIntradaySymbols = useMemo(
-    () => displayRows.map((r: any) => r.symbol),
-    [displayRows],
+    () => currentRows.map((r: any) => r.symbol),
+    [currentRows],
   )
   // 拉模型 (走批量接口) 才截断到 batch 上限; 全量分钟健康时读本地分区无上限
   const intradayTruncated = intradayVisible && !fullMinuteHealthy && allIntradaySymbols.length > minuteBatchCap
@@ -682,8 +721,8 @@ export function Screener() {
     .map(c => `${(c.source as { configId: string }).configId}.${(c.source as { fieldName: string }).fieldName}:${c.extDisplay?.chartDays ?? 10}`)
     .join(',')
   const extChartSymbolsKey = useMemo(
-    () => [...new Set(displayRows.map((r: any) => r.symbol as string))].sort().join(','),
-    [displayRows],
+    () => [...new Set(currentRows.map((r: any) => r.symbol as string))].sort().join(','),
+    [currentRows],
   )
   const extSeriesQuery = useQuery({
     queryKey: QK.extSeries(extChartColsKey, asOf, extChartSymbolsKey),
@@ -704,7 +743,7 @@ export function Screener() {
 
   // 分时列集合竞价叠加: 左侧窄栏价格/匹配量/未匹配量 (按 asOf 取同日分区)
   const auctionCfg = useAuctionConfig(columns)
-  const auctionSymbols = useMemo(() => displayRows.map((r: any) => r.symbol as string), [displayRows])
+  const auctionSymbols = useMemo(() => currentRows.map((r: any) => r.symbol as string), [currentRows])
   const auctionData = useAuctionSeries(auctionCfg, auctionSymbols, asOf)
 
   // asOf 确定后 + 策略列表就绪 + 策略池非空 → 自动跑一次 (受系统设置开关控制)
@@ -780,7 +819,45 @@ export function Screener() {
     setAsOf(newDate)
     runAllDateRef.current = null
     setResult(null)
+    // 历史日期不支持「全部」; 切日期时退出该模式, 避免空白或旧 asOf 结果残留
+    setShowAll(false)
   }
+
+  // 资产切换: 清空股票口径的命中/失效/待计算/错误状态, 并重置自动运行去重 key
+  const handleAssetTypeChange = (t: 'stock' | 'etf') => {
+    if (t === assetType) return
+    setAssetType(t)
+    setActiveStrategy(null)
+    setResult(null)
+    setShowAll(false)
+    setHitCounts({})
+    setExpiredCounts({})
+    setPendingRun(null)
+    setRunErrors({})
+    runAllDateRef.current = null
+    minuteRunDateRef.current = null
+  }
+
+  // 退出「全部」时清空结果; 不在重新进入时保留旧策略结果 (显示无归属旧结果)
+  const handleToggleShowAll = () => {
+    if (showAll) {
+      setShowAll(false)
+    } else {
+      if (!showAllSupported) return
+      setShowAll(true)
+    }
+    setActiveStrategy(null)
+    setResult(null)
+  }
+
+  // 条件变化 (切资产/切周期/切历史日期/数据日更新) 后若不再支持「全部」, 自动退出并清结果
+  useEffect(() => {
+    if (showAll && !showAllSupported) {
+      setShowAll(false)
+      setActiveStrategy(null)
+      setResult(null)
+    }
+  }, [showAll, showAllSupported])
 
   const minDate = dataStatus.data?.enriched?.earliest_date ?? ''
   const maxDate = dataStatus.data?.enriched?.latest_date ?? ''
@@ -872,8 +949,8 @@ export function Screener() {
   }
 
   const handleBatchAdd = (groupId: string | null) => {
-    if (!displayRows.length) return
-    const symbols = displayRows.map((r: any) => r.symbol)
+    if (!currentRows.length) return
+    const symbols = currentRows.map((r: any) => r.symbol)
     batchAdd.mutate({ symbols, groupId }, {
       onSuccess: (data) => {
         setBatchMsg(`已添加 ${data.added} 只到自选`)
@@ -905,7 +982,7 @@ export function Screener() {
               {(['stock', 'etf'] as const).map(t => (
                 <button
                   key={t}
-                  onClick={() => { setAssetType(t); setActiveStrategy(null); setResult(null); setShowAll(false) }}
+                  onClick={() => handleAssetTypeChange(t)}
                   className={`h-full px-2.5 text-xs font-medium transition-colors
                     cursor-pointer ${assetType === t
                       ? 'bg-accent/10 text-accent'
@@ -957,11 +1034,20 @@ export function Screener() {
                 max={maxDate}
               />
             )}
-            {/* 全部切换 */}
+            {/* 全部切换: 仅股票 + 最新交易日 + 非分钟周期可用 */}
             <button
-              onClick={() => setShowAll(v => { if (!v) setActiveStrategy(null); return !v })}
-              title="显示全部策略个股"
+              type="button"
+              onClick={handleToggleShowAll}
+              disabled={!showAllSupported && !showAll}
+              title={showAllSupported
+                ? '显示全部策略个股'
+                : assetType !== 'stock'
+                  ? '「全部」模式仅支持股票日线缓存结果（ETF 不支持）'
+                  : tfFilter === '1m'
+                    ? '「全部」模式不支持分钟策略'
+                    : '「全部」模式仅支持最新交易日'}
               className={`inline-flex items-center justify-center h-7 w-7 rounded-btn border transition-colors cursor-pointer
+                disabled:opacity-40 disabled:cursor-not-allowed
                 ${showAll
                   ? 'border-accent/50 bg-accent/10 text-accent'
                   : 'border-border bg-surface text-muted hover:text-secondary hover:border-accent/40'
@@ -1130,6 +1216,14 @@ export function Screener() {
               )
             })}
           </div>
+          {Object.keys(runErrors).length > 0 && (
+            <div className="mt-2 rounded-btn border border-danger/30 bg-danger/5 px-3 py-1.5 text-[11px] leading-relaxed text-danger/90">
+              <span className="font-medium">部分策略计算失败：</span>
+              {Object.entries(runErrors).map(([id, msg]) => (
+                <div key={id}>{strategyIdToName[id] ?? id}：{msg}</div>
+              ))}
+            </div>
+          )}
         </section>
         )}
 
@@ -1155,14 +1249,18 @@ export function Screener() {
                     <span className="text-secondary">{strategyIdToName[activeStrategy] ?? ''}</span>
                   )}
                   <TrendingUp className="h-4 w-4 text-accent" />
-                  {showAll ? '全部' : ''}命中 <span className="text-accent num">{displayRows.length}</span> 只
-                  {filterActive(filter) && displayRows.length !== (showAll ? allRows.length : result!.total) && (
-                    <span className="text-muted text-xs">/ {showAll ? allRows.length : result!.total}</span>
+                  {showAll ? '全部' : ''}命中 <span className="text-accent num">{currentRows.length}</span>
+                  {currentRows.length !== currentTotal && (
+                    <span className="text-muted text-xs"> / {currentTotal}</span>
                   )}
+                  {' '}只
                   <span className="text-[11px] text-muted font-normal">
                     · {displayPool.length} 策略
                     {!showAll && displayPool.length > 0 && (
                       <> · 共 {displayPool.reduce((sum, id) => sum + (hitCounts[id] ?? 0), 0)} 只</>
+                    )}
+                    {visibleExpiredRows.length > 0 && (
+                      <> · 另含今日失效 <span className="num">{visibleExpiredRows.length}</span> 只</>
                     )}
                   </span>
                   {runAll.isPending && (
@@ -1208,7 +1306,7 @@ export function Screener() {
                       )}
                     </div>
                   )}
-                  {displayRows.length > 0 && (
+                  {currentRows.length > 0 && (
                     <WatchlistAddMenu
                       onSelect={handleBatchAdd}
                       disabled={batchAdd.isPending}
@@ -1259,6 +1357,15 @@ export function Screener() {
                   )}
                 </div>
               </div>
+
+              {/* 数据不足/暖机不足提示: 可见但不抢眼 */}
+              {dataWarnings.length > 0 && (
+                <div className="rounded-btn border border-warning/30 bg-warning/5 px-3 py-1.5 text-[11px] leading-relaxed text-warning/90">
+                  {dataWarnings.map((w, i) => (
+                    <div key={i}>{w}</div>
+                  ))}
+                </div>
+              )}
 
               {/* 筛选面板: 只要原始结果有数据就显示 (哪怕筛完后为空, 用户才能改条件) */}
               {showFilter && (showAll ? allRows.length > 0 : !!result?.rows.length) && (

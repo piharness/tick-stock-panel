@@ -1,11 +1,15 @@
+// @vitest-environment jsdom
 // 无本地数据判定 — 预热期不得误判"无数据" (v0.3.20 回归)
 //
 // 回归复现: 启动时 enriched 指标缓存异步预热 (低配机 50s+), 期间后端
 // /api/data/status 走 busy 降级 — stale 缓存为空时 daily/enriched 返回 null。
 // 旧判定把 null 一律当 trading_days=0, 导致升级后有数据的老用户打开客户端
 // 即被误弹"当前暂无数据 / 立即获取数据"引导卡与欢迎弹窗。
-import { describe, expect, it } from 'vitest'
-import { resolveHasNoData } from './Dashboard'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { resolveHasNoData, EmotionScopeNote } from './Dashboard'
 import type { DataStatus } from '@/lib/api'
 
 function ds(partial: Partial<DataStatus>): DataStatus {
@@ -83,5 +87,36 @@ describe('resolveHasNoData', () => {
       enriched: undefined,
     })
     expect(resolveHasNoData(s)).toBe(false)
+  })
+})
+
+describe('EmotionScopeNote 口径说明', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
+  it('声明情绪评分与环境状态的口径差异并提供互链', async () => {
+    await act(async () => {
+      root.render(<MemoryRouter><EmotionScopeNote /></MemoryRouter>)
+    })
+    const text = host.textContent ?? ''
+    expect(text).toContain('口径说明')
+    expect(text).toContain('情绪评分')
+    expect(text).toContain('环境状态')
+    expect(text).toContain('6 维')
+    expect(text).toContain('4 维')
+    expect(text).toContain('不可互相替代')
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/regime')
   })
 })

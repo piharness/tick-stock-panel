@@ -239,3 +239,32 @@ def test_cached_result_overlays_live_quotes(monkeypatch, tmp_path):
     assert row["change_pct"] == 0.04483
     assert row["score"] == 50.0
     assert payload["today_ever_rows"]["002543.SZ"]["close"] == 8.39
+
+
+def test_cached_result_keeps_warnings_from_cache(monkeypatch, tmp_path):
+    """详情接口不得丢掉缓存里的数据不足提示 (#303 / #17)。"""
+    cached = _cached_payload()
+    cached["results"]["everbloom_qibao"]["warnings"] = ["本地数据仅覆盖 3 个交易日，低于暖机窗口"]
+    monkeypatch.setattr(
+        screener_api.strategy_cache, "read_cache", lambda *_a: cached
+    )
+    monkeypatch.setattr(screener_api, "_load_ext_value_maps", lambda *_a, **_k: {})
+
+    payload = screener_api.get_cached_result(
+        "everbloom_qibao", _request(tmp_path), ext_columns=None
+    )
+
+    assert payload["result"]["warnings"] == ["本地数据仅覆盖 3 个交易日，低于暖机窗口"]
+
+
+def test_cached_result_omits_warnings_when_cache_has_none(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        screener_api.strategy_cache, "read_cache", lambda *_a: _cached_payload()
+    )
+    monkeypatch.setattr(screener_api, "_load_ext_value_maps", lambda *_a, **_k: {})
+
+    payload = screener_api.get_cached_result(
+        "everbloom_qibao", _request(tmp_path), ext_columns=None
+    )
+
+    assert "warnings" not in payload["result"]

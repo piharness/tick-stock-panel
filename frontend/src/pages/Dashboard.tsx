@@ -265,7 +265,7 @@ export function Dashboard() {
               background: `${scoreColor(score)}14`,
             }}
           >
-            {data.emotion.label} · {score}
+            情绪评分 · {data.emotion.label} · {score}
           </span>
         </div>
         <div className="flex items-center gap-3 text-[11px] text-muted">
@@ -317,6 +317,9 @@ export function Dashboard() {
         </div>
       </div>
 
+      {/* 口径说明: 看板「情绪评分」与市场环境「环境状态」是两套独立模型 (审计 2026-12-15 §2#2) */}
+      <EmotionScopeNote />
+
       {/* 自选实时模式提示: 大盘看板为盘后数据, 仅自选实时。避免用户误读为全市场实时。 */}
       {quoteMode === 'watchlist' && (
         <div className="mb-1.5 flex items-start gap-2 rounded-card border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-[11px] leading-relaxed">
@@ -353,6 +356,23 @@ export function Dashboard() {
           setPreviewStock({ symbol, name })
         }}
       />
+    </div>
+  )
+}
+
+/** 看板「情绪评分」与市场环境「环境状态」口径差异说明（仅展示文案，不改任何分数/标签计算）。
+ *  导出以便 Dashboard.test.tsx 直接断言说明文案。 */
+export function EmotionScopeNote() {
+  return (
+    <div className="mb-1.5 flex items-start gap-2 rounded-card border border-border bg-surface/60 px-3 py-1.5 text-[11px] leading-relaxed text-secondary">
+      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+      <p className="min-w-0 flex-1">
+        <strong className="font-medium text-foreground">口径说明</strong>：
+        看板「情绪评分」为 6 维默认等权（剔除真停牌、含 ST，权重与阈值可在情绪雷达卡片配置，档位 强势/偏暖/震荡/偏冷/冰点）；
+        市场环境「环境状态」为 4 维固定加权（默认剔除 ST，档位 强势/偏强/震荡/偏弱/弱势）。
+        两者口径不同，不可互相替代。
+        <Link to="/regime" className="ml-1 text-accent transition-colors hover:text-accent/80">查看市场环境 →</Link>
+      </p>
     </div>
   )
 }

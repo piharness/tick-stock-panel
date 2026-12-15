@@ -6,7 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { DefaultStrategyParamsDialog, BUILTIN_DEFAULT_BASIC_FILTER, loadDefaultBasicFilter } from './DefaultStrategyParamsDialog'
+import { DefaultStrategyParamsDialog, BUILTIN_DEFAULT_BASIC_FILTER, loadDefaultBasicFilter, isStockDailyStrategy } from './DefaultStrategyParamsDialog'
 import { buildCustomTemplate, renderBasicFilterPy } from './StrategyBuilderDialog'
 import { storage } from '@/lib/storage'
 import { api } from '@/lib/api'
@@ -19,8 +19,10 @@ vi.mock('@/lib/api', () => ({
   api: {
     screenerStrategies: vi.fn(async () => ({
       presets: [
-        { id: 'strategy_a', timeframes: ['1d'] },
-        { id: 'strategy_b', timeframes: ['1m'] },
+        { id: 'strategy_a', asset_types: ['stock'], timeframes: ['1d'] },
+        { id: 'strategy_b', asset_types: ['stock'], timeframes: ['1m'] },
+        { id: 'strategy_etf', asset_types: ['etf'], timeframes: ['1d'] },
+        { id: 'strategy_mixed', asset_types: ['stock', 'etf'], timeframes: ['1d'] },
       ],
     })),
     strategyPatchConfig: (id: string, ov: Record<string, unknown>) => mockPatchConfig(id, ov),
@@ -133,16 +135,17 @@ it('buildCustomTemplate embeds custom defaults into the code template', () => {
 // ===== 一键应用到全部策略 =====
 
 
-it('apply button shows strategy count after list loads', async () => {
+it('apply button shows only stock daily strategy count after list loads', async () => {
   await render({ show: true })
 
   const btn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('一键应用'))!
-  expect(btn.textContent).toContain('2')
+  expect(btn.textContent).toContain('全部股票日线策略')
+  expect(btn.textContent).toContain('1')
   // 未点击确认前不发起任何 PATCH
   expect(mockPatchConfig).not.toHaveBeenCalled()
 })
 
-it('apply requires confirm, then patches every strategy with current values', async () => {
+it('apply requires confirm, then patches every stock daily strategy with current values', async () => {
   await render({ show: true })
 
   // 第一步: 点「一键应用」→ 出现二次确认, 尚未请求
@@ -162,12 +165,24 @@ it('apply requires confirm, then patches every strategy with current values', as
   await act(async () => { confirmBtn.click() })
   await act(async () => {})
 
-  expect(mockPatchConfig).toHaveBeenCalledTimes(2)
+  expect(mockPatchConfig).toHaveBeenCalledTimes(1)
   const ids = mockPatchConfig.mock.calls.map(c => c[0])
-  expect(ids).toEqual(['strategy_a', 'strategy_b'])
+  expect(ids).toEqual(['strategy_a'])
   for (const call of mockPatchConfig.mock.calls) {
     expect(call[1]).toEqual({ basic_filter: { ...BUILTIN_DEFAULT_BASIC_FILTER, price_min: 3 } })
   }
   // 应用即所见: 同时存为默认配置
   expect(storage.defaultStrategyBasicFilter.get(null)?.price_min).toBe(3)
+})
+
+it('isStockDailyStrategy includes only pure stock + daily strategies (ETF/minute excluded)', () => {
+  // 缺省字段与后端默认一致 (stock / 1d)
+  expect(isStockDailyStrategy({})).toBe(true)
+  expect(isStockDailyStrategy({ asset_types: ['stock'], timeframes: ['1d'] })).toBe(true)
+  // 分钟、ETF、混合资产都不得被一键基础参数覆盖
+  expect(isStockDailyStrategy({ asset_types: ['stock'], timeframes: ['1m'] })).toBe(false)
+  expect(isStockDailyStrategy({ asset_types: ['stock'], timeframes: ['1d', '1m'] })).toBe(false)
+  expect(isStockDailyStrategy({ asset_types: ['etf'], timeframes: ['1d'] })).toBe(false)
+  expect(isStockDailyStrategy({ asset_types: ['stock', 'etf'], timeframes: ['1d'] })).toBe(false)
+  expect(isStockDailyStrategy({ asset_types: [], timeframes: ['1d'] })).toBe(false)
 })

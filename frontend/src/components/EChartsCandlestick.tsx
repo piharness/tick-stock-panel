@@ -11,6 +11,8 @@ export interface OHLC {
   low: number
   close: number
   volume?: number
+  /** 后端 enriched 按历史股本算出的换手率（百分数，5 表示 5%）；缺失时才由当前股本估算 */
+  turnover_rate?: number | null
   ma5?: number | null
   ma10?: number | null
   ma20?: number | null
@@ -64,6 +66,27 @@ export interface StockInfo {
 export interface VolumeCompareConfig {
   enabled: boolean
   days: number
+}
+
+/**
+ * 换手率（百分数，5 表示 5%）：优先用行内后端按历史股本算出的 turnover_rate；
+ * 只有缺失该字段（实时注入行 / 指数等）才用当前流通股本估算，并标记 estimated。
+ */
+export function resolveTurnoverRate(
+  d: Pick<OHLC, 'volume' | 'turnover_rate'>,
+  floatShares?: number | null,
+): { value: number; estimated: boolean } | null {
+  const raw = d.turnover_rate
+  if (raw != null && Number.isFinite(Number(raw))) {
+    return { value: Number(raw), estimated: false }
+  }
+  const vol = d.volume
+  if (floatShares != null && floatShares > 0 && vol != null && Number(vol) > 0) {
+    // volume 单位「手」：×100 转股，÷流通股本×100 得百分数
+    const v = Number(vol) * 100 / floatShares * 100
+    if (Number.isFinite(v)) return { value: v, estimated: true }
+  }
+  return null
 }
 
 interface SubChartContext {
@@ -988,8 +1011,7 @@ export function EChartsCandlestick({
     const chg = prev ? d.close - prev.close : 0
     const isUp = chg >= 0
     const clr = isUp ? THEME.bull : THEME.bear
-    const floatShares = stockInfo?.float_shares
-    const turnoverRate = floatShares && d.volume ? (d.volume * 100 / floatShares * 100) : null
+    const turnover = resolveTurnoverRate(d, stockInfo?.float_shares)
 
     let html = `<div style="display:flex;align-items:center;gap:6px;padding:0 8px;font:11px 'JetBrains Mono',monospace;select:none;min-height:20px;flex-wrap:wrap">`
     html += `<span style="color:${CT().text}">${d.date}</span>`
@@ -1006,9 +1028,13 @@ export function EChartsCandlestick({
       const chgPct = (chg / prev.close * 100)
       html += `<span style="color:${clr};margin-left:8px">${isUp ? '+' : ''}${chgPct.toFixed(2)}%</span>`
     }
-    if (turnoverRate != null) {
-      html += `<span style="color:${CT().text}">换手</span>`
-      html += `<span style="color:${CT().text}">${turnoverRate.toFixed(2)}%</span>`
+    if (turnover != null) {
+      const turnoverLabel = turnover.estimated ? '换手(估)' : '换手'
+      const turnoverTitle = turnover.estimated
+        ? '估算：该行缺少按历史股本计算的 turnover_rate，按当前流通股本重算'
+        : '按公告日不晚于该交易日的流通股本计算'
+      html += `<span style="color:${CT().text}" title="${turnoverTitle}">${turnoverLabel}</span>`
+      html += `<span style="color:${CT().text}">${turnover.value.toFixed(2)}%</span>`
     }
     // 至今: 仅当竖虚线(crosshair)在图上且鼠标悬停某根 K 线时显示。
     // 最新价取最后一根K线收盘 (后端 _maybe_inject_live_candle 盘中注入实时价, 收盘后即最近收盘)。
@@ -1279,8 +1305,7 @@ export function EChartsCandlestick({
     const idx = data.length - 1
     const d = idx >= 0 && idx < data.length ? data[idx] : null
     if (!d) return ''
-    const floatShares = stockInfo?.float_shares
-    const turnoverRate = floatShares && d.volume ? (d.volume * 100 / floatShares * 100) : null
+    const turnover = resolveTurnoverRate(d, stockInfo?.float_shares)
     let html = `<div style="display:flex;align-items:center;gap:6px;padding:0 8px;font:11px 'JetBrains Mono',monospace;min-height:20px;flex-wrap:wrap">`
     html += `<span style="color:${CT().text}">${d.date}</span>`
     html += `<span style="color:${CT().text}">开</span>`
@@ -1298,9 +1323,13 @@ export function EChartsCandlestick({
       const chgPct0 = ((d.close - prevClose0) / prevClose0 * 100)
       html += `<span style="color:${clr0};margin-left:8px">${chgPct0 >= 0 ? '+' : ''}${chgPct0.toFixed(2)}%</span>`
     }
-    if (turnoverRate != null) {
-      html += `<span style="color:${CT().text}">换手</span>`
-      html += `<span style="color:${CT().text}">${turnoverRate.toFixed(2)}%</span>`
+    if (turnover != null) {
+      const turnoverLabel = turnover.estimated ? '换手(估)' : '换手'
+      const turnoverTitle = turnover.estimated
+        ? '估算：该行缺少按历史股本计算的 turnover_rate，按当前流通股本重算'
+        : '按公告日不晚于该交易日的流通股本计算'
+      html += `<span style="color:${CT().text}" title="${turnoverTitle}">${turnoverLabel}</span>`
+      html += `<span style="color:${CT().text}">${turnover.value.toFixed(2)}%</span>`
     }
     html += `</div>`
     if (showMA) {

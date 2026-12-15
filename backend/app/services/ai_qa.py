@@ -59,6 +59,8 @@ _SYSTEM_PROMPT = """你是一名 A 股盘面解剖者。用户会就「某一交
    - 推断（从数据推出来的，要说明依据）
    - 未知（数据不足以判断的，明说"这块看不到"，不要编）
 4. **历史类比只能引用给你的统计**，不要凭印象说"历史上通常…"。引用时带上样本量 n 与胜率。
+   旁证二会明确写出今日（as_of 当日）是否命中条件 A/B/C；若今日未命中或无当日记录，
+   不得把历史条件分布当作「今日已确认形态」来归因。
 5. 结构性信号优先于总量信号：连板高度、首板占比、炸板率、高位股是否阵亡，
    比"指数涨了多少"信息量高得多。若数据里出现「宽度极好但高度崩塌」这类背离，必须点出来。
 6. **不输出任何交易指令**：不写仓位建议、不写买/卖、不写目标价、不写止损位。
@@ -188,7 +190,16 @@ def _grouped_reaction_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
 # ================================================================
 
 def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
-    """用 regime_history 算「今天这种形态，历史上后 1/3/5 日多数怎么走」。
+    """用 regime_history 算条件前瞻分布，并判定 as_of 当日是否命中 A/B/C。
+
+    条件与历史筛选共用同一份派生列（同一口径，不重复计算）：
+    - A：prev_up ≤ 0.35 且 up_pct ≥ 0.90
+    - B：limit_up ≥ 70 且 max_consecutive ≤ 3
+    - C：A 与 B 同时成立
+
+    「今日」只按 as_of **精确匹配** regime_history 的当日行；找不到（未来日、
+    非交易日、尚未并入）就明确标记为无当日记录/无法判定，不用最近一条记录顶替
+    —— prev_up 是「前一日上涨占比」，换一天就是另一种形态。
 
     前瞻收益用全市场**中位涨幅**累计，不用指数 —— 指数由权重股决定，
     而这里要回答的是"大多数股票后来怎么了"。
@@ -218,6 +229,88 @@ def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
         logger.warning("ai_qa: regime analog failed for %s: %s", as_of, e)
         return "", {}
 
+    # 判定 as_of 当日是否命中条件：复用上面同一份 df（同一 up_pct/prev_up 口径）。
+    # date 列按 ISO 字符串比较，兼容旧 parquet（Date 或 String 列）且非法日期自然落空。
+    today_row: dict | None = None
+    try:
+        today_df = df.filter(pl.col("date").cast(pl.String) == as_of).tail(1)
+        if today_df.height:
+            today_row = today_df.row(0, named=True)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ai_qa: regime analog today lookup failed for %s: %s", as_of, e)
+
+    if today_row is None:
+        today_status = "no_record"
+        # -1 = 无法判定（区别于 0 = 明确不满足）
+        a_flag = b_flag = c_flag = -1
+    else:
+        up_pct = today_row.get("up_pct")
+        prev_up = today_row.get("prev_up")
+        limit_up = today_row.get("limit_up")
+        max_consecutive = today_row.get("max_consecutive")
+
+        # 三值逻辑：条件缺少输入时为 None，避免把"算不了"判成"不满足"或"命中"
+        a_val: bool | None = (
+            None if (up_pct is None or prev_up is None)
+            else bool(prev_up <= 0.35 and up_pct >= 0.90)
+        )
+        b_val: bool | None = (
+            None if (limit_up is None or max_consecutive is None)
+            else bool(limit_up >= 70 and max_consecutive <= 3)
+        )
+        if a_val is False or b_val is False:
+            c_val: bool | None = False
+        elif a_val is True and b_val is True:
+            c_val = True
+        else:
+            c_val = None
+
+        a_flag = -1 if a_val is None else int(a_val)
+        b_flag = -1 if b_val is None else int(b_val)
+        c_flag = -1 if c_val is None else int(c_val)
+        if c_val is True:
+            today_status = "hit_c"
+        elif a_val is True:
+            today_status = "hit_a"
+        elif b_val is True:
+            today_status = "hit_b"
+        elif a_val is False and b_val is False:
+            today_status = "none"
+        else:
+            today_status = "unknown"
+
+    def _yn(v: int) -> str:
+        return "是" if v == 1 else "否" if v == 0 else "无法判定"
+
+    hit_label = {
+        "hit_c": "C（A 与 B 同时成立）",
+        "hit_a": "A（前日弱势 + 当日普涨）",
+        "hit_b": "B（涨停多且最高板低）",
+    }.get(today_status)
+    if today_status == "no_record":
+        today_line = (
+            f"今日（as_of={as_of}）在 regime_history 中没有当日记录"
+            "（不在历史中、非交易日或尚未并入），无法判定是否命中条件 A/B/C；"
+            "下列统计是历史条件分布，不是今日已确认形态，仅作参照。"
+        )
+    elif today_status == "unknown":
+        today_line = (
+            f"今日（as_of={as_of}）条件判定：A={_yn(a_flag)}、B={_yn(b_flag)}、C={_yn(c_flag)}；"
+            "当日指标不完整，无法完整判定是否命中；"
+            "下列统计是历史条件分布，不是今日已确认形态，仅作参照。"
+        )
+    elif hit_label:
+        today_line = (
+            f"今日（as_of={as_of}）条件判定：A={_yn(a_flag)}、B={_yn(b_flag)}、C={_yn(c_flag)}；"
+            f"今日命中 {hit_label}。"
+            "下列统计是历史条件分布，供参照；历史结论不等于今日必然重演。"
+        )
+    else:
+        today_line = (
+            f"今日（as_of={as_of}）条件判定：A={_yn(a_flag)}、B={_yn(b_flag)}、C={_yn(c_flag)}；"
+            "今日不满足任何条件（历史分布仅作参照）。"
+        )
+
     def _stat(frame: pl.DataFrame, col: str) -> dict | None:
         s = frame[col].drop_nulls()
         if s.len() == 0:
@@ -230,7 +323,15 @@ def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
         }
 
     blocks: list[str] = []
-    summary: dict = {"n_history": int(df.height)}
+    summary: dict = {
+        "n_history": int(df.height),
+        # 机器可读的「今日是否命中」：0/1，-1 表示无法判定；旧留档没有这些键
+        "today_as_of": as_of,
+        "today_status": today_status,
+        "today_a": a_flag,
+        "today_b": b_flag,
+        "today_c": c_flag,
+    }
 
     # 条件 A：前日弱势 → 今日普涨
     a = df.filter(
@@ -249,11 +350,13 @@ def _regime_analog_block(data_dir: Path, as_of: str) -> tuple[str, dict]:
     lines = [
         "下面是 regime_history 的**条件前瞻分布**（2005 年至今），"
         "前瞻收益 = 之后若干交易日全市场中位涨幅的累计，不是指数涨幅：",
+        "",
+        today_line,
     ]
     for name, frame, note in (
         ("A 前日弱势 + 当日普涨", a, "前日上涨占比 ≤35%，当日 ≥90%"),
         ("B 涨停≥70 且最高连板≤3", b, "无高度普涨，不看前一日"),
-        ("C A 与 B 同时成立", c, "最接近「今日」这一形态"),
+        ("C A 与 B 同时成立", c, "条件最严：A 且 B 同时成立"),
     ):
         # 样本不足的条件既不进正文也不进 summary：页面右栏只读 meta.context，
         # 若把 n=3 也塞进去，读者会看到一条「有中位数、但没有样本量」的读数。

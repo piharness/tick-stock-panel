@@ -64,6 +64,9 @@ export function toOHLC(rows: KlineRow[]): OHLC[] {
       low: Number(r.low),
       close: Number(r.close),
       volume: Number(r.volume ?? 0),
+      turnover_rate: r.turnover_rate != null && Number.isFinite(Number(r.turnover_rate))
+        ? Number(r.turnover_rate)
+        : null,
       ma5: r.ma5 != null ? Number(r.ma5) : null,
       ma10: r.ma10 != null ? Number(r.ma10) : null,
       ma20: r.ma20 != null ? Number(r.ma20) : null,

@@ -36,9 +36,20 @@ const VERDICT_TEXT: Record<string, string> = {
   accent: 'text-accent',
 }
 
-function rLabel(r: number | null): string {
-  if (r == null) return '—'
-  return `${r < 0 ? '−' : '+'}${(Math.abs(r) * 100).toFixed(1)}%`
+/** 无预测力的 |r| 阈值：卡片判定与正文说明共用同一常量，避免文案自相矛盾。 */
+const CORR_NOISE_MAX = 0.07
+
+/** Pearson 相关系数只能描述线性相关强弱/方向，不能当收益率百分比显示。 */
+function corrLabel(r: number | null): string {
+  if (r == null || !Number.isFinite(r)) return '—'
+  const a = Math.abs(r)
+  if (a === 0) return '零相关'
+  const sign = r < 0 ? '负' : '正'
+  if (a < 0.1) return `极弱${sign}相关`
+  if (a < 0.3) return `弱${sign}相关`
+  if (a < 0.5) return `中等${sign}相关`
+  if (a < 0.7) return `较强${sign}相关`
+  return `强${sign}相关`
 }
 
 function fmtPct(v: number | null, digits = 2): string {
@@ -72,8 +83,8 @@ function Sparkline({ values, height = 28 }: { values: Array<number | null>; heig
 function ThermometerCard({ d }: { d: PlaybookData['thermometer'] }) {
   const corr = d.corr
   const maxAbs = Math.max(...Object.values(corr).map(v => (v == null ? 0 : Math.abs(v))))
-  const verdict = maxAbs <= 0.07 ? '无预测力' : '有微弱预测力'
-  const tone = maxAbs <= 0.07 ? 'danger' : 'warn'
+  const verdict = maxAbs <= CORR_NOISE_MAX ? '无预测力' : '有微弱预测力'
+  const tone = maxAbs <= CORR_NOISE_MAX ? 'danger' : 'warn'
   const rs = [
     { name: '封板率', r: corr.seal_rate },
     { name: '1进2晋级率', r: corr.prom_1to2 },
@@ -99,7 +110,7 @@ function ThermometerCard({ d }: { d: PlaybookData['thermometer'] }) {
             <div className="mt-0.5 truncate font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
               r {r.r == null ? '—' : r.r.toFixed(3)}
             </div>
-            <div className="mt-0.5 text-[10px] leading-[1.5] text-muted">{rLabel(r.r)} 对次日收益</div>
+            <div className="mt-0.5 text-[10px] leading-[1.5] text-muted">{corrLabel(r.r)}（对次日收益）</div>
           </div>
         ))}
       </div>
@@ -110,7 +121,7 @@ function ThermometerCard({ d }: { d: PlaybookData['thermometer'] }) {
       </div>
 
       <p className="mt-2 text-[12px] leading-[1.75] text-secondary">
-        四个量对次日打板收益的相关系数全部在 ±0.06 以内——它们描述「今天打得多热」，不预测「明天还热不热」。
+        四个量对次日打板收益的相关系数绝对值全部在 ±{CORR_NOISE_MAX.toFixed(2)} 以内——它们描述「今天打得多热」，不预测「明天还热不热」。
         是后视镜，不是望远镜。
       </p>
       <div className="mt-auto pt-3">

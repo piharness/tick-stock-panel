@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   EtfCarriersView, EtfTakeProfitEvidence, GridDipView, GridRulesView, TakeProfitCallout,
+  selectGridWatch,
 } from './etfViews'
 import type { EtfGridDipPayload, EtfGridPlan, EtfLifecycleItem, EtfLifecyclePayload, LifecyclePayload } from '@/lib/api'
 
@@ -386,7 +387,7 @@ it('止盈证据缺快照时降级为提示', async () => {
   expect(host.textContent).toContain('止盈证据缺 ETF 快照')
 })
 
-it('日内网格：默认只列份额为正，四档与实测命中率可见', async () => {
+it('日内网格：默认列出全部合格候选（不过滤份额），四档与实测命中率可见', async () => {
   await mountView(<GridDipView data={gridPayload()} loading={false} />)
 
   // 统计：n=1270、命中 45.9%、单次期望 +0.57%
@@ -404,13 +405,63 @@ it('日内网格：默认只列份额为正，四档与实测命中率可见', a
   expect(host.textContent).toContain('四档等额、不加倍')
   expect(host.textContent).toContain('最多加仓')
   expect(host.textContent).toContain('3')
-  // 默认只看份额为正：芯片在、地产（-15%）不在
+  // 默认不过滤份额：芯片与地产（-15%）都在；样本不足照常显示
   expect(host.textContent).toContain('芯片ETF华夏')
-  expect(host.textContent).not.toContain('地产ETF华宝')
-
-  await clickButton('全部')
   expect(host.textContent).toContain('地产ETF华宝')
   expect(host.textContent).toContain('样本不足')
+
+  // 只有显式打开「只看份额为正」才筛掉净赎回
+  await clickButton('只看份额为正')
+  expect(host.textContent).toContain('芯片ETF华夏')
+  expect(host.textContent).not.toContain('地产ETF华宝')
+  await clickButton('全部')
+  expect(host.textContent).toContain('地产ETF华宝')
+})
+
+it('网格表头与单元格按语义对齐：振幅/20日/份额20日各归其列', async () => {
+  await mountView(<GridDipView data={gridPayload()} loading={false} />)
+  const table = Array.from(host.querySelectorAll('table'))
+    .find(t => t.textContent?.includes('份额20日'))!
+  expect(table).toBeTruthy()
+  const headers = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent?.trim())
+  expect(headers).toEqual([
+    '名称', '主题', '现价', '四档', '止损', '振幅', '20日', '份额20日', '距低点', '主题命中',
+  ])
+  const rows = Array.from(table.querySelectorAll('tbody tr'))
+  const cells = Array.from(rows[0].querySelectorAll('td'))
+  expect(cells[0].textContent).toContain('芯片ETF华夏')
+  expect(cells[5].textContent?.trim()).toBe('4.2%')    // 振幅 = amp20*100
+  expect(cells[6].textContent?.trim()).toBe('-5.9%')   // 20日 = r20
+  expect(cells[7].textContent?.trim()).toBe('+1.6%')   // 份额20日 = share_chg20
+  expect(cells[7].className).toContain('text-accent')  // accent 跟着份额列走
+  const negCells = Array.from(rows[1].querySelectorAll('td'))
+  expect(negCells[5].textContent?.trim()).toBe('3.1%')
+  expect(negCells[6].textContent?.trim()).toBe('-2.2%')
+  expect(negCells[7].textContent?.trim()).toBe('-15.0%')
+  expect(negCells[7].className).toContain('text-secondary')
+})
+
+it('网格候选份额缺失时默认保留并显示「—/份额数据缺失」', async () => {
+  const g = gridPayload()
+  g.watch[1].share_chg20 = null
+  await mountView(<GridDipView data={g} loading={false} />)
+  const row = Array.from(host.querySelectorAll('tbody tr'))
+    .find(r => r.textContent?.includes('地产ETF华宝'))
+  expect(row).toBeTruthy()
+  const shareCell = row!.querySelectorAll('td')[7]
+  expect(shareCell.textContent?.trim()).toBe('—')
+  expect(shareCell.querySelector('[title="份额数据缺失"]')).toBeTruthy()
+  expect(host.textContent).toContain('全部合格')
+
+  await clickButton('只看份额为正')
+  expect(host.textContent).not.toContain('地产ETF华宝')
+})
+
+it('筛选纯函数：默认保留全部候选，开启只看份额为正才过滤负值/缺失', () => {
+  const watch = gridPayload().watch
+  watch[1].share_chg20 = null
+  expect(selectGridWatch(watch, false)).toHaveLength(2)
+  expect(selectGridWatch(watch, true).map(w => w.symbol)).toEqual(['159995.SZ'])
 })
 
 it('规则手册：一分钟版、四道门槛、最坏损失与失效判据都在', async () => {
@@ -428,19 +479,20 @@ it('规则手册：一分钟版、四道门槛、最坏损失与失效判据都�
 })
 
 it('网格加分项：日内池标的带标记，且不改变入池条件', async () => {
-  // 地产份额为负（默认被「份额为正」筛掉），但它在日内池里 → 只该被提前，不该被放宽准入
+  // 地产份额为负，但它在日内池里 → 只该被提前，不该被放宽准入；默认视图不过滤份额
   const g = gridPayload()
   g.watch[1].intraday = { industry: '地产', verdict: '核心', boost: true }
   await mountView(<GridDipView data={g} loading={false} />)
-
-  await clickButton('全部')
 
   // 排序由产出脚本负责（payload 的 watch 顺序），页面不重排——这里只钉「标记 + 计数」
   expect(host.textContent).toContain('日内池加分 1')
   const boosted = Array.from(host.querySelectorAll('tbody tr'))
     .find(r => r.textContent?.includes('地产ETF华宝'))
   expect(boosted?.textContent).toContain('日内')
-  // 准入没变：两只都还在（份额为负的那只没有因为加分被放进「份额为正」视图）
-  await clickButton('份额为正')
+  // 准入没变：默认两只都还在；可选筛选只影响显示
+  expect(host.textContent).toContain('芯片ETF华夏')
+  await clickButton('只看份额为正')
   expect(host.textContent).not.toContain('地产ETF华宝')
+  await clickButton('全部')
+  expect(host.textContent).toContain('地产ETF华宝')
 })

@@ -120,10 +120,16 @@ def regime_context(
     return battle_context.build(df, window=window)
 
 
+# /states 的 days 上限: 「全部」范围按 regime_history 覆盖行数请求, 2005 年至今约
+# 5300 个交易日且逐年增长; 原 le=1000 让 /api/regime/states?days=5331 恒 422
+# (审计 2026-12-15 §3.2 #28)。默认仍为最近 60 天。
+STATES_MAX_DAYS = 20000
+
+
 @router.get("/states")
 def regime_states(
     request: Request,
-    days: int = Query(60, ge=1, le=1000),
+    days: int = Query(60, ge=1, le=STATES_MAX_DAYS),
 ):
     """状态分布统计(各状态天数/占比)。"""
     df = regime_builder.load_regime_history(_data_dir(request))

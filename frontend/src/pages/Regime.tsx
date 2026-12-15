@@ -4,7 +4,7 @@
  * 数据来源: 后端 regime_builder 批算的时序表(每日离散状态 + 多维指标)。
  * 不复刻 Dashboard 的当日总览(那是单日快照), 聚焦历史趋势与状态分布。
  *
- * 时间范围: 1年(250交易日) / 2年(500) / 自定义(1~1000天) / 全部(走日期范围)。
+ * 时间范围: 1年(250交易日) / 2年(500) / 自定义(1~1000天) / 全部(走日期范围, 标题展示真实覆盖天数)。
  * 沿用全站主题与状态语义色, 按当前判断、驱动指标、历史验证组织信息。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -61,15 +61,27 @@ function resolveHistoryRange(
   return { limit: Math.max(1, Math.min(1000, preset.custom)) }
 }
 
-/** history/states 共用的"天数"语义: 用于 states 接口 + 标题展示。 */
-function resolveDays(
+/** 后端 /api/regime/states 的 days 上限，与 backend/app/api/regime.py 的 STATES_MAX_DAYS 保持一致。
+ *  「全部」正常取 coverage 真实覆盖行数；仅当行数超过上限时才夹取。 */
+export const REGIME_STATES_MAX_DAYS = 20000
+/** coverage 未到/为空时的"全部"回退天数（在接口合法范围内，标题另用实际覆盖值）。 */
+const ALL_FALLBACK_DAYS = 1000
+
+/** history/states 共用的"天数"语义: 用于 states 接口 + 图表缩放。
+ *  'all' 不再直接透传 coverage.rows（曾把 5331 传给 le=1000 的后端 → 422），
+ *  而是夹到后端上限；缺 coverage 时回退 1000。标题展示用 coverage 实际覆盖天数。 */
+export function resolveDays(
   preset: RangePreset,
   coverage: { rows: number } | undefined,
 ): number {
   if (preset === '1y') return 250
   if (preset === '2y') return 500
-  if (preset === 'all') return coverage?.rows && coverage.rows > 0 ? coverage.rows : 1000
-  return Math.max(1, Math.min(1000, preset.custom))
+  if (preset === 'all') {
+    const rows = coverage?.rows
+    if (rows == null || !Number.isFinite(rows) || rows <= 0) return ALL_FALLBACK_DAYS
+    return Math.max(1, Math.min(REGIME_STATES_MAX_DAYS, Math.floor(rows)))
+  }
+  return Math.max(1, Math.min(1000, Math.floor(preset.custom)))
 }
 
 function isPresetKey(p: RangePreset, k: '1y' | '2y' | 'all'): boolean {
@@ -190,6 +202,13 @@ export function Regime() {
     staleTime: 5 * 60 * 1000,
   })
   const rows: RegimeRow[] = history.data?.rows ?? []
+  // 标题/标签展示实际覆盖天数: 「全部」以 coverage 真实行数为准（即使接口参数被上限夹取），
+  // coverage 缺失时退回已返回的历史行数，再退回请求参数，避免把回退值当真实覆盖展示。
+  const windowDays = range === 'all'
+    ? (coverage.data?.rows && coverage.data.rows > 0
+      ? coverage.data.rows
+      : (rows.length > 0 ? rows.length : days))
+    : days
   // 年数/自定义窗口通过 limit 拉取, 阶段与主线接口只接受日期边界。
   // 用已返回交易日收口, 避免主图为近一年、统计却混入全部历史。
   const detailStart = rows[0]?.date
@@ -709,6 +728,14 @@ export function Regime() {
           </div>
       </header>
 
+      {/* 口径说明: 与看板「情绪评分」是两套独立模型, 显式声明避免误读为同一数 (审计 2026-12-15 §2#2) */}
+      <p className="mb-3 text-[11px] leading-relaxed text-muted">
+        <strong className="font-medium text-foreground">口径说明</strong>：本页「环境状态」为 4 维固定加权
+        （赚钱 0.35 · 投机 0.25 · 抗跌 0.20 · 趋势 0.20），默认剔除 ST、不含量能与主线，档位为
+        强势/偏强/震荡/偏弱/弱势；看板「情绪评分」为 6 维默认等权（剔除真停牌、含 ST，权重与阈值可在看板修改），
+        档位为 强势/偏暖/震荡/偏冷/冰点。两套模型口径不同，不可互相替代。
+      </p>
+
       {/* ── 视图切换: 市场环境 / 情绪周期 (两组内容 tab 隔离, 减少单页高度) ── */}
       <div className="regime-tabbar">
         <div className="regime-tabs" role="tablist" aria-label="市场环境视图">
@@ -1039,7 +1066,7 @@ export function Regime() {
         {latest ? (
           <div className="regime-snapshot-grid">
             <section className={cn(cardCls, 'regime-snapshot-card')} aria-label="最新环境状态" style={{ '--metric-color': REGIME_STATE_COLORS[latest.state] } as CSSProperties}>
-              <h2 className="regime-card-heading"><Gauge aria-hidden="true" />最新状态<time dateTime={latest.date}>{latest.date}</time></h2>
+              <h2 className="regime-card-heading"><Gauge aria-hidden="true" />最新环境状态<time dateTime={latest.date}>{latest.date}</time></h2>
               <div className="regime-status-value">
                 <strong className="regime-tone">{REGIME_STATE_LABELS[latest.state]}</strong>
                 <span className="regime-score regime-tone" aria-label={`综合分 ${latest.score}，满分 100`}>{latest.score}<small>分</small></span>
@@ -1067,7 +1094,7 @@ export function Regime() {
               </div>
             </section>
             <section className={cn(cardCls, 'regime-snapshot-card')} aria-label="环境运行节奏">
-              <h2 className="regime-card-heading"><Repeat aria-hidden="true" />状态转换<small>近 {days} 天</small></h2>
+              <h2 className="regime-card-heading"><Repeat aria-hidden="true" />状态转换<small>近 {windowDays} 天</small></h2>
               <p className="regime-transition-value">{transitions.count}<small>次切换</small></p>
               <p className="regime-card-note"><span className="text-accent">{transitions.label}</span> · {(transitions.rate * 100).toFixed(0)}%/天</p>
             </section>

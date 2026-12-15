@@ -147,6 +147,9 @@ export function EmotionScoreConfigDialog({ onClose }: { onClose: () => void }) {
                     <span className="mx-0.5 rounded bg-elevated/70 px-1 py-px font-mono text-[10px]">逆向</span>
                     的维度表示「越强得分越低」（如抗跌：下跌越多，得分越少）。
                   </div>
+                  <div className="mt-1 text-muted">
+                    本口径仅用于看板「情绪评分」；市场环境页的 4 维「环境状态」是独立模型，不随此处配置变化。
+                  </div>
                 </div>
               </div>
             </div>

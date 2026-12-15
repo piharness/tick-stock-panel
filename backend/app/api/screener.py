@@ -689,6 +689,9 @@ def get_cached_result(
         "total": int(raw_result.get("total") or 0),
         "elapsed_ms": 0.0,
     }
+    # 数据不足提示 (#303) 随缓存结果一并返回; 缓存条目由 run_preset/run_all 写入
+    if raw_result.get("warnings"):
+        result["warnings"] = raw_result["warnings"]
 
     ever_rows = None
     if cached.get("as_of") == result["as_of"]:
@@ -728,13 +731,19 @@ def get_cached_result(
 
 
 @router.get("/market-snapshot")
-def market_snapshot(request: Request):
-    """最新全市场轻量行情快照，供板块/概念聚合分析使用。"""
+def market_snapshot(request: Request, as_of: Optional[date] = None):
+    """全市场轻量行情快照，供板块/概念聚合分析使用。
+
+    as_of 指定交易日时按该日 enriched 分区取数（成分股弹窗历史日期用）；
+    缺省取最新日，保持旧调用方行为。请求日无分区/数据为空时返回
+    rows=[] 且 as_of 保持请求日，不冒充最新日。
+    """
     import polars as pl
 
     repo = request.app.state.repo
     svc = ScreenerService(repo)
-    as_of = svc.latest_date()
+    if as_of is None:
+        as_of = svc.latest_date()
     if not as_of:
         return {"as_of": None, "rows": []}
 

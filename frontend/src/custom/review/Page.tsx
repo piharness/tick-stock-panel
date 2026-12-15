@@ -26,6 +26,10 @@ import { fmtPct, fmtVolume, priceColorClass } from '@/lib/format'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { boardTag } from '@/components/stock-table/primitives'
 import { fmtBigNum } from '@/lib/format'
+import {
+  dragonTigerCode, dragonTigerRangeDays, dragonTigerRangeLabel,
+  resolveDragonTigerWindow, selectTopBySymbol, summarizeDragonTiger,
+} from './dragonTigerTop'
 import { PageHeader } from '@/components/PageHeader'
 import { Button } from '@/components/ui'
 import { MarkdownRenderer } from '@/components/financials/MarkdownRenderer'
@@ -1066,9 +1070,7 @@ function _dtSorted(items: DragonTigerStockItem[], key: 'net_value' | 'org_net_va
 
 /** 榜单标的代码: 后端已归一非空, 此处兜底旧缓存/异常数据源的 null thscode。 */
 function _dtCode(i: DragonTigerStockItem): string {
-  const code = i.thscode
-  if (typeof code === 'string' && code.trim()) return code
-  return i.ticker ?? ''
+  return dragonTigerCode(i)
 }
 
 /** 榜单标的展示名: 名称优先, 无名称时退代码/ticker。 */
@@ -1097,7 +1099,7 @@ function _DtPill({ item, idx, value, onOpenStock }: {
       type="button"
       onClick={() => code && onOpenStock(code)}
       className="group inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-elevated/40 py-0.5 pl-0.5 pr-2.5 transition-all hover:border-accent/40 hover:bg-elevated/70"
-      title={`查看 ${label} · 净买 ${fmtVolume(value ?? null)}`}
+      title={`查看 ${label} · 净买 ${fmtVolume(value ?? null)} · ${dragonTigerRangeLabel(item.range_days)}`}
     >
       <span className={cn('grid h-[18px] w-[18px] min-w-[18px] place-items-center rounded-full font-mono text-[10px] font-bold leading-none', _rankCls(idx))}>
         {idx + 1}
@@ -1203,7 +1205,7 @@ function _DtStockTable({ items, tab, onOpenStock }: {
         {isOrg && <span className="w-20 shrink-0"><_DtTh label="机构净买" sortKey="org_net_value" sort={sort} onSort={onSort} className="w-full justify-end" /></span>}
         <span className="w-20 shrink-0"><_DtTh label="买入额" sortKey="buy_value" sort={sort} onSort={onSort} className="w-full justify-end" /></span>
         <span className="w-20 shrink-0"><_DtTh label="卖出额" sortKey="sell_value" sort={sort} onSort={onSort} className="w-full justify-end" /></span>
-        <span className="w-11 shrink-0 text-right">榜期</span>
+        <span className="w-12 shrink-0 text-right">榜期</span>
       </div>
       {sorted.map((i, idx) => {
         const barPct = Math.max(2, Math.min(100, (Math.abs(i.net_value ?? 0) / maxAbs) * 100))
@@ -1212,7 +1214,7 @@ function _DtStockTable({ items, tab, onOpenStock }: {
         const label = _dtLabel(i)
         return (
           <button
-            key={`${code}-${i.range_days ?? 1}`}
+            key={`${code}-${dragonTigerRangeDays(i)}`}
             type="button"
             onClick={() => code && onOpenStock(code)}
             className="flex w-full items-center gap-2 border-t border-border/30 px-2.5 py-2 text-left text-[11px] transition-colors hover:bg-accent/[0.05]"
@@ -1270,14 +1272,14 @@ function _DtStockTable({ items, tab, onOpenStock }: {
             )}
             <span className="w-20 shrink-0 text-right font-mono tabular-nums text-muted">{fmtVolume(i.buy_value ?? null)}</span>
             <span className="w-20 shrink-0 text-right font-mono tabular-nums text-muted">{fmtVolume(i.sell_value ?? null)}</span>
-            <span className="w-11 shrink-0 text-right">
+            <span className="w-12 shrink-0 text-right">
               <span className={cn(
                 'inline-flex rounded px-1 text-[10px] leading-tight',
-                i.range_days === 3
+                dragonTigerRangeDays(i) !== 1
                   ? 'border border-cat1/25 bg-cat1/10 text-cat1'
                   : 'border border-border/60 bg-elevated/50 text-muted/80',
               )}>
-                {i.range_days === 3 ? '3日' : '当日'}
+                {dragonTigerRangeLabel(i.range_days)}
               </span>
             </span>
           </button>
@@ -1404,10 +1406,22 @@ export function DragonTigerCard({ date, onOpenStock }: {
   const allItems = d.all?.stock_items ?? []
   const orgItems = d.org?.stock_items ?? []
   const seats = d.hot_money?.hot_money_items ?? []
-  const topBuy = _dtSorted(allItems.filter(i => (i.net_value ?? 0) > 0), 'net_value').slice(0, 5)
-  const topOrg = _dtSorted(orgItems, 'org_net_value').slice(0, 5)
-  const topSell = _dtSorted(allItems.filter(i => (i.net_value ?? 0) < 0), 'net_value', true).slice(0, 5)
-  const botOrg = _dtSorted(orgItems.filter(i => (i.org_net_value ?? 0) < 0), 'org_net_value', true).slice(0, 5)
+  const allSummary = summarizeDragonTiger(allItems)
+  // 摘要统一锁定单一榜期（默认 1日榜），避免 1日/3日金额混排
+  const summaryWindow = resolveDragonTigerWindow(allItems, 1)
+  const summaryWindowLabel = dragonTigerRangeLabel(summaryWindow)
+  const summaryWindowSymbols = allSummary.byRange.find(r => r.rangeDays === summaryWindow)?.symbols ?? 0
+  const topBuy = selectTopBySymbol(allItems, 'net_value', {
+    limit: 5, rangeDays: summaryWindow, where: i => (i.net_value ?? 0) > 0,
+  })
+  const topOrg = selectTopBySymbol(orgItems, 'org_net_value', { limit: 5, rangeDays: summaryWindow })
+  const topSell = selectTopBySymbol(allItems, 'net_value', {
+    limit: 5, rangeDays: summaryWindow, asc: true, where: i => (i.net_value ?? 0) < 0,
+  })
+  const botOrg = selectTopBySymbol(orgItems, 'org_net_value', {
+    limit: 5, rangeDays: summaryWindow, asc: true, where: i => (i.org_net_value ?? 0) < 0,
+  })
+  const expandedSummary = summarizeDragonTiger(tab === 'org' ? orgItems : allItems)
   const isFallback = d.state === 'fallback_prev'
 
   return (
@@ -1433,8 +1447,11 @@ export function DragonTigerCard({ date, onOpenStock }: {
               </span>
             )}
           </span>
-          <span className="mt-0.5 block text-[10px] text-muted">
-            {d.trade_date} · {d.all?.stock_count ?? allItems.length} 只上榜 · 点击{expanded ? '收起' : '查看三榜明细'}
+          <span
+            className="mt-0.5 block text-[10px] text-muted"
+            title={`数据源 stock_count=${d.all?.stock_count ?? '—'}；本页明细按代码去重 ${allSummary.uniqueSymbols} 只 / 共 ${allSummary.rows} 条记录（含多榜期重复行）`}
+          >
+            {d.trade_date} · 去重 {allSummary.uniqueSymbols} 只上榜 · {summaryWindowLabel} {summaryWindowSymbols} 只 · 点击{expanded ? '收起' : '查看三榜明细'}
           </span>
         </span>
         <span className="ml-auto flex items-center gap-1.5">
@@ -1445,6 +1462,9 @@ export function DragonTigerCard({ date, onOpenStock }: {
       {/* 收起态: 排名药丸摘要 */}
       {!expanded && (
         <div className="flex flex-col gap-1.5 px-4 pb-3">
+          <div className="text-[10px] leading-[1.5] text-muted">
+            排名口径：{summaryWindowLabel}（同一标的只取一次，金额不跨榜期混排）
+          </div>
           <_DtSummaryRow label="净买 Top5" items={topBuy} pick={i => i.net_value} onOpenStock={onOpenStock} />
           <_DtSummaryRow items={topSell} pick={i => i.net_value} onOpenStock={onOpenStock} />
           <_DtSummaryRow label="机构 Top5" items={topOrg} pick={i => i.org_net_value} onOpenStock={onOpenStock} />
@@ -1485,12 +1505,18 @@ export function DragonTigerCard({ date, onOpenStock }: {
               {tab === 'hot_money' ? (
                 <_DtSeatList seats={seats} onOpenStock={onOpenStock} />
               ) : (
-                <_DtStockTable
-                  key={tab}
-                  items={_dtSorted(tab === 'org' ? orgItems : allItems, tab === 'org' ? 'org_net_value' : 'net_value')}
-                  tab={tab}
-                  onOpenStock={onOpenStock}
-                />
+                <>
+                  <p className="mb-2 text-[10px] leading-[1.5] text-muted">
+                    明细 {expandedSummary.rows} 条：{expandedSummary.byRange.map(r => `${dragonTigerRangeLabel(r.rangeDays)} ${r.symbols} 只`).join(' / ')}
+                    ；同一标的可同时在多榜，榜期列标明口径。
+                  </p>
+                  <_DtStockTable
+                    key={tab}
+                    items={_dtSorted(tab === 'org' ? orgItems : allItems, tab === 'org' ? 'org_net_value' : 'net_value')}
+                    tab={tab}
+                    onOpenStock={onOpenStock}
+                  />
+                </>
               )}
             </div>
           </motion.div>

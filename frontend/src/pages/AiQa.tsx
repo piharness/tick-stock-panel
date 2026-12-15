@@ -808,14 +808,44 @@ function SnapshotCompare({ base, latest }: { base: AiQaSnapshot; latest?: AiQaSn
   )
 }
 
+/**
+ * 旁证二里「今日（as_of 当日）是否命中条件 A/B/C」的侧栏读数。
+ * 由后端按 as_of 当日 regime 指标判定并写进 analog ctx（today_status）；
+ * 旧留档没有该字段 → 不显示任何今日结论，避免把历史条件分布说成今日形态。
+ */
+function analogTodayLabel(status: string | null, asOf: string): string | null {
+  if (!status) return null
+  if (status === 'hit_c') return '今日命中 C（A 与 B 同时成立）'
+  if (status === 'hit_a') return '今日命中 A（前日弱势 + 当日普涨）'
+  if (status === 'hit_b') return '今日命中 B（涨停多且最高板低）'
+  if (status === 'none') return '今日不满足任何条件（历史分布仅作参照）'
+  if (status === 'no_record') {
+    return `今日${asOf ? `（${asOf}）` : ''}无 regime 当日记录，无法判定命中（历史分布仅作参照）`
+  }
+  if (status === 'unknown') return '今日指标不完整，无法判定命中（历史分布仅作参照）'
+  return null
+}
+
 function AnalogMini({ analog }: { analog: NonNullable<AiQaContext['analog']> }) {
-  // 只展示「最接近今天形态」的那一条（条件 C）；拿不到就退到 A。
+  // 只展示「最接近今天形态」的那一条：条件 C 优先，拿不到才退到 A。
+  // 必须显式找 C —— 后端/旧留档的键序是 A→B→C，依赖 entries[0] 会永远取到 A。
   // 其余条件在正文里由模型引用 —— 侧栏是复核栏，不是统计表。
-  const entries = Object.entries(analog as Record<string, unknown>)
+  const raw = analog as Record<string, unknown>
+  const entries = Object.entries(raw)
     .filter(([k, v]) => v != null && typeof v === 'object' && (k.startsWith('C') || k.startsWith('A')))
-  if (!entries.length) return <span className="text-muted">历史类比不可用。</span>
-  const [name, stat] = entries[0]
-  return <AnalogStatBlock name={name} stat={stat as Record<string, unknown>} />
+  const chosen = entries.find(([k]) => k.startsWith('C')) ?? entries.find(([k]) => k.startsWith('A'))
+  const todayStatus = typeof raw.today_status === 'string' ? raw.today_status : null
+  const todayAsOf = typeof raw.today_as_of === 'string' ? raw.today_as_of : ''
+  const todayLabel = analogTodayLabel(todayStatus, todayAsOf)
+  if (!chosen && !todayLabel) return <span className="text-muted">历史类比不可用。</span>
+  return (
+    <div className="flex flex-col gap-1.5">
+      {todayLabel ? <div className="text-secondary">{todayLabel}</div> : null}
+      {chosen
+        ? <AnalogStatBlock name={chosen[0]} stat={chosen[1] as Record<string, unknown>} />
+        : <span className="text-muted">历史类比不可用。</span>}
+    </div>
+  )
 }
 
 function AnalogStatBlock({

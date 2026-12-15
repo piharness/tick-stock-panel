@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import {
   type EtfGridDipPayload,
+  type EtfGridDipWatch,
   type EtfLifecycleGroup,
   type EtfLifecycleGroups,
   type EtfLifecycleIndexState,
@@ -729,8 +730,15 @@ const GRID_TEXT =
 const GRID_WHY =
   '状态按每只 ETF 自身收盘序列因果重放，不借用上证指数判断周期 —— 2026 上半年是科技结构牛，行业/主题与宽基不同频。'
 
+/** 网格候选筛选：后端 build_watch 把「份额 20 日为正」当排序优先级（不改入池条件），
+ *  所以默认保留全部通过四道门槛的标的，只看份额为正只是可选筛选。 */
+export function selectGridWatch(watch: EtfGridDipWatch[], onlyShare: boolean): EtfGridDipWatch[] {
+  return onlyShare ? watch.filter(w => (w.share_chg20 ?? -1) > 0) : watch
+}
+
 export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loading: boolean }) {
-  const [onlyShare, setOnlyShare] = useState(true)
+  /** 默认不按份额过滤：保留全部合格候选，可选筛选默认关。 */
+  const [onlyShare, setOnlyShare] = useState(false)
   /** 网格总资金（元）：只算每档挂多少钱、多少股，不进 API。 */
   const [fund, setFund] = useState(100_000)
   const [picked, setPicked] = useState<string | null>(null)
@@ -747,7 +755,7 @@ export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loadi
   }
 
   const st = data.stats
-  const rows = onlyShare ? data.watch.filter(w => (w.share_chg20 ?? -1) > 0) : data.watch
+  const rows = selectGridWatch(data.watch, onlyShare)
   const sel = rows.find(w => w.symbol === picked) ?? rows[0] ?? null
   const lots = (price: number, weight: number) =>
     Math.floor((fund * weight) / price / 100) * 100
@@ -782,7 +790,7 @@ export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loadi
             {
               label: '可挂单 / 通过门槛',
               value: <span className="font-mono tabular-nums">{rows.length}{onlyShare ? ` / ${data.watch.length}` : ''}</span>,
-              sub: onlyShare ? '份额 20 日为正优先' : '含净赎回',
+              sub: onlyShare ? '只看份额 20 日为正（已筛掉净赎回/缺失）' : '全部合格 · 份额为正优先排序，不过滤',
             },
             {
               label: `样本 · ${st.window ? `${st.window[0]}~${st.window[1]}` : '未校准'}`,
@@ -811,7 +819,7 @@ export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loadi
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
           <Segmented
-            items={[{ key: 'pos', label: '份额为正' }, { key: 'all', label: '全部' }]}
+            items={[{ key: 'all', label: '全部' }, { key: 'pos', label: '只看份额为正' }]}
             value={onlyShare ? 'pos' : 'all'}
             onChange={v => setOnlyShare(v === 'pos')}
             size="sm"
@@ -885,19 +893,21 @@ export function GridDipView({ data, loading }: { data?: EtfGridDipPayload; loadi
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-warning">
                       {price(w.grid.stop_loss)}
                     </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {w.amp20 == null ? '—' : `${(w.amp20 * 100).toFixed(1)}%`}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
+                      {signed(w.r20)}
+                    </td>
                     <td
                       className={cn(
                         'px-3 py-1.5 text-right font-mono tabular-nums',
                         (w.share_chg20 ?? 0) > 0 ? 'text-accent' : 'text-secondary',
                       )}
                     >
-                      {signed(w.share_chg20)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
-                      {w.amp20 == null ? '—' : `${(w.amp20 * 100).toFixed(1)}%`}
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
-                      {signed(w.r20)}
+                      {w.share_chg20 == null
+                        ? <span title="份额数据缺失">—</span>
+                        : signed(w.share_chg20)}
                     </td>
                     <td className="px-3 py-1.5 text-right font-mono tabular-nums text-secondary">
                       {signed(w.dist_from_low)}
@@ -1248,7 +1258,7 @@ export function GridRulesView({ data, loading }: { data?: EtfGridDipPayload; loa
               t: '开盘前 09:15',
               items: [
                 '确认 as_of 是最近交易日',
-                '筛「份额为正」名单，记下四档与止损',
+                '看全部合格名单（份额为正优先排序），记下四档与止损',
                 '按权益算 F，单标的 ≤30%、合计 ≤60%',
                 '挂 T1–T4 四笔限价买单（整手）',
               ],

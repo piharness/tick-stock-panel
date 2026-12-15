@@ -12,7 +12,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type AiQaRecord } from '@/lib/api'
+import { api, type AiQaContext, type AiQaRecord } from '@/lib/api'
 import { AiQa, canAppendUpdate } from './AiQa'
 
 function record(over: Partial<AiQaRecord> = {}): AiQaRecord {
@@ -169,6 +169,118 @@ describe('canAppendUpdate: 什么时候允许接续', () => {
   it('缺日期时保守拒绝', () => {
     expect(canAppendUpdate({ ...base, latestMarket: undefined })).toBe(false)
     expect(canAppendUpdate({ ...base, recordAsOf: undefined })).toBe(false)
+  })
+})
+
+// ================================================================
+// 旁证二：历史同类形态（条件优先 C + 今日命中状态）
+// ================================================================
+
+function analogCtx(todayStatus?: string) {
+  const base: Record<string, unknown> = {
+    n_history: 5330,
+    // 故意让 A 排在 C 前面：旧留档/后端 summary 就是这个键序
+    'A 前日弱势 + 当日普涨': {
+      n: 169,
+      m1: { n: 169, mean: 0.0053, median: 0.0044, win: 0.61 },
+      cum3: { n: 169, mean: 0.0005, median: 0.0066, win: 0.60 },
+      cum5: { n: 168, mean: -0.001, median: 0.0026, win: 0.54 },
+    },
+    'B 涨停≥70 且最高连板≤3': {
+      n: 52,
+      m1: { n: 52, mean: -0.0026, median: 0.0014, win: 0.52 },
+    },
+    'C A 与 B 同时成立': {
+      n: 10,
+      m1: { n: 10, mean: -0.003, median: 0.0083, win: 0.5 },
+      cum3: { n: 10, mean: 0.001, median: 0.002, win: 0.6 },
+      cum5: { n: 10, mean: 0.002, median: 0.003, win: 0.7 },
+    },
+    today_as_of: '2026-12-08',
+  }
+  if (todayStatus) {
+    base.today_status = todayStatus
+    base.today_a = 1
+    base.today_b = 1
+    base.today_c = 1
+  }
+  return base as unknown as NonNullable<AiQaContext['analog']>
+}
+
+async function openHistory(records: AiQaRecord[]) {
+  render(records)
+  await settle()
+  const historyTab = [...host.querySelectorAll('button')]
+    .find(b => b.textContent?.includes('历史'))
+  act(() => { historyTab!.click() })
+  await settle()
+  const item = [...host.querySelectorAll('button')]
+    .find(b => b.textContent?.includes('今天股市的走向有什么猫腻'))
+  act(() => { item!.click() })
+  await settle()
+}
+
+describe('旁证二：历史同类形态', () => {
+  it('A 与 C 同时存在时展示 C（不依赖对象键序）', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: -0.522, total: 5577, groups: [] },
+        analog: analogCtx('hit_c'),
+        has_reaction: true,
+        has_analog: true,
+      },
+    })])
+    const text = host.textContent ?? ''
+    expect(text).toContain('C A 与 B 同时成立')
+    expect(text).not.toContain('A 前日弱势 + 当日普涨')
+    expect(text).toContain('n=10')
+    expect(text).toContain('今日命中 C')
+  })
+
+  it('今日未命中时显示明确说明，历史分布仍作参照', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: -0.522, total: 5577, groups: [] },
+        analog: analogCtx('none'),
+        has_reaction: true,
+        has_analog: true,
+      },
+    })])
+    const text = host.textContent ?? ''
+    expect(text).toContain('今日不满足任何条件（历史分布仅作参照）')
+    // 仍展示条件 C 的历史分布
+    expect(text).toContain('C A 与 B 同时成立')
+  })
+
+  it('旧留档没有 today_status 时照常展示 C 统计，不虚构今日结论', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: -0.522, total: 5577, groups: [] },
+        analog: analogCtx(),
+        has_reaction: true,
+        has_analog: true,
+      },
+    })])
+    const text = host.textContent ?? ''
+    expect(text).toContain('C A 与 B 同时成立')
+    expect(text).toContain('n=10')
+    expect(text).not.toContain('今日命中')
+    expect(text).not.toContain('今日不满足')
+  })
+
+  it('无当日记录时显示无法判定，不假装命中', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: -0.522, total: 5577, groups: [] },
+        analog: analogCtx('no_record'),
+        has_reaction: true,
+        has_analog: true,
+      },
+    })])
+    const text = host.textContent ?? ''
+    expect(text).toContain('无 regime 当日记录')
+    expect(text).toContain('无法判定命中')
+    expect(text).not.toContain('今日命中')
   })
 })
 

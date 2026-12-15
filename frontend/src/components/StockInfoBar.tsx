@@ -11,6 +11,25 @@ import { buildStockExternalUrl, loadStockExternalTemplate } from '@/lib/stock-ex
 const BULL = '#C74040'
 const BEAR = '#2D9B65'
 
+/**
+ * 换手率（百分数，5 表示 5%）：优先用行内后端按历史股本算出的 turnover_rate，
+ * 不被当前维表 float_shares 覆盖；只有行内缺失时才回退估算并标记 estimated。
+ */
+export function resolveStockTurnoverRate(
+  latest: { volume?: number | null; turnover_rate?: number | null },
+  floatShares?: number | null,
+): { value: number; estimated: boolean } | null {
+  const raw = latest.turnover_rate
+  if (raw != null && Number.isFinite(Number(raw))) {
+    return { value: Number(raw), estimated: false }
+  }
+  if (floatShares != null && floatShares > 0 && latest.volume != null && Number(latest.volume) > 0) {
+    const v = Number(latest.volume) * 100 / floatShares * 100
+    if (Number.isFinite(v)) return { value: v, estimated: true }
+  }
+  return null
+}
+
 interface Props {
   symbol: string
   name?: string
@@ -166,9 +185,10 @@ export function StockInfoBar({
   const floatShares = stockInfo?.float_shares
   const marketCap = totalShares ? close * totalShares : null
   const floatMarketCap = floatShares ? close * floatShares : null
-  const turnoverRate = floatShares && latest.volume
-    ? (Number(latest.volume) * 100 / floatShares * 100)
-    : null
+  const turnover = resolveStockTurnoverRate(
+    { volume: latest.volume, turnover_rate: latest.turnover_rate },
+    floatShares,
+  )
 
   const displayName = stockInfo?.name ?? name ?? ''
   const extData = stockInfo?.ext ?? {}
@@ -179,7 +199,10 @@ export function StockInfoBar({
     switch (key) {
       case 'market_cap':       return marketCap != null ? fmtBigNum(marketCap) : null
       case 'float_market_cap': return floatMarketCap != null ? fmtBigNum(floatMarketCap) : null
-      case 'turnover':         return turnoverRate != null ? `${turnoverRate.toFixed(2)}%` : null
+      case 'turnover':
+        return turnover != null
+          ? `${turnover.value.toFixed(2)}%${turnover.estimated ? '（估）' : ''}`
+          : null
       case 'volume':           return latest.volume != null ? fmtVolume(Number(latest.volume)) : null
       case 'amplitude': {
         const prevClose = prev ? Number(prev.close) : null

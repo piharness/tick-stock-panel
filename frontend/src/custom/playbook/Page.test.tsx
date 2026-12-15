@@ -87,6 +87,18 @@ it('情绪温度计四个量的 r 值都在，且标注无预测力', async () =
   expect(el.textContent).toContain('昨日涨停溢价')
   expect(el.textContent).toContain('最高板')
   expect(el.textContent).toContain('后视镜')
+  // r 是 Pearson 相关系数，不是收益率；卡片保留 r -0.025 这一行，下面用文字描述方向/强弱
+  expect(el.textContent).toContain('r -0.025')
+  expect(el.textContent).toContain('极弱负相关（对次日收益）')
+  expect(el.textContent).not.toContain('% 对次日收益')
+  expect(el.textContent).not.toContain('−2.5%')
+  expect(el.textContent).not.toContain('-2.5%')
+})
+
+it('判定阈值与说明文案一致：正文显示 ±0.07，不出现旧的 ±0.06', async () => {
+  const el = await render()
+  expect(el.textContent).toContain('±0.07 以内')
+  expect(el.textContent).not.toContain('±0.06')
 })
 
 it('量化席位卡带滞后天数与信息时间差边界', async () => {

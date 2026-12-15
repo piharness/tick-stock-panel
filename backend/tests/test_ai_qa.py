@@ -12,8 +12,10 @@
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 from types import SimpleNamespace
 
+import polars as pl
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -49,6 +51,103 @@ def test_regime_analog_returns_empty_when_no_history(_tmp_data):
     block, ctx = ai_qa._regime_analog_block(_tmp_data, "2026-12-08")
     assert block == ""
     assert ctx == {}
+
+
+def _write_regime_history(data_dir, rows):
+    """写最小 regime_history parquet（列语义与 regime_builder 一致）。"""
+    df = pl.DataFrame({
+        "date": [r["date"] for r in rows],
+        "limit_up": [r["limit_up"] for r in rows],
+        "up_ratio": [r["up_ratio"] for r in rows],
+        "median_pct": [r["median_pct"] for r in rows],
+        "max_consecutive": [r["max_consecutive"] for r in rows],
+    }, schema_overrides={"date": pl.Date})
+    p = data_dir / "regime_history"
+    p.mkdir(parents=True, exist_ok=True)
+    df.write_parquet(p / "part.parquet")
+
+
+def _analog_history_rows(n_pairs: int = 15):
+    """弱-强交替：每个强日（前日弱势 + 普涨 + 涨停 80 + 最高板 2）命中 C。
+
+    up_ratio 是涨跌家数比，up_pct = r/(1+r)：0.3 → 0.2308；9.0 → 0.90。
+    """
+    rows = []
+    start = date(2026, 11, 1)
+    for i in range(n_pairs):
+        weak_day = start + timedelta(days=2 * i)
+        strong_day = weak_day + timedelta(days=1)
+        rows.append({"date": weak_day, "limit_up": 20, "up_ratio": 0.3,
+                     "median_pct": 0.01, "max_consecutive": 5})
+        rows.append({"date": strong_day, "limit_up": 80, "up_ratio": 9.0,
+                     "median_pct": 0.01, "max_consecutive": 2})
+    return rows
+
+
+def test_regime_analog_marks_today_hit_c(_tmp_data):
+    rows = _analog_history_rows()
+    _write_regime_history(_tmp_data, rows)
+    as_of = rows[-1]["date"].isoformat()
+    block, ctx = ai_qa._regime_analog_block(_tmp_data, as_of)
+
+    assert ctx["today_as_of"] == as_of
+    assert ctx["today_status"] == "hit_c"
+    assert (ctx["today_a"], ctx["today_b"], ctx["today_c"]) == (1, 1, 1)
+    # 历史统计仍照旧给出，且 C 的说明不再声称「最接近今日形态」
+    assert ctx["C A 与 B 同时成立"]["n"] == 15
+    assert ctx["A 前日弱势 + 当日普涨"]["n"] == 15
+    assert f"今日（as_of={as_of}）" in block
+    assert "A=是、B=是、C=是" in block
+    assert "今日命中 C" in block
+    assert "不是今日已确认形态" not in block  # 命中时允许说命中，但历史分布仍只是参照
+    assert "最接近「今日」这一形态" not in block
+
+
+def test_regime_analog_marks_today_not_matching(_tmp_data):
+    rows = _analog_history_rows()
+    _write_regime_history(_tmp_data, rows)
+    # 最后一个弱日：前日强势（prev_up=0.90）+ 涨停 20 + 最高板 5 → A/B/C 全否
+    as_of = rows[-2]["date"].isoformat()
+    block, ctx = ai_qa._regime_analog_block(_tmp_data, as_of)
+
+    assert ctx["today_status"] == "none"
+    assert (ctx["today_a"], ctx["today_b"], ctx["today_c"]) == (0, 0, 0)
+    assert "A=否、B=否、C=否" in block
+    assert "今日不满足任何条件" in block
+    assert "今日命中" not in block
+    # 不满足条件时历史分布仍保留作参照
+    assert ctx["C A 与 B 同时成立"]["n"] == 15
+
+
+def test_regime_analog_today_missing_date_is_no_record(_tmp_data):
+    rows = _analog_history_rows()
+    _write_regime_history(_tmp_data, rows)
+    future = (rows[-1]["date"] + timedelta(days=30)).isoformat()
+    block, ctx = ai_qa._regime_analog_block(_tmp_data, future)
+
+    assert ctx["today_status"] == "no_record"
+    assert (ctx["today_a"], ctx["today_b"], ctx["today_c"]) == (-1, -1, -1)
+    assert "没有当日记录" in block
+    assert "无法判定" in block
+    assert "今日命中" not in block
+    assert "今日（as_of" in block
+    assert ctx["C A 与 B 同时成立"]["n"] == 15  # 历史分布仍作参照
+
+
+def test_regime_analog_today_without_prev_day_is_unknown(_tmp_data):
+    """首日没有 prev_up：A/C 无法判定，不能把缺失当成不满足或命中。"""
+    rows = _analog_history_rows()
+    _write_regime_history(_tmp_data, rows)
+    first = rows[0]["date"].isoformat()
+    block, ctx = ai_qa._regime_analog_block(_tmp_data, first)
+
+    assert ctx["today_status"] == "unknown"
+    assert ctx["today_a"] == -1
+    assert ctx["today_b"] == 0
+    assert ctx["today_c"] == 0
+    assert "A=无法判定" in block
+    assert "今日命中" not in block
+    assert "不是今日已确认形态" in block
 
 
 def test_forward_outcome_reports_unavailable_not_zero(_tmp_data):
