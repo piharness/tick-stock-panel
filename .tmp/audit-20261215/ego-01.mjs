@@ -1,0 +1,10 @@
+const task = await taskSpace("TSP 页面审计");
+const page = task.page("p1");
+await page.goto("http://localhost:3018/");
+await page.waitForTimeout(4000);
+console.log("title:", await page.title());
+console.log("url:", await page.url());
+const text = await page.evaluate(() => document.body.innerText.slice(0, 4000));
+console.log(text);
+await page.screenshot({ path: "D:/DSH/tick-stock-panel/.tmp/audit-20261215/home.png" });
+console.log({ taskSpaceId: task.spaceId, page: page.label });
