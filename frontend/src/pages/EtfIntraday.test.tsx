@@ -397,6 +397,22 @@ it('核销后满仓不再说「可下注」：候选都在账上，六格全在�
   expect(text).not.toContain('账本待核销')
 })
 
+it('有候选但计划无可执行（planned=0、有空余格）时，可下注显示 0 而不是候选数', async () => {
+  const d = payload()
+  const bud = d.strategy!.budget
+  bud.used_slots = 0
+  bud.free_slots = 6
+  d.strategy!.counts = { actionable: 3, planned: 0, skipped: 3, planned_pct: 0 }
+  mockPayload = d
+  mockAccount = null
+  await render()
+  const spans = [...host.querySelectorAll('span')]
+  const label = spans.find((el) => el.textContent === '个可下注')
+  expect(label).toBeTruthy()
+  expect(label!.previousElementSibling?.textContent).toBe('0')
+  expect(host.textContent).toContain('候选')
+})
+
 it('腿 1 市值读账户事实（57.9 万），闲置零钱读 plan.idle 去 GC001', async () => {
   mockPayload = payloadSettled()
   mockAccount = accountSettled()

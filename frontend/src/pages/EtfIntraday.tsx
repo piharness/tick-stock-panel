@@ -312,6 +312,10 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
   const planned = plan?.counts?.planned ?? 0
   // 满仓且无新单：候选与持仓是同一批行业，「可下注」是错的说法（它们已经在账上）。
   const allHeld = !pending && free === 0 && planned === 0
+  // 「可下注」必须是计划可执行数 planned，而不是候选数 core+sat：
+  // 候选 6 个但 planned=0、空余格还在时，显示「6 个可下注」会与「今天不下单」直接矛盾。
+  const hasPlan = plan?.counts != null
+  const bet = allHeld || !hasPlan ? core + sat : planned
   // 待核销的行业按「一格一个行业」占位，与引擎 committed 的口径一致（不按笔数）。
   const occupied = pending ? Math.min(slots, pending.industries.length) : (bud?.used_slots ?? 0)
   const gateTone = gate?.verdict === '空仓' ? 'danger' : gate?.verdict === '降仓观察' ? 'warn' : 'accent'
@@ -359,10 +363,13 @@ function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccoun
           <Label>候选与市场</Label>
           <div className="mt-1.5 flex items-baseline gap-3">
             <span className="font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
-              {core + sat}
+              {bet}
             </span>
-            <span className="text-[11px] text-muted">{allHeld ? '个候选 · 已在账上' : '个可下注'}</span>
+            <span className="text-[11px] text-muted">
+              {allHeld ? '个候选 · 已在账上' : hasPlan ? '个可下注' : '个候选'}
+            </span>
             <span className="ml-auto flex items-baseline gap-2 text-[10px] text-muted">
+              <span>候选</span>
               核心 <b className="font-mono font-medium tabular-nums text-accent">{core}</b>
               卫星 <b className="font-mono font-medium tabular-nums text-secondary">{sat}</b>
             </span>
