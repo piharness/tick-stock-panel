@@ -9,8 +9,10 @@
 版本)。历史主线是把"今天的成分"回看历史 — 早年存在归属漂移(新概念不会
 出现在旧时段、成分调整会错归属)。MEMBERSHIP_NOTE 随 API 返回给前端展示。
 
-性能: 全量回填只窄扫 enriched 的 4 列并先过滤连板 >=1(全历史 ~10 万行),
-join 概念映射后 group_by, 峰值内存 <100MB。
+性能: 涨停/连板口径来自 `limit_state.recompute_boards_range`（只读
+date/symbol/close/raw_close 4 列、按 chunk 重算，不走 compute_indicators）；
+旧分区缺 raw_close/close 时逐行回退存储列。join 概念映射后 group_by，
+峰值内存 <100MB。
 """
 from __future__ import annotations
 
@@ -134,6 +136,10 @@ def compute_mainline_range(repo, data_dir: Path, start: date, end: date,
     exclude_st: 是否剔除风险警示(ST)股(按当前维表名称); None 时读用户偏好
     (默认剔除 — ST 是状态桶非题材, 主板 5% 便宜板时代曾系统性霸榜)。
 
+    连板数用 `limit_state.recompute_boards_range` 从原始价重算（存储的
+    consecutive_limit_ups 在快照污染日会丢前日状态）；缺价格列的旧分区逐行
+    回退存储列。
+
     返回列: date, kind, member, limit_up_count, ge2_count, max_boards,
     boards_sum, rungs_filled, leader_symbol, score, rank。空数据返回空表。
     """
@@ -161,15 +167,32 @@ def compute_mainline_range(repo, data_dir: Path, start: date, end: date,
         if map_df.is_empty():
             return pl.DataFrame()
 
-    limit_rows = (
+    stored = (
         pl.scan_parquet(enriched_dir / "**" / "*.parquet")
         .select(["date", "symbol", "consecutive_limit_ups", "amount"])
-        .filter(
-            (pl.col("date") >= start) & (pl.col("date") <= end)
-            & (pl.col("consecutive_limit_ups") >= 1)
-        )
+        .filter((pl.col("date") >= start) & (pl.col("date") <= end))
         .collect()
     )
+    if stored.is_empty():
+        return pl.DataFrame()
+    # 存储的 consecutive_limit_ups 在快照污染日会错（丢失前日连板状态）。
+    # 用重算 boards 覆盖：可用行取重算值，缺价格列/重算失败的日回退存储列。
+    from app.services import limit_state as limit_state_svc
+    recomputed = limit_state_svc.recompute_boards_range(data_dir, start, end)
+    if not recomputed.is_empty():
+        stored = (
+            stored.join(
+                recomputed.select(["date", "symbol", "boards"]),
+                on=["date", "symbol"], how="left",
+            )
+            .with_columns(
+                pl.coalesce([pl.col("boards"), pl.col("consecutive_limit_ups")])
+                .cast(pl.UInt32)
+                .alias("consecutive_limit_ups")
+            )
+            .drop("boards")
+        )
+    limit_rows = stored.filter(pl.col("consecutive_limit_ups") >= 1)
     if limit_rows.is_empty():
         return pl.DataFrame()
 

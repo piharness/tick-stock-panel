@@ -36,7 +36,13 @@ function pct(v: number | null | undefined, digits = 0) {
 
 function signed(v: number | null | undefined, digits = 1) {
   if (v == null) return '—'
-  return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`
+  return `${v > 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`
+}
+
+/** 户数变化率是非价格筹码指标：0 中性，减少(筹码集中) accent，增加(扩散) warning。 */
+function holderChgClass(v: number | null | undefined) {
+  if (v == null || Number.isNaN(v) || v === 0) return 'text-muted'
+  return v > 0 ? 'text-warning' : 'text-accent'
 }
 
 /** 户均持股市值：后端给**万元**。565 万比 0.06 亿好读，所以钱够大才换单位。 */
@@ -168,12 +174,12 @@ export function ShareholderPanel({
                 户数 <span className="font-mono text-foreground">{latest.holder_num?.toLocaleString() ?? '—'}</span>
               </span>
               <span className="text-muted">
-                环比 <span className={`font-mono ${(latest.chg_q ?? 0) > 0 ? 'text-bear' : 'text-bull'}`}>
+                环比 <span className={`font-mono ${holderChgClass(latest.chg_q)}`}>
                   {signed(latest.chg_q)}
                 </span>
               </span>
               <span className="text-muted">
-                同比 <span className={`font-mono ${(latest.chg_yoy ?? 0) > 0 ? 'text-bear' : 'text-bull'}`}>
+                同比 <span className={`font-mono ${holderChgClass(latest.chg_yoy)}`}>
                   {signed(latest.chg_yoy)}
                 </span>
               </span>

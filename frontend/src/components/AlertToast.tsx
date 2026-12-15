@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Bell, TrendingUp, TrendingDown, X } from 'lucide-react'
 import type { AlertEvent } from '@/lib/api'
-import { fmtPct, fmtPrice } from '@/lib/format'
+import { fmtPct, fmtPrice, priceColorClass } from '@/lib/format'
 import { cnSignal } from '@/lib/signals'
 import { useCustomSignalNames } from '@/lib/useCustomSignalNames'
 import { cn } from '@/lib/cn'
@@ -100,6 +100,14 @@ const SOURCE_BADGE: Record<string, { label: string; cls: string }> = {
   paper:     { label: '模拟盘', cls: 'bg-sky-400/15 text-sky-500 dark:text-sky-300' },
 }
 
+/** 涨跌幅语义色/方向：>0 红(bull)、<0 绿(bear)、0 中性(muted)。 */
+export function alertPctTone(pct: number): { className: string; trend: 'up' | 'down' | 'flat' } {
+  return {
+    className: priceColorClass(pct),
+    trend: pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat',
+  }
+}
+
 // ===== 容器 — 挂在 Layout =====
 export function AlertToastContainer() {
   const [items, setItems] = useState<Item[]>([])
@@ -172,12 +180,19 @@ export function AlertToastContainer() {
                 </span>
                 {ev.symbol && <span className="font-mono text-xs font-medium text-foreground shrink-0">{ev.symbol}</span>}
                 {ev.name && <span className="text-xs text-secondary truncate flex-1">{ev.name}</span>}
-                {ev.change_pct != null && (
-                  <span className={cn('inline-flex items-center gap-0.5 text-[10px] font-mono font-medium shrink-0', pct >= 0 ? 'text-danger' : 'text-bear')}>
-                    {pct >= 0 ? <TrendingUp className="h-2.5 w-2.5" /> : <TrendingDown className="h-2.5 w-2.5" />}
-                    {fmtPct(pct)}
-                  </span>
-                )}
+                {ev.change_pct != null && (() => {
+                  const tone = alertPctTone(pct)
+                  return (
+                    <span className={cn('inline-flex items-center gap-0.5 text-[10px] font-mono font-medium shrink-0', tone.className)}>
+                      {tone.trend === 'up'
+                        ? <TrendingUp className="h-2.5 w-2.5" />
+                        : tone.trend === 'down'
+                          ? <TrendingDown className="h-2.5 w-2.5" />
+                          : null}
+                      {fmtPct(pct)}
+                    </span>
+                  )
+                })()}
                 <button aria-label="关闭通知" onClick={(e) => { e.stopPropagation(); dismiss(item.id) }} className="shrink-0 p-0.5 rounded text-muted/50 hover:text-foreground hover:bg-elevated transition-colors cursor-pointer">
                   <X className="h-3 w-3" />
                 </button>

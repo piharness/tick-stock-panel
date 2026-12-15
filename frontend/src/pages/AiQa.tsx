@@ -153,6 +153,15 @@ function toneOf(v: number | null | undefined) {
   return v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-secondary'
 }
 
+/**
+ * 秩相关是非价格旁证：不用 bull/bear 红绿价格色。
+ * 后端定义为正=强者恒强(延续)、为负=跌深反抽(反转) → 正 accent、负 warning、0 中性。
+ */
+function spearmanClass(v: number | null | undefined) {
+  if (v == null || Number.isNaN(v) || v === 0) return 'text-muted'
+  return v > 0 ? 'text-accent' : 'text-warning'
+}
+
 export function AiQa() {
   const [tab, setTab] = useState<TabKey>('ask')
   const [question, setQuestion] = useState('')
@@ -572,7 +581,7 @@ export function AiQa() {
                       <div className="flex flex-col gap-1.5">
                         <div>
                           秩相关{' '}
-                          <span className={cn('font-mono tabular-nums', ctx.reaction.spearman < 0 ? 'text-bull' : 'text-bear')}>
+                          <span className={cn('font-mono tabular-nums', spearmanClass(ctx.reaction.spearman))}>
                             {ctx.reaction.spearman.toFixed(3)}
                           </span>
                           <div className="text-muted">

@@ -8,6 +8,10 @@ import {
   type HistogramData,
 } from 'lightweight-charts'
 import { useChartTheme } from '@/lib/theme'
+import { fmtBigNum } from '@/lib/format'
+
+// 兼容旧导入点: 统一使用 lib/format 的 fmtBigNum(含负数/空值处理), 不再保留本地副本
+export { fmtBigNum }
 
 export interface OHLC {
   date: string
@@ -16,13 +20,6 @@ export interface OHLC {
   low: number
   close: number
   volume?: number
-}
-
-export function fmtBigNum(v: number): string {
-  if (v >= 1_000_000_000_000) return `${(v / 1_000_000_000_000).toFixed(2)}万亿`
-  if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(2)}亿`
-  if (v >= 10_000) return `${(v / 10_000).toFixed(0)}万`
-  return v.toFixed(0)
 }
 
 // 序列颜色 (双主题通用); 画布文字/网格/边框主题相关色走 ChartTheme

@@ -186,6 +186,117 @@ def recompute_window(
     return _compute_window(data_dir, win, inst)
 
 
+def _empty_boards_frame() -> pl.DataFrame:
+    return pl.DataFrame(schema={
+        "date": pl.Date, "symbol": pl.Utf8,
+        "boards": pl.UInt32, "boards_down": pl.UInt32,
+    })
+
+
+def _read_board_inputs(
+    data_dir: Path, days: list[date_cls],
+) -> pl.DataFrame | None:
+    """只读重算连板所需的 4 列（date/symbol/close/raw_close）。
+
+    旧分区缺 raw_close/close 时返回 None（调用方回退存储列，而不是把缺列
+    当成 0 连板覆盖）。scan 仅覆盖给定窗口文件，不扫全树。
+    """
+    base = Path(data_dir) / "kline_daily_enriched"
+    files: list[str] = []
+    for d in days:
+        f = base / f"date={d.isoformat()}" / "part.parquet"
+        if f.exists():
+            files.append(str(f))
+    if not files:
+        return None
+    try:
+        schema = pl.read_parquet_schema(files[0])
+        if not {"date", "symbol", "close", "raw_close"} <= set(schema):
+            return None
+        return (
+            pl.scan_parquet(files)
+            .select(["date", "symbol", "close", "raw_close"])
+            .collect()
+        )
+    except Exception as e:  # noqa: BLE001 — 读取失败由调用方回退存储列
+        logger.warning("limit_state: 区间输入读取失败: %s", e)
+        return None
+
+
+def recompute_boards_range(
+    data_dir: Path,
+    start: date_cls,
+    end: date_cls,
+    *,
+    warmup_days: int = WINDOW_DAYS,
+    instruments: pl.DataFrame | None = None,
+    chunk_days: int = 250,
+) -> pl.DataFrame:
+    """重算 [start, end] 内每日 symbol 的连板数（date/symbol/boards/boards_down）。
+
+    与 `get_limit_state` 同一份 `compute_limit_signals` 口径，但只读 4 个价格列，
+    不走 `compute_indicators`（连板判定不依赖均线等指标）。每个 chunk 前置
+    warmup_days 个交易日保证连板连续；chunk 内输出只保留目标区间，跨 chunk
+    边界的长连板若超过 warmup_days 会被截断（与 WINDOW_DAYS=12 的既有假设一致）。
+
+    分区缺价格列或重算失败时返回空表/跳过对应 chunk——调用方应保留存储列
+    作为逐行回退，而不是把缺失行当成 0 板。
+    """
+    empty = _empty_boards_frame()
+    if start is None or end is None or start > end:
+        return empty
+    data_dir = Path(data_dir)
+    days = enriched_days(data_dir)
+    lo = bisect.bisect_left(days, start)
+    hi = bisect.bisect_right(days, end)
+    if lo >= hi:
+        return empty
+    inst = load_instruments(data_dir) if instruments is None else instruments
+    from app.indicators.pipeline import compute_limit_signals
+
+    parts: list[pl.DataFrame] = []
+    size = max(1, int(chunk_days or 250))
+    for ci in range(lo, hi, size):
+        cj = min(ci + size, hi)
+        window = days[max(0, ci - warmup_days):cj]
+        raw = _read_board_inputs(data_dir, window)
+        if raw is None:
+            continue
+        raw = raw.filter(
+            pl.col("close").is_not_null() & pl.col("raw_close").is_not_null()
+        )
+        if raw.is_empty():
+            continue
+        try:
+            wide = compute_limit_signals(
+                raw.sort(["symbol", "date"]), inst,
+                needed={"consecutive_limit_ups", "consecutive_limit_downs"},
+            )
+        except Exception as e:  # noqa: BLE001 — 单 chunk 失败不影响其余窗口
+            logger.warning(
+                "limit_state: 区间重算失败 (%s~%s): %s", window[0], window[-1], e,
+            )
+            continue
+        target = wide.filter(
+            (pl.col("date") >= days[ci]) & (pl.col("date") <= days[cj - 1])
+        )
+        keep = [
+            c for c in ("date", "symbol",
+                        "consecutive_limit_ups", "consecutive_limit_downs")
+            if c in target.columns
+        ]
+        if len(keep) < 4:
+            continue
+        parts.append(target.select(keep))
+    if not parts:
+        return empty
+    out = pl.concat(parts, how="diagonal_relaxed").rename({
+        "consecutive_limit_ups": "boards",
+        "consecutive_limit_downs": "boards_down",
+    })
+    return out
+
+
 def _window_key(
     data_dir: Path, as_of: date_cls | None, window_days: int,
 ) -> tuple[list[date_cls], date_cls | None, tuple | None]:

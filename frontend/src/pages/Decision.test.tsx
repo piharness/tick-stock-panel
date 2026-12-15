@@ -466,3 +466,39 @@ it('净效果为负时是负号，不是把空仓包装成赚了', async () => {
   expect(text).toContain('-3.60%')
   expect(text).not.toContain('+3.60%')
 })
+
+it('名单 mom20 走价格语义色（正 bull / 负 bear / 0 muted），不用 danger/accent', async () => {
+  const baseRow = slateResponse.slate.rows[0]
+  vi.mocked(api.decisionSlate).mockResolvedValue({
+    ...slateResponse,
+    slate: {
+      ...slateResponse.slate,
+      rows: [
+        { ...baseRow, symbol: '600001.SH', rank: 1, mom20_pct: 12.34 },
+        { ...baseRow, symbol: '600002.SH', rank: 2, mom20_pct: 0 },
+        { ...baseRow, symbol: '600003.SH', rank: 3, mom20_pct: -5.6 },
+      ],
+      n_rows: 3,
+    },
+  })
+  await render()
+  const cells = [...host.querySelectorAll('td')]
+  const cellOf = (symbol: string, text: string) => {
+    const row = cells.find(td => td.textContent === symbol)?.closest('tr')
+    return [...(row?.querySelectorAll('td') ?? [])].find(td => td.textContent === text)
+  }
+  const up = cellOf('600001.SH', '12.3%')
+  expect(up).toBeTruthy()
+  expect(up!.className).toContain('text-bull')
+  expect(up!.className).not.toContain('text-danger')
+
+  const flat = cellOf('600002.SH', '0.0%')
+  expect(flat).toBeTruthy()
+  expect(flat!.className).toContain('text-muted')
+  expect(flat!.className).not.toContain('text-danger')
+
+  const down = cellOf('600003.SH', '-5.6%')
+  expect(down).toBeTruthy()
+  expect(down!.className).toContain('text-bear')
+  expect(down!.className).not.toContain('text-accent')
+})

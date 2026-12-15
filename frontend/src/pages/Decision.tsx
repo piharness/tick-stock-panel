@@ -35,6 +35,7 @@ import {
 import { toast } from '@/components/Toast'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
+import { priceColorClass } from '@/lib/format'
 import { Button, PageFrame } from '@/components/ui'
 
 const GATE_META: Record<DecisionGateDecision, { label: string; hint: string; tone: string }> = {
@@ -860,8 +861,7 @@ function SlatePanel({ slate, card, head, series, browsing, onSelect, failed, err
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-secondary">{fix(row.prev_close_raw)}</td>
                     <td className="px-2 py-1.5 text-right font-mono font-medium text-foreground">{fix(row.limit_price)}</td>
-                    <td className={cn('px-2 py-1.5 text-right font-mono',
-                      (row.mom20_pct ?? 0) >= 0 ? 'text-danger' : 'text-accent')}>
+                    <td className={cn('px-2 py-1.5 text-right font-mono', priceColorClass(row.mom20_pct))}>
                       {row.mom20_pct == null ? '—' : `${fix(row.mom20_pct, 1)}%`}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-muted">

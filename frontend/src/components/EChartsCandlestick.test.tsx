@@ -32,6 +32,7 @@ let root: ReturnType<typeof createRoot>
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  localStorage.removeItem('tf-theme')
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   chart.handlers = {}
   chart.setOption.mockClear()
@@ -173,4 +174,41 @@ it('信息栏：无 turnover_rate 且无股本（指数场景）时不显示换�
     <EChartsCandlestick data={rows(10)} symbol="000001.SH" height={400} visibleBars="all" />,
   ))
   expect(host.textContent).not.toContain('换手')
+})
+
+it('平盘：信息栏与 K 线/成交量不用红绿价格色，且不显示 +0.00%', async () => {
+  // rows(10) 每根都是 open === close（平盘）
+  await act(async () => root.render(
+    <EChartsCandlestick data={rows(10)} symbol="600000" height={400} visibleBars="all" activeIndicators={['vol']} />,
+  ))
+  expect(host.textContent).toContain('0.00%')
+  expect(host.textContent).not.toContain('+0.00%')
+  const html = host.innerHTML
+  // 开盘/收盘价都用中性 muted 色（#A1A1AA），不是 bull/bear
+  expect(html).toContain('>开</span><span style="color:#A1A1AA">10.00</span>')
+  expect(html).toContain('>收</span><span style="color:#A1A1AA;font-weight:600">10.00</span>')
+  const option = chart.setOption.mock.calls.at(-1)?.[0] as any
+  const k = option.series.find((s: any) => s.name === 'K')
+  expect(k.data.every((item: any) => item?.itemStyle?.color === '#A1A1AA')).toBe(true)
+  const vol = option.series.find((s: any) => s.name === '成交量')
+  expect(vol.data[0].itemStyle.color).toContain('161,161,170')
+})
+
+it('上涨：信息栏用 bull 红色并带 + 号；下跌用 bear 绿色', async () => {
+  const up = rows(10)
+  up[up.length - 1] = { ...up[up.length - 1], open: 10, high: 10.6, low: 9.9, close: 10.5 }
+  await act(async () => root.render(
+    <EChartsCandlestick data={up} symbol="600000" height={400} visibleBars="all" />,
+  ))
+  expect(host.textContent).toContain('+5.00%')
+  expect(host.innerHTML).toContain('>收</span><span style="color:#C74040;font-weight:600">10.50</span>')
+  expect(host.innerHTML).toContain('color:#C74040;margin-left:8px">+5.00%')
+
+  const down = rows(10)
+  down[down.length - 1] = { ...down[down.length - 1], open: 10, high: 10.1, low: 9.4, close: 9.5 }
+  await act(async () => root.render(
+    <EChartsCandlestick data={down} symbol="600000" height={400} visibleBars="all" />,
+  ))
+  expect(host.textContent).toContain('-5.00%')
+  expect(host.innerHTML).toContain('>收</span><span style="color:#2D9B65;font-weight:600">9.50</span>')
 })

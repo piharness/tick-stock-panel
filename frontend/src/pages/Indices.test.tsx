@@ -14,11 +14,12 @@ type MinuteResponse = {
 const fixtures = vi.hoisted(() => ({
   pending: [] as { symbol: string; day: string; resolve: (value: MinuteResponse) => void }[],
   mounts: 0,
+  quotes: [] as { symbol: string; change_pct: number | null; last_price: number }[],
 }))
 
 vi.mock('@/lib/api', () => ({
   api: {
-    indexQuotes: async () => ({ rows: [] }),
+    indexQuotes: async () => ({ rows: fixtures.quotes, count: 4 }),
     indexDaily: async (symbol: string) => ({
       symbol,
       rows: ['2026-09-09', '2026-09-10', '2026-09-11'].map(date => ({
@@ -55,6 +56,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   fixtures.pending.length = 0
   fixtures.mounts = 0
+  fixtures.quotes = []
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -122,4 +124,38 @@ it('keeps selected dates isolated across delayed, out-of-order and cached respon
   await resolveDay('2026-09-11', 12)
   expect(chart()?.textContent).toBe('2026-09-11|2026-09-11T09:35:00|12')
   expect(chart()?.dataset.mount).toBe(mount11)
+})
+
+it('涨跌幅：null/0 中性 muted，正数加 +，负数 bear', async () => {
+  fixtures.quotes = [
+    { symbol: '000001.SH', change_pct: 1.23, last_price: 3000 },
+    { symbol: '399001.SZ', change_pct: -0.5, last_price: 10000 },
+    { symbol: '399006.SZ', change_pct: 0, last_price: 2000 },
+    { symbol: '000680.SH', change_pct: null, last_price: 800 },
+  ]
+  await act(async () => root.render(
+    <MemoryRouter><QueryClientProvider client={client}><Indices /></QueryClientProvider></MemoryRouter>,
+  ))
+  await settle()
+
+  const spans = [...host.querySelectorAll('span')]
+  const byText = (text: string) => spans.filter(s => s.textContent === text)
+
+  const up = byText('+1.23%')
+  expect(up.length).toBeGreaterThan(0)
+  expect(up.every(s => s.classList.contains('text-bull'))).toBe(true)
+
+  const down = byText('-0.50%')
+  expect(down.length).toBeGreaterThan(0)
+  expect(down.every(s => s.classList.contains('text-bear'))).toBe(true)
+
+  const flat = byText('0.00%')
+  expect(flat.length).toBeGreaterThan(0)
+  expect(flat.every(s => s.classList.contains('text-muted'))).toBe(true)
+  expect(host.textContent).not.toContain('+0.00%')
+
+  const missing = byText('--')
+  expect(missing.length).toBeGreaterThan(0)
+  expect(missing.every(s => s.classList.contains('text-muted'))).toBe(true)
+  expect(host.textContent).not.toContain('+--')
 })

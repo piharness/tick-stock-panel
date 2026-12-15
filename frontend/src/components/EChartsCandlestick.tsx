@@ -166,7 +166,11 @@ export const SUB_CHARTS: SubChartDef[] = [
               value: d.volume ?? 0,
               volumeRatioLabel: ratio == null ? '' : fmtVolumeRatio(ratio, 1),
               itemStyle: {
-                color: d.close >= d.open ? 'rgba(240,68,56,0.6)' : 'rgba(18,183,106,0.6)',
+                color: d.close > d.open
+                  ? 'rgba(240,68,56,0.6)'
+                  : d.close < d.open
+                    ? 'rgba(18,183,106,0.6)'
+                    : 'rgba(161,161,170,0.6)',
               },
             }
           }),
@@ -204,7 +208,7 @@ export const SUB_CHARTS: SubChartDef[] = [
     buildInfo: (d) => {
       if (!d) return []
       return [
-        { label: '量', color: d.close >= d.open ? '#C74040' : '#2D9B65', value: fmtVol(d.volume) },
+        { label: '量', color: directionColor(d.close - d.open), value: fmtVol(d.volume) },
       ]
     },
   },
@@ -383,6 +387,18 @@ const THEME = {
 /** 当前主题的图表调色板 (buildOption/信息栏在渲染时调用; 主题切换由组件 effect 触发重建)。 */
 const CT = () => chartTheme(getTheme())
 
+/** 涨跌方向色：>0 红(bull)、<0 绿(bear)、0 中性(当前主题 muted 文字色)。 */
+function directionColor(delta: number): string {
+  if (delta > 0) return THEME.bull
+  if (delta < 0) return THEME.bear
+  return CT().text
+}
+
+/** 涨跌幅符号：只在 >0 时加 '+'，0 与负数不带 '+'。 */
+function directionSign(delta: number): string {
+  return delta > 0 ? '+' : ''
+}
+
 /** 可见蜡烛超过此数量时，涨停/炸板标签切换为小圆点。 */
 const COMPACT_THRESHOLD = 60
 
@@ -504,7 +520,22 @@ function buildOption(
   volumeCompare: VolumeCompareConfig,
   addedDate: string | null | undefined,
 ): EChartsOption {
-  const candleData = data.map(d => [d.open, d.close, d.low, d.high])
+  const neutralColor = CT().text
+  const candleData = data.map(d => (
+    d.open === d.close
+      ? {
+          // 平盘(doji)不用红/绿价格色：填充与描边都走中性 muted 色
+          value: [d.open, d.close, d.low, d.high],
+          itemStyle: {
+            color: neutralColor,
+            color0: neutralColor,
+            borderColor: neutralColor,
+            borderColor0: neutralColor,
+            borderColorDoji: neutralColor,
+          },
+        }
+      : [d.open, d.close, d.low, d.high]
+  ))
 
   const hasMA = showMA && data.some(d => d.ma5 != null || d.ma10 != null || d.ma20 != null || d.ma60 != null)
 
@@ -1008,15 +1039,14 @@ export function EChartsCandlestick({
     }
     if (!d) return ''
     const prev = idx > 0 ? data[idx - 1] : null
-    const chg = prev ? d.close - prev.close : 0
-    const isUp = chg >= 0
-    const clr = isUp ? THEME.bull : THEME.bear
+    const chg = prev ? d.close - prev.close : null
+    const clr = chg == null ? CT().text : directionColor(chg)
     const turnover = resolveTurnoverRate(d, stockInfo?.float_shares)
 
     let html = `<div style="display:flex;align-items:center;gap:6px;padding:0 8px;font:11px 'JetBrains Mono',monospace;select:none;min-height:20px;flex-wrap:wrap">`
     html += `<span style="color:${CT().text}">${d.date}</span>`
     html += `<span style="color:${CT().text}">开</span>`
-    html += `<span style="color:${d.open >= d.close ? THEME.bear : THEME.bull}">${d.open.toFixed(2)}</span>`
+    html += `<span style="color:${directionColor(d.close - d.open)}">${d.open.toFixed(2)}</span>`
     html += `<span style="color:${CT().text}">高</span>`
     html += `<span style="color:${THEME.bull}">${d.high.toFixed(2)}</span>`
     html += `<span style="color:${CT().text}">低</span>`
@@ -1024,9 +1054,9 @@ export function EChartsCandlestick({
     html += `<span style="color:${CT().text}">收</span>`
     html += `<span style="color:${clr};font-weight:600">${d.close.toFixed(2)}</span>`
     // 涨跌幅 (收盘后, 换手前; 和收间隔一些距离)
-    if (prev) {
+    if (prev && chg != null) {
       const chgPct = (chg / prev.close * 100)
-      html += `<span style="color:${clr};margin-left:8px">${isUp ? '+' : ''}${chgPct.toFixed(2)}%</span>`
+      html += `<span style="color:${clr};margin-left:8px">${directionSign(chg)}${chgPct.toFixed(2)}%</span>`
     }
     if (turnover != null) {
       const turnoverLabel = turnover.estimated ? '换手(估)' : '换手'
@@ -1043,7 +1073,7 @@ export function EChartsCandlestick({
       const latestPrice = data[data.length - 1].close
       if (Number.isFinite(latestPrice)) {
         const sinceRatio = (latestPrice - prev.close) / prev.close
-        const sinceClr = sinceRatio >= 0 ? THEME.bull : THEME.bear
+        const sinceClr = directionColor(sinceRatio)
         html += `<span style="color:${CT().text}">至今</span>`
         html += `<span style="color:${sinceClr}">${fmtPct(sinceRatio)}</span>`
         // 周期数: 从该K线(含)到最新一根K线共多少根; 悬停最后一根时为 1
@@ -1309,19 +1339,20 @@ export function EChartsCandlestick({
     let html = `<div style="display:flex;align-items:center;gap:6px;padding:0 8px;font:11px 'JetBrains Mono',monospace;min-height:20px;flex-wrap:wrap">`
     html += `<span style="color:${CT().text}">${d.date}</span>`
     html += `<span style="color:${CT().text}">开</span>`
-    html += `<span style="color:${d.open >= d.close ? THEME.bear : THEME.bull}">${d.open.toFixed(2)}</span>`
+    html += `<span style="color:${directionColor(d.close - d.open)}">${d.open.toFixed(2)}</span>`
     html += `<span style="color:${CT().text}">高</span>`
     html += `<span style="color:${THEME.bull}">${d.high.toFixed(2)}</span>`
     html += `<span style="color:${CT().text}">低</span>`
     html += `<span style="color:${THEME.bear}">${d.low.toFixed(2)}</span>`
     html += `<span style="color:${CT().text}">收</span>`
-    const prevClose0 = data[idx-1]?.close ?? d.close
-    const clr0 = d.close >= prevClose0 ? THEME.bull : THEME.bear
+    const prevClose0 = idx > 0 ? data[idx-1]?.close : null
+    const chg0 = prevClose0 != null ? d.close - prevClose0 : null
+    const clr0 = chg0 == null ? CT().text : directionColor(chg0)
     html += `<span style="color:${clr0};font-weight:600">${d.close.toFixed(2)}</span>`
     // 涨跌幅 (收盘后, 换手前; 和收间隔一些距离)
-    if (idx > 0) {
-      const chgPct0 = ((d.close - prevClose0) / prevClose0 * 100)
-      html += `<span style="color:${clr0};margin-left:8px">${chgPct0 >= 0 ? '+' : ''}${chgPct0.toFixed(2)}%</span>`
+    if (prevClose0 != null && chg0 != null) {
+      const chgPct0 = (chg0 / prevClose0 * 100)
+      html += `<span style="color:${clr0};margin-left:8px">${directionSign(chg0)}${chgPct0.toFixed(2)}%</span>`
     }
     if (turnover != null) {
       const turnoverLabel = turnover.estimated ? '换手(估)' : '换手'

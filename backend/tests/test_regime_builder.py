@@ -769,6 +769,59 @@ def test_compute_batch_recomputes_when_persisted_cols_missing(tmp_path):
 
 
 
+def test_compute_batch_recomputes_consecutive_from_prices(tmp_path):
+    """存储 consecutive 列错(全 1)但原始价真实 6 连板 → 聚合用窗口重算值。
+
+    回归：_compute_batch 的 needed 只请求 signal_* 时 compute_limit_signals
+    不会覆盖 enriched 存储的 consecutive_limit_ups，max_consecutive / ladder_*
+    会读到快照污染值（真实 6 板存成 1）。
+    """
+    enriched_dir = tmp_path / "kline_daily_enriched"
+    days = [date(2026, 1, 5) + timedelta(days=i) for i in range(7)]
+    prices = [10.0, 11.0, 12.1, 13.31, 14.641, 16.1051, 17.71561]
+    for d, px in zip(days, prices, strict=True):
+        part = enriched_dir / f"date={d.isoformat()}"
+        part.mkdir(parents=True)
+        pl.DataFrame({
+            "symbol": ["600001.SH"],
+            "date": [d],
+            "open": [px], "high": [px], "low": [px],
+            "close": [px], "raw_close": [px],
+            "amount": [1e8],
+            "change_pct": [0.01],
+            "ma20": [10.0],
+            # 故意写错：真实连板为 0..6，存储值全部是 1
+            "consecutive_limit_ups": [1],
+            "consecutive_limit_downs": [0],
+        }).write_parquet(part / "part.parquet")
+
+    instruments = pl.DataFrame({
+        "symbol": ["600001.SH"],
+        "name": ["正常甲"],
+        "float_shares": [1.0e9],
+    })
+    batch = regime_builder._compute_batch(
+        _RepoWithDir(tmp_path), enriched_dir, instruments, pl.DataFrame(),
+        days[0], days[-1], 40,
+    )
+    last = batch.filter(pl.col("date") == days[-1]).row(0, named=True)
+    assert last["consecutive_limit_ups"] == 6
+    assert last["_prev_consec"] == 5
+
+    out = regime_builder._aggregate_daily(batch, {})
+    last_row = out.filter(pl.col("date") == days[-1]).row(0, named=True)
+    assert last_row["max_consecutive"] == 6
+    assert last_row["ge2_count"] == 1
+    assert last_row["ge3_count"] == 1
+    assert last_row["ge5_count"] == 1
+    # 当日仅一只票（6 板）→ 档位 1 个 / (高度 6 - 1) = 0.2（用重算高度）
+    assert last_row["ladder_completeness"] == 0.2
+    # 首日 raw_close 无前收 → 重算为 0 板（覆盖存储的 1），不是首板
+    first_row = out.filter(pl.col("date") == days[0]).row(0, named=True)
+    assert first_row["max_consecutive"] == 0
+    assert first_row["first_board"] == 0
+
+
 def test_enriched_date_set_reads_catalog_not_glob(tmp_path, monkeypatch):
     """覆盖日期集合走目录, 不再每批 glob 5,343 个分区 (7s → 11ms)。
 

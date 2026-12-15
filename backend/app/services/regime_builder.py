@@ -379,9 +379,15 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
     if "change_pct" not in df.columns or "ma20" not in df.columns:
         df = compute_indicators(df, needed={"change_pct", "ma20"})
     if instruments is not None and not instruments.is_empty():
+        # consecutive_* 必须显式列入 needed 才会被重算/覆盖：enriched 存储列在
+        # 当日快照分区会丢前日状态（真实 6 板存成 1），而 max_consecutive /
+        # ladder_* 直接聚合这一列。窗口含 warmup 前缀，足够还原连板。
         df = compute_limit_signals(
             df, instruments,
-            needed={"signal_limit_up", "signal_limit_down", "signal_broken_limit_up"},
+            needed={
+                "signal_limit_up", "signal_limit_down", "signal_broken_limit_up",
+                "consecutive_limit_ups", "consecutive_limit_downs",
+            },
             historical_shares=historical_shares,
         )
     # 晋级率需要昨日连板数: 在裁掉 warmup 之前先按 symbol 平移,

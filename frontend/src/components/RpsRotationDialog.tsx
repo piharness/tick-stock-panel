@@ -40,11 +40,22 @@ function shortDate(s: string): string {
 }
 
 // 排名 → 前景色(A 股语义: 红=强, 绿=弱)。前 10 红, 后 10 绿, 中间默认强调色。
-// total 兜底: 概念总数未知时只判前 10, 不判后 10。
-function rankColorClass(rank: number, total: number): string {
+// total 兜底: 维度成员总数未知时只判前 10, 不判后 10。
+export function rankColorClass(rank: number, total: number): string {
   if (rank <= 10) return 'text-bull'
   if (total > 20 && rank > total - 10) return 'text-bear'
   return 'text-accent'
+}
+
+// 当前窗口 columns 实际出现的去重成员数。
+// 行业层级(level=1/2/3)由后端按层级截断聚合, 后端 concept_count 仍是拆分前
+// 原始完整行业路径数的去重总数, 不能用于层级标题/排名着色; 这里按实际列名并集计数。
+export function countDimensionMembers(columns: Record<string, [string, number][]>): number {
+  const names = new Set<string>()
+  for (const col of Object.values(columns)) {
+    for (const cell of col) names.add(cell[0])
+  }
+  return names.size
 }
 
 export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
@@ -63,7 +74,23 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
   const [analysisMeta, setAnalysisMeta] = useState<{ summary?: string } | null>(null)
   const [focus, setFocus] = useState('')                  // 用户追加的关注点
 
+  // 分析请求序号: 参数(天数/层级/维度)切换或重试时递增, 旧流式响应不再写入新状态
+  const analysisSeqRef = useRef(0)
+  const resetAnalysis = useCallback(() => {
+    analysisSeqRef.current += 1
+    setAnalysis('')
+    setAnalysisError('')
+    setAnalysisMeta(null)
+    setAnalyzing(false)
+  }, [])
+
+  // 切天数/层级/维度后矩阵已换窗口, 旧 AI 报告与错误必须清空, 避免把旧结论当新窗口结论
+  useEffect(() => {
+    resetAnalysis()
+  }, [days, level, kind, resetAnalysis])
+
   const runAnalysis = useCallback(async (daysParam: number, focusParam: string) => {
+    const seq = ++analysisSeqRef.current
     setAnalyzing(true)
     setAnalysis('')
     setAnalysisError('')
@@ -71,15 +98,17 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
     try {
       const lv = kind === 'industry' ? level : undefined
       for await (const ev of api.rotationAnalyzeStream(daysParam, focusParam, kind, lv)) {
+        if (seq !== analysisSeqRef.current) return
         if (ev.type === 'meta') setAnalysisMeta({ summary: ev.summary })
         else if (ev.type === 'delta') setAnalysis(a => a + (ev.content ?? ''))
         else if (ev.type === 'error') setAnalysisError(ev.message ?? '未知错误')
         // done: 无操作
       }
     } catch (e) {
+      if (seq !== analysisSeqRef.current) return
       setAnalysisError(friendlyStreamError(e instanceof Error ? e.message : String(e)))
     } finally {
-      setAnalyzing(false)
+      if (seq === analysisSeqRef.current) setAnalyzing(false)
     }
   }, [kind, level])
 
@@ -93,7 +122,9 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
 
   const dates = data?.dates ?? []
   const columns = data?.columns ?? {}
-  const conceptCount = data?.concept_count ?? 0
+  // 行业模式按当前所选层级的实际成员列名并集计数; 概念模式沿用后端总数
+  const observedCount = useMemo(() => countDimensionMembers(columns), [columns])
+  const conceptCount = kind === 'industry' ? observedCount : (data?.concept_count ?? 0)
 
   // 行数 = 最长那列的长度(理论上每天概念数应一致, 取最大兜底)
   const rowCount = useMemo(
@@ -301,7 +332,7 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
                 </div>
               ) : (
                 <div className="px-4 py-4 text-center text-[11px] text-muted/60">
-                  点击「生成分析」,AI 将从主线研判 / 新晋强势 / 退潮预警 / 机构vs游资 等角度分析最近 {days} 天的概念轮动
+                  点击「生成分析」,AI 将从主线研判 / 新晋强势 / 退潮预警 / 机构vs游资 等角度分析最近 {days} 天的{dimLabel}轮动
                 </div>
               )}
             </div>
@@ -446,7 +477,7 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
           {/* 底部提示 */}
           <div className="px-4 py-1.5 border-t border-border shrink-0">
             <span className="text-[10px] text-muted">
-              每列各自按当日涨幅排序 · 点击单元格追踪概念在各日的排名变化
+              每列各自按当日涨幅排序 · 点击单元格追踪{dimLabel}在各日的排名变化
             </span>
           </div>
     </Modal>

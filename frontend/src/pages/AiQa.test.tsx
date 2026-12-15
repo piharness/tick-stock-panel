@@ -319,3 +319,33 @@ describe('接续内容不覆盖早盘原文', () => {
     expect(text).toContain('接续 1 次')
   })
 })
+
+describe('秩相关用非价格语义色（不用 bull/bear 红绿）', () => {
+  it('负相关（跌深反抽）用 warning，不涂成 bull 红', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: -0.522, total: 5577, groups: [] },
+        has_reaction: true,
+      },
+    })])
+    const span = [...host.querySelectorAll('span')].find(s => s.textContent === '-0.522')
+    expect(span).toBeTruthy()
+    expect(span!.classList.contains('text-warning')).toBe(true)
+    expect(span!.classList.contains('text-bull')).toBe(false)
+    expect(span!.classList.contains('text-bear')).toBe(false)
+  })
+
+  it('正相关（强者恒强）用 accent，不涂成 bear 绿', async () => {
+    await openHistory([record({
+      context: {
+        reaction: { prev_day: '2026-12-07', spearman: 0.522, total: 5577, groups: [] },
+        has_reaction: true,
+      },
+    })])
+    const span = [...host.querySelectorAll('span')].find(s => s.textContent === '0.522')
+    expect(span).toBeTruthy()
+    expect(span!.classList.contains('text-accent')).toBe(true)
+    expect(span!.classList.contains('text-bear')).toBe(false)
+    expect(span!.classList.contains('text-bull')).toBe(false)
+  })
+})

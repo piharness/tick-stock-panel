@@ -36,6 +36,8 @@ fwd20 跌超 20% 的概率 2.72% / 2.75% / 6.89% / 9.89%，跨度 3.6 倍，34 �
 而不是删除。
 
 只读 `kline_daily_enriched` + `instruments`，不写任何数据。
+连板口径（lu_days/lu20/晋级率/lu250）经 `limit_state.recompute_boards_range`
+从原始价重算，缺价格列的旧分区逐行回退存储列。
 """
 
 from __future__ import annotations
@@ -566,6 +568,35 @@ def _read_day(data_dir: Path, day: date_cls) -> pl.DataFrame:
     return pl.read_parquet(f, columns=["symbol", "date", "close", "amount", "turnover_rate"])
 
 
+def _apply_recomputed_boards(
+    panel: pl.DataFrame, data_dir: Path, win: list[date_cls],
+) -> pl.DataFrame:
+    """用 limit_state 重算连板覆盖存储列（逐行回退：重算缺失则保留存储值）。
+
+    enriched 的 consecutive_limit_ups 在快照污染分区会丢失前日连板状态；
+    这里按窗口用原始价重算，缺 raw_close/close 的旧分区或重算失败时保留存储列。
+    """
+    if panel.is_empty() or not win:
+        return panel
+    if "date" not in panel.columns or "symbol" not in panel.columns:
+        return panel
+    from app.services import limit_state as limit_state_svc
+    rec = limit_state_svc.recompute_boards_range(data_dir, win[0], win[-1])
+    if rec.is_empty():
+        return panel
+    out = panel.join(
+        rec.select(["date", "symbol", "boards"]),
+        on=["date", "symbol"], how="left",
+    )
+    return (
+        out.with_columns(
+            pl.coalesce([pl.col("boards"), pl.col("consecutive_limit_ups")])
+            .cast(pl.UInt32)
+            .alias("consecutive_limit_ups")
+        ).drop("boards")
+    )
+
+
 def _struct_stats(
     data_dir: Path, win: list[date_cls], inst: pl.DataFrame
 ) -> pl.DataFrame:
@@ -610,6 +641,7 @@ def _struct_stats(
         .with_columns((pl.col("close") * pl.col("float_shares")).alias("_mcap"))
         .sort(["symbol", "date"])
     )
+    panel = _apply_recomputed_boards(panel, data_dir, win)
 
     # ---- 60 日统计（全窗口）----
     panel = panel.with_columns([
@@ -1004,10 +1036,14 @@ def _market_emotion(data_dir: Path, days: list[date_cls], latest: date_cls) -> d
         f = Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet"
         if not f.exists():
             continue
-        frames.append(pl.read_parquet(f, columns=["date", "consecutive_limit_ups"]))
+        frames.append(
+            pl.read_parquet(f, columns=["date", "symbol", "consecutive_limit_ups"])
+        )
     if len(frames) < 30:
         return {"available": False, "reason": "交易日不足 30 个"}
-    panel = pl.concat(frames, how="vertical_relaxed")
+    panel = _apply_recomputed_boards(
+        pl.concat(frames, how="vertical_relaxed"), data_dir, win,
+    )
     daily = (
         panel.group_by("date").agg([
             (pl.col("consecutive_limit_ups") >= 1).sum().alias("n_lu"),
@@ -1212,18 +1248,24 @@ def _lu_250(data_dir: Path, days: list[date_cls], as_of: date_cls | None) -> pl.
     if not days or as_of is None:
         return empty
     frames: list[pl.DataFrame] = []
-    for d in _window(days, as_of, 250):
+    win = _window(days, as_of, 250)
+    for d in win:
         f = Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet"
         if not f.exists():
             continue
         try:
-            frames.append(pl.read_parquet(f, columns=["symbol", "consecutive_limit_ups"]))
+            frames.append(
+                pl.read_parquet(f, columns=["date", "symbol", "consecutive_limit_ups"])
+            )
         except Exception:
             continue
     if not frames:
         return empty
+    panel = _apply_recomputed_boards(
+        pl.concat(frames, how="vertical_relaxed"), data_dir, win,
+    )
     return (
-        pl.concat(frames, how="vertical_relaxed")
+        panel
         .group_by("symbol")
         .agg(pl.col("consecutive_limit_ups").gt(0).sum().cast(pl.UInt32).alias("lu250"))
     )
@@ -1502,7 +1544,7 @@ def _sanitize_nan(obj):
 #
 # 槽位而不是「按日期命名再删旧」：删除动作在这个仓库会触发安全策略杀进程
 # （见 CONTRIBUTING），所以固定 N 个槽位靠覆写轮换，磁盘占用有上界且永不删除。
-_RADAR_CACHE_SCHEMA = 3   # 载荷形状/精度变化时 +1：旧缓存自动失效
+_RADAR_CACHE_SCHEMA = 4   # 载荷形状/精度变化时 +1：旧缓存自动失效
 _RADAR_CACHE_SLOTS = 6
 _RADAR_FP_DAYS = 130      # 覆盖 max(主场 20, 标签 60, 情绪 120)
 _DISK_EPOCH = 0           # 显式 clear() 后 +1：让旧文件失效而不删除
@@ -1547,7 +1589,11 @@ def _input_fingerprint(data_dir: Path, requested: date_cls | None) -> str:
         h.update("|seats:-".encode())
     # 代码本身也是输入：改了算法却忘了 bump SCHEMA 时，靠文件 mtime 兜底，
     # 避免「重启后读到上一版算法的结论」这种最难查的错。
-    for code in (Path(__file__), Path(__file__).with_name("shortline_audit.py")):
+    for code in (
+        Path(__file__),
+        Path(__file__).with_name("shortline_audit.py"),
+        Path(__file__).with_name("limit_state.py"),
+    ):
         try:
             st = code.stat()
             h.update(f"|{code.name}:{st.st_size}:{st.st_mtime_ns}".encode())

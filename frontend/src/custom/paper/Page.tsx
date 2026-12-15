@@ -32,6 +32,17 @@ import { StrategyExecutionPanel } from './StrategyExecutionPanel'
 import { executionApi, executionListKey } from './executionClient'
 import { cmpPnl, cmpTotal } from './compareValue'
 
+/** 自动跟单启用状态：与对比页 auto_rules 徽标统一走 accent。 */
+export function autoRuleDotClass(enabled: boolean): string {
+  return enabled ? 'bg-accent' : 'bg-muted'
+}
+
+export function autoRuleToggleClass(enabled: boolean): string {
+  return enabled
+    ? 'bg-accent/10 text-accent hover:bg-accent/20'
+    : 'bg-elevated text-muted hover:text-secondary'
+}
+
 const ORDER_TYPE_LABEL: Record<string, string> = {
   market: '即时',
   next_open: '次日开盘',
@@ -1209,7 +1220,7 @@ function AutoRulesPanel({ acc }: { acc: string }) {
         <div className="mt-2 space-y-1">
           {rules.map(r => (
             <div key={r.id} className="flex items-center gap-2 rounded-btn px-2 py-1.5 text-xs transition-colors hover:bg-elevated/40">
-              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', r.enabled ? 'bg-bear' : 'bg-muted')} />
+              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', autoRuleDotClass(r.enabled))} />
               <span className="w-28 shrink-0 truncate font-medium">{r.name}</span>
               <span className="w-20 shrink-0 text-muted">{r.match_kind === 'strategy' ? '跟策略' : '跟规则'}</span>
               <span className="w-32 shrink-0 truncate font-mono text-[11px] text-muted" title={r.match_id}>{r.match_id}</span>
@@ -1224,7 +1235,7 @@ function AutoRulesPanel({ acc }: { acc: string }) {
               <button
                 onClick={() => toggleM.mutate({ id: r.id, enabled: !r.enabled })}
                 className={cn('ml-auto shrink-0 rounded-btn px-2 py-0.5 text-[10px] transition-colors',
-                  r.enabled ? 'bg-bear/10 text-bear hover:bg-bear/20' : 'bg-elevated text-muted hover:text-secondary')}
+                  autoRuleToggleClass(r.enabled))}
               >
                 {r.enabled ? '停用' : '启用'}
               </button>

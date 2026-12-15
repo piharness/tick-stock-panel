@@ -10,6 +10,7 @@ import { buildStockExternalUrl, loadStockExternalTemplate } from '@/lib/stock-ex
 
 const BULL = '#C74040'
 const BEAR = '#2D9B65'
+const NEUTRAL = '#A1A1AA'
 
 /**
  * 换手率（百分数，5 表示 5%）：优先用行内后端按历史股本算出的 turnover_rate，
@@ -176,10 +177,11 @@ export function StockInfoBar({
   const latest = rows[rows.length - 1]
   const prev = rows.length >= 2 ? rows[rows.length - 2] : null
   const close = Number(latest.close)
-  const chg = prev ? close - Number(prev.close) : 0
-  const chgPct = prev ? chg / Number(prev.close) * 100 : 0
-  const isUp = chg >= 0
-  const clr = isUp ? BULL : BEAR
+  const prevClose = prev ? Number(prev.close) : null
+  const chg = prevClose != null && Number.isFinite(prevClose) ? close - prevClose : null
+  const chgPct = chg != null && prevClose ? chg / prevClose * 100 : null
+  // 0 平盘/无昨收用中性色；只有 >0 红涨、<0 绿跌，符号只在 >0 时加 '+'
+  const clr = chg == null || chg === 0 ? NEUTRAL : chg > 0 ? BULL : BEAR
 
   const totalShares = stockInfo?.total_shares
   const floatShares = stockInfo?.float_shares
@@ -275,10 +277,10 @@ export function StockInfoBar({
           {fmtPrice(close)}
         </span>
         <span style={{ color: clr }} className="tabular-nums">
-          {isUp ? '+' : ''}{fmtPrice(chg)}
+          {chg == null ? '—' : `${chg > 0 ? '+' : ''}${fmtPrice(chg)}`}
         </span>
         <span style={{ color: clr }} className="tabular-nums">
-          {isUp ? '+' : ''}{fmtPrice(chgPct)}%
+          {chgPct == null ? '—' : `${chgPct > 0 ? '+' : ''}${fmtPrice(chgPct)}%`}
         </span>
         {/* 右侧操作按钮：外链 + 加自选 + 加监控 + 信息条配置 */}
         <div className="ml-auto self-center flex items-center gap-1">

@@ -58,7 +58,6 @@ from app.tickflow.delisted import (
 from app.tickflow.partitions import (
     is_monthly_daily_table,
     iter_partition_dirs,
-    list_partition_dates,
     locate_partition_dir,
     parse_partition_range,
     partition_dirname,
@@ -153,6 +152,36 @@ def _last_available_rows(df: pl.DataFrame, cutoff: date) -> pl.DataFrame:
         .group_by("symbol", maintain_order=True)
         .last()
     )
+
+
+def _recomputed_prev_consec(data_dir: Path, as_of: date) -> pl.DataFrame | None:
+    """as_of 当日（上一已完成交易日）的重算连板数，供 live_agg 的 _prev_consec_* 使用。
+
+    前一日 enriched 分区的存储列可能被实时快照路径写坏（丢前日状态，如 6 板存成 1），
+    读存储列会把错误继续传播到今日写盘分区；改由 limit_state 按窗口重算。
+    返回 ``symbol/_recomputed_consec_up/_recomputed_consec_down``；重算失败、
+    无数据或该日无分区时返回 None（调用方回退存储列，不影响实时主流程）。
+    """
+    try:
+        from app.services.limit_state import get_limit_state
+
+        state = get_limit_state(data_dir, as_of)
+        if not state.ready:
+            return None
+        symbols = list(dict.fromkeys([*state.up, *state.down]))
+        if not symbols:
+            return None
+        return pl.DataFrame({
+            "symbol": symbols,
+            "_recomputed_consec_up": [int(state.up.get(s, 0)) for s in symbols],
+            "_recomputed_consec_down": [int(state.down.get(s, 0)) for s in symbols],
+        }).with_columns(
+            pl.col("_recomputed_consec_up").cast(pl.UInt32),
+            pl.col("_recomputed_consec_down").cast(pl.UInt32),
+        )
+    except Exception as e:  # noqa: BLE001 — 重算失败只降级，不阻断实时写盘
+        logger.warning("live agg consecutive state recompute failed: %s", e)
+        return None
 
 
 def _rescue_legacy_user_data(legacy_dir: Path, data_dir: Path) -> None:
@@ -1370,9 +1399,13 @@ class KlineRepository:
         agg_a = agg_a.join(df_vol, on="symbol", how="left")
         logger.info("live agg step done: annual vol state (%.2fs)", time.perf_counter() - step)
 
-        # 昨日连板数: 使用每只股票最后一个有效交易日状态 (用于增量计算同向 +1)
+        # 昨日连板数: 优先用 limit_state 重算「上一已完成交易日」的连板数（不读存储列，
+        # 避免前一日快照污染继续传播）；重算不可用或个别标的在基准日无行时回退到
+        # 原存储列逻辑（每只股票最后一个有效交易日状态）。用于增量计算同向 +1。
         step = time.perf_counter()
         logger.info("live agg step start: consecutive state")
+        consec_as_of = self._live_agg_baseline_date(latest)
+        recomputed_consec = _recomputed_prev_consec(self.store.data_dir, consec_as_of)
         consec_cols = [c for c in ["symbol", "consecutive_limit_ups", "consecutive_limit_downs"]
                        if c in df_hist.columns]
         consec_source = df_hist
@@ -1402,6 +1435,19 @@ class KlineRepository:
                     pl.col("consecutive_limit_downs").alias("_prev_consec_down"),
                 )
                 agg_a = agg_a.join(consec, on="symbol", how="left")
+        if recomputed_consec is not None:
+            agg_a = agg_a.join(recomputed_consec, on="symbol", how="left")
+            for src, dst in (
+                ("_recomputed_consec_up", "_prev_consec_up"),
+                ("_recomputed_consec_down", "_prev_consec_down"),
+            ):
+                if dst in agg_a.columns:
+                    agg_a = agg_a.with_columns(
+                        pl.coalesce(pl.col(src), pl.col(dst).cast(pl.UInt32)).alias(dst)
+                    )
+                else:
+                    agg_a = agg_a.with_columns(pl.col(src).alias(dst))
+            agg_a = agg_a.drop(["_recomputed_consec_up", "_recomputed_consec_down"])
         logger.info("live agg step done: consecutive state (%.2fs)", time.perf_counter() - step)
 
         # B类: 按 symbol 分组聚合 — 窗口统计
@@ -1455,12 +1501,18 @@ class KlineRepository:
         """盘中递推基准日期。当天实时分区存在时使用上一可用交易日。"""
         if latest != cn_today():
             return latest
-        # 上一可用交易日走分区目录名 (月分区读一次 date 列); 原
-        # `SELECT max(date) FROM kline_enriched WHERE date < ?` 要展开 372 个
-        # 文件的元数据 (9p 实测 2.9s), 而它只想要"昨天是哪天"。
+        # 上一可用交易日走分区目录名（enriched 的日分区）。注意磁盘上是
+        # `kline_daily_enriched`，`kline_enriched` 只是 DuckDB 视图名、没有目录：
+        # 旧实现读不存在的目录 → 盘中永远回退到 today 本体，把今天实时分区的
+        # 连板数当成"昨日"再 +1。分区清单走 partition_index 缓存（按目录签名 O(1)），
+        # 避免每次枚举 5,300+ 个日分区。
         try:
-            dates = list_partition_dates(self.store.data_dir / "kline_enriched")
-            earlier = [d for d in dates if d < latest]
+            entries = partition_index(self.store.data_dir / "kline_daily_enriched")
+            earlier = [
+                first
+                for first, last, _path in (entries or ())
+                if first is not None and last is not None and first == last and first < latest
+            ]
             if earlier:
                 return max(earlier)
         except Exception:  # noqa: BLE001
@@ -1798,11 +1850,12 @@ class KlineRepository:
     def get_live_agg(self) -> pl.DataFrame:
         """返回盘中实时指标预计算聚合表。如无缓存则懒加载。
 
-        live_agg 的核心列 _prev_consec_up/down (昨日连板数) 取自基准日 enriched。
-        基准日由 _live_agg_baseline_date 决定: 盘中(today 有实时分区) 取上一交易日,
-        非盘中(磁盘最新日 < today) 取该最新日本身。一旦跨日, 期望基准日会前移,
-        旧缓存会把连板数整体少算一档, 故这里除首次懒加载外还要校验基准日是否仍
-        符合当前预期, 不符则重建 (无需等盘后管道刷缓存)。
+        live_agg 的核心列 _prev_consec_up/down (昨日连板数) 由 limit_state 按
+        基准日（上一已完成交易日）重算，不再读取前一日 enriched 的存储列；
+        重算不可用时回退存储列。基准日由 _live_agg_baseline_date 决定: 盘中(today
+        有实时分区) 取上一交易日, 非盘中(磁盘最新日 < today) 取该最新日本身。
+        一旦跨日, 期望基准日会前移, 旧缓存会把连板数整体少算一档, 故这里除首次
+        懒加载外还要校验基准日是否仍符合当前预期, 不符则重建 (无需等盘后管道刷缓存)。
 
         性能: get_live_agg 被每轮实时行情调用 (expert 档 1s 一次)。跨日只在
         date.today() 翻天时发生, 故先用 today 做廉价的 fast-path (μs 级),

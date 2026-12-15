@@ -10,6 +10,7 @@ import { EChartsIntraday } from '@/components/EChartsIntraday'
 import { DateInput } from '@/components/DateInput'
 import { cnToday } from '@/lib/kline'
 import { presetRange } from '@/lib/chartRange'
+import { priceColorClass } from '@/lib/format'
 
 function defaultRange() {
   // 北京日期 + 日历月回溯（toISOString 是 UTC，北京时间 00:00-08:00 会差一天）
@@ -46,7 +47,13 @@ function toOHLC(rows: KlineRow[]): OHLC[] {
 
 function fmtPct(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '--'
-  return `${Number(v).toFixed(2)}%`
+  const n = Number(v)
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
+}
+
+function pctClass(v: number | null | undefined) {
+  if (v == null || Number.isNaN(Number(v))) return 'text-muted'
+  return priceColorClass(Number(v))
 }
 
 function fmtNum(v: number | null | undefined, digits = 2) {
@@ -161,7 +168,7 @@ export function Indices() {
       >
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-xs font-medium">{item.name || item.symbol}</span>
-          <span className={`text-[10px] font-mono ${Number(pct ?? 0) >= 0 ? 'text-bull' : 'text-bear'}`}>{fmtPct(pct)}</span>
+          <span className={`text-[10px] font-mono ${pctClass(pct)}`}>{fmtPct(pct)}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono text-muted">
           <span>{item.symbol}</span>
@@ -210,7 +217,7 @@ export function Indices() {
                 </h2>
                 {selectedSymbol && <span className="font-mono text-xs text-muted">{selectedSymbol}</span>}
                 {selectedSymbol && <span className="font-mono text-xs text-foreground">{fmtNum(selectedQuoteValue)}</span>}
-                {selectedSymbol && <span className={`font-mono text-xs ${Number(selectedQuotePct ?? 0) >= 0 ? 'text-bull' : 'text-bear'}`}>{fmtPct(selectedQuotePct)}</span>}
+                {selectedSymbol && <span className={`font-mono text-xs ${pctClass(selectedQuotePct)}`}>{fmtPct(selectedQuotePct)}</span>}
               </div>
               <div className="mt-1 text-xs text-muted">
                 实时缓存 {quotes.data?.count ?? 0} 只指数 · 日K来源 {daily.data?.source ?? '--'}

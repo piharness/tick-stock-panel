@@ -153,6 +153,74 @@ def _patch_day(data: Path, day: date, sym: str, **cols) -> None:
     df.write_parquet(f)
 
 
+def _write_real_limit_up_history(
+    data: Path, days: list[date], sym: str = "002002.SZ",
+) -> None:
+    """把 sym 最后 6 个交易日写成真实连板（前收 10 → 连续 10% 涨停），
+    并把存储 consecutive_limit_ups 全部改成错误的 1（快照污染形态）。
+
+    同时给所有分区补 raw_close 列（其它票为 null）：null 行由调用方逐行回退
+    存储列，只有 sym 走重算。
+    """
+    streak = days[-7:]          # 首个 10 元是起涨前收盘，后 6 天为涨停
+    prices = [10.0, 11.0, 12.1, 13.31, 14.641, 16.1051, 17.71561]
+    for d in days:
+        f = data / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet"
+        df = pl.read_parquet(f)
+        if "raw_close" not in df.columns:
+            df = df.with_columns(pl.lit(None).cast(pl.Float64).alias("raw_close"))
+        if d in streak:
+            px = prices[streak.index(d)]
+            df = df.with_columns(
+                pl.when(pl.col("symbol") == sym).then(pl.lit(px))
+                .otherwise(pl.col("close")).alias("close"),
+                pl.when(pl.col("symbol") == sym).then(pl.lit(px))
+                .otherwise(pl.col("raw_close")).alias("raw_close"),
+            )
+        # sym 的所有日都提供 raw_close（=close），使重算覆盖其全部行；
+        # 其它票 raw_close 保持 null → 逐行回退存储列。
+        df = df.with_columns(
+            pl.when((pl.col("symbol") == sym) & pl.col("raw_close").is_null())
+            .then(pl.col("close")).otherwise(pl.col("raw_close")).alias("raw_close")
+        )
+        df = df.with_columns(
+            pl.when(pl.col("symbol") == sym).then(pl.lit(1))
+            .otherwise(pl.col("consecutive_limit_ups")).alias("consecutive_limit_ups")
+        )
+        df.write_parquet(f)
+
+
+def test_compute_uses_recomputed_boards_for_emotion_and_stats(tmp_path: Path):
+    """存储连板全错成 1、原始价真实 6 连板 → 结构统计与晋级率用重算值。"""
+    data = _write_store(tmp_path)
+    days = _trading_days(40)
+    _write_real_limit_up_history(data, days)
+    citizenship.clear_citizenship_cache()
+
+    out = citizenship.compute(data)
+    row = {r["symbol"]: r for r in out["rows"]}["002002.SZ"]
+    # 存储全 1 会把 lu20/lu_days 算成 20/40；重算只有最后 6 天涨停
+    assert row["lu20"] == 6
+    assert row["lu_days"] == 6
+    em = out["focus"]["emotion"]
+    assert em["available"] is True
+    # 存储全 1 → n_lianban_today=0、upgrade_rate=0；重算末两日为 5 板→6 板
+    assert em["n_lu_today"] == 1
+    assert em["n_lianban_today"] == 1
+    assert em["upgrade_rate"] == 1.0
+
+
+def test_lu_250_uses_recomputed_boards(tmp_path: Path):
+    """250 日涨停天数统计同样不应信任被污染存储列。"""
+    data = _write_store(tmp_path)
+    days = _trading_days(40)
+    _write_real_limit_up_history(data, days)
+    got = citizenship._lu_250(data, days, days[-1])
+    by = dict(got.iter_rows())
+    assert by["002002.SZ"] == 6      # 存储全 1 会得到 40
+    assert by["600001.SH"] == 0
+
+
 # ===== 1. 主场是结构，不是当日快照 =====
 
 

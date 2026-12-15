@@ -1,7 +1,7 @@
 """市场主线(market_mainline)与过滤配置单元测试。"""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 
@@ -136,6 +136,57 @@ class TestComputeMainline:
         sw = out.filter(pl.col("member") == "计算机-软件开发").to_dicts()[0]
         assert sw["limit_up_count"] == 3
         assert sw["max_boards"] == 3
+
+
+class TestRecomputeBoards:
+    """存储 consecutive_limit_ups 错时，主线聚合必须用原始价重算的 boards。"""
+
+    def test_recomputes_consecutive_from_prices(self, tmp_path, monkeypatch):
+        days = [date(2026, 1, 5) + timedelta(days=i) for i in range(4)]
+        # 各票收盘价：10 元起步，10% 涨停价逐日递推
+        paths = {
+            "S1.SH": [10.0, 11.0, 12.1, 13.31],    # d3=3 板
+            "S2.SH": [10.0, 10.0, 11.0, 12.1],     # d3=2 板（d2 首板）
+            "S3.SH": [10.0, 10.0, 10.0, 11.0],     # d3=1 板
+        }
+        rows: list[dict] = []
+        for i, d in enumerate(days):
+            for sym, prices in paths.items():
+                px = prices[i]
+                rows.append({
+                    "symbol": sym, "date": d,
+                    "open": px, "high": px, "low": px,
+                    "close": px, "raw_close": px,
+                    "volume": 1e6, "amount": 1e8,
+                    "change_pct": 0.0,
+                    # 故意写错：存储值全为 1，真实 d3 连板为 3/2/1
+                    "consecutive_limit_ups": 1,
+                    "consecutive_limit_downs": 0,
+                })
+        _write_enriched(tmp_path, rows)
+        inst = tmp_path / "instruments" / "instruments.parquet"
+        inst.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({
+            "symbol": list(paths),
+            "name": ["正常一", "正常二", "正常三"],
+            "float_shares": [1.0e9] * 3,
+        }).write_parquet(inst)
+        _patch_map(monkeypatch, {
+            "S1.SH": ["X"], "S2.SH": ["X"], "S3.SH": ["X"],
+        })
+        out = market_mainline.compute_mainline_range(
+            _fake_repo(tmp_path), tmp_path, days[-1], days[-1],
+            kind="concept",
+            filter_cfg={"min_members": 1, "max_members": 5000, "blacklist": []},
+            exclude_st=False,
+        )
+        x = out.filter(pl.col("member") == "X").to_dicts()[0]
+        assert x["limit_up_count"] == 3
+        assert x["ge2_count"] == 2
+        assert x["max_boards"] == 3
+        assert x["boards_sum"] == 6
+        assert x["rungs_filled"] == 2       # 档位 {2, 3}
+        assert x["leader_symbol"] == "S1.SH"
 
 
 class TestMainlineFilterPreferences:

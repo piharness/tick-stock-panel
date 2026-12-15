@@ -752,10 +752,20 @@ def market_snapshot(request: Request, as_of: Optional[date] = None):
     if df.is_empty():
         return {"as_of": str(as_of), "rows": []}
 
-    if "close" in df.columns and "total_shares" in df.columns and "market_cap" not in df.columns:
-        df = df.with_columns((pl.col("close") * pl.col("total_shares")).alias("market_cap"))
-    if "close" in df.columns and "float_shares" in df.columns and "float_market_cap" not in df.columns:
-        df = df.with_columns((pl.col("close") * pl.col("float_shares")).alias("float_market_cap"))
+    # 市值用原始未复权价: close 是前复权价, 除权后与股本相乘会失真;
+    # raw_close 缺失(列不存在或该行为 null)时回退 close, 与展示/选股市价口径一致。
+    price_col = None
+    if "raw_close" in df.columns and "close" in df.columns:
+        price_col = pl.coalesce([pl.col("raw_close"), pl.col("close")])
+    elif "raw_close" in df.columns:
+        price_col = pl.col("raw_close")
+    elif "close" in df.columns:
+        price_col = pl.col("close")
+    if price_col is not None:
+        if "total_shares" in df.columns and "market_cap" not in df.columns:
+            df = df.with_columns((price_col * pl.col("total_shares")).alias("market_cap"))
+        if "float_shares" in df.columns and "float_market_cap" not in df.columns:
+            df = df.with_columns((price_col * pl.col("float_shares")).alias("float_market_cap"))
 
     cols = [
         "symbol", "name", "close", "change_pct", "amount", "volume",
