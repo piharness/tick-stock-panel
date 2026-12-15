@@ -39,6 +39,7 @@ from app.api import (
     indices,
     intraday,
     kline,
+    kline_patterns,
     lab,
     lifecycle,
     lots,
@@ -883,6 +884,7 @@ app.add_middleware(RequestMetricsMiddleware)
 app.include_router(core_router)
 app.include_router(auth_api.router)
 app.include_router(kline.router)
+app.include_router(kline_patterns.router)
 app.include_router(watchlist.router)
 app.include_router(screener.router)
 app.include_router(backtest.router)

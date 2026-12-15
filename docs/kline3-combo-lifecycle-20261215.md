@@ -358,6 +358,7 @@ backend/.venv/Scripts/python.exe analysis/_k3_analyze.py         # ~2s   summary
 - 完整结果：`results_long.parquet`（family/code/cn/horizon/level/board/cycle/state/n/n_days/n_stocks/mean_exc/median_exc/t_day；level ∈ board/state/cycle/cell，共 59,753 行）。
 - 审计：`audit.json`（合成红三兵/三只乌鸦通过；125 语法与 8 阴阳序列互斥完备；收益公式误差 2.8e-8；板块阈值切换/主板 ST 实测；安慰剂≈0；信号→可交易留存率红三兵 78.0%、三只乌鸦 70.8%、三连阳 77.3%）。
 - 表格与候选：`report_tables.md`（表 A–M 全文）、`candidates.json`（正向 27 / 当前状态 30 / 状态轮动 41 / 反向 659 / 小样本 16 / 小历史板块 20 / 当前小格 55 条完整记录）。
+- 页面接入：`/kline-patterns`「形态组合」把本研究的定义/历史基线固化到后端服务，近 3 个月小样本趋势按数据日按需计算（无定时任务），见 [`kline3-combo-page-20261215.md`](kline3-combo-page-20261215.md)。
 
 ---
 

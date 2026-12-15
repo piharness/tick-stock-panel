@@ -60,6 +60,7 @@ import {
   IconEtf,
   IconAsk,
   IconAnalysis,
+  IconPattern,
   type BrandIconProps,
 } from './BrandIcons'
 import { Logo } from './Logo'
@@ -103,6 +104,7 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/backtest':  IconBacktest,
   '/regime':    IconRegime,
   '/lifecycle': IconLifecycle,
+  '/kline-patterns': IconPattern,
   '/indices':   IconIndices,
   '/data':      IconData,
   '/decisions': IconDecision,

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import type { K3Cell, K3Pattern, K3Snapshot } from '@/lib/api'
+import {
+  allRows,
+  buildingLists,
+  filterRows,
+  fmtExc,
+  latestSignalOf,
+  overview,
+  sortRows,
+  toneOf,
+  type K3Row,
+} from './model'
+
+function cell(partial: Partial<K3Cell> = {}): K3Cell {
+  return {
+    n: 0, days: 0, stocks: 0, mean: null, median: null, t: null,
+    half1: null, half2: null, delta: null, wm: [null], wn: [0],
+    baseline: null, recent_small: false, usage: 'watch', ...partial,
+  }
+}
+
+function row(code: string, cn: string, family: K3Pattern['family'], c: Partial<K3Cell>): K3Row {
+  return {
+    pattern: { code, cn, family, definition: `${cn}定义`, boards: {} },
+    cell: cell(c),
+  }
+}
+
+const rows: K3Row[] = [
+  row('g_143', '小阳-大阴-小阴', 'grammar', {
+    n: 12, days: 8, mean: 0.002, delta: 0.001, usage: 'buy', recent_small: true,
+    baseline: { n: 80000, days: 4000, mean: 0.0015, median: 0, t: 3.5, pos_cycles: 7, n_cycles: 7, state_mean: 0.002, state_days: 900, history_small: false },
+  }),
+  row('red_three_soldiers', '红三兵', 'classic', {
+    n: 0, usage: 'avoid',
+    baseline: { n: 42000, days: 4400, mean: -0.009, median: -0.007, t: -13, pos_cycles: 0, n_cycles: 7, state_mean: -0.004, state_days: 800, history_small: false },
+  }),
+  row('morning_star_gap', '早晨之星(跳空)', 'classic', {
+    n: 7, days: 5, mean: 0.03, delta: -0.02, usage: 'buy', recent_small: true,
+    baseline: { n: 409, days: 259, mean: 0.006, median: 0.002, t: 1.5, pos_cycles: 2, n_cycles: 7, state_mean: 0.01, state_days: 100, history_small: true },
+  }),
+  row('dir_DDD', '阴-阴-阴', 'vocab', {
+    n: 4, days: 3, mean: -0.005, delta: -0.003, usage: 'avoid', recent_small: true,
+  }),
+]
+
+describe('kline-patterns model', () => {
+  it('filterRows: 范围 / 家族 / 搜索', () => {
+    expect(filterRows(rows, { scope: 'recent_small' })).toHaveLength(3)
+    expect(filterRows(rows, { scope: 'history_small' })).toHaveLength(1)
+    expect(filterRows(rows, { family: 'classic' })).toHaveLength(2)
+    expect(filterRows(rows, { query: '红三兵' })).toHaveLength(1)
+    expect(filterRows(rows, { query: 'g_143' })).toHaveLength(1)
+  })
+
+  it('sortRows: 空值永远沉底且方向不翻转空的顺序', () => {
+    const asc = sortRows(rows, 'mean', 'asc')
+    expect(asc[0].pattern.code).toBe('dir_DDD')
+    expect(asc[asc.length - 1].pattern.code).toBe('red_three_soldiers')
+    const desc = sortRows(rows, 'mean', 'desc')
+    expect(desc[0].pattern.code).toBe('morning_star_gap')
+    expect(desc[desc.length - 1].pattern.code).toBe('red_three_soldiers')
+  })
+
+  it('overview 与 buildingLists: 用法互斥、回避按最负在前', () => {
+    const o = overview(rows)
+    expect(o).toMatchObject({ total: 4, active: 3, recentSmall: 3, historySmall: 1, buy: 2, turn: 0, avoid: 2, watch: 0 })
+    const b = buildingLists(rows)
+    expect(b.buy.map(r => r.pattern.code)).toEqual(['morning_star_gap', 'g_143'])
+    expect(b.avoid.map(r => r.pattern.code)).toEqual(['red_three_soldiers', 'dir_DDD'])
+  })
+
+  it('allRows 按板块/持有期取格子，缺失返回空', () => {
+    const snap = {
+      patterns: [{
+        code: 'x', cn: 'x', family: 'classic', definition: '',
+        boards: { '0': { horizons: { '5': cell({ n: 1 }) } } },
+      }],
+      latest_signals: { x: { '0': { count: 2, examples: [{ symbol: '000001.SZ', name: '样例' }] } } },
+    } as unknown as K3Snapshot
+    expect(allRows(snap, 0, 5)).toHaveLength(1)
+    expect(allRows(snap, 0, 20)).toHaveLength(0)
+    expect(allRows(snap, 1, 5)).toHaveLength(0)
+    expect(latestSignalOf(snap, 'x', 0)?.count).toBe(2)
+    expect(latestSignalOf(snap, 'x', 1)).toBeNull()
+  })
+
+  it('格式与颜色语义：空值 —，正负走 bull/bear', () => {
+    expect(fmtExc(null)).toBe('—')
+    expect(fmtExc(0.00123)).toBe('+0.12%')
+    expect(fmtExc(-0.009)).toBe('-0.90%')
+    expect(toneOf(0.1)).toBe('text-bull')
+    expect(toneOf(-0.1)).toBe('text-bear')
+    expect(toneOf(null)).toBe('text-muted')
+  })
+})

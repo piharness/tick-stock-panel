@@ -1,0 +1,180 @@
+import type { K3Cell, K3LatestSignal, K3Pattern, K3Snapshot, K3Usage } from '@/lib/api'
+
+export type K3Scope = 'recent_small' | 'history_small' | 'all'
+export type K3FamilyFilter = 'all' | 'classic' | 'vocab' | 'grammar'
+export type K3SortKey = 'mean' | 'delta' | 'n' | 'hist' | 'cn'
+
+export interface K3Row {
+  pattern: K3Pattern
+  cell: K3Cell
+}
+
+export const USAGE_META: Record<K3Usage, {
+  label: string
+  tone: 'accent' | 'warn' | 'danger' | 'neutral'
+  hint: string
+}> = {
+  buy: {
+    label: '买点观察',
+    tone: 'accent',
+    hint: '近 3 月 ≥3 次、超额为正且后半段未转负；历史全样本或当前状态均值不反对。仍需前向确认。',
+  },
+  turn: {
+    label: '转折观察',
+    tone: 'warn',
+    hint: '历史全样本显著为负（t≤−2），但近 3 月小样本转正且后半段未转负——小样本转折，待前向确认。',
+  },
+  avoid: {
+    label: '风险回避',
+    tone: 'danger',
+    hint: '近 3 月为负且历史/近期统计支持回避，或历史显著为负且近 3 月无反向证据。',
+  },
+  watch: {
+    label: '只观察',
+    tone: 'neutral',
+    hint: '样本不足、证据混合或历史无正向背景；只记录，不构成买点。',
+  },
+}
+
+export const USAGE_ORDER: Record<K3Usage, number> = { buy: 0, turn: 1, avoid: 2, watch: 3 }
+
+export const FAMILY_LABEL: Record<K3Pattern['family'], string> = {
+  classic: '经典',
+  vocab: '阴阳',
+  grammar: '语法',
+}
+
+export function cellOf(pattern: K3Pattern, board: number, horizon: number): K3Cell | null {
+  return pattern.boards[String(board)]?.horizons[String(horizon)] ?? null
+}
+
+export function allRows(snapshot: K3Snapshot, board: number, horizon: number): K3Row[] {
+  const out: K3Row[] = []
+  for (const pattern of snapshot.patterns) {
+    const cell = cellOf(pattern, board, horizon)
+    if (cell) out.push({ pattern, cell })
+  }
+  return out
+}
+
+export function filterRows(
+  rows: K3Row[],
+  opts: { scope?: K3Scope; family?: K3FamilyFilter; query?: string } = {},
+): K3Row[] {
+  const q = (opts.query ?? '').trim().toLowerCase()
+  return rows.filter(({ pattern, cell }) => {
+    if (opts.scope === 'recent_small' && !cell.recent_small) return false
+    if (opts.scope === 'history_small' && cell.baseline?.history_small !== true) return false
+    if (opts.family && opts.family !== 'all' && pattern.family !== opts.family) return false
+    if (q) {
+      const hay = `${pattern.cn} ${pattern.code} ${pattern.definition}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+}
+
+function sortableValue(row: K3Row, key: K3SortKey): number | string | null {
+  const c = row.cell
+  if (key === 'mean') return c.mean
+  if (key === 'delta') return c.delta
+  if (key === 'n') return c.n
+  if (key === 'hist') return c.baseline?.mean ?? null
+  return row.pattern.cn
+}
+
+/** 排序：数值列的空值永远沉底；同值按组合名稳定排序，避免切换方向时抖动。 */
+export function sortRows(rows: K3Row[], key: K3SortKey, dir: 'asc' | 'desc'): K3Row[] {
+  const sign = dir === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    if (key === 'cn') return sign * a.pattern.cn.localeCompare(b.pattern.cn, 'zh')
+    const va = sortableValue(a, key)
+    const vb = sortableValue(b, key)
+    if (va == null && vb == null) return a.pattern.cn.localeCompare(b.pattern.cn, 'zh')
+    if (va == null) return 1
+    if (vb == null) return -1
+    if (va !== vb) return sign * (Number(va) - Number(vb))
+    return a.pattern.cn.localeCompare(b.pattern.cn, 'zh')
+  })
+}
+
+export function overview(rows: K3Row[]): {
+  total: number
+  active: number
+  recentSmall: number
+  historySmall: number
+  buy: number
+  turn: number
+  avoid: number
+  watch: number
+} {
+  const counts = { buy: 0, turn: 0, avoid: 0, watch: 0 }
+  let active = 0
+  let recentSmall = 0
+  let historySmall = 0
+  for (const { cell } of rows) {
+    counts[cell.usage] += 1
+    if (cell.n > 0) active += 1
+    if (cell.recent_small) recentSmall += 1
+    if (cell.baseline?.history_small) historySmall += 1
+  }
+  return { total: rows.length, active, recentSmall, historySmall, ...counts }
+}
+
+/** 买点/回避建筑块：按可读的强度排序，限制面板长度。 */
+export function buildingLists(rows: K3Row[]): {
+  buy: K3Row[]
+  turn: K3Row[]
+  avoid: K3Row[]
+  latestHits: K3Row[]
+} {
+  const byMeanDesc = (a: K3Row, b: K3Row) =>
+    (b.cell.mean ?? -Infinity) - (a.cell.mean ?? -Infinity)
+  const buy = rows.filter(r => r.cell.usage === 'buy').sort(byMeanDesc)
+  const turn = rows.filter(r => r.cell.usage === 'turn').sort(byMeanDesc)
+  // 回避：近 3 月越负越靠前；近 3 月无样本时用历史全样本均值兜底
+  const avoidKey = (r: K3Row) => r.cell.mean ?? r.cell.baseline?.mean ?? 0
+  const avoid = rows.filter(r => r.cell.usage === 'avoid')
+    .sort((a, b) => avoidKey(a) - avoidKey(b))
+  const latestHits = rows
+    .filter(r => r.cell.usage !== 'watch')
+    .sort((a, b) => USAGE_ORDER[a.cell.usage] - USAGE_ORDER[b.cell.usage] ||
+      a.pattern.cn.localeCompare(b.pattern.cn, 'zh'))
+  return { buy, turn, avoid, latestHits }
+}
+
+export function latestSignalOf(
+  snapshot: K3Snapshot,
+  code: string,
+  board: number,
+): K3LatestSignal | null {
+  return snapshot.latest_signals[code]?.[String(board)] ?? null
+}
+
+export function fmtExc(v: number | null | undefined, digits = 2): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`
+}
+
+export function fmtNum(v: number | null | undefined, digits = 1): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return v.toFixed(digits)
+}
+
+export function fmtSigned(v: number | null | undefined, digits = 2): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}`
+}
+
+export function toneOf(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return 'text-muted'
+  if (v > 0) return 'text-bull'
+  if (v < 0) return 'text-bear'
+  return 'text-foreground'
+}
+
+export function latestExamplesText(signal: K3LatestSignal | null, cap = 3): string {
+  if (!signal || signal.examples.length === 0) return ''
+  const shown = signal.examples.slice(0, cap).map(e => `${e.symbol} ${e.name}`).join(' · ')
+  return signal.count > cap ? `${shown} · +${signal.count - cap}` : shown
+}

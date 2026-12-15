@@ -4898,6 +4898,89 @@ export interface PositionArtTail {
   ratio?: number | null
 }
 
+// ===== 形态组合（3 根 K 线 × 生命周期 × 近 3 个月小样本趋势） =====
+export type K3Usage = 'buy' | 'turn' | 'avoid' | 'watch'
+
+export interface K3Baseline {
+  n: number
+  days: number
+  mean: number | null
+  median: number | null
+  t: number | null
+  pos_cycles: number
+  n_cycles: number
+  state_mean: number | null
+  state_days: number
+  history_small: boolean
+}
+
+export interface K3Cell {
+  n: number
+  days: number
+  stocks: number
+  mean: number | null
+  median: number | null
+  t: number | null
+  half1: number | null
+  half2: number | null
+  delta: number | null
+  /** 每周日均超额（对齐 snapshot.weeks；None = 当周无已成熟信号） */
+  wm: Array<number | null>
+  wn: number[]
+  baseline: K3Baseline | null
+  recent_small: boolean
+  usage: K3Usage
+}
+
+export interface K3Pattern {
+  code: string
+  family: 'classic' | 'vocab' | 'grammar'
+  cn: string
+  definition: string
+  boards: Record<string, { horizons: Record<string, K3Cell> }>
+}
+
+export interface K3Week {
+  key: string
+  label: string
+  start: string
+  end: string
+}
+
+export interface K3LatestSignal {
+  count: number
+  examples: Array<{ symbol: string; name: string }>
+}
+
+export interface K3Snapshot {
+  as_of: string
+  window: { start: string; end: string; trading_days: number; label: string }
+  weeks: K3Week[]
+  horizons: number[]
+  matured_through: Record<string, string | null>
+  boards: Array<{ id: number; name: string }>
+  lifecycle: {
+    symbol: string
+    name: string
+    cycle: number | null
+    state: string
+    state_cn: string
+    threshold: number
+  }
+  states: Array<{ key: string; label: string }>
+  cost_rt: number
+  baseline_as_of: string | null
+  patterns: K3Pattern[]
+  latest_signals: Record<string, Record<string, K3LatestSignal>>
+  meta: {
+    window_days: number
+    baseline_version: number
+    elapsed_s: number
+    built_at?: string
+    stamp?: string
+  }
+}
+
 export const api = {
   // ===== 决策账本 =====
   decisionOverview: (asOf?: string) =>
@@ -5843,6 +5926,12 @@ export const api = {
     const qs = params.toString()
     return request<RegimeHistory>(`/api/regime/history${qs ? `?${qs}` : ''}`)
   },
+  /** 3 根 K 线形态 × 生命周期 × 近 3 个月小样本趋势（按数据日按需计算，非定时任务）。 */
+  klinePatterns: (opts?: { quiet?: boolean }) =>
+    request<K3Snapshot>('/api/kline-patterns', { quiet: opts?.quiet ?? false }),
+  /** 手动重建快照：唯一强制刷新口子；成功后直接返回新快照。 */
+  refreshKlinePatterns: () =>
+    request<K3Snapshot>('/api/kline-patterns/refresh', { method: 'POST', timeoutMs: 120_000 }),
   lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number; quiet?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.symbol) p.set('symbol', opts.symbol)

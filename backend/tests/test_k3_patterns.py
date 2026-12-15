@@ -1,0 +1,262 @@
+"""3 根 K 线组合：定义唯一实现、用途分层、快照缓存与 API 边界。
+
+盯三件事：
+1. 形态定义与 125 语法 / 8 阴阳序列的互斥完备（与全量研究审计同一套）；
+2. 快照的「按需计算 + 磁盘/内存缓存」不会绕开数据日更新，刷新接口是唯一强制重建口子；
+3. 缺数据时 404 给出可执行下一步，不返回空壳冒充「没有形态」。
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import kline_patterns as kp_api
+from app.services import k3_patterns as kp
+from app.services import k3_snapshot as ks
+
+
+# ---------------- 形态定义 / 单测 ----------------
+def _synthetic_pattern(mode: str):
+    """22 天交替小波动建立 scale，再按 mode 接三根形态。"""
+    p = 10.0
+    seq: list[tuple[float, float, float, float]] = []
+    for i in range(22):
+        c = p * (1.012 if i % 2 == 0 else 0.988)
+        o = c * (0.994 if i % 2 == 0 else 1.006)
+        seq.append((o, max(o, c) * 1.002, min(o, c) * 0.998, c))
+        p = c
+    for _ in range(3):
+        if mode == "red":
+            o = p * 0.995
+            c = o * 1.03
+            seq.append((o, c * 1.004, o * 0.996, c))
+        else:
+            o = p * 1.005
+            c = o * 0.97
+            seq.append((o, o * 1.004, c * 0.996, c))
+        p = c
+    T = len(seq)  # noqa: N806
+    ret = np.zeros((T, 1), dtype=np.float32)
+    oc = np.ones((T, 1), dtype=np.float32)
+    hc = np.ones((T, 1), dtype=np.float32)
+    lc = np.ones((T, 1), dtype=np.float32)
+    prev = seq[0][3]
+    for i, (o, h, lo, c) in enumerate(seq):
+        ret[i, 0] = c / prev - 1.0
+        oc[i, 0], hc[i, 0], lc[i, 0] = o / c, h / c, lo / c
+        prev = c
+    feat = kp.build_features(ret, oc, hc, lc, np.full((T, 1), 0.10, dtype=np.float32))
+    return {code for _, code, _, mask in kp.iter_patterns(feat) if mask[-1, 0]}
+
+
+def test_classic_synthetic_triggers():
+    assert "red_three_soldiers" in _synthetic_pattern("red")
+    assert "three_black_crows" in _synthetic_pattern("crow")
+
+
+def test_grammar_and_vocab_partition():
+    T, S = 80, 3  # noqa: N806
+    rng = np.random.default_rng(7)
+    ret = rng.normal(0.002, 0.02, (T, S)).astype(np.float32)
+    oc = (1.0 + rng.normal(0, 0.012, (T, S))).astype(np.float32)
+    hc = (np.maximum(oc, 1.0) + rng.uniform(0.0, 0.015, (T, S))).astype(np.float32)
+    lc = (np.minimum(oc, 1.0) - rng.uniform(0.0, 0.015, (T, S))).astype(np.float32)
+    feat = kp.build_features(ret, oc, hc, lc, np.full((T, S), 0.10, dtype=np.float32))
+    sum_g = np.zeros((T, S), dtype=np.int16)
+    sum_d = np.zeros((T, S), dtype=np.int16)
+    n_g = n_d = 0
+    for family, _, _, mask in kp.iter_patterns(feat):
+        if family == "grammar":
+            sum_g += mask
+            n_g += 1
+        elif family == "vocab":
+            sum_d += mask
+            n_d += 1
+    ok3 = feat["bar_ok"][2:] & feat["bar_ok"][1:-1] & feat["bar_ok"][:-2]
+    sg = sum_g[2:][ok3]
+    nonzero = ok3 & (np.abs(feat["body"][2:]) > 0.15 * feat["scale"][2:]) \
+        & (np.abs(feat["body"][1:-1]) > 0.15 * feat["scale"][1:-1]) \
+        & (np.abs(feat["body"][:-2]) > 0.15 * feat["scale"][:-2])
+    sd = sum_d[2:][nonzero]
+    assert n_g == 125 and n_d == 8
+    assert sg.min() == 1 and sg.max() == 1
+    assert sd.min() == 1 and sd.max() == 1
+
+
+def test_definitions_cover_all_patterns():
+    T, S = 30, 1  # noqa: N806
+    feat = kp.build_features(
+        np.zeros((T, S), dtype=np.float32), np.ones((T, S), dtype=np.float32),
+        np.ones((T, S), dtype=np.float32), np.ones((T, S), dtype=np.float32),
+        np.full((T, S), 0.10, dtype=np.float32))
+    seen = {(fam, code) for fam, code, _, _ in kp.iter_patterns(feat)}
+    assert len(seen) == 151
+    for fam, code, cn, _ in kp.iter_patterns(feat):
+        d = kp.pattern_definition(fam, code, cn)
+        assert d and isinstance(d, str)
+    assert "三根阳线" in kp.pattern_definition("classic", "red_three_soldiers", "红三兵")
+
+
+# ---------------- 用途分层 ----------------
+def _recent(**kw):
+    r = {"n": 0, "days": 0, "stocks": 0, "mean": None, "median": None, "t": None,
+         "half1": None, "half2": None, "delta": None, "wm": [], "wn": []}
+    r.update(kw)
+    return r
+
+
+def _base(mean=0.002, t=1.0, state_mean=None):
+    return {"mean": mean, "t": t, "state_mean": state_mean, "n": 5000, "days": 1000,
+            "median": 0.0, "pos_cycles": 4, "n_cycles": 7, "state_days": 100}
+
+
+def test_usage_rules():
+    # 历史显著负 + 近3月转正 → 转折观察（不是 buy）
+    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002), _base(-0.01, -5.0)) == "turn"
+    # 近3月为正且历史或状态背景为正 → buy
+    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002), _base(0.002, 0.5)) == "buy"
+    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002),
+                        _base(-0.001, -0.5, state_mean=0.004)) == "buy"
+    # 近3月 n<3 不给买点
+    assert ks._classify(_recent(n=2, mean=0.01, half2=0.01), _base(0.002, 1.0)) == "watch"
+    # 历史显著负 + 近3月无反向证据 → 回避
+    assert ks._classify(_recent(n=0), _base(-0.01, -4.0)) == "avoid"
+    # 近3月显著负 → 回避
+    assert ks._classify(_recent(n=10, mean=-0.004, t=-2.0, half2=-0.003), _base(0.0, 0.1)) == "avoid"
+
+
+# ---------------- 快照缓存 / API ----------------
+def test_get_snapshot_disk_cache_and_force(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ks._CACHE.clear()
+    calls = {"n": 0}
+
+    def fake_build(root, window_days=63):
+        calls["n"] += 1
+        return {"as_of": "2026-12-14", "meta": {"elapsed_s": 0.0}, "n": calls["n"]}
+
+    monkeypatch.setattr(ks, "data_stamp", lambda root: ("stamp-v1", "2026-12-14"))
+    monkeypatch.setattr(ks, "build_snapshot", fake_build)
+    s1 = ks.get_snapshot(tmp_path)
+    assert s1["meta"]["stamp"] == "stamp-v1"
+    p = tmp_path / "user_data" / ks.SNAPSHOT_NAME
+    assert p.exists()
+    # 内存缓存命中：不再重算
+    s2 = ks.get_snapshot(tmp_path)
+    assert s2 is s1 and calls["n"] == 1
+    # 清掉内存缓存 → 磁盘缓存 stamp 一致也要命中
+    ks._CACHE.clear()
+    s3 = ks.get_snapshot(tmp_path)
+    assert calls["n"] == 1 and s3["n"] == 1
+    # 数据日变了 → 重算
+    monkeypatch.setattr(ks, "data_stamp", lambda root: ("stamp-v2", "2026-12-15"))
+    s4 = ks.get_snapshot(tmp_path)
+    assert calls["n"] == 2 and s4["meta"]["stamp"] == "stamp-v2"
+    # 手动刷新强制重算
+    s5 = ks.refresh_snapshot(tmp_path)
+    assert calls["n"] == 3 and s5["n"] == 3
+
+
+def test_api_surface(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    app = FastAPI()
+    app.include_router(kp_api.router)
+    app.state.data_dir = tmp_path
+    c = TestClient(app)
+
+    monkeypatch.setattr(ks, "get_snapshot", lambda d: {"available": True, "as_of": "2026-12-14"})
+    monkeypatch.setattr(ks, "refresh_snapshot", lambda d: {"available": True, "refreshed": True})
+    assert c.get("/api/kline-patterns").json()["as_of"] == "2026-12-14"
+    assert c.post("/api/kline-patterns/refresh").json()["refreshed"] is True
+
+    def missing(_d):
+        raise ks.SnapshotUnavailableError("还没有 kline_daily_enriched 日分区：先在「数据」页同步日K")
+
+    monkeypatch.setattr(ks, "get_snapshot", missing)
+    r = c.get("/api/kline-patterns")
+    assert r.status_code == 404 and "同步日K" in r.json()["detail"]
+
+
+def _write_fixture(root: Path, last_state_prices: list[float] | None = None):
+    """最小数据夹具：4 只（主板/GEM/科创/北交）+ 35 个 enriched 分区 + 指数历史。"""
+    ins = root / "instruments"
+    ins.mkdir(parents=True)
+    syms = [("000001.SZ", "主板样例"), ("000002.SZ", "主板对照"),
+            ("300001.SZ", "创业板样例"), ("688001.SH", "科创板样例"),
+            ("830001.BJ", "北交所样例")]
+    pl.DataFrame({
+        "symbol": [s for s, _ in syms], "name": [n for _, n in syms],
+        "listing_date": ["2000-01-03"] * len(syms),
+    }).write_parquet(ins / "instruments.parquet")
+
+    idx_root = root / "index_history"
+    idx_root.mkdir(parents=True)
+    start = date(2024, 1, 2)
+    all_dates = [start + timedelta(days=i) for i in range(360)]
+    prices = last_state_prices or [
+        100.0 + 30.0 * float(np.sin(i / 22.0)) + 0.12 * i for i in range(360)
+    ]
+    pl.DataFrame({"date": all_dates, "close": prices}).write_parquet(
+        idx_root / "000001.SH.parquet")
+
+    enr = root / "kline_daily_enriched"
+    T = 35  # noqa: N806
+    dates = all_dates[-T:]
+    # 先按标的生成完整序列（保证 change_pct 与前后收盘自洽）
+    series: dict[str, list[dict]] = {}
+    for si, (sym, _) in enumerate(syms):
+        base = 10.0 + si
+        prev_c = base
+        prev_o = base
+        rows_s: list[dict] = []
+        for k in range(T):
+            if sym == "000001.SZ" and k in (29, 30, 31):
+                lo_b, hi_b = min(prev_o, prev_c), max(prev_o, prev_c)
+                o = lo_b + 0.25 * (hi_b - lo_b)
+                c = o * 1.04
+                h, lo = c * 1.002, o * 0.996
+            else:
+                c = prev_c * (1.008 if k % 2 == 0 else 0.992)
+                o = c * (0.997 if k % 2 == 0 else 1.003)
+                h, lo = max(o, c) * 1.002, min(o, c) * 0.998
+            chg = c / prev_c - 1.0 if k > 0 else 0.0
+            rows_s.append({"symbol": sym, "date": dates[k], "open": o, "high": h,
+                           "low": lo, "close": c, "change_pct": chg,
+                           "amount": 1e8 + si})
+            prev_c, prev_o = c, o
+        series[sym] = rows_s
+    for k, d in enumerate(dates):
+        rows = [series[sym][k] for sym, _ in syms]
+        part = enr / f"date={d.isoformat()}"
+        part.mkdir(parents=True)
+        pl.DataFrame(rows).write_parquet(part / "part.parquet")
+    return dates
+
+
+def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    dates = _write_fixture(tmp_path)
+    monkeypatch.setattr(ks, "BASELINE_PATH", tmp_path / "baseline.json")
+    (tmp_path / "baseline.json").write_text(json.dumps({
+        "version": 1, "as_of": dates[-1].isoformat(), "patterns": {
+            "red_three_soldiers": {"boards": {"0": {"horizons": {"3": {
+                "n": 42000, "days": 4000, "mean": -0.009, "median": -0.006, "t": -13.0,
+                "pos_cycles": 0, "n_cycles": 7,
+                "states": {"top_forming": [0.004, 800, 9000]},
+            }}}}},
+        }}, ensure_ascii=False), encoding="utf-8")
+    snap = ks.build_snapshot(tmp_path, window_days=5)
+    assert snap["as_of"] == dates[-1].isoformat()
+    assert snap["window"]["trading_days"] == 5
+    assert snap["patterns"] and len(snap["patterns"]) == 151
+    assert snap["lifecycle"]["state"] in ks.STATE_CN
+    p = next(x for x in snap["patterns"] if x["code"] == "red_three_soldiers")
+    b0h3 = p["boards"]["0"]["horizons"]["3"]
+    assert b0h3["n"] >= 1 and b0h3["baseline"]["n"] == 42000
+    assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
+    assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
+    assert snap["latest_signals"]  # 至少一个形态在最新日有信号

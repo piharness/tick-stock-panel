@@ -10,7 +10,7 @@
  */
 export const CORE_NAV_PATHS = [
   '/', '/watchlist', '/screener', '/factors', '/backtest',
-  '/regime', '/lifecycle', '/indices', '/data', '/decisions',
+  '/regime', '/lifecycle', '/kline-patterns', '/indices', '/data', '/decisions',
   '/chip',
   // 2026-12-03 新增 /etf-intraday（行业 ETF 决策台）：
   // 同日归档 /handbook 与 /library，两者的核心功能并入此页（见下方 DEFAULT_NAV_PATHS 注释）。
@@ -41,6 +41,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/backtest': '回测',
   '/regime': '市场环境',
   '/lifecycle': '生命周期',
+  '/kline-patterns': '形态组合',
   '/indices': '指数',
   '/data': '数据',
   '/decisions': '决策账本',
@@ -65,7 +66,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
 export const DEFAULT_NAV_PATHS = [
   '/', '/watchlist', '/screener', '/factors', '/backtest',
   '/stock-analysis', '/limit-ladder', '/concept-analysis', '/industry-analysis', '/financials',
-  '/monitor', '/regime', '/lifecycle', '/abnormal', '/lots', '/paper', '/signals', '/review',
+  '/monitor', '/regime', '/lifecycle', '/kline-patterns', '/abnormal', '/lots', '/paper', '/signals', '/review',
   '/indices', '/data',
   // 2026-11 新增 /decisions（决策账本）排在 /data 之后：它是每日复盘入口,
   // 但排在数据维护页之前会让「配置完数据」这条路径断开。位置与 Layout 声明一致。
@@ -79,6 +80,8 @@ export const DEFAULT_NAV_PATHS = [
   // 升级为「理论稿（未验证）」，仍放在理论沉淀之后作为收尾。
   '/chip',
   '/etf-intraday',
+  // 2026-12-15 新增 /kline-patterns（形态组合）：接在 /lifecycle 之后 —— 同一套五态机，
+  // 形态的 edge 本身按轮次 × 状态分层；它属于研究/工具页，不插进每日数据动线。
   // 2026-12-14 融合：/etf-lifecycle 并入 /lifecycle（见 CORE_NAV_PATHS 注释），不再占默认序。
   // 2026-12-08 新增 /ai-qa（问盘）：排在最末 —— 它是「随口问一句」的入口，
   // 不应该挤在每日固定动线（策略 → 因子 → 数据 → 决策）中间。

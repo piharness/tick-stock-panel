@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { K3Cell, K3Pattern, K3Snapshot } from '@/lib/api'
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    klinePatterns: vi.fn(),
+    refreshKlinePatterns: vi.fn(),
+  },
+}))
+
+import { api } from '@/lib/api'
+import { KlinePatterns } from './KlinePatterns'
+
+const weeks = [
+  { key: '2026-11-02', label: '11-02', start: '2026-11-02', end: '2026-11-06' },
+  { key: '2026-11-09', label: '11-09', start: '2026-11-09', end: '2026-11-13' },
+  { key: '2026-11-16', label: '11-16', start: '2026-11-16', end: '2026-11-20' },
+  { key: '2026-11-23', label: '11-23', start: '2026-11-23', end: '2026-11-27' },
+]
+
+function cell(partial: Partial<K3Cell>): K3Cell {
+  return {
+    n: 0, days: 0, stocks: 0, mean: null, median: null, t: null,
+    half1: null, half2: null, delta: null, wm: [null, null, null, null], wn: [0, 0, 0, 0],
+    baseline: null, recent_small: false, usage: 'watch', ...partial,
+  }
+}
+
+function pattern(code: string, cn: string, family: K3Pattern['family'], c: Partial<K3Cell>): K3Pattern {
+  return {
+    code, cn, family, definition: `${cn}：测试定义`,
+    boards: { '0': { horizons: { '5': cell(c) } } },
+  }
+}
+
+function snapshot(): K3Snapshot {
+  return {
+    as_of: '2026-11-27',
+    window: { start: '2026-10-01', end: '2026-11-27', trading_days: 40, label: '近3个月' },
+    weeks, horizons: [3, 5, 10, 20], matured_through: { '5': '2026-11-20' },
+    boards: [{ id: 0, name: '主板' }, { id: 1, name: '创业板' }, { id: 2, name: '科创板' }, { id: 3, name: '北交所' }],
+    lifecycle: { symbol: '000001.SH', name: '上证指数', cycle: 20, state: 'top_forming', state_cn: '顶部形成', threshold: 0.25 },
+    states: [{ key: 'top_forming', label: '顶部形成' }],
+    cost_rt: 0.0015, baseline_as_of: '2026-11-27',
+    patterns: [
+      pattern('g_143', '小阳-大阴-小阴', 'grammar', {
+        n: 8, days: 6, stocks: 7, mean: 0.003, median: 0.002, t: 1.8, half1: 0.001, half2: 0.005, delta: 0.004,
+        wm: [0.001, null, 0.004, 0.005], wn: [2, 0, 3, 3], recent_small: true, usage: 'buy',
+        baseline: { n: 80000, days: 4000, mean: 0.0015, median: 0.0005, t: 3.9, pos_cycles: 7, n_cycles: 7, state_mean: 0.0018, state_days: 900, history_small: false },
+      }),
+      pattern('morning_star_gap', '早晨之星(跳空)', 'classic', {
+        n: 4, days: 3, stocks: 4, mean: 0.02, median: 0.01, t: 1.2, half1: 0.01, half2: 0.03, delta: 0.02,
+        wm: [null, 0.01, null, 0.03], wn: [0, 2, 0, 2], recent_small: true, usage: 'buy',
+        baseline: { n: 409, days: 259, mean: 0.006, median: 0.002, t: 1.5, pos_cycles: 2, n_cycles: 7, state_mean: 0.01, state_days: 100, history_small: true },
+      }),
+      pattern('red_three_soldiers', '红三兵', 'classic', {
+        n: 0, usage: 'avoid',
+        baseline: { n: 42000, days: 4450, mean: -0.013, median: -0.01, t: -11, pos_cycles: 0, n_cycles: 7, state_mean: -0.004, state_days: 800, history_small: false },
+      }),
+      pattern('dir_DDD', '阴-阴-阴', 'vocab', {
+        n: 5, days: 4, stocks: 5, mean: -0.004, median: -0.003, t: -1.8, half1: -0.002, half2: -0.006, delta: -0.004,
+        wm: [-0.002, -0.003, null, -0.006], wn: [1, 2, 0, 2], recent_small: true, usage: 'avoid',
+        baseline: { n: 900, days: 500, mean: -0.002, median: 0, t: -1.0, pos_cycles: 3, n_cycles: 5, state_mean: -0.002, state_days: 200, history_small: false },
+      }),
+    ],
+    latest_signals: {
+      red_three_soldiers: { '0': { count: 2, examples: [{ symbol: '000001.SZ', name: '主板样例' }, { symbol: '000002.SZ', name: '主板对照' }] } },
+      g_143: { '0': { count: 1, examples: [{ symbol: '600000.SH', name: '浦发样例' }] } },
+    },
+    meta: { window_days: 40, baseline_version: 1, elapsed_s: 1.1, built_at: '2026-11-27 16:00:00' },
+  }
+}
+
+let host: HTMLDivElement
+let root: Root
+let client: QueryClient
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.clearAllMocks()
+  vi.mocked(api.klinePatterns).mockResolvedValue(snapshot())
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  client.clear()
+  host.remove()
+})
+
+async function render() {
+  await act(async () => {
+    root.render(
+      <MemoryRouter><QueryClientProvider client={client}><KlinePatterns /></QueryClientProvider></MemoryRouter>,
+    )
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+}
+
+function clickText(text: string) {
+  const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)
+  expect(btn, `按钮 ${text}`).toBeTruthy()
+  act(() => { btn!.click() })
+}
+
+it('默认打开近3月小样本趋势，并展示周度详情', async () => {
+  await render()
+  expect(host.textContent).toContain('近 3 个月小样本趋势')
+  expect(host.textContent).toContain('小阳-大阴-小阴')
+  expect(host.textContent).toContain('周度超额')
+  expect(host.textContent).toContain('买点观察')
+  expect(host.textContent).toContain('数据 2026-11-27')
+})
+
+it('切到买点与风控：买点/回避并排 + 最新交易日命中', async () => {
+  await render()
+  clickText('买点与风控')
+  expect(host.textContent).toContain('最新交易日命中')
+  expect(host.textContent).toContain('风险回避')
+  expect(host.textContent).toContain('今日 2 只')
+  expect(host.textContent).toContain('000001.SZ 主板样例')
+})
+
+it('切到形态手册：经典定义与全样本底牌都在', async () => {
+  await render()
+  clickText('形态手册')
+  expect(host.textContent).toContain('形态手册与全样本底牌')
+  expect(host.textContent).toContain('18 个经典组合的定义')
+  expect(host.textContent).toContain('红三兵')
+  expect(host.textContent).toContain('口径与维护')
+})

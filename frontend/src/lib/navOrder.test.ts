@@ -27,9 +27,9 @@ import {
 // 2026-12-08 明确决策: /ai-qa（问盘）追加在 /etf-intraday 之后 —— 它是「随口问一句」的入口，
 //   不挤进每日固定动线（策略 → 因子 → 数据 → 决策），所以排在最后而不是中间。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(24)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(24)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个；2026-12-15 新增 /kline-patterns 后共 25 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(25)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(25)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -40,14 +40,16 @@ describe('navOrder: 迁移前默认排序基准', () => {
     // 2026-12-12: /lifecycle（生命周期）插在 /regime 之后 —— 环境回答「当下多热」，
     // 生命周期回答「走到了哪一段」，两者相邻才构成完整的位置判断。
     expect(DEFAULT_NAV_PATHS[12]).toBe('/lifecycle')
-    expect(DEFAULT_NAV_PATHS[17]).toBe('/review')
-    expect(DEFAULT_NAV_PATHS[19]).toBe('/data')
-    expect(DEFAULT_NAV_PATHS[20]).toBe('/decisions')
+    // 2026-12-15: /kline-patterns（形态组合）紧接 /lifecycle —— 同一套五态机，形态的 edge 按状态分层。
+    expect(DEFAULT_NAV_PATHS[13]).toBe('/kline-patterns')
+    expect(DEFAULT_NAV_PATHS[18]).toBe('/review')
+    expect(DEFAULT_NAV_PATHS[20]).toBe('/data')
+    expect(DEFAULT_NAV_PATHS[21]).toBe('/decisions')
     // 2026-12-03: /handbook 与 /library 归档，同日删除 /common-sense、/battle、/case-lab；/chip 前移，同日删除 /narrative。
-    expect(DEFAULT_NAV_PATHS[21]).toBe('/chip')
-    expect(DEFAULT_NAV_PATHS[22]).toBe('/etf-intraday')
+    expect(DEFAULT_NAV_PATHS[22]).toBe('/chip')
+    expect(DEFAULT_NAV_PATHS[23]).toBe('/etf-intraday')
     // 2026-12-14: /etf-lifecycle 融合进 /lifecycle，不再占默认序（旧路径在 router 里重定向）。
-    expect(DEFAULT_NAV_PATHS[23]).toBe('/ai-qa')
+    expect(DEFAULT_NAV_PATHS[24]).toBe('/ai-qa')
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {
@@ -59,7 +61,7 @@ describe('navOrder: 迁移前默认排序基准', () => {
   })
 
   it('未知道径返回 Infinity, 排在已知路径之后', () => {
-    expect(defaultNavIndex('/data')).toBe(19)
+    expect(defaultNavIndex('/data')).toBe(20)
     expect(defaultNavIndex('/company/risk')).toBe(Number.POSITIVE_INFINITY)
     expect(defaultNavIndex('/analysis/custom1')).toBe(Number.POSITIVE_INFINITY)
   })

@@ -298,6 +298,22 @@ export const IconAnalysis = make(
   </>,
 )
 
+
+/** 形态组合 — 三根 K 线（两阳夹一阴的骨架，抽掉配色只留形状） */
+export const IconPattern = make(
+  <>
+    <line x1="7" y1="4" x2="7" y2="9" />
+    <rect x="5.2" y="9" width="3.6" height="6" fill="currentColor" stroke="none" />
+    <line x1="7" y1="15" x2="7" y2="20" />
+    <line x1="12" y1="5" x2="12" y2="8" />
+    <rect x="10.2" y="8" width="3.6" height="4.5" strokeWidth="1.8" />
+    <line x1="12" y1="12.5" x2="12" y2="16" />
+    <line x1="17" y1="8" x2="17" y2="11" />
+    <rect x="15.2" y="11" width="3.6" height="6" fill="currentColor" stroke="none" />
+    <line x1="17" y1="17" x2="17" y2="21" />
+  </>,
+)
+
 /** 行业 ETF 日内执行 — 方框内的分时曲线 + 一条基准线（VWAP / 收盘） */
 export const IconEtf = make(
   <>
