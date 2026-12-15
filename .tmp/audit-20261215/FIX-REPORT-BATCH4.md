@@ -121,4 +121,49 @@ RpsRotationDialog、颜色/零涨跌语义）。先读后改、最小改动、�
    （MACD 柱等）>=0 染色未改。
 6. 实时写盘路径的 `enriched_days` scandir 首次 ~1s 级（9p 上）；`get_limit_state` 进程内缓存，
    跨进程不共享。
-7. 仍未重建容器（第三项由 Lead 在代码提交后立即执行）。
+## 三、重建容器 + 页面实测（2026-12-15 20:24–20:33）
+
+1. **重建**：`docker compose up -d --build` 成功（镜像 `tick-stock-panel-app`，容器
+   `TickFlow_Stock_Panel` 重建启动，20:32 CST 再次增量重建以包含下方 EtfIntraday 小修）；
+   构建后执行 `docker image prune -f`（0B）与 `docker builder prune -f`（约 1.43GB）。
+   重建前通过 `/api/pipeline/jobs` 确认 `active_id` 为空（minute/five_min 均 succeeded）。
+2. **API 口径不变量（真实 2026-12-15 数据，新容器）**：
+   - `/api/overview/market?as_of=2026-12-15`：`limit_up=41`、`fake_up=1`、`sealed_ready=true`、
+     `tiers_sum=41`、`tiers=3板x1 / 2板x6 / 1板x34`、`max_boards=3`、`broken=30`、`limit_down=42`。
+   - `/api/screener/limit-ladder?as_of=2026-12-15`：`counts={"up":41,"down":42}`、
+     `counts_raw={"up":42,"down":42}`；华新精科 `boards=5, status=broken, sealed=fake`（已归炸板，
+     不计入涨停数/梯队）。
+   - `/api/shortline-radar/battlefield?as_of=2026-12-15`：`limit_up=41`、`eligible=40`、
+     `max_boards=3`、`seal_rate=57.7`、`fake_up=1`、`sealed_ready=true`。
+   - `/api/etf-signals` lifecycle.cycle=12 且 `/api/lifecycle?symbol=000001.SH&threshold=0.25`
+     current.cycle_no=12（一致）。
+   - `/api/regime/states?days=5331` 200；`/api/screener/market-snapshot?as_of=2026-12-15` 200；
+     `/api/etf-grid-dip` 200（含 gate）；`/api/market-recap/dragon-tiger?date=2026-12-15` 200。
+3. **ego-browser 页面实测（11 条路由，均 `anomalies=0`、`errors=0`）**：
+   - `/` 看板：`情绪评分 · 震荡`、`口径说明`、`不可互相替代` 存在；`最高连板 | 3板 | 大连热电`；
+     华新精科不在最高连板/涨停高标区（fake_up 剔除生效）。
+   - `/regime`：`口径说明`/`最新环境状态` 存在；点击「全部」→ `近 5331 天`、`状态分布` 正常（不再 422）。
+   - `/playbook`：`极弱负相关`、`±0.07` 存在，旧的 `−2.5% 对次日收益` 不存在。
+   - `/review`：`去重`、`1日榜` 存在；净买 Top5 中华胜天成只出现 1 次。
+   - `/etf-signals`：上证 `#12`（`#20` 不存在）。
+   - `/lifecycle`：点击「执行」Tab 后可见 `全部` / `只看份额为正` / `份额为正优先`（新默认与文案）。
+   - `/screener`、`/ai-qa`、`/stock-analysis`：页面正常加载，无异常文本/控制台错误。
+   - `/indices`：16s 后报价与日K加载完成（日K来源 `index_enriched`，上证 3627.56 -0.14%），
+     正涨幅带 `+`（深证成指 +0.21%、创业板指 +0.28%、科创综指 +0.67%）。
+   - `/etf-intraday`：首轮实测仍出现「今天不下单」+「6 个可下注」**矛盾**（该 P1 未在 §7
+     批次内）；Lead 立即修复（`frontend/src/pages/EtfIntraday.tsx:312-370`：非满仓场景「可下注」
+     改按 `plan.counts.planned`，并保留「候选 核心/卫星」明细；满仓已核销仍显示候选数·已在账上；
+     补 `EtfIntraday.test.tsx` 用例），前端全量复跑 120 files / 973 tests 通过、构建通过，
+     提交 `547278a2`，增量重建后复验：`候选与市场 | 0 | 个可下注 | 候选 | 核心 2 | 卫星 4`
+     且「今天不下单」仍在，矛盾消除。
+4. **实测中仍可见的既有口径差异（未在本批范围）**：
+   - `/api/regime/latest` 仍为 `max_consecutive=5`（`regime_history` 旧落盘行未回填，且 regime 不做
+     fake_up 剔除）vs overview 的 `max_boards=3`；这是遗留风险 1 的直接体现。
+   - `/api/regime/latest` `limit_down=32` vs overview `limit_down=42`：regime 默认
+     `sentiment_exclude_st=True`（ST 排除）而全市场/梯队不排——两种口径本身不同，未改。
+   - `/indices` 收盘后显示「暂无分时数据」（未在本次修复范围，先记录）。
+5. 测试产物/脚本已落在 `.tmp/audit-20261215/`：`live_verify.jsonl`、`live_verify2.jsonl`、
+   `ego-live-verify.mjs`、`ego-live-verify2.mjs`、`analyze_live.py`、`show_live_texts.py`、
+   `show_live2.py`。
+
+7. 重建容器已完成（见上第三节）。
