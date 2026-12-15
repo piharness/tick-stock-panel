@@ -6,9 +6,9 @@
  * 三条纪律：
  *   1) 小样本不是结论：`watch / turn` 与 `buy` 分开，规则写在页内可复查；
  *   2) 买点与风险回避并排：同一套形态既有正向建筑块，也有反向回避清单；
- *   3) 毛超额与成本分开写：扣 15bp 往返成本需在数值上减 0.15pp。
+ *   3) 毛超额与成本分开写：往返成本从 snapshot.cost_rt 派生，在数值上直接减 pp。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Loader2, RefreshCw, Target, TrendingUp } from 'lucide-react'
 import {
@@ -37,6 +37,9 @@ import {
   USAGE_ORDER,
   allRows,
   buildingLists,
+  cellOf,
+  costBp,
+  costPp,
   filterRows,
   fmtExc,
   fmtNum,
@@ -115,6 +118,8 @@ function DetailPanel({
   const { pattern, cell } = row
   const b = cell.baseline
   const latest = latestSignalOf(snapshot, pattern.code, board)
+  const bp = costBp(snapshot.cost_rt)
+  const pp = costPp(snapshot.cost_rt)
   const items: Array<{ label: string; value: string; tone?: string }> = [
     { label: '近 3 月中位', value: fmtExc(cell.median), tone: toneOf(cell.median) },
     { label: '后半段 Δ', value: fmtExc(cell.delta), tone: toneOf(cell.delta) },
@@ -133,7 +138,7 @@ function DetailPanel({
             {fmtExc(cell.mean)}
           </div>
           <div className="mt-1 text-[10px] leading-4 text-muted">
-            近 3 月日均超额 · 毛值（扣 15bp 减 0.15pp）
+            近 3 月日均超额 · 毛值（扣 {bp} 往返成本减 {pp}）
           </div>
         </div>
         <div className="shrink-0 text-right font-mono text-[10px] leading-4 text-muted tabular-nums">
@@ -161,10 +166,10 @@ function DetailPanel({
             <span>历史 n={b.n}</span>
             <span>t={fmtNum(b.t)}</span>
             <span>轮次正 {b.pos_cycles}/{b.n_cycles}</span>
-            <span>当前态 n={b.state_days}</span>
+            <span>当前态事件日 {b.state_days}</span>
           </>
         )}
-        <span>近3月小样本 {cell.recent_small ? '是' : '否'}</span>
+        <span>近3月小样本 {cell.recent_small ? '是' : '否'}（n≤30）</span>
       </div>
       {latest && latest.count > 0 && (
         <div className="mt-2 rounded-chip border border-border/70 bg-elevated/40 px-2 py-1.5 text-[10px] leading-4 text-secondary">
@@ -205,6 +210,9 @@ function BuildingItem({
         <span className="text-muted">· {cell.n}次/{cell.days}日</span>
         <span className="text-muted">· Δ <span className={toneOf(cell.delta)}>{fmtExc(cell.delta)}</span></span>
         <span className="text-muted">· 历史 {b ? fmtExc(b.mean) : '—'} {b ? `(t ${fmtNum(b.t)})` : ''}</span>
+        {b && (
+          <span className="text-muted">· 轮 {b.pos_cycles}/{b.n_cycles} · 状态 {fmtExc(b.state_mean)}</span>
+        )}
       </div>
       {latest && latest.count > 0 && (
         <div className="mt-0.5 truncate font-mono text-[10px] leading-4 text-muted">
@@ -236,21 +244,21 @@ function BuildingView({
       <StatStrip
         divider
         items={[
-          { label: '买点观察', value: lists.buy.length, sub: '历史背景不反对 · 近3月≥3次转正' },
-          { label: '转折观察', value: lists.turn.length, sub: '历史显著负 · 近3月小样本转正' },
-          { label: '风险回避', value: lists.avoid.length, sub: '近3月为负且有历史/统计支持', tone: lists.avoid.length ? 'danger' : 'neutral' },
+          { label: '买点观察', value: lists.buy.length, sub: '历史背景不反对 · 近3月 n≥3 转正' },
+          { label: '转折观察', value: lists.turn.length, sub: '历史显著负 · 近3月转正（逆势，待验证）' },
+          { label: '风险回避', value: lists.avoid.length, sub: '近3月为负或有历史负向支持', tone: lists.avoid.length ? 'danger' : 'neutral' },
           {
-            label: '今日命中', value: hitRows.length,
+            label: '今日命中组合', value: hitRows.length,
             sub: `${snapshot.as_of} 收盘 · ${totalHitStocks} 只次 · 未计次日成交`,
           },
         ]}
       />
 
       <Callout tone="neutral" title="分层规则（后端 k3_snapshot._classify 统一计算，页面不重算）">
-        <span className="text-foreground">买点观察</span>：近 3 月 ≥3 次、日均超额 &gt;0 且后半段未转负，历史全样本或当前状态均值为正；
-        {' '}<span className="text-foreground">转折观察</span>：历史全样本显著负（t≤−2）但近 3 月小样本转正（前半段与后半段都要看得见，当前只要求后半段未转负）；
-        {' '}<span className="text-foreground">风险回避</span>：近 3 月为负且历史（t≤−2）或近期（n≥8、t≤−1.5）支持回避，或历史显著负且近 3 月无反向证据。
-        其余归入「只观察」。所有正超额相对同板块可交易池，非绝对收益。
+        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、日均超额 &gt;0 且后半段未转负（或后半段无数据），且历史全样本均值 &gt;0 或当前状态均值 &gt;0——两者均未要求统计显著，也不限 1–30 次小样本；
+        {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正——与历史负向持续性相反，只作逆势异动观察，不并入正向建筑块；
+        {' '}<span className="text-foreground">风险回避</span>：近 3 月为负且历史显著负（t≤−2）或近期（n≥8、t≤−1.5），或历史显著负且近 3 月无正向证据（含无信号）。
+        其余归入「只观察」（基线缺失也归此）。所有正超额相对同板块可交易池，非绝对收益；n≤30 才叫小样本，卡片上直接标出 n / 事件日 / 状态均值。
       </Callout>
 
       <div className="grid gap-3 xl:grid-cols-2">
@@ -295,7 +303,7 @@ function BuildingView({
 
       <Panel
         title={`最新交易日命中 · ${snapshot.as_of}`}
-        hint={`${boardName(snapshot, board)} · H${horizon} · 收盘形态，未计次日开盘涨停与 15bp 成本`}
+        hint={`${boardName(snapshot, board)} · H${horizon} · 收盘形态，未计次日开盘涨停与 ${costBp(snapshot.cost_rt)} 成本`}
         flush
       >
         {hitRows.length === 0 ? (
@@ -393,6 +401,7 @@ export function KlinePatterns() {
     const filtered = filterRows(rows, { scope, query })
     return sortRows(filtered, sort.key, sort.dir)
   }, [rows, scope, query, sort])
+  const trendStats = useMemo(() => overview(trendRows), [trendRows])
   const handbookRows = useMemo(
     () => sortRows(filterRows(rows, { family, query }), 'cn', 'asc'),
     [rows, family, query],
@@ -402,14 +411,20 @@ export function KlinePatterns() {
     [trendRows, selected],
   )
 
-  useEffect(() => { setSelected(null) }, [board, horizon, scope])
-
   const onSort = (key: K3SortKey) => {
     setSort(prev => prev.key === key
       ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
       : { key, dir: SORT_DEFAULT_DIR[key] })
   }
+  /** 跨 tab 跳转：清掉搜索，并把范围放宽到包含目标组合，避免 activeRow 回退到第一行。 */
   const openInTrend = (code: string) => {
+    setQuery('')
+    const target = snapshot?.patterns.find(p => p.code === code) ?? null
+    const cell = target ? cellOf(target, board, horizon) : null
+    const visible = scope === 'all'
+      || (scope === 'recent_small' && cell?.recent_small === true)
+      || (scope === 'history_small' && cell?.baseline?.history_small === true)
+    if (!visible) setScope('all')
     setSelected(code)
     setTab('trend')
   }
@@ -417,7 +432,7 @@ export function KlinePatterns() {
   const baseFrame = {
     title: '形态组合',
     eyebrow: '形态组合 · 3 根 K 线 × 生命周期 × 状态',
-    subtitle: '先看历史把谁证伪，再看近 3 个月小样本往哪走。正超额相对同板块可交易池，毛值另标扣 15bp。',
+    subtitle: '先看历史把谁证伪，再看近 3 个月小样本往哪走。正超额相对同板块可交易池，毛值另标往返成本。',
     width: 'wide' as const,
   }
 
@@ -464,6 +479,7 @@ export function KlinePatterns() {
   return (
     <PageFrame
       {...baseFrame}
+      subtitle={`先看历史把谁证伪，再看近 3 个月小样本往哪走。正超额相对同板块可交易池，毛值另标往返成本（${costBp(snapshot.cost_rt)}）。`}
       meta={(
         <>
           <span className="font-mono tabular-nums">数据 {snapshot.as_of}</span>
@@ -525,9 +541,20 @@ export function KlinePatterns() {
           <StatStrip
             divider
             items={[
-              { label: '近3月小样本', value: stats.recentSmall, sub: `近 ${snapshot.window.trading_days} 个交易日 1–30 次` },
-              { label: '正向建筑块', value: stats.buy + stats.turn, sub: `买点 ${stats.buy} · 转折 ${stats.turn}` },
-              { label: '风险回避', value: stats.avoid, sub: '近3月为负且有历史/统计支持', tone: stats.avoid ? 'danger' : 'neutral' },
+              {
+                label: '筛选结果', value: trendRows.length,
+                sub: `${scope === 'recent_small'
+                  ? '近3月小样本 1–30 次'
+                  : scope === 'history_small' ? '历史小样本 n<500' : '全部组合'} · 共 ${stats.total}`,
+              },
+              {
+                label: '正向建筑块', value: trendStats.buy + trendStats.turn,
+                sub: `买点 ${trendStats.buy} · 转折 ${trendStats.turn}（当前筛选）`,
+              },
+              {
+                label: '风险回避', value: trendStats.avoid,
+                sub: '当前筛选内', tone: trendStats.avoid ? 'danger' : 'neutral',
+              },
               {
                 label: '当前生命周期', value: lifecycle.state_cn,
                 sub: `#${lifecycle.cycle ?? '—'} · H${horizon} 已成熟至 ${matured ?? '—'}`,
@@ -537,7 +564,7 @@ export function KlinePatterns() {
           <SectionHeading
             no="01"
             title="近 3 个月小样本趋势"
-            lead={`把近 ${snapshot.window.trading_days} 个交易日按周切开：每个点是该周事件日的等权组合超额均值，点/柱大小=当周事件数；只统计已走完 H 日的信号（截至 ${matured ?? '—'}）。默认只看近 3 月 1–30 次的小样本——样本少，趋势只作观察，不是胜率承诺。`}
+            lead={`把近 ${snapshot.window.trading_days} 个交易日按周切开：每个点是该周事件日的等权组合超额均值，点/柱大小=当周事件数；只统计已走完 H 日的信号（截至 ${matured ?? '—'}）。默认只看近 3 月 1–30 次的小样本——样本少，趋势只作观察，不是胜率承诺。顶部统计随范围/搜索变化；买点/转折/回避分层使用近 3 月全部样本量（不限 1–30 次）。`}
             right={`${trendRows.length} / ${stats.total} 个组合`}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -625,6 +652,9 @@ export function KlinePatterns() {
                                   <div className="font-mono text-[10px] tabular-nums text-muted">
                                     t {fmtNum(b.t)} · 轮 {b.pos_cycles}/{b.n_cycles}
                                   </div>
+                                  <div className="font-mono text-[10px] tabular-nums text-muted">
+                                    状态 {fmtExc(b.state_mean)}
+                                  </div>
                                 </>
                               ) : (
                                 <span className="text-muted">—</span>
@@ -649,7 +679,8 @@ export function KlinePatterns() {
               <Callout tone="warn" title="小样本 ≠ 结论">
                 近 3 月 1–30 次的组合是观察池：点数少时一根周柱就能翻转均值。历史全样本与研究结论显示，
                 负向回避效应的样本外持续性远高于正向效应（主板 H5：训练段为负→检验仍负 90%，为正→仍正 39%）。
-                正向只当前向观察，不当作已验证的 alpha。
+                正向只当前向观察，不当作已验证的 alpha；「买点与风控」的分层使用近 3 月全部样本量，
+                其中 n&gt;30 的不是小样本，n≤30 的才带「小样本」标记。
               </Callout>
             </div>
           </div>
@@ -663,9 +694,9 @@ export function KlinePatterns() {
       {tab === 'handbook' && (
         <div className="space-y-4">
           <SectionHeading
-            no="03"
+            no="02"
             title="形态手册与全样本底牌"
-            lead="151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史全样本是 2005-01 起 7 个完整轮次的毛超额，近 3 月是新窗口，二者不要混读。"
+            lead="151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史全样本为 2005-01 起毛超额（完整轮次：主板 7、创业板 5、科创/北交 2，并含 #13 残段）；历史基线与近 3 月窗口截至同一 as_of、包含重叠，不是独立样本。"
             right={`${handbookRows.length} / ${stats.total} 个组合`}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -695,7 +726,7 @@ export function KlinePatterns() {
                     <th className="px-2 py-2 text-right font-medium">后半Δ</th>
                     <th className="px-2 py-2 text-right font-medium">历史超额</th>
                     <th className="px-2 py-2 text-right font-medium">t · 轮次正</th>
-                    <th className="px-2 py-2 text-right font-medium">当前态</th>
+                    <th className="px-2 py-2 text-right font-medium">当前态均值</th>
                     <th className="px-2 py-2 text-left font-medium">用法</th>
                   </tr>
                 </thead>
@@ -759,8 +790,8 @@ export function KlinePatterns() {
               <Callout tone="neutral" title="口径与维护">
                 <ul className="space-y-0.5">
                   <li>入场：t 收盘出信号 → t+1 开盘；出场：t+H 收盘；T+1 与开盘涨停买不到剔除；出场日无价记未知。</li>
-                  <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 15bp 往返成本在数值上减 0.15pp。</li>
-                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}，7 个完整生命周期轮次；当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
+                  <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 {costBp(snapshot.cost_rt)} 往返成本在数值上减 {costPp(snapshot.cost_rt)}。</li>
+                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}，毛超额；完整轮次主板 #14–#20（7）、创业板 #16–#20（5）、科创/北交 #19–#20（2），全样本均值另含 #13 残段（2005-01～07）且与近 3 月窗口重叠。当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
                   <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。全样本基线由 <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
                   <li>快照生成于 {snapshot.meta.built_at ?? '—'} · 窗口 {snapshot.window.start} → {snapshot.window.end} · 已成熟 H{horizon} 至 {matured ?? '—'}。</li>
                 </ul>

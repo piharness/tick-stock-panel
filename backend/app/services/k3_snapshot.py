@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import os
+import threading
 import time
 import warnings
 from datetime import date, datetime, timedelta
@@ -40,8 +42,18 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
+SCHEMA_VERSION = 2
+STAMP_TTL_S = 20.0
 
 _CACHE: dict[str, tuple[str, dict]] = {}
+_BUILD_LOCK = threading.Lock()
+_STAMP_LOCK = threading.Lock()
+_STAMP_MEMO: dict[str, tuple[float, str, str]] = {}
+_CODE_PATHS = (
+    Path(__file__).resolve(),
+    Path(__file__).with_name("k3_patterns.py"),
+    Path(ml.__file__).resolve(),
+)
 
 
 class SnapshotUnavailableError(RuntimeError):
@@ -116,19 +128,59 @@ def _file_stamp(p: Path) -> str:
         return "-"
 
 
-def data_stamp(data_dir: str | Path) -> tuple[str, str]:
-    """(stamp, latest_date)。stamp 覆盖：最新分区文件 + 历史基线 + 本模块文件。"""
-    root = Path(data_dir)
-    dates = _partition_dates(root / "kline_daily_enriched")
+def _latest_ready(dates: list[str], root: Path) -> str | None:
+    """最新一个真正有 part.parquet 的分区（允许目录已建、文件尚未写完）。"""
     for d in reversed(dates[-8:]):
         p = root / "kline_daily_enriched" / f"date={d}" / "part.parquet"
         if p.exists():
-            stamp = "|".join([
-                str(root.resolve()), d, _file_stamp(p), _file_stamp(BASELINE_PATH),
-                _file_stamp(Path(__file__).resolve()),
-            ])
-            return stamp, d
-    raise SnapshotUnavailableError("还没有 kline_daily_enriched 日分区：先在「数据」页同步日K（或确认 DATA_DIR）")
+            return d
+    return None
+
+
+def data_stamp(data_dir: str | Path) -> tuple[str, str]:
+    """(stamp, latest_date)。覆盖：完整分区名集合、窗口内 91 个分区文件、基线、
+    主数据、指数历史、特征/状态机/快照代码与 schema 版本。
+
+    挂载盘 stat 约 2ms/次，窗口内 ~95 次 stat 不逐请求做：记忆 STAMP_TTL_S 秒。
+    """
+    root = Path(data_dir)
+    key = str(root.resolve())
+    now = time.time()
+    with _STAMP_LOCK:
+        hit = _STAMP_MEMO.get(key)
+        if hit and now - hit[0] < STAMP_TTL_S:
+            return hit[1], hit[2]
+    dates_all = _partition_dates(root / "kline_daily_enriched")
+    if not dates_all:
+        raise SnapshotUnavailableError("还没有 kline_daily_enriched 日分区：先在「数据」页同步日K（或确认 DATA_DIR）")
+    latest = _latest_ready(dates_all, root)
+    if latest is None:
+        raise SnapshotUnavailableError("最新 enriched 分区缺少 part.parquet：等待写入完成或重新同步日K")
+    dates = [d for d in dates_all if d <= latest]
+    load_dates = dates[-(WINDOW_DAYS + LOAD_EXTRA_DAYS):]
+    parts = [
+        key, latest, f"schema:{SCHEMA_VERSION}",
+        hashlib.blake2b("\n".join(dates).encode(), digest_size=8).hexdigest(),
+    ]
+    for d in load_dates:
+        p = root / "kline_daily_enriched" / f"date={d}" / "part.parquet"
+        parts.append(f"{d}:{_file_stamp(p)}")
+    parts.append(f"baseline:{_file_stamp(BASELINE_PATH)}")
+    parts.append(f"instruments:{_file_stamp(root / 'instruments' / 'instruments.parquet')}")
+    parts.append(f"index:{_file_stamp(root / 'index_history' / '000001.SH.parquet')}")
+    for p in _CODE_PATHS:
+        parts.append(f"code:{p.name}:{_file_stamp(p)}")
+    stamp = hashlib.blake2b("|".join(parts).encode(), digest_size=16).hexdigest()
+    with _STAMP_LOCK:
+        _STAMP_MEMO[key] = (now, stamp, latest)
+    return stamp, latest
+
+
+def clear_cache() -> None:
+    """丢掉内存快照与 stamp 记忆（测试/手动调试用）。"""
+    _CACHE.clear()
+    with _STAMP_LOCK:
+        _STAMP_MEMO.clear()
 
 
 def _lifecycle(hist: pl.DataFrame, dates: list[str], latest: str) -> tuple[dict[str, str], dict]:
@@ -197,10 +249,10 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     if len(dates_all) < 25:
         raise SnapshotUnavailableError(
             f"kline_daily_enriched 分区不足（{len(dates_all)} 个）：先在「数据」页同步日K")
-    latest = dates_all[-1]
-    latest_part = enriched / f"date={latest}" / "part.parquet"
-    if not latest_part.exists():
-        raise SnapshotUnavailableError(f"最新分区缺失：{latest_part}")
+    latest = _latest_ready(dates_all, root)
+    if latest is None:
+        raise SnapshotUnavailableError("最新 enriched 分区缺少 part.parquet：等待写入完成或重新同步日K")
+    dates_all = [d for d in dates_all if d <= latest]
 
     window_dates = dates_all[-window_days:]
     load_start = max(0, len(dates_all) - (window_days + LOAD_EXTRA_DAYS))
@@ -480,36 +532,55 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     }
 
 
+def _read_disk(spath: Path, stamp: str) -> dict | None:
+    if not spath.exists():
+        return None
+    try:
+        snap = json.loads(spath.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    meta = snap.get("meta", {})
+    if meta.get("stamp") != stamp or meta.get("schema_version") != SCHEMA_VERSION:
+        return None
+    return snap
+
+
 def get_snapshot(data_dir: str | Path, force: bool = False) -> dict:
-    """读快照：内存缓存 → 磁盘缓存（stamp 一致）→ 按需重算并落盘。"""
+    """读快照：内存缓存 → 磁盘缓存（stamp 一致）→ 按需重算并落盘（单飞锁）。"""
     root = Path(data_dir)
     stamp, _ = data_stamp(root)
     key = str(root.resolve())
+    spath = root / "user_data" / SNAPSHOT_NAME
     if not force:
         hit = _CACHE.get(key)
         if hit and hit[0] == stamp:
             return hit[1]
-    spath = root / "user_data" / SNAPSHOT_NAME
-    if not force and spath.exists():
-        try:
-            snap = json.loads(spath.read_text(encoding="utf-8"))
-            if snap.get("meta", {}).get("stamp") == stamp:
+        snap = _read_disk(spath, stamp)
+        if snap is not None:
+            _CACHE[key] = (stamp, snap)
+            return snap
+    with _BUILD_LOCK:
+        if not force:
+            hit = _CACHE.get(key)
+            if hit and hit[0] == stamp:
+                return hit[1]
+            snap = _read_disk(spath, stamp)
+            if snap is not None:
                 _CACHE[key] = (stamp, snap)
                 return snap
-        except (OSError, json.JSONDecodeError):
+        snap = build_snapshot(root)
+        snap["meta"]["stamp"] = stamp
+        snap["meta"]["schema_version"] = SCHEMA_VERSION
+        snap["meta"]["built_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            spath.parent.mkdir(parents=True, exist_ok=True)
+            tmp = spath.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(snap, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, spath)
+        except OSError:
             pass
-    snap = build_snapshot(root)
-    snap["meta"]["stamp"] = stamp
-    snap["meta"]["built_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        spath.parent.mkdir(parents=True, exist_ok=True)
-        tmp = spath.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(snap, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, spath)
-    except OSError:
-        pass
-    _CACHE[key] = (stamp, snap)
-    return snap
+        _CACHE[key] = (stamp, snap)
+        return snap
 
 
 def refresh_snapshot(data_dir: str | Path) -> dict:

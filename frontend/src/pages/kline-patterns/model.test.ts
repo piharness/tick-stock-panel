@@ -3,6 +3,8 @@ import type { K3Cell, K3Pattern, K3Snapshot } from '@/lib/api'
 import {
   allRows,
   buildingLists,
+  costBp,
+  costPp,
   filterRows,
   fmtExc,
   latestSignalOf,
@@ -86,12 +88,15 @@ describe('kline-patterns model', () => {
     expect(latestSignalOf(snap, 'x', 1)).toBeNull()
   })
 
-  it('格式与颜色语义：空值 —，正负走 bull/bear', () => {
+  it('格式与颜色语义：空值 —，正负走 bull/bear，成本从 cost_rt 派生', () => {
     expect(fmtExc(null)).toBe('—')
     expect(fmtExc(0.00123)).toBe('+0.12%')
     expect(fmtExc(-0.009)).toBe('-0.90%')
     expect(toneOf(0.1)).toBe('text-bull')
     expect(toneOf(-0.1)).toBe('text-bear')
     expect(toneOf(null)).toBe('text-muted')
+    expect(costBp(0.0015)).toBe('15bp')
+    expect(costPp(0.0015)).toBe('0.15pp')
+    expect(costBp(0.002)).toBe('20bp')
   })
 })

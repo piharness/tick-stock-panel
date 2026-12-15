@@ -4978,6 +4978,7 @@ export interface K3Snapshot {
     elapsed_s: number
     built_at?: string
     stamp?: string
+    schema_version?: number
   }
 }
 

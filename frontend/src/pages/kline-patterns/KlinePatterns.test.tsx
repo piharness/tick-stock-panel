@@ -67,6 +67,16 @@ function snapshot(): K3Snapshot {
         wm: [-0.002, -0.003, null, -0.006], wn: [1, 2, 0, 2], recent_small: true, usage: 'avoid',
         baseline: { n: 900, days: 500, mean: -0.002, median: 0, t: -1.0, pos_cycles: 3, n_cycles: 5, state_mean: -0.002, state_days: 200, history_small: false },
       }),
+      pattern('big_buy', '大样本买点', 'grammar', {
+        n: 120, days: 40, stocks: 90, mean: 0.012, median: 0.009, t: 2.1, half1: 0.008, half2: 0.016, delta: 0.008,
+        wm: [0.008, 0.01, null, 0.016], wn: [30, 40, 0, 50], recent_small: false, usage: 'buy',
+        baseline: { n: 50000, days: 4000, mean: 0.004, median: 0.002, t: 2.2, pos_cycles: 6, n_cycles: 7, state_mean: 0.006, state_days: 800, history_small: false },
+      }),
+      pattern('big_avoid', '大样本回避', 'classic', {
+        n: 80, days: 35, stocks: 70, mean: -0.011, median: -0.008, t: -1.9, half1: -0.006, half2: -0.015, delta: -0.009,
+        wm: [-0.006, -0.008, null, -0.015], wn: [20, 25, 0, 35], recent_small: false, usage: 'avoid',
+        baseline: { n: 30000, days: 3000, mean: -0.005, median: -0.003, t: -4.0, pos_cycles: 1, n_cycles: 7, state_mean: -0.004, state_days: 700, history_small: false },
+      }),
     ],
     latest_signals: {
       red_three_soldiers: { '0': { count: 2, examples: [{ symbol: '000001.SZ', name: '主板样例' }, { symbol: '000002.SZ', name: '主板对照' }] } },
@@ -136,4 +146,23 @@ it('切到形态手册：经典定义与全样本底牌都在', async () => {
   expect(host.textContent).toContain('18 个经典组合的定义')
   expect(host.textContent).toContain('红三兵')
   expect(host.textContent).toContain('口径与维护')
+})
+
+it('从买点/手册点大样本组合：跳到趋势并真正定位到该组合', async () => {
+  await render()
+  clickText('买点与风控')
+  const buyBtn = Array.from(host.querySelectorAll('button'))
+    .find(b => b.textContent?.includes('大样本买点'))
+  expect(buyBtn).toBeTruthy()
+  act(() => { buyBtn!.click() })
+  expect(host.textContent).not.toContain('当前筛选下没有形态')
+  expect(host.textContent).toContain('大样本买点 · 主板 · H5')
+  expect(host.textContent).toContain('周度超额')
+
+  clickText('形态手册')
+  const handBtn = Array.from(host.querySelectorAll('tr'))
+    .find(tr => tr.textContent?.includes('大样本回避'))
+  expect(handBtn).toBeTruthy()
+  act(() => { (handBtn as HTMLElement).click() })
+  expect(host.textContent).toContain('大样本回避 · 主板 · H5')
 })

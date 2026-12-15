@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -260,3 +263,71 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
     assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
     assert snap["latest_signals"]  # 至少一个形态在最新日有信号
+
+
+def test_data_stamp_tracks_window_data_and_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    dates = _write_fixture(tmp_path)
+    dep = tmp_path / "dep.py"
+    dep.write_text("v1", encoding="utf-8")
+    base = tmp_path / "baseline.json"
+    base.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ks, "BASELINE_PATH", base)
+    monkeypatch.setattr(ks, "_CODE_PATHS", (dep,))
+    ks.clear_cache()
+
+    stamp1, latest1 = ks.data_stamp(tmp_path)
+    assert latest1 == dates[-1].isoformat()
+
+    # 窗口中部旧分区被回补/覆写 → 必须失效（不是只看最新分区）
+    mid = tmp_path / "kline_daily_enriched" / f"date={dates[2].isoformat()}" / "part.parquet"
+    st = mid.stat()
+    os.utime(mid, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    ks.clear_cache()
+    stamp2, _ = ks.data_stamp(tmp_path)
+    assert stamp2 != stamp1
+
+    # 基线 / 特征代码变化 → 必须失效
+    base.write_text('{"v":2}', encoding="utf-8")
+    ks.clear_cache()
+    stamp3, _ = ks.data_stamp(tmp_path)
+    assert stamp3 != stamp2
+
+    dep.write_text("v2", encoding="utf-8")
+    ks.clear_cache()
+    stamp4, _ = ks.data_stamp(tmp_path)
+    assert stamp4 != stamp3
+
+    # 最新目录已建但 part.parquet 未写完：退回最近完整日，不提升 as_of
+    ghost = tmp_path / "kline_daily_enriched" / "date=2030-01-01"
+    ghost.mkdir(parents=True)
+    ks.clear_cache()
+    _, latest2 = ks.data_stamp(tmp_path)
+    assert latest2 == dates[-1].isoformat()
+
+
+def test_get_snapshot_single_flight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ks.clear_cache()
+    calls = {"n": 0}
+
+    def fake_build(root, window_days=63):
+        calls["n"] += 1
+        time.sleep(0.08)
+        return {"as_of": "2026-12-14", "meta": {"elapsed_s": 0.0}}
+
+    monkeypatch.setattr(ks, "data_stamp", lambda root: ("stamp-sf", "2026-12-14"))
+    monkeypatch.setattr(ks, "build_snapshot", fake_build)
+    barrier = threading.Barrier(4)
+    out: list[dict] = []
+
+    def worker():
+        barrier.wait()
+        out.append(ks.get_snapshot(tmp_path))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(out) == 4
+    assert calls["n"] == 1
+    assert all(x["meta"]["schema_version"] == ks.SCHEMA_VERSION for x in out)

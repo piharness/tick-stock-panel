@@ -17,22 +17,22 @@ export const USAGE_META: Record<K3Usage, {
   buy: {
     label: '买点观察',
     tone: 'accent',
-    hint: '近 3 月 ≥3 次、超额为正且后半段未转负；历史全样本或当前状态均值不反对。仍需前向确认。',
+    hint: '近 3 月 n≥3、日均超额为正且后半段未转负；历史全样本或当前状态均值为正。不限 1–30 次小样本，仍需前向确认。',
   },
   turn: {
     label: '转折观察',
     tone: 'warn',
-    hint: '历史全样本显著为负（t≤−2），但近 3 月小样本转正且后半段未转负——小样本转折，待前向确认。',
+    hint: '历史显著为负（t≤−2）但近 3 月转为正——与历史负向持续性相反，只作异动观察，不当作正向建筑块。',
   },
   avoid: {
     label: '风险回避',
     tone: 'danger',
-    hint: '近 3 月为负且历史/近期统计支持回避，或历史显著为负且近 3 月无反向证据。',
+    hint: '近 3 月为负且历史（t≤−2）或近期（n≥8、t≤−1.5）支持回避，或历史显著负且近 3 月无正向证据（含无信号）。',
   },
   watch: {
     label: '只观察',
     tone: 'neutral',
-    hint: '样本不足、证据混合或历史无正向背景；只记录，不构成买点。',
+    hint: '样本不足、证据混合、历史无正向背景或基线缺失；只记录，不构成买点。',
   },
 }
 
@@ -159,6 +159,17 @@ export function fmtExc(v: number | null | undefined, digits = 2): string {
 export function fmtNum(v: number | null | undefined, digits = 1): string {
   if (v == null || Number.isNaN(v)) return '—'
   return v.toFixed(digits)
+}
+
+/** 往返成本展示统一从 snapshot.cost_rt 派生，避免前后端两套数字。 */
+export function costBp(costRt: number): string {
+  const bp = costRt * 10000
+  const text = Number.isInteger(bp) ? bp.toFixed(0) : bp.toFixed(1)
+  return `${text}bp`
+}
+
+export function costPp(costRt: number): string {
+  return `${(costRt * 100).toFixed(2)}pp`
 }
 
 export function fmtSigned(v: number | null | undefined, digits = 2): string {

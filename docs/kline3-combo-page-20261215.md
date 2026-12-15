@@ -14,7 +14,7 @@
 
 为什么不用 cron/reconciler：近 3 个月只需要最近 ~90 个 enriched 分区（约 50 万股日），按需计算 1 秒级；加了定时任务只会把同一份结果再算一遍。历史全样本 5,330 日 × 5,883 只才需要 ~70 秒，是低频研究资产，落在静态基线与手动口子。
 
-stamp 覆盖：`DATA_DIR` 路径、最新分区日期与 `part.parquet` 的 `(mtime_ns, size)`、基线文件、`k3_snapshot.py` 自身；任一变化触发重算。手动口子：
+stamp 覆盖：`DATA_DIR` 路径、完整分区名集合、窗口内 91 个分区文件 `(mtime_ns, size)`、基线文件、`instruments.parquet`、`index_history/000001.SH.parquet`、代码依赖（`k3_snapshot.py`、`k3_patterns.py`、`market_lifecycle.py`）与 `SCHEMA_VERSION`；任一变化触发重算（stamp 计算记忆 20 秒，避免逐请求 stat 91 个文件）。冷缓存/并发请求由进程内单飞锁串行，避免重复构建与同 PID 临时文件冲突；旧 schema 磁盘快照直接拒绝。手动口子：
 ```bash
 # 强制重建近 3 个月快照（页面右上「重建快照」等价）
 PYTHONPATH=backend backend/.venv/Scripts/python.exe -m app.services.k3_snapshot --data-dir data
@@ -31,10 +31,17 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 
 ### 分层规则（`k3_snapshot._classify`）
 
-- `buy` 买点观察：近 3 月 n≥3、日均超额 >0 且 `half2 > 0`（或后半段缺失），且 `full_mean > 0` 或当前状态历史均值 `state_mean > 0`；
-- `turn` 转折观察：历史显著负（`full_mean<0 & full_t≤−2`）但近 3 月小样本转正；
-- `avoid` 风险回避：近 3 月为负且（历史显著负且后半段未正，或近期 n≥8、t≤−1.5），或历史显著负且近 3 月无反向证据；
-- 其余 `watch` 只观察。**只做筛选，不是收益承诺；小样本需前向确认。**
+- `buy` 买点观察：近 3 月 `n≥3`、日均超额 `>0` 且 `half2 > 0`（或后半段缺失），且 `full_mean > 0` 或当前状态历史均值 `state_mean > 0`。**未要求统计显著、不要求 `days≥2`、不限 1–30 次小样本**；页面在卡片/表内同时显示 n、事件日、轮次正与状态均值，避免只看单一标签。
+- `turn` 转折观察：历史显著负（`full_mean<0 & full_t≤−2`）但近 3 月转正；与历史负向持续性相反，页面明确标注为逆势异动观察，不并入正向建筑块。
+- `avoid` 风险回避：近 3 月为负且（历史显著负或近期 `n≥8、t≤−1.5`），或历史显著负且近 3 月无正向证据（含 `n=0`）。
+- 其余 `watch` 只观察；基线缺失也返回 `watch`（不会冒充无证据）。**只做筛选，不是收益承诺；小样本需前向确认。**
+
+### 页面边界（P0/P1 修复后）
+
+- 从「买点与风控」「形态手册」点击组合跳转趋势页时，清除搜索并把范围放宽到包含目标组合，避免 `activeRow` 回退到第一行。
+- 趋势页顶部统计随范围/搜索变化（筛选结果/正向建筑块/风险回避）；小样本仅指 `n≤30`，其余标 n 与事件日。
+- 往返成本从 `snapshot.cost_rt` 派生展示（`15bp` / `0.15pp` 不再在前端写死）。
+- 历史覆盖按板块如实标注：主板 7 个完整轮次、创业板 5 轮、科创/北交 2 轮；全样本均值含 #13 残段，且基线与近 3 月窗口截至同一 `as_of`、存在重叠（页面明示非独立样本）。
 
 ## 3 测试
 
