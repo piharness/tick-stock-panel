@@ -1,18 +1,22 @@
 """导出页面用的全样本历史基线（一次性/手动维护口子）。
 
-读 `data/.scratch/k3/results_long.parquet`（全量回测产物），压成
-`backend/app/services/k3_baseline.json`：
+读 `data/.scratch/k3/results_long_baseline.parquet`（**去重叠**：截至最近 3 月窗口前一日），
+压成 `backend/app/services/k3_baseline.json`：
   patterns[code].boards[board].horizons[horizon] = {
-      n, days, mean, median, t, pos_cycles, n_cycles, states{state:[mean,days,n]}
+      n, days, mean, median, t, pos_cycles, n_cycles, states{state:[mean,days,n,t]}
   }
-它是慢变量（2005-01～2026-12 的 7 个完整生命周期轮次），不需要每天重算；
-近期 3 个月趋势由后端 `k3_snapshot.py` 按数据日按需算。
+它是慢变量，不需要每天重算；近 3 个月趋势由后端 `k3_snapshot.py` 按数据日按需算。
+基线 as_of 必须早于快照 window.start（快照会拒绝重叠基线）。
 
-用法（先跑过 _k3_lifecycle_batch.py）：
+用法（先生成去重叠回测产物）：
+  K3_EXCLUDE_WINDOW_DAYS=63 K3_OUT=results_long_baseline.parquet \\
+    K3_META_OUT=run_meta_baseline.json \\
+    backend/.venv/Scripts/python.exe analysis/_k3_lifecycle_batch.py
   backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 """
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -20,9 +24,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "data" / ".scratch" / "k3" / "results_long.parquet"
+SCRATCH = ROOT / "data" / ".scratch" / "k3"
+SRC = SCRATCH / "results_long_baseline.parquet"
+META = SCRATCH / "run_meta_baseline.json"
 OUT = ROOT / "backend" / "app" / "services" / "k3_baseline.json"
-BOARDS = ("0", "1", "2", "3")
 HORIZONS = (3, 5, 10, 20)
 
 
@@ -34,9 +39,16 @@ def _r(v, d=6):
 
 
 def main() -> None:
-    df = pl.read_parquet(SRC)
-    meta = json.loads((ROOT / "data" / ".scratch" / "k3" / "run_meta.json")
-                      .read_text(encoding="utf-8"))
+    ap = argparse.ArgumentParser(description="导出去重叠的历史基线 k3_baseline.json")
+    ap.add_argument("--src", default=str(SRC))
+    ap.add_argument("--meta", default=str(META))
+    ap.add_argument("--out", default=str(OUT))
+    args = ap.parse_args()
+    src, meta_path, out_path = Path(args.src), Path(args.meta), Path(args.out)
+    if not src.exists():
+        raise SystemExit(f"缺少去重叠回测产物 {src}；先按文档运行 K3_EXCLUDE_WINDOW_DAYS=63 的 _k3_lifecycle_batch.py")
+    df = pl.read_parquet(src)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     patterns: dict[str, dict] = {}
     codes = (df.filter(pl.col("level") == "board")
              .select(["code", "family", "cn"]).unique().sort("code").to_dicts())
@@ -73,16 +85,18 @@ def main() -> None:
         boards.setdefault(str(b), {"horizons": {}})["horizons"][str(h)] = rec
 
     out = {
-        "version": 2,
+        "version": 3,
         "as_of": meta.get("as_of"),
+        "cutoff": meta.get("as_of"),
         "start": meta.get("start"),
         "cost_rt": 0.0015,
         "complete_cycles": [14, 15, 16, 17, 18, 19, 20],
-        "note": "全样本历史基线（2005-01-04~as_of）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]",
+        "note": "去重叠历史基线：截至 as_of（近 3 月窗口前一日）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]",
         "patterns": patterns,
     }
-    OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"patterns={len(patterns)} -> {OUT} ({OUT.stat().st_size/1024:.0f} KB), as_of={out['as_of']}")
+    out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"patterns={len(patterns)} -> {out_path} ({out_path.stat().st_size/1024:.0f} KB), "
+          f"as_of={out['as_of']} (cutoff)")
 
 
 if __name__ == "__main__":

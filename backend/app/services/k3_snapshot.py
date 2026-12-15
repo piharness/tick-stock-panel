@@ -42,7 +42,7 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 STAMP_TTL_S = 20.0
 
 # 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
@@ -428,7 +428,12 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     matured = {str(h): load_dates[T - 1 - h] if T - 1 - h >= 0 else None for h in HORIZONS}
 
     baseline = _read_baseline()
-    base_patterns = baseline.get("patterns", {})
+    base_as_of = baseline.get("as_of")
+    base_cutoff = baseline.get("cutoff") or base_as_of
+    window_start = window_dates[0]
+    # 基线必须严格早于窗口起点：重叠基线把近 3 月事件算进“历史”，宁可不用也不混算
+    baseline_overlap = bool(base_cutoff and base_cutoff >= window_start)
+    base_patterns = {} if baseline_overlap else baseline.get("patterns", {})
     patterns_out: list[dict] = []
     latest_signals: dict[str, dict] = {}
 
@@ -566,7 +571,9 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
             "hist_neg_t": HIST_NEG_T, "recent_neg_t": RECENT_NEG_T,
             "strong_neg_n": MIN_STRONG_NEG_N, "strong_neg_days": MIN_STRONG_NEG_DAYS,
         },
-        "baseline_as_of": baseline.get("as_of"),
+        "baseline_as_of": base_as_of,
+        "baseline_cutoff": base_cutoff,
+        "baseline_aligned": bool(base_patterns) and not baseline_overlap,
         "patterns": patterns_out,
         "latest_signals": latest_signals,
         "meta": {

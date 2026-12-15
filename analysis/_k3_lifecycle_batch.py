@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -151,15 +152,31 @@ def agg_level(gid: np.ndarray, n_groups: int, t_ev: np.ndarray, s_ev: np.ndarray
 def main() -> None:
     t0 = time.time()
     meta = json.loads((SCRATCH / "meta.json").read_text(encoding="utf-8"))
-    dates: list[str] = meta["dates"]
+    dates: list[str] = list(meta["dates"])
     symbols: list[str] = meta["symbols"]
-    T, S = len(dates), len(symbols)
-    bid = np.array(meta["boards"], dtype=np.int8)
     ret = np.load(SCRATCH / "panel_ret.npy")
     amt = np.load(SCRATCH / "panel_amt.npy")
     oc = np.load(SCRATCH / "panel_oc.npy")
     hc = np.load(SCRATCH / "panel_hc.npy")
     lc = np.load(SCRATCH / "panel_lc.npy")
+    # 可选截断：导出「不含近 3 月窗口」的历史基线
+    #   K3_EXCLUDE_WINDOW_DAYS=63 → 自动截到最近 63 个交易日之前（窗口前一日）
+    #   或显式 K3_AS_OF=YYYY-MM-DD
+    excl_days = int(os.environ.get("K3_EXCLUDE_WINDOW_DAYS", "0"))
+    cutoff = os.environ.get("K3_AS_OF")
+    if excl_days and not cutoff:
+        if len(dates) <= excl_days + 60:
+            raise SystemExit(f"K3_EXCLUDE_WINDOW_DAYS={excl_days} 截断后不足 60 个交易日")
+        cutoff = dates[-(excl_days + 1)]
+    if cutoff:
+        keep_n = sum(1 for d in dates if d <= cutoff)
+        if keep_n < 60:
+            raise SystemExit(f"K3_AS_OF={cutoff} 截断后不足 60 个交易日")
+        dates = dates[:keep_n]
+        ret, amt, oc, hc, lc = ret[:keep_n], amt[:keep_n], oc[:keep_n], hc[:keep_n], lc[:keep_n]
+        print(f"截断至 {dates[-1]}（{keep_n} 个交易日），用于基线去重叠")
+    T, S = len(dates), len(symbols)
+    bid = np.array(meta["boards"], dtype=np.int8)
     print(f"panel {T} x {S}, 加载 {time.time()-t0:.1f}s")
 
     # 上市满 250 交易日（按 1990 起全交易日历 + instruments.listing_date）
@@ -289,8 +306,9 @@ def main() -> None:
     rows: list[tuple] = []
     pat_counts: dict[str, dict] = {}
     n_patterns = 0
-    max_patterns = int(__import__("os").environ.get("K3_MAX_PATTERNS", "0"))
-    out_name = __import__("os").environ.get("K3_OUT", "results_long.parquet")
+    max_patterns = int(os.environ.get("K3_MAX_PATTERNS", "0"))
+    out_name = os.environ.get("K3_OUT", "results_long.parquet")
+    meta_name = os.environ.get("K3_META_OUT", "run_meta.json")
     for family, code, cn, mask in iter_patterns(feat):
         if max_patterns and n_patterns >= max_patterns:
             break
@@ -380,7 +398,7 @@ def main() -> None:
         "pattern_counts": pat_counts,
         "note": "mean_exc=事件日等权组合日超额的均值（先按日等权，再对事件日均值）；基准=同板块同规则可交易池等权、留一法；t_day=日均值/(日序列std/√事件日数)",
     }
-    (SCRATCH / "run_meta.json").write_text(json.dumps(meta_out, ensure_ascii=False, indent=1), encoding="utf-8")
+    (SCRATCH / meta_name).write_text(json.dumps(meta_out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"完成：{n_patterns} 组合，{len(rows):,} 行，耗时 {time.time()-t0:.0f}s")
 
 

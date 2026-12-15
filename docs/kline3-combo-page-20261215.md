@@ -8,7 +8,7 @@
 | 层 | 内容 | 更新方式 |
 |---|---|---|
 | 形态定义/特征 | `backend/app/services/k3_patterns.py` | 唯一实现；`analysis/_k3_patterns.py` 只是转出 |
-| 历史全样本基线 | `backend/app/services/k3_baseline.json`（676KB，v2 含状态 t） | **慢变量**，手动跑 `analysis/_k3_export_baseline.py`（依赖 `_k3_lifecycle_batch.py` 的 `results_long.parquet`） |
+| 历史全样本基线 | `backend/app/services/k3_baseline.json`（675KB，v3 去重叠、含状态 t） | **慢变量**，手动：`K3_EXCLUDE_WINDOW_DAYS=63 K3_OUT=results_long_baseline.parquet K3_META_OUT=run_meta_baseline.json analysis/_k3_lifecycle_batch.py` → `analysis/_k3_export_baseline.py` |
 | 近 3 个月趋势快照 | `data/user_data/k3_patterns_snapshot.json`（约 1.3MB） | **快变量**：首次请求/数据日（最新 enriched 分区）变化时按需计算（实测 ~1.2s）；`POST /api/kline-patterns/refresh` 强制重建；进程内存 + 磁盘按 stamp 缓存 |
 | 页面 | `/kline-patterns`「形态组合」 | 只读 `/api/kline-patterns`，不在前端重算 |
 
@@ -18,8 +18,12 @@ stamp 覆盖：`DATA_DIR` 路径、完整分区名集合、窗口内 91 个分�
 ```bash
 # 强制重建近 3 个月快照（页面右上「重建快照」等价）
 PYTHONPATH=backend backend/.venv/Scripts/python.exe -m app.services.k3_snapshot --data-dir data
-# 全量研究重跑后刷新历史基线
+# 全样本研究重跑（含全窗口，不影响页面基线）
 backend/.venv/Scripts/python.exe analysis/_k3_lifecycle_batch.py
+# 去重叠基线（截至当前近3月窗口前一日；窗口滚动后重跑这两步）
+K3_EXCLUDE_WINDOW_DAYS=63 K3_OUT=results_long_baseline.parquet \
+  K3_META_OUT=run_meta_baseline.json \
+  backend/.venv/Scripts/python.exe analysis/_k3_lifecycle_batch.py
 backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 ```
 
@@ -44,11 +48,11 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 - 从「买点与风控」「形态手册」点击组合跳转趋势页时，清除搜索并把范围放宽到包含目标组合，避免 `activeRow` 回退到第一行。
 - 趋势页顶部统计随范围/搜索变化（筛选结果/正向建筑块/风险回避）；小样本仅指 `n≤30`，其余标 n 与事件日。
 - 往返成本从 `snapshot.cost_rt` 派生展示（`15bp` / `0.15pp` 不再在前端写死）。
-- 历史覆盖按板块如实标注：主板 7 个完整轮次、创业板 5 轮、科创/北交 2 轮；全样本均值含 #13 残段，且基线与近 3 月窗口截至同一 `as_of`、存在重叠（页面明示非独立样本）。
+- 历史覆盖按板块如实标注：主板 7 个完整轮次、创业板 5 轮、科创/北交 2 轮；全样本均值含 #13 残段。**历史基线已去重叠**：截至近 3 月窗口前一日（当前 `as_of=2026-09-08`，窗口自 `2026-09-09` 起），快照拒绝 `baseline.cutoff >= window.start` 的重叠基线（置 `baseline_aligned=false` 且不回填 baseline，全部降为 watch），页面 meta 显示基线截止日；基线为慢变量，窗口前进后需按文档手动重导。
 
 ## 3 测试
 
-- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、`_classify` 门槛（独立日/显著性/轮次/状态 t/半段缺失/缺失基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
+- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、`_classify` 门槛（独立日/显著性/轮次/状态 t/半段缺失/缺失基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、重叠基线拒绝、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
 - `frontend/src/pages/kline-patterns/model.test.ts`：范围/家族/搜索过滤、空值沉底排序、建筑块排序、板块/持有期取格子与格式语义。
 - `frontend/src/lib/navOrder.test.ts`：`/kline-patterns` 插入 `/lifecycle` 之后，25 个默认导航路径。
 

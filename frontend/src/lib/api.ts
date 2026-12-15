@@ -4971,6 +4971,8 @@ export interface K3Snapshot {
   states: Array<{ key: string; label: string }>
   cost_rt: number
   baseline_as_of: string | null
+  baseline_cutoff?: string | null
+  baseline_aligned?: boolean
   patterns: K3Pattern[]
   latest_signals: Record<string, Record<string, K3LatestSignal>>
   meta: {

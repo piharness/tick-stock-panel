@@ -272,14 +272,19 @@ def _write_fixture(root: Path, last_state_prices: list[float] | None = None):
 def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     dates = _write_fixture(tmp_path)
     monkeypatch.setattr(ks, "BASELINE_PATH", tmp_path / "baseline.json")
-    (tmp_path / "baseline.json").write_text(json.dumps({
-        "version": 2, "as_of": dates[-1].isoformat(), "patterns": {
-            "red_three_soldiers": {"boards": {"0": {"horizons": {"3": {
-                "n": 42000, "days": 4000, "mean": -0.009, "median": -0.006, "t": -13.0,
-                "pos_cycles": 0, "n_cycles": 7,
-                "states": {"top_forming": [0.004, 800, 9000, 2.0]},
-            }}}}},
-        }}, ensure_ascii=False), encoding="utf-8")
+    cell_base = {
+        "n": 42000, "days": 4000, "mean": -0.009, "median": -0.006, "t": -13.0,
+        "pos_cycles": 0, "n_cycles": 7, "states": {"top_forming": [0.004, 800, 9000, 2.0]},
+    }
+
+    def _base_doc(cutoff: str) -> str:
+        return json.dumps({
+            "version": 3, "as_of": cutoff, "cutoff": cutoff,
+            "patterns": {"red_three_soldiers": {"boards": {"0": {"horizons": {"3": cell_base}}}},
+            },
+        }, ensure_ascii=False)
+
+    (tmp_path / "baseline.json").write_text(_base_doc(dates[-6].isoformat()), encoding="utf-8")
     snap = ks.build_snapshot(tmp_path, window_days=5)
     assert snap["as_of"] == dates[-1].isoformat()
     assert snap["window"]["trading_days"] == 5
@@ -290,9 +295,17 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert b0h3["n"] >= 1 and b0h3["baseline"]["n"] == 42000
     assert b0h3["baseline"]["state_t"] == 2.0
     assert snap["classify_rules"]["min_recent_days"] == ks.MIN_RECENT_DAYS
+    assert snap["baseline_aligned"] is True and snap["baseline_cutoff"] == dates[-6].isoformat()
     assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
     assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
     assert snap["latest_signals"]  # 至少一个形态在最新日有信号
+
+    # 重叠基线（as_of >= 窗口起点）必须被拒绝，不把近期事件当历史
+    (tmp_path / "baseline.json").write_text(_base_doc(dates[-1].isoformat()), encoding="utf-8")
+    snap_ov = ks.build_snapshot(tmp_path, window_days=5)
+    assert snap_ov["baseline_aligned"] is False
+    p_ov = next(x for x in snap_ov["patterns"] if x["code"] == "red_three_soldiers")
+    assert p_ov["boards"]["0"]["horizons"]["3"]["baseline"] is None
 
 
 def test_data_stamp_tracks_window_data_and_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

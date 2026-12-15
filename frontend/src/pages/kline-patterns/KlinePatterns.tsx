@@ -500,7 +500,10 @@ export function KlinePatterns() {
           {snapshot.baseline_as_of && (
             <>
               <span aria-hidden className="text-border">·</span>
-              <span className="font-mono tabular-nums">历史基线 {snapshot.baseline_as_of}</span>
+              <span className="font-mono tabular-nums">
+                历史基线 {snapshot.baseline_as_of}
+                {snapshot.baseline_aligned === false ? '（重叠/需重建）' : '（截窗口前）'}
+              </span>
             </>
           )}
         </>
@@ -705,7 +708,7 @@ export function KlinePatterns() {
           <SectionHeading
             no="02"
             title="形态手册与全样本底牌"
-            lead="151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史全样本为 2005-01 起毛超额（完整轮次：主板 7、创业板 5、科创/北交 2，并含 #13 残段）；历史基线与近 3 月窗口截至同一 as_of、包含重叠，不是独立样本。"
+            lead={`151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史基线截至 ${snapshot.baseline_as_of ?? '—'}（窗口前一日，已去重叠），近 3 月窗口 ${snapshot.window.start} → ${snapshot.window.end}；完整轮次主板 7、创业板 5、科创/北交 2，并含 #13 残段。`}
             right={`${handbookRows.length} / ${stats.total} 个组合`}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -800,7 +803,7 @@ export function KlinePatterns() {
                 <ul className="space-y-0.5">
                   <li>入场：t 收盘出信号 → t+1 开盘；出场：t+H 收盘；T+1 与开盘涨停买不到剔除；出场日无价记未知。</li>
                   <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 {costBp(snapshot.cost_rt)} 往返成本在数值上减 {costPp(snapshot.cost_rt)}。</li>
-                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}，毛超额；完整轮次主板 #14–#20（7）、创业板 #16–#20（5）、科创/北交 #19–#20（2），全样本均值另含 #13 残段（2005-01～07）且与近 3 月窗口重叠。当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
+                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次主板 #14–#20（7）、创业板 #16–#20（5）、科创/北交 #19–#20（2），全样本均值另含 #13 残段（2005-01～07）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
                   <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。全样本基线由 <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
                   <li>快照生成于 {snapshot.meta.built_at ?? '—'} · 窗口 {snapshot.window.start} → {snapshot.window.end} · 已成熟 H{horizon} 至 {matured ?? '—'}。</li>
                 </ul>

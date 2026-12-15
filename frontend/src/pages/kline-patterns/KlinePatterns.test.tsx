@@ -46,7 +46,7 @@ function snapshot(): K3Snapshot {
     boards: [{ id: 0, name: '主板' }, { id: 1, name: '创业板' }, { id: 2, name: '科创板' }, { id: 3, name: '北交所' }],
     lifecycle: { symbol: '000001.SH', name: '上证指数', cycle: 20, state: 'top_forming', state_cn: '顶部形成', threshold: 0.25 },
     states: [{ key: 'top_forming', label: '顶部形成' }],
-    cost_rt: 0.0015, baseline_as_of: '2026-11-27',
+    cost_rt: 0.0015, baseline_as_of: '2026-09-30', baseline_cutoff: '2026-09-30', baseline_aligned: true,
     patterns: [
       pattern('g_143', '小阳-大阴-小阴', 'grammar', {
         n: 8, days: 6, stocks: 7, mean: 0.003, median: 0.002, t: 1.8, half1: 0.001, half2: 0.005, delta: 0.004,
