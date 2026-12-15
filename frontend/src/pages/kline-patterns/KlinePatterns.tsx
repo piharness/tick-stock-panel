@@ -124,7 +124,11 @@ function DetailPanel({
     { label: '近 3 月中位', value: fmtExc(cell.median), tone: toneOf(cell.median) },
     { label: '后半段 Δ', value: fmtExc(cell.delta), tone: toneOf(cell.delta) },
     { label: '历史全样本', value: b ? fmtExc(b.mean) : '—', tone: b ? toneOf(b.mean) : 'text-muted' },
-    { label: '当前状态均值', value: b ? fmtExc(b.state_mean) : '—', tone: b ? toneOf(b.state_mean) : 'text-muted' },
+    {
+      label: '当前状态均值',
+      value: b ? `${fmtExc(b.state_mean)}${b.state_t != null ? ` (t ${fmtNum(b.state_t)})` : ''}` : '—',
+      tone: b ? toneOf(b.state_mean) : 'text-muted',
+    },
   ]
   return (
     <Panel
@@ -167,6 +171,7 @@ function DetailPanel({
             <span>t={fmtNum(b.t)}</span>
             <span>轮次正 {b.pos_cycles}/{b.n_cycles}</span>
             <span>当前态事件日 {b.state_days}</span>
+            {b.state_t != null && <span>状态 t {fmtNum(b.state_t)}</span>}
           </>
         )}
         <span>近3月小样本 {cell.recent_small ? '是' : '否'}（n≤30）</span>
@@ -211,7 +216,10 @@ function BuildingItem({
         <span className="text-muted">· Δ <span className={toneOf(cell.delta)}>{fmtExc(cell.delta)}</span></span>
         <span className="text-muted">· 历史 {b ? fmtExc(b.mean) : '—'} {b ? `(t ${fmtNum(b.t)})` : ''}</span>
         {b && (
-          <span className="text-muted">· 轮 {b.pos_cycles}/{b.n_cycles} · 状态 {fmtExc(b.state_mean)}</span>
+          <span className="text-muted">
+            · 轮 {b.pos_cycles}/{b.n_cycles} · 状态 {fmtExc(b.state_mean)}
+            {b.state_t != null ? ` (t ${fmtNum(b.state_t)})` : ''}
+          </span>
         )}
       </div>
       {latest && latest.count > 0 && (
@@ -244,7 +252,7 @@ function BuildingView({
       <StatStrip
         divider
         items={[
-          { label: '买点观察', value: lists.buy.length, sub: '历史背景不反对 · 近3月 n≥3 转正' },
+          { label: '买点观察', value: lists.buy.length, sub: '显著正向背景 · 近3月 n≥3 转正' },
           { label: '转折观察', value: lists.turn.length, sub: '历史显著负 · 近3月转正（逆势，待验证）' },
           { label: '风险回避', value: lists.avoid.length, sub: '近3月为负或有历史负向支持', tone: lists.avoid.length ? 'danger' : 'neutral' },
           {
@@ -255,10 +263,10 @@ function BuildingView({
       />
 
       <Callout tone="neutral" title="分层规则（后端 k3_snapshot._classify 统一计算，页面不重算）">
-        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、日均超额 &gt;0 且后半段未转负（或后半段无数据），且历史全样本均值 &gt;0 或当前状态均值 &gt;0——两者均未要求统计显著，也不限 1–30 次小样本；
-        {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正——与历史负向持续性相反，只作逆势异动观察，不并入正向建筑块；
-        {' '}<span className="text-foreground">风险回避</span>：近 3 月为负且历史显著负（t≤−2）或近期（n≥8、t≤−1.5），或历史显著负且近 3 月无正向证据（含无信号）。
-        其余归入「只观察」（基线缺失也归此）。所有正超额相对同板块可交易池，非绝对收益；n≤30 才叫小样本，卡片上直接标出 n / 事件日 / 状态均值。
+        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、≥2 个事件日、日均超额 &gt;0 且后半段 &gt;0；且正向背景成立——历史全样本 mean&gt;0、t≥1.5、轮次正≥60%，或当前状态 mean&gt;0、状态 t≥1.5、状态事件日≥60；
+        {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正且无正向背景——只作逆势异动观察，不并入正向建筑块；
+        {' '}<span className="text-foreground">风险回避</span>：近 3 月（n≥3、≥2 日）为负且后半段≤0，并有历史显著负或近期强负（n≥8、≥3 日、t≤−1.5）；或历史显著负且近 3 月无正向证据（含无信号）。
+        其余归入「只观察」（基线缺失也归此）。门槛只看证据强度，不是收益承诺；n≤30 才叫小样本，卡片直接标 n / 事件日 / 状态均值与状态 t。
       </Callout>
 
       <div className="grid gap-3 xl:grid-cols-2">
@@ -654,6 +662,7 @@ export function KlinePatterns() {
                                   </div>
                                   <div className="font-mono text-[10px] tabular-nums text-muted">
                                     状态 {fmtExc(b.state_mean)}
+                                    {b.state_t != null ? ` (t ${fmtNum(b.state_t)})` : ''}
                                   </div>
                                 </>
                               ) : (

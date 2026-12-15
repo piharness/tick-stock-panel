@@ -115,24 +115,52 @@ def _recent(**kw):
     return r
 
 
-def _base(mean=0.002, t=1.0, state_mean=None):
-    return {"mean": mean, "t": t, "state_mean": state_mean, "n": 5000, "days": 1000,
-            "median": 0.0, "pos_cycles": 4, "n_cycles": 7, "state_days": 100}
+def _base(mean=0.002, t=1.0, state_mean=None, state_t=None, state_days=200,
+          pos_cycles=5, n_cycles=7):
+    return {"mean": mean, "t": t, "state_mean": state_mean, "state_t": state_t,
+            "state_days": state_days, "n": 5000, "days": 1000,
+            "median": 0.0, "pos_cycles": pos_cycles, "n_cycles": n_cycles}
 
 
 def test_usage_rules():
-    # 历史显著负 + 近3月转正 → 转折观察（不是 buy）
-    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002), _base(-0.01, -5.0)) == "turn"
-    # 近3月为正且历史或状态背景为正 → buy
-    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002), _base(0.002, 0.5)) == "buy"
-    assert ks._classify(_recent(n=5, mean=0.004, half2=0.002),
-                        _base(-0.001, -0.5, state_mean=0.004)) == "buy"
-    # 近3月 n<3 不给买点
-    assert ks._classify(_recent(n=2, mean=0.01, half2=0.01), _base(0.002, 1.0)) == "watch"
-    # 历史显著负 + 近3月无反向证据 → 回避
-    assert ks._classify(_recent(n=0), _base(-0.01, -4.0)) == "avoid"
-    # 近3月显著负 → 回避
-    assert ks._classify(_recent(n=10, mean=-0.004, t=-2.0, half2=-0.003), _base(0.0, 0.1)) == "avoid"
+    # 正向背景：全样本 t≥1.5 且轮次正≥60%
+    strong = _base(0.002, 2.0, pos_cycles=5, n_cycles=7)
+    # 近3月 n≥3、≥2 事件日、正超额、后半段为正 → buy
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002), strong) == "buy"
+    # 单一事件日（n=3, days=1）不算趋势
+    assert ks._classify(_recent(n=3, days=1, mean=0.02, half2=0.02), strong) == "watch"
+    # 后半段缺失不再当“未转负”通过
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=None), strong) == "watch"
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=-0.001), strong) == "watch"
+    # 历史正向证据不足（t<1.5 / 轮次正<60%）→ watch
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(0.002, 1.0, pos_cycles=7, n_cycles=7)) == "watch"
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(0.002, 2.0, pos_cycles=3, n_cycles=7)) == "watch"
+    # 状态条件背景：state_mean>0 且 state_t≥1.5 且 state_days≥60 → buy
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(-0.001, -0.5, state_mean=0.006, state_t=2.0, state_days=200)) == "buy"
+    # 状态均值正但 t 不够 / 状态事件日不足 → 不构成正向背景
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(-0.001, -0.5, state_mean=0.006, state_t=1.0, state_days=200)) == "watch"
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(-0.001, -0.5, state_mean=0.006, state_t=2.0, state_days=59)) == "watch"
+    # 历史显著负且无正向背景，近3月转正 → turn（不是 buy）
+    assert ks._classify(_recent(n=5, days=3, mean=0.004, half2=0.002),
+                        _base(-0.01, -5.0, pos_cycles=1, n_cycles=7)) == "turn"
+    # 历史显著负 + 近3月无信号 → avoid
+    assert ks._classify(_recent(n=0), _base(-0.01, -4.0, pos_cycles=0, n_cycles=7)) == "avoid"
+    # 近期强负（n≥8、≥3 日、t≤-1.5、后半段不高于0）→ avoid
+    assert ks._classify(_recent(n=10, days=4, mean=-0.004, half2=-0.003, t=-2.0),
+                        _base(0.002, 2.0, pos_cycles=5, n_cycles=7)) == "avoid"
+    # 近期负但只有 1 个事件日 → watch
+    assert ks._classify(_recent(n=10, days=1, mean=-0.01, half2=-0.01, t=-3.0),
+                        _base(0.002, 2.0, pos_cycles=5, n_cycles=7)) == "watch"
+    # 近期负但后半段转正 → 不是 avoid（证据混合）
+    assert ks._classify(_recent(n=10, days=4, mean=-0.004, half2=0.003, t=-2.0),
+                        _base(0.002, 2.0, pos_cycles=5, n_cycles=7)) == "watch"
+    # 基线缺失 → watch
+    assert ks._classify(_recent(n=50, days=20, mean=0.03, half2=0.02), None) == "watch"
 
 
 # ---------------- 快照缓存 / API ----------------
@@ -245,11 +273,11 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     dates = _write_fixture(tmp_path)
     monkeypatch.setattr(ks, "BASELINE_PATH", tmp_path / "baseline.json")
     (tmp_path / "baseline.json").write_text(json.dumps({
-        "version": 1, "as_of": dates[-1].isoformat(), "patterns": {
+        "version": 2, "as_of": dates[-1].isoformat(), "patterns": {
             "red_three_soldiers": {"boards": {"0": {"horizons": {"3": {
                 "n": 42000, "days": 4000, "mean": -0.009, "median": -0.006, "t": -13.0,
                 "pos_cycles": 0, "n_cycles": 7,
-                "states": {"top_forming": [0.004, 800, 9000]},
+                "states": {"top_forming": [0.004, 800, 9000, 2.0]},
             }}}}},
         }}, ensure_ascii=False), encoding="utf-8")
     snap = ks.build_snapshot(tmp_path, window_days=5)
@@ -260,6 +288,8 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     p = next(x for x in snap["patterns"] if x["code"] == "red_three_soldiers")
     b0h3 = p["boards"]["0"]["horizons"]["3"]
     assert b0h3["n"] >= 1 and b0h3["baseline"]["n"] == 42000
+    assert b0h3["baseline"]["state_t"] == 2.0
+    assert snap["classify_rules"]["min_recent_days"] == ks.MIN_RECENT_DAYS
     assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
     assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
     assert snap["latest_signals"]  # 至少一个形态在最新日有信号

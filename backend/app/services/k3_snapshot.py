@@ -42,8 +42,20 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 STAMP_TTL_S = 20.0
+
+# 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
+MIN_RECENT_N = 3            # 近期至少 3 次事件
+MIN_RECENT_DAYS = 2         # 至少 2 个独立事件日（单一横截面不算趋势）
+MIN_STRONG_NEG_N = 8        # 近期强负：至少 8 次
+MIN_STRONG_NEG_DAYS = 3     # 近期强负：至少 3 个事件日
+HIST_T_MIN = 1.5            # 全样本正向证据的 t 门槛
+HIST_NEG_T = -2.0           # 历史显著负的 t 门槛
+STATE_T_MIN = 1.5           # 当前状态条件均值的 t 门槛（基线需带 state_t）
+STATE_DAYS_MIN = 60         # 当前状态至少要有的历史事件日
+CYCLE_POS_RATIO = 0.6       # 完整轮次中正收益占比门槛
+RECENT_NEG_T = -1.5         # 近期负向 t 门槛
 
 _CACHE: dict[str, tuple[str, dict]] = {}
 _BUILD_LOCK = threading.Lock()
@@ -207,29 +219,54 @@ def _lifecycle(hist: pl.DataFrame, dates: list[str], latest: str) -> tuple[dict[
 
 
 def _classify(recent: dict, base: dict | None) -> str:
-    """用途分层（页面 legend 与测试共用这一套规则，前端不重算）。"""
+    """用途分层（页面 legend 与测试共用这一套规则，前端不重算）。
+
+    证据纪律：
+    * 近期正/负都要 n≥3 且 ≥2 个独立事件日；正向前提要求后半段确有数据且 >0；
+    * 正向历史背景必须过门槛之一：全样本 mean>0 且 t≥1.5 且轮次正≥60%，
+      或当前状态 mean>0 且状态 t≥1.5 且状态事件日≥60；
+    * 历史显著负（mean<0 且 t≤−2）只够做转折/回避，不与正向背景混用；
+    * 基线缺失返回 watch（不冒充“无证据”为买点/回避）。
+    """
+    if not base:
+        return "watch"
     n = recent["n"]
+    days = recent.get("days", 0)
     mean = recent.get("mean")
     half2 = recent.get("half2")
     t = recent.get("t")
-    if not base:
-        return "watch"
-    fm, ft, sm = base.get("mean"), base.get("t"), base.get("state_mean")
-    hist_neg = fm is not None and fm < 0 and ft is not None and ft <= -2
-    hist_pos = (fm is not None and fm > 0) or (sm is not None and sm > 0)
-    recent_pos = n >= 3 and mean is not None and mean > 0 and (half2 is None or half2 > 0)
-    recent_neg_strong = n >= 8 and mean is not None and mean < 0 and t is not None and t <= -1.5
-    if recent_pos:
-        if hist_neg:
-            return "turn"
+    fm, ft = base.get("mean"), base.get("t")
+    sm, stt = base.get("state_mean"), base.get("state_t")
+    sdays = base.get("state_days") or 0
+    pos = base.get("pos_cycles") or 0
+    ncy = base.get("n_cycles") or 0
+
+    hist_neg = fm is not None and fm < 0 and ft is not None and ft <= HIST_NEG_T
+    full_pos = (fm is not None and fm > 0 and ft is not None and ft >= HIST_T_MIN
+                and ncy > 0 and pos >= CYCLE_POS_RATIO * ncy)
+    state_pos = (sm is not None and sm > 0 and stt is not None and stt >= STATE_T_MIN
+                 and sdays >= STATE_DAYS_MIN)
+    hist_pos = full_pos or state_pos
+    recent_ok = n >= MIN_RECENT_N and days >= MIN_RECENT_DAYS and mean is not None
+
+    # 正向观察：近期转正且后半段可见为正；必须有正向历史背景或状态条件背景
+    if recent_ok and mean > 0 and half2 is not None and half2 > 0:
         if hist_pos:
             return "buy"
+        if hist_neg:
+            return "turn"
         return "watch"
-    if mean is not None and n >= 3 and mean < 0 and (
-        (hist_neg and (half2 is None or half2 <= 0)) or recent_neg_strong
-    ):
+
+    no_half_up = half2 is None or half2 <= 0
+    recent_neg = recent_ok and mean < 0
+    recent_neg_strong = (
+        n >= MIN_STRONG_NEG_N and days >= MIN_STRONG_NEG_DAYS and mean < 0
+        and t is not None and t <= RECENT_NEG_T and no_half_up
+    )
+    if recent_neg and ((hist_neg and no_half_up) or recent_neg_strong):
         return "avoid"
-    if hist_neg and (n == 0 or (mean is not None and mean <= 0)):
+    # 历史显著负且近 3 月没有正向证据（含无信号；后半段缺失不算正证据）
+    if hist_neg and (n == 0 or (mean is not None and mean <= 0 and no_half_up)):
         return "avoid"
     return "watch"
 
@@ -498,6 +535,7 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                         "n_cycles": int(bp.get("n_cycles", 0)),
                         "state_mean": st[0] if st else None,
                         "state_days": int(st[1]) if st else 0,
+                        "state_t": st[3] if st and len(st) > 3 else None,
                         "history_small": int(bp["n"]) < 500,
                     }
                 else:
@@ -521,6 +559,13 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
         "lifecycle": lifecycle,
         "states": [{"key": k, "label": STATE_CN[k]} for k in STATE_CN],
         "cost_rt": COST_RT,
+        "classify_rules": {
+            "min_recent_n": MIN_RECENT_N, "min_recent_days": MIN_RECENT_DAYS,
+            "hist_t_min": HIST_T_MIN, "cycle_pos_ratio": CYCLE_POS_RATIO,
+            "state_t_min": STATE_T_MIN, "state_days_min": STATE_DAYS_MIN,
+            "hist_neg_t": HIST_NEG_T, "recent_neg_t": RECENT_NEG_T,
+            "strong_neg_n": MIN_STRONG_NEG_N, "strong_neg_days": MIN_STRONG_NEG_DAYS,
+        },
         "baseline_as_of": baseline.get("as_of"),
         "patterns": patterns_out,
         "latest_signals": latest_signals,

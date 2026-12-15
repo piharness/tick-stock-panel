@@ -56,7 +56,7 @@ def main() -> None:
     state_map: dict[tuple[str, int, int], dict] = {}
     for r in state_rows.itertuples():
         state_map.setdefault((r.code, int(r.board), int(r.horizon)), {})[r.state] = [
-            _r(r.mean_exc), int(r.n_days), int(r.n)]
+            _r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
 
     for r in board_rows.itertuples():
         code, b, h = r.code, int(r.board), int(r.horizon)
@@ -73,12 +73,12 @@ def main() -> None:
         boards.setdefault(str(b), {"horizons": {}})["horizons"][str(h)] = rec
 
     out = {
-        "version": 1,
+        "version": 2,
         "as_of": meta.get("as_of"),
         "start": meta.get("start"),
         "cost_rt": 0.0015,
         "complete_cycles": [14, 15, 16, 17, 18, 19, 20],
-        "note": "全样本历史基线（2005-01-04~as_of，7 个完整轮次）；均值/中位为小数制毛超额；states 为轮内状态汇总",
+        "note": "全样本历史基线（2005-01-04~as_of）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]",
         "patterns": patterns,
     }
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

@@ -8,7 +8,7 @@
 | 层 | 内容 | 更新方式 |
 |---|---|---|
 | 形态定义/特征 | `backend/app/services/k3_patterns.py` | 唯一实现；`analysis/_k3_patterns.py` 只是转出 |
-| 历史全样本基线 | `backend/app/services/k3_baseline.json`（624KB） | **慢变量**，手动跑 `analysis/_k3_export_baseline.py`（依赖 `_k3_lifecycle_batch.py` 的 `results_long.parquet`） |
+| 历史全样本基线 | `backend/app/services/k3_baseline.json`（676KB，v2 含状态 t） | **慢变量**，手动跑 `analysis/_k3_export_baseline.py`（依赖 `_k3_lifecycle_batch.py` 的 `results_long.parquet`） |
 | 近 3 个月趋势快照 | `data/user_data/k3_patterns_snapshot.json`（约 1.3MB） | **快变量**：首次请求/数据日（最新 enriched 分区）变化时按需计算（实测 ~1.2s）；`POST /api/kline-patterns/refresh` 强制重建；进程内存 + 磁盘按 stamp 缓存 |
 | 页面 | `/kline-patterns`「形态组合」 | 只读 `/api/kline-patterns`，不在前端重算 |
 
@@ -29,12 +29,15 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 - **买点与风控**：按后端 `_classify` 产出 `buy / turn / avoid / watch` 四层。买点观察与风险回避并排；下方「最新交易日命中」列出买点/转折/回避池在 latest 交易日收盘出现形态的个股（示例前 5 只，未计次日开盘涨停/成本）。点击行跳回趋势详情。
 - **形态手册**：151 个组合（18 经典 + 8 阴阳 + 125 语法）全样本底牌 + 当前状态均值 + 近 3 月；18 条经典定义与语法阈值；口径与维护说明。
 
-### 分层规则（`k3_snapshot._classify`）
+### 分层规则（`k3_snapshot._classify`，门槛常量在模块顶部；`snapshot.classify_rules` 同源下发）
 
-- `buy` 买点观察：近 3 月 `n≥3`、日均超额 `>0` 且 `half2 > 0`（或后半段缺失），且 `full_mean > 0` 或当前状态历史均值 `state_mean > 0`。**未要求统计显著、不要求 `days≥2`、不限 1–30 次小样本**；页面在卡片/表内同时显示 n、事件日、轮次正与状态均值，避免只看单一标签。
-- `turn` 转折观察：历史显著负（`full_mean<0 & full_t≤−2`）但近 3 月转正；与历史负向持续性相反，页面明确标注为逆势异动观察，不并入正向建筑块。
-- `avoid` 风险回避：近 3 月为负且（历史显著负或近期 `n≥8、t≤−1.5`），或历史显著负且近 3 月无正向证据（含 `n=0`）。
-- 其余 `watch` 只观察；基线缺失也返回 `watch`（不会冒充无证据）。**只做筛选，不是收益承诺；小样本需前向确认。**
+- 统一证据底座：近期事件 `n≥3` 且 **至少 2 个独立事件日**；正向后半段必须存在且 `half2>0`；基线缺失返回 `watch`。
+- `buy` 买点观察：近期 `n≥3、days≥2、mean>0、half2>0`，且正向背景至少一条成立：
+  - 全样本：`mean>0` 且 `t≥1.5` 且完整轮次正占比 `≥60%`；
+  - 当前状态：`state_mean>0` 且 `state_t≥1.5` 且 `state_days≥60`（`k3_baseline.json` v2 的 `states` 为 `[mean, n_days, n, t_day]`）。
+- `turn` 转折观察：无上述正向背景，但历史显著负（`full_mean<0 & full_t≤−2`）且近期转正；页面标为逆势异动观察，不并入正向建筑块。
+- `avoid` 风险回避：近期 `n≥3、days≥2、mean<0、half2≤0`，且（历史显著负或近期强负 `n≥8、days≥3、t≤−1.5`）；或历史显著负且近 3 月无正向证据（`n=0` 或 `mean≤0 且 half2≤0`，半段缺失不算正证据）。
+- 其余 `watch` 只观察。**门槛只做证据筛选，不是收益承诺；小样本仍需前向确认。**
 
 ### 页面边界（P0/P1 修复后）
 
@@ -45,7 +48,7 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 
 ## 3 测试
 
-- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、`_classify` 规则、快照磁盘/内存缓存与 stamp 失效、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
+- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、`_classify` 门槛（独立日/显著性/轮次/状态 t/半段缺失/缺失基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
 - `frontend/src/pages/kline-patterns/model.test.ts`：范围/家族/搜索过滤、空值沉底排序、建筑块排序、板块/持有期取格子与格式语义。
 - `frontend/src/lib/navOrder.test.ts`：`/kline-patterns` 插入 `/lifecycle` 之后，25 个默认导航路径。
 

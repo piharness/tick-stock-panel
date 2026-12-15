@@ -4911,6 +4911,7 @@ export interface K3Baseline {
   n_cycles: number
   state_mean: number | null
   state_days: number
+  state_t?: number | null
   history_small: boolean
 }
 
