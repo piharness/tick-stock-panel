@@ -104,7 +104,7 @@ def test_definitions_cover_all_patterns():
     for fam, code, cn, _ in kp.iter_patterns(feat):
         d = kp.pattern_definition(fam, code, cn)
         assert d and isinstance(d, str)
-    assert "三根阳线" in kp.pattern_definition("classic", "red_three_soldiers", "红三兵")
+    assert "3 根阳线" in kp.pattern_definition("classic", "red_three_soldiers", "红三兵")
 
 
 # ---------------- 用途分层 ----------------
@@ -159,8 +159,67 @@ def test_usage_rules():
     # 近期负但后半段转正 → 不是 avoid（证据混合）
     assert ks._classify(_recent(n=10, days=4, mean=-0.004, half2=0.003, t=-2.0),
                         _base(0.002, 2.0, pos_cycles=5, n_cycles=7)) == "watch"
-    # 基线缺失 → watch
+    # 基线缺失 → watch（显式原因码）
     assert ks._classify(_recent(n=50, days=20, mean=0.03, half2=0.02), None) == "watch"
+
+
+def test_classify_reason_codes():
+    strong = _base(0.002, 2.0, pos_cycles=5, n_cycles=7)
+    state_ok = _base(-0.001, -0.5, state_mean=0.006, state_t=2.0, state_days=200)
+    hist_neg = _base(-0.01, -5.0, pos_cycles=1, n_cycles=7)
+    pos = _recent(n=5, days=3, mean=0.004, half2=0.002)
+    assert ks._classify_detail(pos, None) == ("watch", "baseline_missing")
+    assert ks._classify_detail(pos, strong) == ("buy", "history_full_confirmed")
+    assert ks._classify_detail(pos, state_ok) == ("buy", "history_state_confirmed")
+    assert ks._classify_detail(pos, hist_neg) == ("turn", "historical_negative_rebound")
+    assert ks._classify_detail(_recent(n=2, days=2, mean=0.01, half2=0.01), strong) == (
+        "watch", "insufficient_recent")
+    assert ks._classify_detail(_recent(n=5, days=3, mean=0.004, half2=None), strong) == (
+        "watch", "half2_unconfirmed")
+    assert ks._classify_detail(pos, _base(0.002, 1.0)) == ("watch", "weak_history")
+    neg = _recent(n=10, days=4, mean=-0.004, half2=-0.003, t=-2.0)
+    assert ks._classify_detail(neg, hist_neg) == ("avoid", "recent_negative_hist_neg")
+    assert ks._classify_detail(neg, strong) == ("avoid", "recent_negative_strong")
+    assert ks._classify_detail(_recent(n=0), hist_neg) == ("avoid", "historical_negative_no_reverse")
+    assert ks._classify_detail(_recent(n=10, days=4, mean=-0.004, half2=0.003, t=-2.0), strong) == (
+        "watch", "half2_rebound")
+    assert ks._classify_detail(_recent(n=5, days=3, mean=-0.002, half2=-0.001, t=-0.4), strong) == (
+        "watch", "recent_negative_unconfirmed")
+
+
+def test_classic_definitions_and_overlaps():
+    # 定义写清实现细节：大/小实体阈值、bar2 方向不对称、极差用 bar3 scale、倒三阳含 t−3 前收
+    assert "不约束阴阳" in kp.CLASSIC_DEFS["morning_star_gap"]
+    assert "收盘<bar1 收盘" in kp.CLASSIC_DEFS["morning_star_nogap"]
+    assert "收盘>bar1 收盘" in kp.CLASSIC_DEFS["evening_star_nogap"]
+    assert "1.5×scale" in kp.CLASSIC_DEFS["morning_doji_gap"]
+    assert "≤0.15×scale" in kp.CLASSIC_DEFS["morning_doji_gap"]
+    assert "bar3 scale" in kp.CLASSIC_DEFS["three_pin_bottom"]
+    assert "含 bar1" in kp.CLASSIC_DEFS["inverted_three_up"]
+    assert "阴2 实体>0" in kp.CLASSIC_DEFS["bullish_cannon"]
+    assert any("十字星(跳空) ⊂ 早晨之星(跳空)" in x for x in kp.CLASSIC_OVERLAPS)
+    assert any("经典彼此可重叠" in x for x in kp.CLASSIC_OVERLAPS)
+
+    # 结构性包含必须在掩码层成立
+    T, S = 160, 4  # noqa: N806
+    rng = np.random.default_rng(11)
+    ret = rng.normal(0.0, 0.025, (T, S)).astype(np.float32)
+    oc = (1.0 + rng.normal(0, 0.012, (T, S))).astype(np.float32)
+    hc = (np.maximum(oc, 1.0) + rng.uniform(0.0, 0.02, (T, S))).astype(np.float32)
+    lc = (np.minimum(oc, 1.0) - rng.uniform(0.0, 0.02, (T, S))).astype(np.float32)
+    feat = kp.build_features(ret, oc, hc, lc, np.full((T, S), 0.10, dtype=np.float32))
+    masks = {code: mask for fam, code, _, mask in kp.iter_patterns(feat) if fam == "classic"}
+    for sub, sup in [
+        ("morning_doji_gap", "morning_star_gap"),
+        ("evening_doji_gap", "evening_star_gap"),
+        ("three_gap_up", "three_up"),
+        ("three_gap_down", "three_down"),
+        ("red_three_soldiers", "three_up"),
+        ("three_black_crows", "three_down"),
+        ("inverted_three_up", "three_down"),
+        ("inverted_three_down", "three_up"),
+    ]:
+        assert not np.any(masks[sub] & ~masks[sup]), f"{sub} 应为 {sup} 子集"
 
 
 # ---------------- 快照缓存 / API ----------------
@@ -294,8 +353,13 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     b0h3 = p["boards"]["0"]["horizons"]["3"]
     assert b0h3["n"] >= 1 and b0h3["baseline"]["n"] == 42000
     assert b0h3["baseline"]["state_t"] == 2.0
-    assert snap["classify_rules"]["min_recent_days"] == ks.MIN_RECENT_DAYS
+    assert "reason" in b0h3 and snap["classify_rules"]["min_recent_days"] == ks.MIN_RECENT_DAYS
     assert snap["baseline_aligned"] is True and snap["baseline_cutoff"] == dates[-6].isoformat()
+    assert snap["classic_overlaps"] == list(kp.CLASSIC_OVERLAPS)
+    # 夹具只有红三兵有基线：其它形态的基线缺失必须显式标 reason，不冒充无证据
+    p_other = next(x for x in snap["patterns"] if x["code"] == "g_143")
+    assert p_other["boards"]["0"]["horizons"]["3"]["baseline"] is None
+    assert p_other["boards"]["0"]["horizons"]["3"]["reason"] == "baseline_missing"
     assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
     assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
     assert snap["latest_signals"]  # 至少一个形态在最新日有信号
@@ -305,7 +369,8 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     snap_ov = ks.build_snapshot(tmp_path, window_days=5)
     assert snap_ov["baseline_aligned"] is False
     p_ov = next(x for x in snap_ov["patterns"] if x["code"] == "red_three_soldiers")
-    assert p_ov["boards"]["0"]["horizons"]["3"]["baseline"] is None
+    cell_ov = p_ov["boards"]["0"]["horizons"]["3"]
+    assert cell_ov["baseline"] is None and cell_ov["reason"] == "baseline_overlap"
 
 
 def test_data_stamp_tracks_window_data_and_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

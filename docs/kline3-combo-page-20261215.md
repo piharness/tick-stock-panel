@@ -41,18 +41,19 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
   - 当前状态：`state_mean>0` 且 `state_t≥1.5` 且 `state_days≥60`（`k3_baseline.json` v2 的 `states` 为 `[mean, n_days, n, t_day]`）。
 - `turn` 转折观察：无上述正向背景，但历史显著负（`full_mean<0 & full_t≤−2`）且近期转正；页面标为逆势异动观察，不并入正向建筑块。
 - `avoid` 风险回避：近期 `n≥3、days≥2、mean<0、half2≤0`，且（历史显著负或近期强负 `n≥8、days≥3、t≤−1.5`）；或历史显著负且近 3 月无正向证据（`n=0` 或 `mean≤0 且 half2≤0`，半段缺失不算正证据）。
-- 其余 `watch` 只观察。**门槛只做证据筛选，不是收益承诺；小样本仍需前向确认。**
+- 其余 `watch` 只观察，并带 `cell.reason` 原因码（如 `insufficient_recent` / `half2_unconfirmed` / `weak_history` / `half2_rebound`）；**基线缺失或重叠时 `baseline=null` 且 `reason=baseline_missing|baseline_overlap`**，页面显示为「基线缺失 / 基线重叠被拒」警示徽标，不冒充“无证据/只观察”；`buy/avoid` 也返回确认原因（`history_full_confirmed` / `history_state_confirmed` / `recent_negative_*` / `historical_negative_no_reverse`），详情面板展示“判定：原因”。**门槛只做证据筛选，不是收益承诺；小样本仍需前向确认。**
 
 ### 页面边界（P0/P1 修复后）
 
 - 从「买点与风控」「形态手册」点击组合跳转趋势页时，清除搜索并把范围放宽到包含目标组合，避免 `activeRow` 回退到第一行。
 - 趋势页顶部统计随范围/搜索变化（筛选结果/正向建筑块/风险回避）；小样本仅指 `n≤30`，其余标 n 与事件日。
 - 往返成本从 `snapshot.cost_rt` 派生展示（`15bp` / `0.15pp` 不再在前端写死）。
-- 历史覆盖按板块如实标注：主板 7 个完整轮次、创业板 5 轮、科创/北交 2 轮；全样本均值含 #13 残段。**历史基线已去重叠**：截至近 3 月窗口前一日（当前 `as_of=2026-09-08`，窗口自 `2026-09-09` 起），快照拒绝 `baseline.cutoff >= window.start` 的重叠基线（置 `baseline_aligned=false` 且不回填 baseline，全部降为 watch），页面 meta 显示基线截止日；基线为慢变量，窗口前进后需按文档手动重导。
+- 历史覆盖按板块如实标注：主板 7 个完整轮次、创业板 5 轮、科创/北交 2 轮；全样本均值含 #13 残段。**历史基线已去重叠**：截至近 3 月窗口前一日（当前 `as_of=2026-09-08`，窗口自 `2026-09-09` 起），快照拒绝 `baseline.cutoff >= window.start` 的重叠基线（置 `baseline_aligned=false` 且不回填 baseline，全部降为 watch 并标 `baseline_overlap`），页面 meta 显示基线截止日；基线为慢变量，窗口前进后需按文档手动重导。
+- 形态定义对齐：`CLASSIC_DEFS` 写明大/小实体与十字阈值、bar2 方向（跳空版不约束阴阳；无跳空版要求收低/收高）、三针相对极差用 bar3 scale、倒三阳/阴含 bar1 相对 t−3 前收；`CLASSIC_OVERLAPS` 写明经典可重叠与结构性包含（早/昏十字星 ⊂ 对应之星、三空 ⊂ 三连、红三兵 ⊂ 三连阳等），并随快照下发到手册展示；研究与页面定义同源。
 
 ## 3 测试
 
-- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、`_classify` 门槛（独立日/显著性/轮次/状态 t/半段缺失/缺失基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、重叠基线拒绝、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
+- `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、经典定义细节与重叠包含关系、`_classify` 门槛与原因码（独立日/显著性/轮次/状态 t/半段缺失/缺失基线/重叠基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、重叠基线拒绝、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
 - `frontend/src/pages/kline-patterns/model.test.ts`：范围/家族/搜索过滤、空值沉底排序、建筑块排序、板块/持有期取格子与格式语义。
 - `frontend/src/lib/navOrder.test.ts`：`/kline-patterns` 插入 `/lifecycle` 之后，25 个默认导航路径。
 

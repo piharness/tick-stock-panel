@@ -4931,6 +4931,7 @@ export interface K3Cell {
   baseline: K3Baseline | null
   recent_small: boolean
   usage: K3Usage
+  reason?: string
 }
 
 export interface K3Pattern {
@@ -4973,6 +4974,7 @@ export interface K3Snapshot {
   baseline_as_of: string | null
   baseline_cutoff?: string | null
   baseline_aligned?: boolean
+  classic_overlaps?: string[]
   patterns: K3Pattern[]
   latest_signals: Record<string, Record<string, K3LatestSignal>>
   meta: {

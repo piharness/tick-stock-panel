@@ -38,6 +38,28 @@ export const USAGE_META: Record<K3Usage, {
 
 export const USAGE_ORDER: Record<K3Usage, number> = { buy: 0, turn: 1, avoid: 2, watch: 3 }
 
+export const REASON_LABEL: Record<string, string> = {
+  history_full_confirmed: '全样本显著+轮次确认',
+  history_state_confirmed: '状态条件显著确认',
+  historical_negative_rebound: '历史显著负→近期转正（逆势）',
+  recent_negative_hist_neg: '近期负+历史显著负',
+  recent_negative_strong: '近期强负',
+  historical_negative_no_reverse: '历史显著负且近期无正向证据',
+  baseline_missing: '基线缺失',
+  baseline_overlap: '基线重叠被拒',
+  insufficient_recent: '近期样本/独立日不足',
+  half2_unconfirmed: '后半段未确认',
+  weak_history: '缺显著正向背景',
+  half2_rebound: '后半段转正（证据混合）',
+  recent_negative_unconfirmed: '近期负但未达回避门槛',
+  no_edge: '无明确证据',
+}
+
+export function reasonLabel(code: string | null | undefined): string {
+  if (!code) return '—'
+  return REASON_LABEL[code] ?? code
+}
+
 export const FAMILY_LABEL: Record<K3Pattern['family'], string> = {
   classic: '经典',
   vocab: '阴阳',

@@ -9,6 +9,7 @@ import {
   fmtExc,
   latestSignalOf,
   overview,
+  reasonLabel,
   sortRows,
   toneOf,
   type K3Row,
@@ -98,5 +99,8 @@ describe('kline-patterns model', () => {
     expect(costBp(0.0015)).toBe('15bp')
     expect(costPp(0.0015)).toBe('0.15pp')
     expect(costBp(0.002)).toBe('20bp')
+    expect(reasonLabel('baseline_missing')).toBe('基线缺失')
+    expect(reasonLabel('baseline_overlap')).toBe('基线重叠被拒')
+    expect(reasonLabel(undefined)).toBe('—')
   })
 })

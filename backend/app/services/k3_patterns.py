@@ -19,25 +19,34 @@ CAT_NAMES = ("大阳", "小阳", "十字", "小阴", "大阴")
 DIR_NAMES = ("阳", "阴")
 
 CLASSIC_DEFS: dict[str, str] = {
-    "red_three_soldiers": "三根阳线逐日收高；实体≥0.5×scale；上影≤1/3；后两根开盘在前一根实体内",
-    "three_black_crows": "三根阴线逐日收低；实体≥0.5×scale；下影≤1/3；后两根开盘在前一根实体内",
-    "morning_star_gap": "大阴 + 向下真缺口小实体 + 大阳收过第一根实体中点",
-    "morning_star_nogap": "大阴 + 小实体（无跳空要求）+ 大阳收过第一根实体中点",
-    "morning_doji_gap": "大阴 + 向下真缺口十字 + 大阳收过第一根实体中点",
-    "evening_star_gap": "大阳 + 向上真缺口小实体 + 大阴收破第一根实体中点",
-    "evening_star_nogap": "大阳 + 小实体（无跳空要求）+ 大阴收破第一根实体中点",
-    "evening_doji_gap": "大阳 + 向上真缺口十字 + 大阴收破第一根实体中点",
-    "bullish_cannon": "两阳夹一阴：阴实体小于阳1且被其高低包容；阳3收盘>阳1收盘",
-    "bearish_cannon": "两阴夹一阳：阳实体小于阴1且被其高低包容；阴3收盘<阴1收盘",
-    "three_gap_up": "连续 3 日开盘跳空高开（open>前收）且收阳",
-    "three_gap_down": "连续 3 日开盘跳空低开（open<前收）且收阴",
-    "three_up": "收盘连续 3 日抬高（不约束实体）",
-    "three_down": "收盘连续 3 日降低（不约束实体）",
-    "three_pin_bottom": "3 根下影≥50% 且下影≥0.5×scale；三低点极差≤1.5×scale",
-    "three_pin_top": "3 根上影≥50% 且上影≥0.5×scale；三高点极差≤1.5×scale",
-    "inverted_three_up": "3 根阳线但收盘逐日走低",
-    "inverted_three_down": "3 根阴线但收盘逐日走高",
+    "red_three_soldiers": "3 根阳线且各自收盘>前收；三根实体≥0.5×scale；上影≤全幅 1/3；后两根开盘在前一根实体内",
+    "three_black_crows": "3 根阴线且各自收盘<前收；三根实体绝对值≥0.5×scale；下影≤全幅 1/3；后两根开盘在前一根实体内",
+    "morning_star_gap": "bar1 大阴（|实体|≥1.5×scale）；bar2 真向下缺口（最高<bar1 最低）小实体（≤0.5×scale，不约束阴阳）；bar3 大阳且收盘>bar1 实体中点",
+    "morning_star_nogap": "bar1 大阴（|实体|≥1.5×scale）；bar2 小实体（≤0.5×scale）且收盘<bar1 收盘（无缺口要求）；bar3 大阳且收盘>bar1 实体中点",
+    "morning_doji_gap": "bar1 大阴（|实体|≥1.5×scale）；bar2 真向下缺口（最高<bar1 最低）十字（|实体|≤0.15×scale）；bar3 大阳且收盘>bar1 实体中点",
+    "evening_star_gap": "bar1 大阳（实体≥1.5×scale）；bar2 真向上缺口（最低>bar1 最高）小实体（≤0.5×scale，不约束阴阳）；bar3 大阴且收盘<bar1 实体中点",
+    "evening_star_nogap": "bar1 大阳（实体≥1.5×scale）；bar2 小实体（≤0.5×scale）且收盘>bar1 收盘（无缺口要求）；bar3 大阴且收盘<bar1 实体中点",
+    "evening_doji_gap": "bar1 大阳（实体≥1.5×scale）；bar2 真向上缺口（最低>bar1 最高）十字（|实体|≤0.15×scale）；bar3 大阴且收盘<bar1 实体中点",
+    "bullish_cannon": "阳1+阴2+阳3；阳1/阳3 实体≥0.5×scale；阴2 实体>0 且小于阳1 实体、高低被阳1 包含；阳3 收盘>阳1 收盘",
+    "bearish_cannon": "阴1+阳2+阴3；阴1/阴3 实体绝对值≥0.5×scale；阳2 实体>0 且小于阴1 实体、高低被阴1 包含；阴3 收盘<阴1 收盘",
+    "three_gap_up": "3 日各自开盘>前收（跳空高开）且收阳（close>open）",
+    "three_gap_down": "3 日各自开盘<前收（跳空低开）且收阴（close<open）",
+    "three_up": "3 日各自收盘>前一交易日收盘（不约束实体）",
+    "three_down": "3 日各自收盘<前一交易日收盘（不约束实体）",
+    "three_pin_bottom": "3 根各自下影≥全幅 50%、下影长度≥0.5×各自 scale；三低点相对极差（max/min−1）≤1.5×bar3 scale",
+    "three_pin_top": "3 根各自上影≥全幅 50%、上影长度≥0.5×各自 scale；三高点相对极差（max/min−1）≤1.5×bar3 scale",
+    "inverted_three_up": "3 根阳线（close>open）且 3 日各自收盘<前一交易日收盘（含 bar1 相对 t−3 收盘）",
+    "inverted_three_down": "3 根阴线（close<open）且 3 日各自收盘>前一交易日收盘（含 bar1 相对 t−3 收盘）",
 }
+
+#: 18 个经典命名不是互斥分区（与语法 125 / 阴阳 8 不同）；这些是结构性重叠，页面与审计共用。
+CLASSIC_OVERLAPS: tuple[str, ...] = (
+    "早晨十字星(跳空) ⊂ 早晨之星(跳空)；黄昏十字星(跳空) ⊂ 黄昏之星(跳空)",
+    "三空阳线 ⊂ 三连阳；三空阴线 ⊂ 三连阴",
+    "红三兵 ⊂ 三连阳；三只乌鸦 ⊂ 三连阴；倒三阳 ⊂ 三连阴；倒三阴 ⊂ 三连阳",
+    "早晨之星(跳空) 与 早晨之星(无跳空) 可同时成立（缺口日 bar2 也收低于 bar1）；黄昏同理",
+    "经典彼此可重叠、也可与阴阳序列/语法类别重叠；只有语法 125 类与阴阳 8 序列各自互斥完备",
+)
 
 
 def pattern_definition(family: str, code: str, cn: str) -> str:

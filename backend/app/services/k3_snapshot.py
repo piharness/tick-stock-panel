@@ -26,7 +26,12 @@ import numpy as np
 import polars as pl
 
 from app.services import market_lifecycle as ml
-from app.services.k3_patterns import build_features, iter_patterns, pattern_definition
+from app.services.k3_patterns import (
+    CLASSIC_OVERLAPS,
+    build_features,
+    iter_patterns,
+    pattern_definition,
+)
 
 BOARD_NAMES = ("主板", "创业板", "科创板", "北交所")
 HORIZONS = (3, 5, 10, 20)
@@ -42,7 +47,7 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 STAMP_TTL_S = 20.0
 
 # 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
@@ -218,18 +223,18 @@ def _lifecycle(hist: pl.DataFrame, dates: list[str], latest: str) -> tuple[dict[
     }
 
 
-def _classify(recent: dict, base: dict | None) -> str:
-    """用途分层（页面 legend 与测试共用这一套规则，前端不重算）。
+def _classify_detail(recent: dict, base: dict | None) -> tuple[str, str]:
+    """用途分层 + 原因码（页面 legend 与测试共用；前端只展示，不重算）。
 
     证据纪律：
     * 近期正/负都要 n≥3 且 ≥2 个独立事件日；正向前提要求后半段确有数据且 >0；
     * 正向历史背景必须过门槛之一：全样本 mean>0 且 t≥1.5 且轮次正≥60%，
       或当前状态 mean>0 且状态 t≥1.5 且状态事件日≥60；
     * 历史显著负（mean<0 且 t≤−2）只够做转折/回避，不与正向背景混用；
-    * 基线缺失返回 watch（不冒充“无证据”为买点/回避）。
+    * 基线缺失返回 (watch, baseline_missing)，不冒充“无证据”。
     """
     if not base:
-        return "watch"
+        return "watch", "baseline_missing"
     n = recent["n"]
     days = recent.get("days", 0)
     mean = recent.get("mean")
@@ -247,28 +252,42 @@ def _classify(recent: dict, base: dict | None) -> str:
     state_pos = (sm is not None and sm > 0 and stt is not None and stt >= STATE_T_MIN
                  and sdays >= STATE_DAYS_MIN)
     hist_pos = full_pos or state_pos
-    recent_ok = n >= MIN_RECENT_N and days >= MIN_RECENT_DAYS and mean is not None
+    sample_ok = n >= MIN_RECENT_N and days >= MIN_RECENT_DAYS and mean is not None
+    no_half_up = half2 is None or half2 <= 0
 
     # 正向观察：近期转正且后半段可见为正；必须有正向历史背景或状态条件背景
-    if recent_ok and mean > 0 and half2 is not None and half2 > 0:
+    if sample_ok and mean > 0 and not no_half_up:
         if hist_pos:
-            return "buy"
+            return "buy", ("history_full_confirmed" if full_pos else "history_state_confirmed")
         if hist_neg:
-            return "turn"
-        return "watch"
+            return "turn", "historical_negative_rebound"
+        return "watch", "weak_history"
 
-    no_half_up = half2 is None or half2 <= 0
-    recent_neg = recent_ok and mean < 0
+    recent_neg = sample_ok and mean < 0
     recent_neg_strong = (
         n >= MIN_STRONG_NEG_N and days >= MIN_STRONG_NEG_DAYS and mean < 0
         and t is not None and t <= RECENT_NEG_T and no_half_up
     )
-    if recent_neg and ((hist_neg and no_half_up) or recent_neg_strong):
-        return "avoid"
+    if recent_neg and hist_neg and no_half_up:
+        return "avoid", "recent_negative_hist_neg"
+    if recent_neg and recent_neg_strong:
+        return "avoid", "recent_negative_strong"
     # 历史显著负且近 3 月没有正向证据（含无信号；后半段缺失不算正证据）
     if hist_neg and (n == 0 or (mean is not None and mean <= 0 and no_half_up)):
-        return "avoid"
-    return "watch"
+        return "avoid", "historical_negative_no_reverse"
+
+    if not sample_ok:
+        return "watch", "insufficient_recent"
+    if mean > 0:
+        return "watch", ("half2_unconfirmed" if no_half_up else "weak_history")
+    if mean < 0:
+        return "watch", ("half2_rebound" if not no_half_up else "recent_negative_unconfirmed")
+    return "watch", "no_edge"
+
+
+def _classify(recent: dict, base: dict | None) -> str:
+    """兼容入口：只要用途标签；原因码用 `_classify_detail`。"""
+    return _classify_detail(recent, base)[0]
 
 
 def _read_baseline() -> dict:
@@ -547,7 +566,9 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                     base_out = None
                 rec["baseline"] = base_out
                 rec["recent_small"] = 0 < rec["n"] <= 30
-                rec["usage"] = _classify(rec, base_out)
+                usage, reason = _classify_detail(rec, base_out)
+                rec["usage"] = usage
+                rec["reason"] = "baseline_overlap" if base_out is None and baseline_overlap else reason
                 entry["boards"][str(b)]["horizons"][str(h)] = rec
         patterns_out.append(entry)
 
@@ -574,6 +595,7 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
         "baseline_as_of": base_as_of,
         "baseline_cutoff": base_cutoff,
         "baseline_aligned": bool(base_patterns) and not baseline_overlap,
+        "classic_overlaps": list(CLASSIC_OVERLAPS),
         "patterns": patterns_out,
         "latest_signals": latest_signals,
         "meta": {

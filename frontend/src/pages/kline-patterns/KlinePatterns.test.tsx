@@ -55,8 +55,8 @@ function snapshot(): K3Snapshot {
       }),
       pattern('morning_star_gap', '早晨之星(跳空)', 'classic', {
         n: 4, days: 3, stocks: 4, mean: 0.02, median: 0.01, t: 1.2, half1: 0.01, half2: 0.03, delta: 0.02,
-        wm: [null, 0.01, null, 0.03], wn: [0, 2, 0, 2], recent_small: true, usage: 'buy',
-        baseline: { n: 409, days: 259, mean: 0.006, median: 0.002, t: 1.5, pos_cycles: 2, n_cycles: 7, state_mean: 0.01, state_days: 100, history_small: true },
+        wm: [null, 0.01, null, 0.03], wn: [0, 2, 0, 2], recent_small: true, usage: 'watch',
+        reason: 'baseline_missing', baseline: null,
       }),
       pattern('red_three_soldiers', '红三兵', 'classic', {
         n: 0, usage: 'avoid',
@@ -127,6 +127,7 @@ it('默认打开近3月小样本趋势，并展示周度详情', async () => {
   expect(host.textContent).toContain('小阳-大阴-小阴')
   expect(host.textContent).toContain('周度超额')
   expect(host.textContent).toContain('买点观察')
+  expect(host.textContent).toContain('基线缺失')
   expect(host.textContent).toContain('数据 2026-11-27')
 })
 

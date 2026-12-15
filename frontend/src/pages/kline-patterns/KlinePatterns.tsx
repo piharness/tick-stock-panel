@@ -46,6 +46,7 @@ import {
   latestExamplesText,
   latestSignalOf,
   overview,
+  reasonLabel,
   sortRows,
   toneOf,
   type K3FamilyFilter,
@@ -72,9 +73,14 @@ const SORT_DEFAULT_DIR: Record<K3SortKey, 'asc' | 'desc'> = {
 
 function usageBadge(cell: K3Cell, variant: 'soft' | 'dot' = 'dot') {
   const meta = USAGE_META[cell.usage]
+  const missing = cell.reason === 'baseline_missing' || cell.reason === 'baseline_overlap'
   return (
-    <Badge tone={meta.tone} variant={variant} title={meta.hint}>
-      {meta.label}
+    <Badge
+      tone={missing ? 'warn' : meta.tone}
+      variant={variant}
+      title={cell.reason ? `${meta.hint}｜原因：${reasonLabel(cell.reason)}` : meta.hint}
+    >
+      {missing ? reasonLabel(cell.reason) : meta.label}
     </Badge>
   )
 }
@@ -174,6 +180,7 @@ function DetailPanel({
             {b.state_t != null && <span>状态 t {fmtNum(b.state_t)}</span>}
           </>
         )}
+        <span>原因 {reasonLabel(cell.reason)}</span>
         <span>近3月小样本 {cell.recent_small ? '是' : '否'}（n≤30）</span>
       </div>
       {latest && latest.count > 0 && (
@@ -266,7 +273,7 @@ function BuildingView({
         <span className="text-foreground">买点观察</span>：近 3 月 n≥3、≥2 个事件日、日均超额 &gt;0 且后半段 &gt;0；且正向背景成立——历史全样本 mean&gt;0、t≥1.5、轮次正≥60%，或当前状态 mean&gt;0、状态 t≥1.5、状态事件日≥60；
         {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正且无正向背景——只作逆势异动观察，不并入正向建筑块；
         {' '}<span className="text-foreground">风险回避</span>：近 3 月（n≥3、≥2 日）为负且后半段≤0，并有历史显著负或近期强负（n≥8、≥3 日、t≤−1.5）；或历史显著负且近 3 月无正向证据（含无信号）。
-        其余归入「只观察」（基线缺失也归此）。门槛只看证据强度，不是收益承诺；n≤30 才叫小样本，卡片直接标 n / 事件日 / 状态均值与状态 t。
+        其余归入「只观察」（基线缺失/重叠单列原因码「基线缺失」「基线重叠被拒」，不冒充无证据）。门槛只看证据强度，不是收益承诺；n≤30 才叫小样本，卡片直接标 n / 事件日 / 状态均值与状态 t。
       </Callout>
 
       <div className="grid gap-3 xl:grid-cols-2">
@@ -792,6 +799,14 @@ export function KlinePatterns() {
                   </div>
                 ))}
               </dl>
+              {snapshot.classic_overlaps && snapshot.classic_overlaps.length > 0 && (
+                <div className="mt-3 border-t border-border/60 pt-2 text-[10px] leading-[1.65] text-muted">
+                  <div className="font-medium text-foreground">经典组合可重叠（不是互斥分区）</div>
+                  <ul className="mt-1 space-y-0.5">
+                    {snapshot.classic_overlaps.map(line => <li key={line}>· {line}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
             <div className="space-y-3">
               <Callout tone="neutral" title="形态语法（125 个）与阴阳序列（8 个）">
@@ -804,7 +819,7 @@ export function KlinePatterns() {
                   <li>入场：t 收盘出信号 → t+1 开盘；出场：t+H 收盘；T+1 与开盘涨停买不到剔除；出场日无价记未知。</li>
                   <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 {costBp(snapshot.cost_rt)} 往返成本在数值上减 {costPp(snapshot.cost_rt)}。</li>
                   <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次主板 #14–#20（7）、创业板 #16–#20（5）、科创/北交 #19–#20（2），全样本均值另含 #13 残段（2005-01～07）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
-                  <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。全样本基线由 <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
+                  <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。历史基线由 <code className="font-mono text-[10px]">analysis/_k3_lifecycle_batch.py</code>（K3_EXCLUDE_WINDOW_DAYS=63 截到窗口前一日）→ <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
                   <li>快照生成于 {snapshot.meta.built_at ?? '—'} · 窗口 {snapshot.window.start} → {snapshot.window.end} · 已成熟 H{horizon} 至 {matured ?? '—'}。</li>
                 </ul>
               </Callout>
