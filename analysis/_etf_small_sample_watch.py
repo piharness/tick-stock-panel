@@ -426,7 +426,7 @@ def _num(v, d=2):
 
 def write_doc(out: dict) -> None:
     L: list[str] = []
-    L.append(f"# 成交额 > 1 亿股票型 ETF × 近 3 个月小样本超额（主题合成信号，{out['run_date'][:4]}-{out['run_date'][4:6]}-{out['run_date'][6:]})")
+    L.append(f"# 成交额 > 1 亿股票型 ETF × 近 3 个月小样本超额（主题合成信号，{out['run_date'][:4]}-{out['run_date'][4:6]}-{out['run_date'][6:]}）")
     L.append("")
     L.append(f"**数据日**：{out['as_of']} 收盘（最新完整日线）　**窗口**：{out['window']['start']} → {out['window']['end']}（{out['window']['trading_days']} 个交易日，按 H 有不同成熟截止）")
     L.append(f"**池**：最新日成交额 > 1 亿的股票型 ETF，**{out['universe_count']} 只 / {out['theme_count']} 个主题**（宽基 {out['category_count'].get('broad', 0)} · 行业主题 {out['category_count'].get('sector', 0)}；纳入红利/银行/黄金股，剔除债/货币/商品/跨境）")
@@ -453,6 +453,8 @@ def write_doc(out: dict) -> None:
                     f"{_num(r['t'])} | {_fmt(r['h1_pct'])}({r['h1_days']}) | {_fmt(r['h2_pct'])}({r['h2_days']}) | "
                     f"{r['matured_through']} | {ex['close']:.3f} | {ex['amount_yi']:.2f} / {_num(ex['amt20_yi'])} |"
                 )
+        L.append("")
+        L.append("> 说明：同一形态×H 命中多个主题时，多行**共享同一组池化统计**（n/事件日/均超额等是全部主题事件的横截面平均，不是该主题自己的历史），行的差别只在执行载体；请把它们当作同一个信号的多个可买载体，不是独立证据。")
         L.append("")
     else:
         L.append("无正向候选。")
@@ -504,10 +506,15 @@ def write_doc(out: dict) -> None:
     L.append("- **成熟度**：H=3/5/10/20 的统计分别只到各自 `t+H` 已走完的信号日（表里`已成熟至`列）；H20 实际覆盖约 09-10 ~ 11-16，不是完整 63 日。")
     L.append("- **证据门槛**：当前“双门槛”只筛 mean>0 与 half2>0，**未加 t 值/中位数/历史轮次显著性门槛**，也未做 151×4 多重检验校正；表格同时给出中位数、t、前后半段天数供复核。下一步接入历史基线与证据分层。")
     L.append("- **日期**：最新完整日线截至 2026-12-14；按 t+1 开盘规则，本报告的“下一交易日”是 **2026-12-15 开盘（已过）**；如需 12-16 开盘的信号，需等 12-15 收盘数据入库后重跑本脚本（按运行日期命名，不会覆盖本文件）。")
-    L.append("- **复权/数据**：优先 `data/etf_lifecycle/daily_adj.parquet` 份额拆分前复权 OHLC；不在该表的新 ETF 用 `kline_etf_enriched` 原始 OHLC（本窗口非复权成员 >25% 跳变 {out['data_quality']['non_adj_extreme_ret']} 次；其中 {out['data_quality']['non_adj_in_pool']} 只仍在最新 >1 亿池，表内标“不在复权表”）；黄金股 ETF 已按股票型纳入。")
+    dq = out["data_quality"]
+    L.append(
+        f"- **复权/数据**：优先 `data/etf_lifecycle/daily_adj.parquet` 份额拆分前复权 OHLC；不在该表的新 ETF 用"
+        f" `kline_etf_enriched` 原始 OHLC（本窗口非复权成员 >25% 跳变 {dq['non_adj_extreme_ret']} 次；"
+        f"其中 {dq['non_adj_in_pool']} 只仍在最新 >1 亿池，表内标“不在复权表”）；黄金股 ETF 已按股票型纳入。"
+    )
     L.append("- **维护**：手动按需运行 `backend/.venv/Scripts/python.exe analysis/_etf_small_sample_watch.py`；无定时任务。主题合成/池规则全部由脚本内常量与 `app.services.k3_patterns` 定义。")
     L.append("")
-    L.append(f"复现：`backend/.venv/Scripts/python.exe analysis/_etf_small_sample_watch.py`；中间数据 `{OUT_JSON.relative_to(ROOT)}`。")
+    L.append(f"复现：`backend/.venv/Scripts/python.exe analysis/_etf_small_sample_watch.py`；中间数据 `{OUT_JSON.relative_to(ROOT).as_posix()}`。")
     OUT_DOC.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
