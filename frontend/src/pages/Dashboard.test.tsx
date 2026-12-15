@@ -117,6 +117,9 @@ describe('EmotionScopeNote 口径说明', () => {
     expect(text).toContain('6 维')
     expect(text).toContain('4 维')
     expect(text).toContain('不可互相替代')
+    // 最高连板口径差异：看板剔除五档假涨停，市场环境按原始涨跌停口径
+    expect(text).toContain('假涨停')
+    expect(text).toContain('最高连板')
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/regime')
   })
 })

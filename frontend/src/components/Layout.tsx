@@ -142,13 +142,15 @@ function fmtIndexValue(v: number | null | undefined) {
 
 function fmtIndexPct(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '--'
-  return `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`
+  const n = Number(v)
+  // 平盘 0 不加 '+'（与 Indices 页 / 侧栏三态一致：0 为中性 muted）
+  return n === 0 ? '0.00%' : `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
 }
 
 function indexPctClass(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return 'text-muted'
   const n = Number(v)
-  if (n === 0) return 'text-foreground'
+  if (n === 0) return 'text-muted'
   return n > 0 ? 'text-bull' : 'text-bear'
 }
 
@@ -571,26 +573,28 @@ export function Layout() {
     : null
   const realtimeToggleDisabled = toggleQuote.isPending || isPaused
   const realtimeActive = realtimeEnabled && isRunning && isTrading
+  // 先判开关是否打开：实时行情关闭时即使管道在跑也应显示「已关闭」，
+  // 不能把「已关闭」误报成「同步期间暂停」（审计 §2 主笔新增 P2）。
   const realtimeStatusLabel = toggleQuote.isPending
     ? '正在更新'
-    : isPaused
-      ? '同步期间暂停'
-      : realtimeActive
-        ? '运行中'
-        : realtimeEnabled
-          ? (isTrading ? '正在连接' : '等待交易时段')
-          : '已关闭'
+    : !realtimeEnabled
+      ? '已关闭'
+      : isPaused
+        ? '同步期间暂停'
+        : realtimeActive
+          ? '运行中'
+          : (isTrading ? '正在连接' : '等待交易时段')
   const realtimeStatusClass = realtimeActive
     ? 'text-accent'
-    : realtimeEnabled || isPaused
+    : realtimeEnabled
       ? 'text-warning/80'
       : 'text-muted'
   const realtimeIndicatorClass = realtimeActive
     ? 'bg-accent animate-pulse'
-    : realtimeEnabled || isPaused
+    : realtimeEnabled
       ? 'bg-warning/70'
       : 'bg-muted'
-  const realtimeToggleTitle = isPaused
+  const realtimeToggleTitle = isPaused && realtimeEnabled
     ? '数据同步运行中，实时行情已临时暂停'
     : toggleQuote.isPending
       ? '正在更新实时行情设置'

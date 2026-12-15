@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { MissingCapChip } from '@/lib/capability-labels'
+import { cnDateAddDays } from '@/lib/format'
 
 // hasCap: 日K批量能力当前是否可用 (路由矩阵判定, 生效源含插件/自定义源)
 export function ExtendHistoryPanel({ hasCap, isRunning, earliestDate, onStart }: {
@@ -27,11 +28,7 @@ export function ExtendHistoryPanel({ hasCap, isRunning, earliestDate, onStart }:
 
   const offsetDays = unit === 'month' ? value * 30 : value * 365
   const estimate = earliestDate
-    ? (() => {
-        const d = new Date(earliestDate)
-        d.setDate(d.getDate() - offsetDays)
-        return d.toISOString().slice(0, 10)
-      })()
+    ? cnDateAddDays(earliestDate.slice(0, 10), -offsetDays)
     : null
 
   return (

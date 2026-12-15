@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react'
 import { Loader2, Download, CheckCircle2, Hourglass, Clock, Table2 } from 'lucide-react'
 import { useFinancialStatus, useFinancialSync } from '@/lib/useFinancials'
-import { fmtBigNum } from '@/lib/format'
+import { cnMMDDHHMM, fmtBigNum } from '@/lib/format'
 import { toast } from '@/components/Toast'
 
 const TABLE_LABELS: Record<string, string> = {
@@ -153,7 +153,7 @@ export function FinancialSyncPanel() {
               <span className="hidden shrink-0 items-center gap-1 text-[10px] text-muted/80 sm:flex">
                 <Clock className="h-2.5 w-2.5" />
                 {lsTime
-                  ? new Date(lsTime).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                  ? (cnMMDDHHMM(lsTime) || '未同步')
                   : '未同步'}
               </span>
 

@@ -124,6 +124,30 @@ export function cnDateString(value: Date | string | null | undefined): string {
   return p ? `${p.year}-${pad2(p.month)}-${pad2(p.day)}` : ''
 }
 
+/**
+ * 'YYYY-MM-DD' 加减自然日（纯日历算术，不经过本地时区）。
+ * 默认日期范围/回测窗口的「今天」一律用 cnDateString(new Date()) 取北京今天，
+ * 再用本函数回推，避免 toISOString().slice(0,10) 在北京 00:00–08:00 得到 UTC 昨天。
+ */
+export function cnDateAddDays(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`)
+  if (isNaN(d.getTime())) return dateStr
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+/** 'YYYY-MM-DD' 加减自然月（日对日，月末钳到目标月最后一天，UTC 日历算术）。 */
+export function cnDateAddMonths(dateStr: string, months: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`)
+  if (isNaN(d.getTime())) return dateStr
+  const day = d.getUTCDate()
+  d.setUTCDate(1)
+  d.setUTCMonth(d.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+  d.setUTCDate(Math.min(day, lastDay))
+  return d.toISOString().slice(0, 10)
+}
+
 /** 北京时间时刻 'HH:mm'; 空/非法返回 ''。 */
 export function cnHHMM(value: Date | string | null | undefined): string {
   const p = cnTimeParts(value)
@@ -140,6 +164,12 @@ export function cnMMDDHHMM(value: Date | string | null | undefined): string {
 export function cnMMDDHHMMSS(value: Date | string | null | undefined): string {
   const p = cnTimeParts(value)
   return p ? `${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}` : ''
+}
+
+/** 任意瞬间/时间串 → 北京时间 'YYYY-MM-DD HH:mm:ss'; 空/非法返回 ''。 */
+export function cnDateTime(value: Date | string | null | undefined): string {
+  const p = cnTimeParts(value)
+  return p ? `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}` : ''
 }
 
 /** epoch 毫秒 → 北京时间 'MM/DD HH:mm' (监控触发条原展示格式); 空/非法返回 ''。 */

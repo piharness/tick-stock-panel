@@ -205,6 +205,9 @@ it('页面显式声明与看板情绪评分的口径差异', async () => {
   expect(text).toContain('情绪评分')
   expect(text).toContain('不可互相替代')
   expect(text).toContain('最新环境状态')
+  // 连板口径差异显式声明：本页市场高度为原始涨跌停口径（不剔假涨停），看板/梯队剔除假涨停
+  expect(text).toContain('假涨停')
+  expect(text).toContain('市场高度')
 })
 
 describe('resolveDays 边界', () => {

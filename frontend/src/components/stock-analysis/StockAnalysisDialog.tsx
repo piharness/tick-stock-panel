@@ -5,6 +5,7 @@ import {
   Settings2, Send, Wand2, Minimize2, History, LineChart,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { cnDateString } from '@/lib/format'
 import { copyText } from '@/lib/clipboard'
 import { toast } from '@/components/Toast'
 import { MarkdownRenderer } from '@/components/financials/MarkdownRenderer'
@@ -259,6 +260,6 @@ function fmtRelative(iso: string): string {
     if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`
     if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`
     if (diff < 7 * 86400_000) return `${Math.floor(diff / 86400_000)} 天前`
-    return new Date(iso).toLocaleDateString('zh-CN')
+    return cnDateString(iso)
   } catch { return '' }
 }

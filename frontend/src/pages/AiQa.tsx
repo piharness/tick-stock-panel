@@ -35,6 +35,7 @@ import {
   type AiQaUpdate,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { cnDateString, cnTimeParts } from '@/lib/format'
 import {
   Badge, Button, Callout, Dot, PageFrame, RailBlock, ReaderLayout,
   SectionHeading, Tabs,
@@ -82,8 +83,9 @@ function sessionFromHourMinute(hm: number): string {
 }
 
 function sessionNow(): string {
-  const d = new Date()
-  return sessionFromHourMinute(d.getHours() * 60 + d.getMinutes())
+  // 交易时段按北京时间墙钟判断，不依赖浏览器/主机本地时区
+  const p = cnTimeParts(new Date())
+  return sessionFromHourMinute(p ? p.hour * 60 + p.minute : 0)
 }
 
 /** `session` 是后加字段：老记录没有它，从 created_at 的时分推断。 */
@@ -144,7 +146,7 @@ function pct(v: number | null | undefined, digits = 2) {
 }
 
 function todayIso() {
-  return new Date().toLocaleDateString('sv-SE')
+  return cnDateString(new Date())
 }
 
 /** 涨跌染色只给价格/收益 —— 与全站一致：红涨绿跌。 */

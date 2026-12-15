@@ -36,7 +36,7 @@ import { QK, DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
 import { PageHeader } from '@/components/PageHeader'
 import { MaintenanceCard } from '@/components/MaintenanceCard'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
-import { formatScheduleDatePart, formatScheduleTimePart, isToday } from '@/lib/format'
+import { cnDateAddDays, cnDateString, formatScheduleDatePart, formatScheduleTimePart, isToday } from '@/lib/format'
 import { findDataSource } from '@/lib/dataSources'
 
 // 拆分出的子组件
@@ -422,19 +422,14 @@ export function Data() {
   const indexOverviewLabel = s ? '日 · 维表 · 日K · 指标' : undefined
   const indexEarliestDate = s?.index_daily?.earliest_date ?? s?.index_enriched?.earliest_date ?? null
   const indexOffsetDays = indexExtendUnit === 'month' ? indexExtendValue * 30 : indexExtendValue * 365
-  // 目标日 = 最早日期(无则今天) 往前 offsetDays 个日历日, 锚定本地日历日。
-  // 不走 toISOString 拼串 —— 无最早日期时 new Date() 是本地时刻,
-  // 00:00–08:00(GMT+8) 之间 UTC 日期比本地早一天, 切片会少算一天。
-  const indexTargetDate = (() => {
-    const [y, m, d] = (indexEarliestDate ?? '').split('-').map(Number)
-    const base = y && m && d ? new Date(y, m - 1, d) : new Date()
-    base.setDate(base.getDate() - indexOffsetDays)
-    return base
-  })()
-  const indexTargetDateText = `${indexTargetDate.getFullYear()}-${String(indexTargetDate.getMonth() + 1).padStart(2, '0')}-${String(indexTargetDate.getDate()).padStart(2, '0')}`
+  // 目标日 = 最早日期(无则北京今天) 往前 offsetDays 个日历日；纯日历算术，不经过本地时区。
+  const indexTargetDateText = cnDateAddDays(
+    (indexEarliestDate ?? '').slice(0, 10) || cnDateString(new Date()),
+    -indexOffsetDays,
+  )
   const indexSyncDays = Math.min(
     5000,
-    Math.max(30, Math.ceil((Date.now() - indexTargetDate.getTime()) / 86_400_000) + 1),
+    Math.max(30, Math.ceil((Date.now() - new Date(`${indexTargetDateText}T00:00:00+08:00`).getTime()) / 86_400_000) + 1),
   )
 
   // 阶段 → 卡片 / 中文名由后端在写任务记录时定死（app/jobs/stages.py），

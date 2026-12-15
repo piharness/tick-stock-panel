@@ -1,5 +1,5 @@
 import { cn } from '@/lib/cn'
-import { fmtDate } from '@/lib/format'
+import { cnDateAddDays, cnDateString } from '@/lib/format'
 
 export interface DateShortcutOption {
   label: string
@@ -17,9 +17,8 @@ interface Props {
 }
 
 function addDaysISO(days: number, base?: string): string {
-  const d = base ? new Date(`${base}T00:00:00`) : new Date()
-  d.setDate(d.getDate() + days)
-  return fmtDate(d)
+  // 基准日期缺省用北京今天；纯日历算术不经过本地时区（UTC 零点 + 加减日）
+  return cnDateAddDays(base || cnDateString(new Date()), days)
 }
 
 /**

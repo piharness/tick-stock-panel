@@ -92,6 +92,28 @@ def test_classify_monotonic_up_pct():
     assert s_low < s_mid < s_high
 
 
+def test_classify_preserves_zero_seal_rate_and_above_ma20():
+    """合法 0 不能当缺失中性化：封板率 0 / 全线在 MA20 下方应压分（审计 §3.2 #33）。"""
+    base = {
+        "up_pct": 40, "down_pct": 55, "avg_pct": -0.005, "median_pct": -0.005,
+        "strong_up_pct": 3, "strong_down_pct": 8, "strong_diff_pct": -5,
+        "limit_up": 30, "seal_rate": 0.6, "max_consecutive": 2,
+        "index_pct": -0.003, "above_ma20_pct": 0.4,
+    }
+    zero = regime_builder._compute_subscores({**base, "seal_rate": 0.0, "above_ma20_pct": 0.0})
+    mid = regime_builder._compute_subscores({**base, "seal_rate": 0.5, "above_ma20_pct": 0.5})
+    high = regime_builder._compute_subscores({**base, "seal_rate": 0.7, "above_ma20_pct": 0.7})
+    assert zero["speculation"] < high["speculation"]
+    assert zero["trend"] < mid["trend"] < high["trend"]
+    # 缺失（None/NaN）才用中性 0.5（与显式 0.5 等价）
+    missing = regime_builder._compute_subscores({**base, "seal_rate": None, "above_ma20_pct": float("nan")})
+    assert missing["speculation"] == mid["speculation"]
+    assert missing["trend"] == mid["trend"]
+    # 0 与缺省确实改变离散档位（该日更应判弱）
+    assert regime_builder.classify_state({**base, "seal_rate": 0.0, "above_ma20_pct": 0.0})[1] < \
+        regime_builder.classify_state({**base, "seal_rate": 0.7, "above_ma20_pct": 0.7})[1]
+
+
 # ───────────────────────── 聚合 ─────────────────────────
 
 
@@ -615,6 +637,57 @@ def test_compute_incremental_drops_non_target_days_inside_segment(tmp_path, monk
     new = regime_builder.compute_regime_incremental(_RepoWithDir(tmp_path), tmp_path,
                                                     today=date(2026, 1, 7))
     assert new["date"].to_list() == [date(2026, 1, 2), date(2026, 1, 6)]
+
+
+def test_detect_index_stale_dates_flags_only_mismatch(tmp_path, monkeypatch):
+    """index_pct 与当前指数日K不一致才判 stale；无指数覆盖的历史日不判。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2), date(2026, 1, 3), date(2026, 1, 4), date(2026, 1, 5)],
+        "state": ["range"] * 4, "score": [50] * 4,
+        "index_pct": [0.0, 0.0123, 0.0, 0.0045],
+    }))
+    monkeypatch.setattr(regime_builder, "_load_index_pct", lambda repo, s, e: {
+        date(2026, 1, 2): 0.0,
+        date(2026, 1, 3): 0.0123,
+        date(2026, 1, 4): -0.0014,
+        date(2026, 1, 5): 0.0045,
+    })
+    assert regime_builder.detect_index_stale_dates(object(), tmp_path) == [date(2026, 1, 4)]
+
+    # 完全没有指数数据覆盖 → 不判 stale
+    monkeypatch.setattr(regime_builder, "_load_index_pct", lambda repo, s, e: {})
+    assert regime_builder.detect_index_stale_dates(object(), tmp_path) == []
+
+
+def test_compute_incremental_recomputes_index_pct_stale_days(tmp_path, monkeypatch):
+    """指数晚到/修正：已落盘的 index_pct 过期行要进增量重算，且不扩散到非目标日。"""
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 1, 2), date(2026, 1, 3), date(2026, 1, 6)],
+        "state": ["range"] * 3, "score": [50.0] * 3,
+        "index_pct": [0.0, 0.0, 0.0],
+    }))
+    monkeypatch.setattr(regime_builder, "enriched_date_set",
+                        lambda repo: {date(2026, 1, 2), date(2026, 1, 3), date(2026, 1, 6)})
+    monkeypatch.setattr(regime_builder, "detect_stale_dates", lambda *a, **kw: [])
+    monkeypatch.setattr(regime_builder, "_load_index_pct", lambda repo, s, e: {
+        date(2026, 1, 2): 0.0, date(2026, 1, 3): -0.0014, date(2026, 1, 6): 0.0,
+    })
+
+    calls: list[tuple[date, date]] = []
+
+    def _fake_batch(repo, start, end):
+        calls.append((start, end))
+        return pl.DataFrame({
+            "date": [start], "state": ["range"], "score": [50.0], "index_pct": [-0.0014],
+        })
+
+    monkeypatch.setattr(regime_builder, "run_regime_batch", _fake_batch)
+
+    new = regime_builder.compute_regime_incremental(
+        _RepoWithDir(tmp_path), tmp_path, today=date(2026, 1, 7),
+    )
+    assert calls == [(date(2026, 1, 3), date(2026, 1, 3))]
+    assert new["date"].to_list() == [date(2026, 1, 3)]
 
 
 # ───────────────────── 分批结算: 2026-11-30 自锁的解药 ─────────────────────

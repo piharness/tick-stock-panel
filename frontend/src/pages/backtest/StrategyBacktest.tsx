@@ -44,14 +44,11 @@ import { ScoringEditor } from '@/components/ScoringEditor'
 import { strategyResultCandidate } from './researchCandidates'
 import { BacktestEvidencePanel } from './components/BacktestEvidencePanel'
 import { buildDailyNavItems, buildTradeKeyMap, buildTradesNavItems, type TradeNavItem } from './tradeNav'
+import { cnDateAddMonths, cnDateString } from '@/lib/format'
 
-const formatDate = (date: Date) => date.toISOString().slice(0, 10)
-const monthsAgo = (months: number) => {
-  const date = new Date()
-  date.setMonth(date.getMonth() - months)
-  return formatDate(date)
-}
-const TODAY = formatDate(new Date())
+const formatDate = (date: Date) => cnDateString(date)
+const monthsAgo = (months: number) => cnDateAddMonths(cnDateString(new Date()), -months)
+const TODAY = cnDateString(new Date())
 const THREE_MONTHS_AGO = monthsAgo(3)
 
 type QuickRangeUnit = 'month' | 'year' | 'all'

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  cnDateFromUtc, cnDateString, cnDateTimeFromUtc, cnEpochToMonthDayTime,
+  cnDateAddDays, cnDateAddMonths, cnDateFromUtc, cnDateString, cnDateTime,
+  cnDateTimeFromUtc, cnEpochToMonthDayTime,
   cnHHMM, cnMMDDHHMM, cnMMDDHHMMSS, cnTimeParts, fmtBigNum,
   formatLogTime, formatScheduleDatePart, formatScheduleTimePart, isToday,
 } from './format'
@@ -70,6 +71,27 @@ describe('fmtBigNum: 正负数各档位与边界', () => {
     expect(fmtBigNum(Number.NaN)).toBe('—')
     expect(fmtBigNum(null)).toBe('—')
     expect(fmtBigNum(undefined)).toBe('—')
+  })
+})
+
+describe('日历加减与完整北京日期时间', () => {
+  it('cnDateAddDays: 跨年/跨月自然日算术（不经过本地时区）', () => {
+    expect(cnDateAddDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(cnDateAddDays('2026-01-01', -1)).toBe('2025-12-31')
+    expect(cnDateAddDays('2024-02-28', 1)).toBe('2024-02-29')
+  })
+
+  it('cnDateAddMonths: 月末钳到目标月最后一天', () => {
+    expect(cnDateAddMonths('2026-01-31', 1)).toBe('2026-02-28')
+    expect(cnDateAddMonths('2024-01-31', 1)).toBe('2024-02-29')
+    expect(cnDateAddMonths('2026-03-31', -1)).toBe('2026-02-28')
+    expect(cnDateAddMonths('2026-12-15', -3)).toBe('2026-09-15')
+  })
+
+  it('cnDateTime: 任意瞬间 → 北京 YYYY-MM-DD HH:mm:ss', () => {
+    expect(cnDateTime('2026-12-15T16:30:00Z')).toBe('2026-12-16 00:30:00')
+    expect(cnDateTime('2026-12-15T12:00:00+08:00')).toBe('2026-12-15 12:00:00')
+    expect(cnDateTime(null)).toBe('')
   })
 })
 

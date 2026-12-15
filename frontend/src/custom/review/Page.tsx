@@ -22,7 +22,7 @@ import {
 import { api, type OverviewMarket, type AiReviewReport, type DragonTigerStockItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
-import { fmtPct, fmtVolume, priceColorClass } from '@/lib/format'
+import { cnMMDDHHMM, fmtPct, fmtVolume, priceColorClass } from '@/lib/format'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { boardTag } from '@/components/stock-table/primitives'
 import { fmtBigNum } from '@/lib/format'
@@ -61,15 +61,9 @@ function scoreColor(v: number | null | undefined): string {
   return '#12B76A'
 }
 
-// 归档时刻格式化:ISO → "MM-DD HH:mm"(用于历史列表显示复盘时间)
+// 归档时刻格式化:ISO → "MM-DD HH:mm"(北京时间; 用于历史列表显示复盘时间)
 function fmtArchivedAt(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
+  return cnMMDDHHMM(iso) || iso
 }
 
 // Phase 类型复用 store 的定义(单一来源)

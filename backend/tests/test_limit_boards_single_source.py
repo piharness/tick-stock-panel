@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import os
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import polars as pl
@@ -373,6 +373,84 @@ def test_overview_fallback_without_recompute_data(tmp_path, monkeypatch):
     assert limit["max_boards"] == 1
     assert limit["tiers"][0]["boards"] == 1
     assert limit["tiers"][0]["count"] == 3
+
+
+# ----------------------------------------------------------------------
+# 自适应窗口：长连板 / 长停复牌（固定 12 日窗口会数错）
+# ----------------------------------------------------------------------
+def _write_instruments_for(root, symbols: list[str]) -> None:
+    inst_dir = root / "instruments"
+    inst_dir.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({
+        "symbol": symbols,
+        "name": [f"票{i}" for i in range(len(symbols))],
+        "float_shares": [1e9] * len(symbols),
+        "listing_date": [date(2020, 1, 1)] * len(symbols),
+    }).write_parquet(inst_dir / "instruments.parquet")
+
+
+def _limit_up_cents(cents: int) -> int:
+    """与 price_limits.polars_limit_price 同一整数分算法（±10%，半分进位）。"""
+    return (cents * 110 + 50) // 100
+
+
+def test_long_streak_beyond_default_window_is_not_truncated(tmp_path):
+    """14 连板 > WINDOW_DAYS(12)：自适应扩窗必须给真实 14 板，而不是截成 12。"""
+    total = 15  # 1 个基准日(10.00) + 14 个涨停
+    days = [date(2026, 9, 1) + timedelta(days=i) for i in range(total)]
+    prices = [10.00]
+    cents = 1000
+    for _ in range(total - 1):
+        cents = _limit_up_cents(cents)
+        prices.append(cents / 100.0)
+    for i, day in enumerate(days):
+        _write_day(
+            tmp_path, day, {"600000.SH": prices[i]},
+            stored_up=1 if i == total - 1 else 0,
+        )
+    _write_instruments_for(tmp_path, ["600000.SH"])
+
+    last, prev = days[-1], days[-2]
+    state = limit_state.get_limit_state(tmp_path, last)
+    assert state.as_of == last and state.prev_as_of == prev
+    assert state.up["600000.SH"] == 14
+    assert state.prev_up["600000.SH"] == 13
+    # 缓存命中后第二次调用结果不变
+    assert limit_state.get_limit_state(tmp_path, last) == state
+
+    win = limit_state.recompute_window(tmp_path, as_of=last)
+    row = win.filter(
+        (pl.col("symbol") == "600000.SH") & (pl.col("date") == last)
+    ).to_dicts()[0]
+    assert row["boards"] == 14
+
+    rng = limit_state.recompute_boards_range(tmp_path, last, last)
+    got = rng.filter(pl.col("symbol") == "600000.SH")["boards"].to_list()
+    assert got == [14]
+
+
+def test_suspension_resume_keeps_previous_close_and_streak(tmp_path):
+    """停牌 20 个交易日后复牌，复牌首日/次日涨停 → 2 板（窗口必须包含停牌前收盘）。"""
+    days = [date(2026, 9, 1) + timedelta(days=i) for i in range(23)]
+    for i, day in enumerate(days):
+        row = {"600000.SH": 10.00}
+        if i == 0:
+            row["600002.SH"] = 10.00
+        elif i == 21:
+            row["600002.SH"] = 11.00   # 较停牌前 10.00 涨停
+        elif i == 22:
+            row["600002.SH"] = 12.10   # 再涨停 → 2 板
+        _write_day(tmp_path, day, row)
+    _write_instruments_for(tmp_path, ["600000.SH", "600002.SH"])
+
+    last = days[-1]
+    state = limit_state.get_limit_state(tmp_path, last)
+    assert state.up["600002.SH"] == 2
+    assert state.prev_up["600002.SH"] == 1
+
+    rng = limit_state.recompute_boards_range(tmp_path, last, last)
+    got = rng.filter(pl.col("symbol") == "600002.SH")["boards"].to_list()
+    assert got == [2]
 
 
 def test_overview_fake_up_exclusion_still_applies_after_recompute(tmp_path, monkeypatch):

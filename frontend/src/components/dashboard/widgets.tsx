@@ -9,7 +9,7 @@ import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { ArrowDownRight, ArrowUpRight, Flame } from 'lucide-react'
 import { api, type MarketSnapshotRow, type OverviewDimensionRankItem, type OverviewMarket, type AlertEvent } from '@/lib/api'
-import { fmtBigNum, fmtPct } from '@/lib/format'
+import { cnEpochToMonthDayTime, fmtBigNum, fmtPct } from '@/lib/format'
 import { dimensionKindForSourceField, type DimensionMembersTarget } from '@/components/DimensionMembersDialog'
 import { cn } from '@/lib/cn'
 import { cnSignal } from '@/lib/signals'
@@ -457,7 +457,7 @@ export function MonitorWidget({ onStockClick, activeSymbol }: {
                         : ev.message && <span className="truncate text-[9px] text-muted">{ev.message}</span>}
                       <span className="flex-1" />
                       <span className="text-[8px] text-muted/50 shrink-0 font-mono">
-                        {ev.ts ? new Date(ev.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
+                        {ev.ts ? cnEpochToMonthDayTime(ev.ts) : ''}
                       </span>
                     </div>
                   ) : (
@@ -465,7 +465,7 @@ export function MonitorWidget({ onStockClick, activeSymbol }: {
                       <span className="truncate text-[9px] text-muted">{ev.message}</span>
                       <span className="flex-1" />
                       <span className="text-[8px] text-muted/50 shrink-0 font-mono">
-                        {ev.ts ? new Date(ev.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
+                        {ev.ts ? cnEpochToMonthDayTime(ev.ts) : ''}
                       </span>
                     </div>
                   )}

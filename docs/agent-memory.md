@@ -30,7 +30,8 @@
 - `instruments.limit_up/limit_down` 全空，涨停按板规则自算（主板10/创业科创20/北交所30）。
 - `kline_index_daily/enriched` 只有 2025-11 起 13 个月；长历史用 `analysis/_scratch_fetch_index_history.py` → `data/.scratch/analog/idx/`。
 - `kline_etf_minute` 为空（ETF 分钟走 `kline_minute`）；`kline_etf_enriched` 2025-11-04 起、1747 只。`data/adj_factor_etf/all.parquet` **为空** ⇒ ETF `close`=`raw_close`，收益不可假称含分红。
-- `regime_history.index_pct` 2026-12-02 后恒 0；`up_ratio` 是涨跌家数比，上涨占比要 `r/(1+r)`。
+- `regime_history.index_pct` 曾 2026-12-02 后恒 0（指数日K 16:2x–16:5x 才发布，regime 先算且不重算）：现 `regime_builder.detect_index_stale_dates` 按指数日K对账，`compute_regime_incremental` 重算不一致日期，`run_market_tail` 补完指数后立刻触发；12-15 已回填（-0.0014）。`up_ratio` 是涨跌家数比，上涨占比要 `r/(1+r)`。
+- `regime._compute_subscores` 的缺失中性默认是 0.5，但合法 0（`seal_rate=0` / `above_ma20_pct=0`）必须保留（旧 `or 0.5` 已修，38 个历史日期已回填）；改评分口径后受影响日期需重算，不能只改代码。
 - **每个分区里有 `manifest.json`**（`kline_daily*`、`kline_minute`）：`pyarrow.dataset(目录)` / `pl.scan_parquet(目录)` 都会炸。读法永远给 `*.parquet` glob；`app/parquet.py` 已自动改写，`backtest/matrix.py` 用显式文件清单（逐分区列全部 `*.parquet`，`kline_daily` 月分区是 `part-stream-N.parquet`）。`_paper_pledge_line_forward.py` 仍是老读法。
 - **挂载盘单次 stat ≈ 2ms**：禁逐日 read_parquet、禁整树 walk 算指纹；用 `scan_parquet` + `include_file_paths`；指纹唯一实现 `app/services/data_fingerprint.py`。`/playbook`、`/bj30` 范式：缓存按指纹失效 + 10 分钟保活。
 
@@ -65,7 +66,7 @@
 - `pull_latest` **必须显式传目标日**（fuyao 省略 date 会滞后一交易日）；显式失败（1002/1003）才回退。
 - 告警是**状态**不是事件：`alerts.jsonl` append-only，可自愈必须自愈时收回（`alert_store.delete_matching`，先删旧再写、重试那次 `notify=False`）。
 - 涨停池：同花顺优先、龙虎榜兜底；**只收录部分封板**（实测 47 vs 日K自算 64），别当权威。verify=`quality_report`（`rows≥1` + `reason_rate≥0.90`）。
-- 首封/开板用涨停池；连板数由近 12 日重算，`consecutive_limit_ups` 不可信。
+- 首封/开板用涨停池；连板数统一走 `app/services/limit_state.py` 重算（初始 12 日窗口，长连板/长停复牌自适应扩窗至 60 日；短线雷达、梯队、看板、regime、主线、citizenship、盘中写盘同一实现），不直接读 `consecutive_limit_ups` 存储列；历史 12-03 污染已由 12-14 重建后的正确存储列覆盖。
 - 2025-11-19 前历史仅 Tushare `limit_list_ths`（缺 token）；东财/韭研/问财已证伪。不做概念→题材传播；计数闭口 `Σ战场+孤证+未归因`。
 
 ## 研究裁决（只留不可再犯）

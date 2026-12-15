@@ -88,6 +88,21 @@ async function toggleWithCachedPermission(cachedAllowed: boolean, currentAllowed
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 }
 
+it('实时关闭且管道暂停时显示「已关闭」，不误报「同步期间暂停」', async () => {
+  const status = {
+    enabled: false, running: false, paused: true, is_trading_hours: false,
+    mode: 'full_market', realtime_allowed: true,
+  } as Awaited<ReturnType<typeof api.quoteStatus>>
+  client.setQueryData(QK.quoteStatus, status)
+  vi.mocked(api.quoteStatus).mockResolvedValue(status)
+  await act(async () => root.render(
+    <MemoryRouter><QueryClientProvider client={client}><Layout /></QueryClientProvider></MemoryRouter>,
+  ))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('已关闭')
+  expect(host.textContent).not.toContain('同步期间暂停')
+})
+
 it('切到 fuyao 后开启时重新校验权限, 不复用 TickFlow 的旧不可用状态', async () => {
   await toggleWithCachedPermission(false, true)
   expect(api.quoteStatus).toHaveBeenCalled()

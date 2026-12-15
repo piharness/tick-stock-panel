@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BellRing, GitMerge, Play, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { api, type GuardianCombinationSuggestion, type GuardianConfig, type GuardianProfile, type LabReport } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { cnDateTime } from '@/lib/format'
 import { EmptyState } from '@/components/EmptyState'
 import { INPUT_CLS, PRIMARY_OBJECTIVES, StrategySelect } from './components/paramSweep'
 
@@ -402,7 +403,7 @@ export function StrategyGuardian() {
                       </div>
                     </td>
                     <td className="px-2 py-2 text-secondary">
-                      <div>{last?.checked_at ? new Date(last.checked_at).toLocaleString('zh-CN', { hour12: false }) : '—'}</div>
+                      <div>{last?.checked_at ? (cnDateTime(last.checked_at) || '—') : '—'}</div>
                       <div className="max-w-56 truncate text-[10px]" title={lastText}>{lastText}</div>
                     </td>
                     <td className="px-2 py-2 text-right font-medium" style={{ color: last?.degradation_pct != null && last.degradation_pct > 0 ? '#f87171' : undefined }}>

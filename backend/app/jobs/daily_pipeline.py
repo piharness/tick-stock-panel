@@ -1244,6 +1244,28 @@ def run_market_tail(
         raise RuntimeError("指数/ETF 拉取未启用或数据源不可用")
     if out["errors"]:
         raise PipelineStageError(out["errors"])
+    # 指数晚到后，盘后主管道里已落盘的 regime 行 index_pct 仍是旧值（审计 2026-12-15
+    # 主笔新增：12-15 index_pct=0 而实际上证 -0.14%）。指数补齐后立刻让 regime 按
+    # 指数对账自愈（只重算 index_pct 不一致的日期，不重跑整条管道）。
+    regime_days = 0
+    if want_index:
+        try:
+            from app.services import preferences as _prefs
+            from app.services import regime_builder
+
+            if _prefs.get_pipeline_regime_enabled():
+                data_dir = repo.store.data_dir
+                if not regime_builder.load_regime_history(data_dir).is_empty():
+                    new_rows = regime_builder.compute_regime_incremental(repo, data_dir)
+                    regime_days = new_rows.height if not new_rows.is_empty() else 0
+                    if regime_days:
+                        from app.api.regime import invalidate_regime_cache
+
+                        invalidate_regime_cache()
+                        emit("sync_index", 30, f"指数到齐，市场环境已刷新 {regime_days} 天")
+        except Exception as e:  # noqa: BLE001 — regime 刷新失败不得回滚已落盘的指数日K
+            logger.warning("market_tail regime index_pct refresh failed (soft): %s", e)
+    out["regime_days"] = regime_days
     return out
 
 

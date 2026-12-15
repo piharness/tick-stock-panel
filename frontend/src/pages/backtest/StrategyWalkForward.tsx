@@ -25,9 +25,10 @@ import {
   SweepParamList,
   CombosHint,
 } from './components/paramSweep'
+import { cnDateAddDays, cnDateString } from '@/lib/format'
 
-const TODAY = new Date().toISOString().slice(0, 10)
-const THREE_YEARS_AGO = new Date(Date.now() - 3 * 365 * 864e5).toISOString().slice(0, 10)
+const TODAY = cnDateString(new Date())
+const THREE_YEARS_AGO = cnDateAddDays(TODAY, -3 * 365)
 
 function Stat({ label, value, hint, color }: { label: string; value: string; hint?: string; color?: string }) {
   return (

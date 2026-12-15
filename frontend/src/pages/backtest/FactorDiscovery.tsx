@@ -7,7 +7,7 @@ import { toast } from '@/components/Toast'
 import { cn } from '@/lib/cn'
 import { WatchlistGroupMenu } from '@/components/WatchlistAddMenu'
 import { api, type FactorBatchItem, type FactorBatchResult, type FactorColumn } from '@/lib/api'
-import { fmtPct, priceColorClass } from '@/lib/format'
+import { cnDateAddMonths, cnDateString, cnMMDDHHMM, fmtPct, priceColorClass } from '@/lib/format'
 import { QK } from '@/lib/queryKeys'
 import { FactorBacktest } from './FactorBacktest'
 import { MiningWorkbench } from './MiningWorkbench'
@@ -15,13 +15,8 @@ import { AutoMiningDialog } from './AutoMiningDialog'
 import { AddFactorSignalDialog } from './AddFactorSignalDialog'
 import { factorBatchCandidate } from './researchCandidates'
 
-const formatDate = (value: Date) => value.toISOString().slice(0, 10)
-const monthsAgo = (months: number) => {
-  const value = new Date()
-  value.setMonth(value.getMonth() - months)
-  return formatDate(value)
-}
-const TODAY = formatDate(new Date())
+const monthsAgo = (months: number) => cnDateAddMonths(cnDateString(new Date()), -months)
+const TODAY = cnDateString(new Date())
 const INPUT_CLS = 'w-full rounded-input border border-border bg-surface px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none'
 
 type View = 'batch' | 'single' | 'mining'
@@ -687,7 +682,7 @@ function BatchDiscovery({
                       title="会话内记忆的上次运行结果; 修改左侧配置后点「筛选」重新计算"
                     >
                       <Clock className="h-3 w-3" />
-                      上次运行 {new Date(restored.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                      上次运行 {cnMMDDHHMM(new Date(restored.ts))}
                     </span>
                   )}
                 </div>

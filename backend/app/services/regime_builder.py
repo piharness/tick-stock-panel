@@ -18,7 +18,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -95,10 +95,20 @@ def _compute_subscores(metrics: dict) -> dict:
         + _score(metrics.get("strong_diff_pct", 0), -13, 14) * 0.10  # 强弱差 p15/p85
     )
 
+    # 缺失(或非有限)用中性 0.5，但**合法 0 必须保留**（seal_rate=0 表示涨停全部
+    # 炸板，above_ma20_pct=0 表示全线在 MA20 下方）；旧写法 `value or 0.5` 把 0 吞成
+    # 0.5，弱市极值日会被伪造成中性（审计 2026-12-15 §3.2 #33）。
+    seal_rate = metrics.get("seal_rate")
+    if seal_rate is None or not math.isfinite(float(seal_rate)):
+        seal_rate = 0.5
+    above_ma20 = metrics.get("above_ma20_pct")
+    if above_ma20 is None or not math.isfinite(float(above_ma20)):
+        above_ma20 = 0.5
+
     # 投机维度
     speculation = (
         _score(metrics.get("limit_up", 0), 35, 97) * 0.30     # 涨停数 p15/p85
-        + _score((metrics.get("seal_rate", 0.5) or 0.5) * 100, 57, 75) * 0.40  # 封板率 p15/p85
+        + _score(float(seal_rate) * 100, 57, 75) * 0.40       # 封板率 p15/p85
         + _score(metrics.get("max_consecutive", 0), 4, 9) * 0.30  # 连板高度 p15/p85
     )
 
@@ -111,7 +121,7 @@ def _compute_subscores(metrics: dict) -> dict:
     # 趋势维度
     trend = (
         _score(metrics.get("index_pct", 0) * 100, -2.5, 2.5) * 0.50  # 指数涨幅(对称)
-        + _score((metrics.get("above_ma20_pct", 0.5) or 0.5) * 100, 22, 76) * 0.50  # MA20上方 p15/p85
+        + _score(float(above_ma20) * 100, 22, 76) * 0.50            # MA20上方 p15/p85
     )
 
     score = (
@@ -866,6 +876,65 @@ def detect_stale_dates(data_dir: Path, repo, *,
     return sorted(stale)
 
 
+def _as_date_key(value) -> date | None:
+    """把 _load_index_pct 的 key（date/datetime/ISO 串）归一成 date。"""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def detect_index_stale_dates(repo, data_dir: Path) -> list[date]:
+    """regime_history 的 index_pct 与当前指数日K不一致的日期。
+
+    指数日K由独立同步晚到/被修正时（盘后主管道 15:35 起跑，指数可能 16:5x 才
+    发布；历史上已出现 12-02 后 index_pct 恒 0、12-15 仍为 0 而实际上证 -0.14%），
+    只靠 enriched 指纹发现不了——index_pct 不在 enriched 里。这里按当前指数数据
+    逐日对账，把不一致日期当作 stale 交给 compute_regime_incremental 重算。
+    指数无覆盖的历史日期（index_pct 记 0 是"无数据"的中性缺省）不判 stale。
+    """
+    existing = load_regime_history(data_dir)
+    if existing.is_empty() or "date" not in existing.columns or "index_pct" not in existing.columns:
+        return []
+    try:
+        d_min = existing["date"].min()
+        d_max = existing["date"].max()
+    except Exception:  # noqa: BLE001 — schema 不完整时不做对账
+        return []
+    if not isinstance(d_min, date) or not isinstance(d_max, date):
+        return []
+    index_map: dict[date, float] = {}
+    for key, val in (_load_index_pct(repo, d_min, d_max) or {}).items():
+        dk = _as_date_key(key)
+        if dk is not None and val is not None:
+            try:
+                fv = float(val)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fv):
+                index_map[dk] = fv
+    if not index_map:
+        return []
+    stale: list[date] = []
+    for row in existing.select(["date", "index_pct"]).iter_rows(named=True):
+        d = _as_date_key(row["date"])
+        if d is None or d not in index_map:
+            continue
+        cur = row["index_pct"]
+        try:
+            cur_f = float(cur) if cur is not None else float("nan")
+        except (TypeError, ValueError):
+            cur_f = float("nan")
+        # index_pct 落盘保留 4 位小数：容差 1e-4 覆盖舍入误差
+        if not math.isfinite(cur_f) or abs(cur_f - index_map[d]) > 1e-4:
+            stale.append(d)
+    return sorted(stale)
+
+
 def latest_phase_transition(data_dir: Path) -> tuple[str, str, str] | None:
     """读取 regime 时序末两日, 返回最近一次阶段切换 (prev, new, 日期str)。
 
@@ -934,7 +1003,14 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
     # stale: enriched 被覆写过, 且内容指纹确认已变。
     # fp_seen 收下判定过程中已读出的指纹, 后面提交时不再重读分区。
     fp_seen: dict[str, list[int]] = {}
-    stale = detect_stale_dates(data_dir, repo, fp_sink=fp_seen)
+    stale_enriched = detect_stale_dates(data_dir, repo, fp_sink=fp_seen)
+    # 指数日K晚到/修正也会让已落盘的 index_pct 过期（且 enriched 指纹发现不了）
+    try:
+        stale_index = detect_index_stale_dates(repo, data_dir)
+    except Exception as e:  # noqa: BLE001 — 对账失败不阻断 enriched 增量
+        logger.warning("regime index_pct stale detect failed (soft): %s", e)
+        stale_index = []
+    stale = sorted(set(stale_enriched) | set(stale_index))
 
     to_compute = sorted(set(missing) | set(stale))
     if not to_compute:

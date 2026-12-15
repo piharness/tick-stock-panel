@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { cn } from '@/lib/cn'
+import { cnDateAddDays, cnDateString, cnTimeParts } from '@/lib/format'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { usePreferences } from '@/lib/useSharedQueries'
@@ -413,16 +414,18 @@ function AssistantSettingsMenu({ onDone }: { onDone: () => void }) {
   )
 }
 
-/** 会话时间: 今天/昨天 + HH:MM, 年内 MM-DD HH:MM, 跨年带年份 */
+/** 会话时间: 今天/昨天 + HH:MM, 年内 MM-DD HH:MM, 跨年带年份（统一北京时间） */
 function formatSessionTime(ts: number): string {
-  const d = new Date(ts)
-  const now = new Date()
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  if (d.toDateString() === now.toDateString()) return `今天 ${hm}`
-  const yesterday = new Date(now.getTime() - 86_400_000)
-  if (d.toDateString() === yesterday.toDateString()) return `昨天 ${hm}`
-  const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  return d.getFullYear() === now.getFullYear() ? `${md} ${hm}` : `${d.getFullYear()}-${md}`
+  const p = cnTimeParts(new Date(ts))
+  const now = cnTimeParts(new Date())
+  if (!p || !now) return ''
+  const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`
+  const dayStr = cnDateString(new Date(ts))
+  const todayStr = cnDateString(new Date())
+  if (dayStr === todayStr) return `今天 ${hm}`
+  if (dayStr === cnDateAddDays(todayStr, -1)) return `昨天 ${hm}`
+  const md = `${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`
+  return p.year === now.year ? `${md} ${hm}` : `${p.year}-${md}`
 }
 
 function SessionMenu({

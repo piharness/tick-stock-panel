@@ -370,7 +370,8 @@ export function EmotionScopeNote() {
         <strong className="font-medium text-foreground">口径说明</strong>：
         看板「情绪评分」为 6 维默认等权（剔除真停牌、含 ST，权重与阈值可在情绪雷达卡片配置，档位 强势/偏暖/震荡/偏冷/冰点）；
         市场环境「环境状态」为 4 维固定加权（默认剔除 ST，档位 强势/偏强/震荡/偏弱/弱势）。
-        两者口径不同，不可互相替代。
+        两者口径不同，不可互相替代。看板 / 梯队「最高连板」剔除五档判定的假涨停、含 ST；
+        市场环境「市场高度」按原始涨跌停口径统计（默认剔 ST、不剔假涨停），同一天两者可能不同。
         <Link to="/regime" className="ml-1 text-accent transition-colors hover:text-accent/80">查看市场环境 →</Link>
       </p>
     </div>

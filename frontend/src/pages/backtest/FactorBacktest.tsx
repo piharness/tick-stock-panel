@@ -8,18 +8,15 @@ import { fmtPct, priceColorClass } from '@/lib/format'
 import { EmptyState } from '@/components/EmptyState'
 import { DatePicker } from '@/components/DatePicker'
 import { toast } from '@/components/Toast'
+import { cnDateAddMonths, cnDateString } from '@/lib/format'
 import { QK } from '@/lib/queryKeys'
 import { FactorICChart } from './charts/FactorICChart'
 import { FactorGroupNavChart } from './charts/FactorGroupNavChart'
 import { factorResultCandidate } from './researchCandidates'
 
-const formatDate = (date: Date) => date.toISOString().slice(0, 10)
-const monthsAgo = (months: number) => {
-  const date = new Date()
-  date.setMonth(date.getMonth() - months)
-  return formatDate(date)
-}
-const TODAY = formatDate(new Date())
+const formatDate = (date: Date) => cnDateString(date)
+const monthsAgo = (months: number) => cnDateAddMonths(cnDateString(new Date()), -months)
+const TODAY = cnDateString(new Date())
 const THREE_MONTHS_AGO = monthsAgo(3)
 
 const INPUT_CLS = `w-full px-2.5 py-1.5 rounded-input bg-surface border border-border text-xs

@@ -24,6 +24,7 @@ import { api, type ChartSegment, type ChartSeries } from '@/lib/api'
 import { useLastStock } from '@/lib/useLastStock'
 import { QK } from '@/lib/queryKeys'
 import { klineDailyQueryOptions } from '@/lib/kline'
+import { cnDateString } from '@/lib/format'
 import {
   coverageGap, loadStoredRange, normalizeRange, presetRange, rangeStats, saveStoredRange,
   windowToIndex,
@@ -724,6 +725,6 @@ function fmtRelative(iso: string): string {
     if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`
     if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`
     if (diff < 7 * 86400_000) return `${Math.floor(diff / 86400_000)} 天前`
-    return new Date(iso).toLocaleDateString('zh-CN')
+    return cnDateString(iso) || iso
   } catch { return iso }
 }

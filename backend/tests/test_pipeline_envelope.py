@@ -12,8 +12,10 @@
 """
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 
+import polars as pl
 import pytest
 
 from app.jobs import daily_pipeline as dp
@@ -136,6 +138,54 @@ def test_market_tail_guarded_only_syncs_requested_parts(monkeypatch):
     monkeypatch.setattr(dp, "_sync_index_etf_daily", _failing_sync)
     with pytest.raises(dp.PipelineStageError):
         dp.run_market_tail_guarded(_FakeRepo(events), "LIVE", ["etf"])
+
+
+def test_market_tail_refreshes_regime_after_index_sync(monkeypatch, tmp_path):
+    """指数晚到补齐后要立刻让 regime 按指数对账自愈（审计 12-15 index_pct=0）。"""
+    events: list[str] = []
+    _install(monkeypatch, events)
+    monkeypatch.setattr(dp, "_daily_source_allowed", lambda _c: True)
+
+    class _Repo(_FakeRepo):
+        def __init__(self, events, data_dir):
+            super().__init__(events)
+            self.store = SimpleNamespace(data_dir=data_dir)
+
+    def _fake_sync(repo, capset, today, *, pull_index, pull_etf, **kw):
+        return {
+            "written_index_daily": 1, "written_etf_daily": 0,
+            "index_count": 1, "etf_count": 0, "etf_adj_symbols": 0,
+            "skipped": False, "errors": [],
+        }
+
+    monkeypatch.setattr(dp, "_sync_index_etf_daily", _fake_sync)
+    from app.services import preferences, regime_builder
+
+    monkeypatch.setattr(preferences, "get_pipeline_regime_enabled", lambda: True)
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": [date(2026, 12, 15)], "state": ["lean_weak"], "score": [44],
+        "index_pct": [0.0],
+    }))
+    calls: dict = {}
+
+    def _fake_incremental(repo, data_dir, **kw):
+        calls["data_dir"] = data_dir
+        return pl.DataFrame({
+            "date": [date(2026, 12, 15)], "state": ["lean_weak"],
+            "score": [44], "index_pct": [-0.0014],
+        })
+
+    monkeypatch.setattr(regime_builder, "compute_regime_incremental", _fake_incremental)
+    import app.api.regime as regime_api
+
+    monkeypatch.setattr(regime_api, "invalidate_regime_cache", lambda: calls.__setitem__("invalidated", True))
+    repo = _Repo(events, tmp_path)
+
+    out = dp.run_market_tail_guarded(repo, "LIVE", ["index"])
+    assert out["regime_days"] == 1
+    assert calls["data_dir"] == tmp_path
+    assert calls.get("invalidated") is True
+    assert events == ["pause", "resume", "refresh"]
 
 
 def test_envelope_without_quote_service_still_refreshes(monkeypatch):
