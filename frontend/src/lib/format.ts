@@ -28,9 +28,12 @@ export function priceColorClass(v: number | null | undefined): string {
 
 export function fmtBigNum(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return '—'
-  if (v >= 1_000_000_000_000) return `${(v / 1_000_000_000_000).toFixed(2)}万亿`
-  if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(2)}亿`
-  if (v >= 10_000) return `${(v / 10_000).toFixed(0)}万`
+  // 按绝对值判定档位并缩放, 再补回负号; 正数行为与旧实现完全一致
+  const sign = v < 0 ? '-' : ''
+  const a = Math.abs(v)
+  if (a >= 1_000_000_000_000) return `${sign}${(a / 1_000_000_000_000).toFixed(2)}万亿`
+  if (a >= 100_000_000) return `${sign}${(a / 100_000_000).toFixed(2)}亿`
+  if (a >= 10_000) return `${sign}${(a / 10_000).toFixed(0)}万`
   return v.toFixed(0)
 }
 
@@ -86,6 +89,66 @@ export function cnDateTimeFromUtc(utcIso: string | null | undefined): string {
   return `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}:${pick('second')}`
 }
 
+// ===== 北京时间墙钟 (Asia/Shanghai, 不依赖浏览器/运行环境本地时区) =====
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+export interface CnTimeParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+}
+
+/**
+ * 任意瞬间 → 北京时间墙钟字段。
+ * 输入: Date(瞬间) / 带偏移 ISO / naive UTC 串(无偏移, 按 UTC 解析); 空/非法返回 null。
+ */
+export function cnTimeParts(value: Date | string | null | undefined): CnTimeParts | null {
+  const d = value instanceof Date ? (isNaN(value.getTime()) ? null : value) : parseUtcNaive(value)
+  if (!d) return null
+  const parts = CN_DATE_TIME.formatToParts(d)
+  const pick = (type: string) => Number(parts.find(p => p.type === type)?.value ?? NaN)
+  const result = {
+    year: pick('year'), month: pick('month'), day: pick('day'),
+    hour: pick('hour'), minute: pick('minute'), second: pick('second'),
+  }
+  return Number.isFinite(result.year) && Number.isFinite(result.hour) ? result : null
+}
+
+/** 北京时间日期 'YYYY-MM-DD' (Date 为瞬间); 非法返回 ''。 */
+export function cnDateString(value: Date | string | null | undefined): string {
+  const p = cnTimeParts(value)
+  return p ? `${p.year}-${pad2(p.month)}-${pad2(p.day)}` : ''
+}
+
+/** 北京时间时刻 'HH:mm'; 空/非法返回 ''。 */
+export function cnHHMM(value: Date | string | null | undefined): string {
+  const p = cnTimeParts(value)
+  return p ? `${pad2(p.hour)}:${pad2(p.minute)}` : ''
+}
+
+/** 北京时间 'MM-DD HH:mm'; 空/非法返回 ''。 */
+export function cnMMDDHHMM(value: Date | string | null | undefined): string {
+  const p = cnTimeParts(value)
+  return p ? `${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}` : ''
+}
+
+/** 北京时间 'MM-DD HH:mm:ss'; 空/非法返回 ''。 */
+export function cnMMDDHHMMSS(value: Date | string | null | undefined): string {
+  const p = cnTimeParts(value)
+  return p ? `${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}` : ''
+}
+
+/** epoch 毫秒 → 北京时间 'MM/DD HH:mm' (监控触发条原展示格式); 空/非法返回 ''。 */
+export function cnEpochToMonthDayTime(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return ''
+  const p = cnTimeParts(new Date(ms))
+  return p ? `${pad2(p.month)}/${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}` : ''
+}
+
 // ===== Data 页面工具函数 =====
 
 export function formatNumber(n: number): string {
@@ -105,26 +168,24 @@ export function formatDuration(seconds: number): string {
 }
 
 export function formatScheduleDatePart(iso: string): string {
-  const d = new Date(iso)
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const p = cnTimeParts(iso)
+  return p ? `${pad2(p.month)}-${pad2(p.day)}` : ''
 }
 
 export function formatScheduleTimePart(iso: string): string {
-  const d = new Date(iso)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const p = cnTimeParts(iso)
+  return p ? `${pad2(p.hour)}:${pad2(p.minute)}` : ''
 }
 
 export function isToday(iso: string): boolean {
-  const d = new Date(iso)
-  const now = new Date()
-  return d.getFullYear() === now.getFullYear()
-    && d.getMonth() === now.getMonth()
-    && d.getDate() === now.getDate()
+  const p = cnTimeParts(iso)
+  const n = cnTimeParts(new Date())
+  return !!p && !!n && p.year === n.year && p.month === n.month && p.day === n.day
 }
 
 export function formatLogTime(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  const p = cnTimeParts(iso)
+  return p ? `${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}` : ''
 }
 
 /**

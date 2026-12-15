@@ -168,3 +168,59 @@ describe('必填场景：不许留在空框', () => {
     expect(input.value).toBe('2026-11-13')
   })
 })
+
+async function renderBound(value: string, props: { min?: string; max?: string } = {}) {
+  await act(async () => {
+    root.render(<DateInput value={value} onChange={onChange} ariaLabel="起点" {...props} />)
+  })
+  return host.querySelector('input[type="text"]') as HTMLInputElement
+}
+
+describe('min/max：键入越界不静默接受，倒置区间被拒绝', () => {
+  it('超过 max：键入时拦下并标红，失焦夹到 max 再上报', async () => {
+    const input = await renderBound('2025-01-01', { max: '2025-06-30' })
+    await type(input, '20251231')
+    expect(input.value).toBe('2025-12-31')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(host.querySelector('.border-danger\\/60')).not.toBeNull()
+    await blur(input)
+    expect(input.value).toBe('2025-06-30')
+    expect(onChange).toHaveBeenLastCalledWith('2025-06-30')
+  })
+
+  it('低于 min：失焦夹到 min', async () => {
+    const input = await renderBound('2025-06-30', { min: '2025-01-01' })
+    await type(input, '20241231')
+    expect(onChange).not.toHaveBeenCalled()
+    await blur(input)
+    expect(input.value).toBe('2025-01-01')
+    expect(onChange).toHaveBeenLastCalledWith('2025-01-01')
+  })
+
+  it('粘贴越界日期（2025/12/31）也不直接上报，失焦夹到边界', async () => {
+    const input = await renderBound('2025-01-01', { max: '2025-06-30' })
+    await type(input, '2025/12/31')
+    expect(onChange).not.toHaveBeenCalled()
+    await blur(input)
+    expect(input.value).toBe('2025-06-30')
+    expect(onChange).toHaveBeenLastCalledWith('2025-06-30')
+  })
+
+  it('范围内正常上报', async () => {
+    const input = await renderBound('2025-01-01', { min: '2025-01-01', max: '2025-12-31' })
+    await type(input, '20250630')
+    expect(input.value).toBe('2025-06-30')
+    expect(onChange).toHaveBeenLastCalledWith('2025-06-30')
+    await blur(input)
+    expect(input.value).toBe('2025-06-30')
+  })
+
+  it('倒置边界 min > max：拒绝输入并保持原值，不产生 onChange', async () => {
+    const input = await renderBound('2025-03-01', { min: '2025-06-30', max: '2025-01-01' })
+    await type(input, '20250401')
+    expect(onChange).not.toHaveBeenCalled()
+    await blur(input)
+    expect(input.value).toBe('2025-03-01')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})

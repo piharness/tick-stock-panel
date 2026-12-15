@@ -3,7 +3,7 @@ import {
   AlertTriangle, CalendarClock, CheckCircle2, CircleSlash, Clock,
   Loader2, MinusCircle, RotateCw, XCircle,
 } from 'lucide-react'
-import { formatDuration } from '@/lib/format'
+import { formatDuration, cnDateString, cnHHMM, cnTimeParts } from '@/lib/format'
 import type { TodayRow, TodayRowState } from '@/lib/api'
 
 /**
@@ -154,9 +154,8 @@ function verdict(c: Counts, reconcilerReady: boolean, carried = 0) {
     detail: '尚未到盘后时点，或尚未触发任何同步' }
 }
 
-const hm = (iso?: string | null) => iso
-  ? new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-  : ''
+/** 北京时间 `HH:mm` (Asia/Shanghai, 不依赖浏览器本地时区); 空/非法返回 ''。 */
+const hm = (iso?: string | null) => cnHHMM(iso)
 
 /** `MM-DD`：只到月日。直接切字符串，避免纯日期被 `new Date()` 按 UTC 解析后跨日漂移。 */
 const md = (iso?: string | null) => {
@@ -165,11 +164,10 @@ const md = (iso?: string | null) => {
   return m ? `${m[2]}-${m[3]}` : ''
 }
 
-const isToday = (d: Date) => {
-  const n = new Date()
-  return d.getFullYear() === n.getFullYear()
-    && d.getMonth() === n.getMonth()
-    && d.getDate() === n.getDate()
+/** 是否北京「今天」。按 Asia/Shanghai 比较日期，而非运行环境本地时区。 */
+const isToday = (iso: string) => {
+  const d = cnDateString(iso)
+  return !!d && d === cnDateString(new Date())
 }
 
 /**
@@ -181,9 +179,8 @@ const isToday = (d: Date) => {
  */
 const stamp = (iso?: string | null) => {
   if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return isToday(d) ? hm(iso) : md(iso)
+  if (!cnTimeParts(iso)) return ''
+  return isToday(iso) ? hm(iso) : md(iso)
 }
 
 /**

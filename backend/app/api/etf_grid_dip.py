@@ -92,17 +92,21 @@ def get_etf_grid_dip(request: Request) -> dict:
     stamp = f"{st.st_mtime_ns}|{st.st_size}"
     hit = _cache.get(str(path))
     if hit and hit[0] == stamp:
-        return hit[1]
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=500, detail=f"读数不是合法 JSON：{exc}") from exc
-    _cache[str(path)] = (stamp, data)
+        data = hit[1]
+    else:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=500, detail=f"读数不是合法 JSON：{exc}") from exc
+        _cache[str(path)] = (stamp, data)
     # gate 动态合并：它是判断的一部分，但数据源与 latest.json 不同步（见上）。
+    # 缓存只存 latest.json 原始解析结果，不把 gate 写回缓存对象；每次返回前
+    # 按当前源文件重新取 gate（_grid_gate 自带按三个源文件 stat 的缓存）。
+    out = dict(data)
     try:
-        data["gate"] = _grid_gate(_root(request))
+        out["gate"] = _grid_gate(_root(request))
     except Exception as exc:  # noqa: BLE001 — 闸门算不出来时页面降级，不报 500，但必须留痕
         import logging
         logging.getLogger(__name__).warning("etf-grid-dip gate 计算失败: %s", exc)
-        data["gate"] = None
-    return data
+        out["gate"] = None
+    return out

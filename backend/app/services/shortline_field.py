@@ -43,6 +43,7 @@ from pathlib import Path
 
 import polars as pl
 
+from app.services import limit_state as limit_state_svc
 from app.services import limit_up_pool, theme_history
 from app.services import reason_themes as rt
 
@@ -141,20 +142,8 @@ def _industries(data_dir: Path) -> dict[str, str]:
 
 
 def _instruments(data_dir: Path) -> pl.DataFrame:
-    path = Path(data_dir) / "instruments" / "instruments.parquet"
-    if not path.exists():
-        return pl.DataFrame(schema={"symbol": pl.Utf8, "name": pl.Utf8,
-                                    "float_shares": pl.Float64})
-    cols = pl.read_parquet_schema(path)
-    keep = [c for c in ("symbol", "name", "float_shares", "listing_date") if c in cols]
-    if "symbol" not in keep:
-        return pl.DataFrame(schema={"symbol": pl.Utf8, "name": pl.Utf8,
-                                    "float_shares": pl.Float64})
-    df = pl.read_parquet(path, columns=keep)
-    for col, dtype in (("name", pl.Utf8), ("float_shares", pl.Float64)):
-        if col not in df.columns:
-            df = df.with_columns(pl.lit(None).cast(dtype).alias(col))
-    return df.with_columns(pl.col("symbol").str.to_uppercase())
+    """口径统一在 limit_state.load_instruments（与连板重算共享读取）。"""
+    return limit_state_svc.load_instruments(data_dir)
 
 
 # ======================================================================
@@ -166,31 +155,21 @@ def _recompute_limit_state(
     """返回 [date, symbol, boards, signal_limit_up, signal_broken_limit_up, limit_up_price]。
 
     为什么不用 enriched 里存的 `consecutive_limit_ups`：见模块 docstring 第 1 条。
-    这里调的是指标管道的同一份实现，不复制涨跌停规则。
+    重算统一委托给共享实现 `limit_state.recompute_window`（指标管道同一份
+    `compute_indicators -> compute_limit_signals`），本函数只做输出列裁剪。
     """
-    from app.indicators.pipeline import compute_indicators, compute_limit_signals
-
-    frames: list[pl.DataFrame] = []
-    for d in days:
-        f = Path(data_dir) / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet"
-        if not f.exists():
-            continue
-        frames.append(pl.read_parquet(f))
-    if not frames:
-        return pl.DataFrame()
-    raw = pl.concat(frames, how="diagonal_relaxed").sort(["symbol", "date"])
-    wide = compute_indicators(raw)
-    wide = compute_limit_signals(wide, inst)
+    as_of = days[-1] if days else None
+    out = limit_state_svc.recompute_window(data_dir, as_of=as_of, instruments=inst)
+    if out.is_empty():
+        return out
     keep = [
         c for c in (
-            "date", "symbol", "consecutive_limit_ups", "signal_limit_up",
+            "date", "symbol", "boards", "signal_limit_up",
             "signal_broken_limit_up", "limit_up_price", "amount", "change_pct",
             "turnover_rate", "raw_close",
-        ) if c in wide.columns
+        ) if c in out.columns
     ]
-    out = wide.select(keep)
-    if "consecutive_limit_ups" in out.columns:
-        out = out.rename({"consecutive_limit_ups": "boards"})
+    out = out.select(keep)
     if "signal_limit_up" in out.columns:
         out = out.with_columns(pl.col("signal_limit_up").fill_null(False))
     return out
@@ -1051,11 +1030,13 @@ def _fingerprint(
             h.update(f"|{rel}:{st.st_size if st.st_size else 0}:{st.st_mtime_ns}".encode())
         except OSError:
             h.update(f"|{rel}:-".encode())
-    try:
-        st = Path(__file__).stat()
-        h.update(f"|code:{st.st_size}:{st.st_mtime_ns}".encode())
-    except OSError:
-        pass
+    # 共享重算实现(limit_state.py)的变更也必须让磁盘缓存失效。
+    for code_path in (Path(__file__), Path(limit_state_svc.__file__)):
+        try:
+            st = code_path.stat()
+            h.update(f"|code:{code_path.name}:{st.st_size}:{st.st_mtime_ns}".encode())
+        except OSError:
+            pass
     return h.hexdigest()
 
 

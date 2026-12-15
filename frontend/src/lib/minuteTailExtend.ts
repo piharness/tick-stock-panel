@@ -9,11 +9,14 @@
 // close 是旧日K回退值 (与当日价可偏离数个百分点), 拼到当日分钟K尾部会把整条
 // 分时压扁并在尾部画出错价长刺; dates 缺失 (旧后端) 同样一律不续画。
 import type { MinuteKlineRow } from '@/lib/api'
+import { cnDateString, cnHHMM, cnTimeParts } from '@/lib/format'
 
 export interface TailExtendLiveRow {
   symbol: string
   rt_price?: number | null
   close?: number | null
+  /** 原始未复权收盘（展示/分钟图口径）；缺失回退 close。 */
+  raw_close?: number | null
   asset_type?: string | null
 }
 
@@ -26,12 +29,13 @@ export type TailExtendQuoteDates = {
 
 /** 连续竞价时段 (9:31-11:30, 13:01-15:00); 收盘后 rt 价即收盘价无需续写 */
 function inContinuousSession(now: Date): boolean {
-  const hh = now.getHours(), mm = now.getMinutes()
+  // now 是瞬间; 北京墙钟必须按 Asia/Shanghai 取, 不能依赖运行机/浏览器本地时区
+  const p = cnTimeParts(now)
+  if (!p) return false
+  const { hour: hh, minute: mm } = p
   return (hh === 9 && mm >= 31) || hh === 10 ||
     (hh === 11 && mm <= 30) || (hh === 13 && mm >= 1) || hh === 14
 }
-
-const pad = (n: number) => String(n).padStart(2, '0')
 
 export function extendMinuteTail(
   base: Record<string, MinuteKlineRow[]>,
@@ -43,9 +47,9 @@ export function extendMinuteTail(
   // fail-closed: 旧后端无 dates 字段时整个续画停用 (退化为纯轮询节奏, 不会画错)
   if (!quoteDates) return base
 
-  // 与服务端同构的 naive 北京时间戳 (手工拼本地时间, 不能用 toISOString — 那是 UTC)
-  const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-  const barTs = `${todayStr}T${pad(now.getHours())}:${pad(now.getMinutes())}:00`
+  // 与服务端同构的 naive 北京时间戳 (Asia/Shanghai 墙钟, 不能用本地 getters/toISOString)
+  const todayStr = cnDateString(now)
+  const barTs = `${todayStr}T${cnHHMM(now)}:00`
 
   const liveBySymbol = new Map(liveRows.map((r) => [r.symbol, r]))
   const patched: Record<string, MinuteKlineRow[]> = {}
@@ -53,7 +57,8 @@ export function extendMinuteTail(
     const arr = base[sym]
     if (!Array.isArray(arr) || arr.length === 0) { patched[sym] = arr; continue }
     const live = liveBySymbol.get(sym)
-    const price = live?.rt_price ?? live?.close
+    // 分钟K是原始价口径：实时价 > raw_close > 前复权 close（只有旧后端缺 raw_close 才回退）
+    const price = live?.rt_price ?? live?.raw_close ?? live?.close
     // 未知资产类型取到 undefined → 不等于当日 → 跳过 (fail-closed)
     const quoteDate = (quoteDates as Record<string, string | null | undefined>)[
       live?.asset_type ?? 'stock'

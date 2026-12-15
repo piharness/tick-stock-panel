@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router-dom'
 import { Activity, AlertTriangle, ChevronDown, FlaskConical, Play } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { cnMMDDHHMM } from '@/lib/format'
 
 export type LoopPage = 'strategy' | 'factor' | 'backtest'
 
@@ -292,6 +293,7 @@ export function AutoLoopStrip({ page }: { page: LoopPage }) {
                   const cfg = alphaStatus.data.config
                   const sch = alphaStatus.data.schedule
                   const last = sch.latest
+                  const startedAt = last?.started_at ? cnMMDDHHMM(last.started_at) : ''
                   return (
                     <ul className="space-y-0.5 text-muted">
                       <li className={cfg.enabled ? 'text-foreground' : ''}>
@@ -302,7 +304,7 @@ export function AutoLoopStrip({ page }: { page: LoopPage }) {
                       <li>
                         上次：{sch.latest_claim ?? '从未触发'}
                         {last?.status ? ` · ${last.status}` : ''}
-                        {last?.started_at ? ` · ${String(last.started_at).slice(0, 16).replace('T', ' ')}` : ''}
+                        {startedAt ? ` · ${startedAt}` : ''}
                       </li>
                       {last?.status === 'failed' && last.error && (
                         <li className="text-red-500" title={last.error}>失败：{last.error}</li>

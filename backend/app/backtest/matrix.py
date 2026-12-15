@@ -3888,13 +3888,21 @@ def _build_basic_filter_mask_uncached(market: MarketDataMatrix, config: dict) ->
 
     mask = np.ones(market.shape, dtype=bool)
     close = market.close
+    # 价格/市值口径与 engine._basic_filter_expr 一致: 优先原始未复权价
+    # raw_close, 缺失 (整列未加载 / 单元格为空) 回退前复权 close。
+    # 矩阵中缺失值以 NaN 表示。
+    raw_close = market.fields.get("raw_close")
+    if raw_close is not None:
+        price = np.where(np.isfinite(raw_close), raw_close, close)
+    else:
+        price = close
     if config.get("price_min") is not None:
-        mask &= close >= float(config["price_min"])
+        mask &= price >= float(config["price_min"])
     if config.get("price_max") is not None:
-        mask &= close <= float(config["price_max"])
+        mask &= price <= float(config["price_max"])
 
-    _apply_bound(mask, close * _optional_field(market, "total_shares"), config, "market_cap")
-    _apply_bound(mask, close * _optional_field(market, "float_shares"), config, "float_cap")
+    _apply_bound(mask, price * _optional_field(market, "total_shares"), config, "market_cap")
+    _apply_bound(mask, price * _optional_field(market, "float_shares"), config, "float_cap")
     _apply_bound(mask, _required_field_for_bound(market, config, "amount"), config, "amount")
     _apply_bound(mask, _optional_field(market, "turnover_rate"), config, "turnover")
 

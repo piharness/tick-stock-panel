@@ -4,6 +4,23 @@ import { cn } from '@/lib/cn'
 // chartRange 是日期工具的家；这里复用同一个"合法 ISO 日期"判据，避免出现第二份定义
 import { isValidIso } from '@/lib/chartRange'
 
+/** 调用方边界自相矛盾（min > max）：不可夹取，按拒绝处理。 */
+function boundsInverted(min?: string, max?: string): boolean {
+  return !!min && !!max && min > max
+}
+
+/** 合法 ISO 日期是否越界。 */
+function outOfRange(iso: string, min?: string, max?: string): boolean {
+  return (!!min && iso < min) || (!!max && iso > max)
+}
+
+/** 合法 ISO 日期夹到 [min, max]。 */
+function clampIso(iso: string, min?: string, max?: string): string {
+  if (min && iso < min) return min
+  if (max && iso > max) return max
+  return iso
+}
+
 /**
  * 日期输入 —— 打字可靠，日历可选。
  *
@@ -20,7 +37,9 @@ import { isValidIso } from '@/lib/chartRange'
  *   - 只收数字，输入 4/6 位时自动补 `-`，最多 8 位；
  *   - **只有在凑成 8 位且是真的日期时才向上报**（2024-02-30 不会报出去）；
  *   - 清空即上报 ''（调用方据此表示"没选"）；
- *   - 失焦时：合法就规整成 YYYY-MM-DD，不合法就退回上一次的合法值（不留半截脏值）。
+ *   - 失焦时：合法就规整成 YYYY-MM-DD，不合法就退回上一次的合法值（不留半截脏值）；
+ *   - 给定 min/max 时键入不越界上报：越界草稿标红，失焦/Enter 夹到 [min,max] 再上报；
+ *     min > max 的倒置边界直接拒绝并退回原值。
  */
 export function DateInput({
   value,
@@ -71,6 +90,11 @@ export function DateInput({
       return
     }
     if (text.length === 10 && isValidIso(text)) {
+      // 越界（含倒置区间）不边打边上报；保留草稿标红，失焦/Enter 时再夹到边界
+      if (boundsInverted(min, max) || outOfRange(text, min, max)) {
+        setInvalid(true)
+        return
+      }
       setInvalid(false)
       onChange(text)
       return
@@ -86,6 +110,10 @@ export function DateInput({
       const iso = `${parts[1]}-${parts[2].padStart(2, '0')}-${parts[3].padStart(2, '0')}`
       if (isValidIso(iso)) {
         setDraft(iso)
+        if (boundsInverted(min, max) || outOfRange(iso, min, max)) {
+          setInvalid(true)
+          return
+        }
         setInvalid(false)
         onChange(iso)
         return
@@ -105,9 +133,17 @@ export function DateInput({
       return
     }
     if (draft.length === 10 && isValidIso(draft)) {
-      setDraft(draft)
+      // 调用方给出的 min > max 是自相矛盾的边界：拒绝本次输入，保持原值
+      if (boundsInverted(min, max)) {
+        setDraft(value)
+        setInvalid(false)
+        return
+      }
+      // 越界值夹到 [min, max]，不静默接受倒置区间（如 start > end）
+      const next = clampIso(draft, min, max)
+      setDraft(next)
       setInvalid(false)
-      if (draft !== value) onChange(draft)
+      if (next !== value) onChange(next)
       return
     }
     setDraft(value)     // 半截/非法：退回上一次的合法值，别把脏值留在框里
@@ -135,7 +171,7 @@ export function DateInput({
         invalid ? 'border-danger/60' : undefined,
         className,
       )}
-      title={invalid ? '日期不完整或不合法（例：2024-09-01）' : undefined}
+      title={invalid ? '日期不完整、不合法或超出可选范围（例：2024-09-01）' : undefined}
     >
       <input
         type="text"
@@ -175,7 +211,13 @@ export function DateInput({
         value={value}
         min={min}
         max={max}
-        onChange={e => { if (e.target.value) { onChange(e.target.value); setDraft(e.target.value) } }}
+        onChange={e => {
+          const raw = e.target.value
+          if (!raw) return
+          if (boundsInverted(min, max)) return
+          const next = clampIso(raw, min, max)
+          onChange(next); setDraft(next); setInvalid(false)
+        }}
         className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
       />
     </div>

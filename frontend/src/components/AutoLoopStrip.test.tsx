@@ -295,6 +295,26 @@ it('展开后给出调度计划与上次跑的时间，不只在折叠态报战�
   expect(text).toContain('空闲')
 })
 
+it('上次触发时间按 Asia/Shanghai 格式化，带偏移的 started_at 不再直接 slice', async () => {
+  vi.mocked(api.labAlphaStatus).mockResolvedValue({
+    config: { enabled: true, alpha_search_day: 1, alpha_search_profile: 'balanced', alpha_search_max_formulas: 360 },
+    schedule: {
+      latest_claim: 'alpha-2026-11',
+      // 后端 datetime.now().astimezone().isoformat(); UTC 09:04 = 北京 17:04
+      latest: { status: 'done', started_at: '2026-11-18T09:04:56Z', counts: { evaluated: 360, confirmed_themes: 14 } },
+      running: false,
+      running_claim: null,
+    },
+    latest: null,
+  })
+  vi.mocked(api.labReport).mockResolvedValue(report())
+  await render('factor')
+  await openDetail()
+  const text = host.textContent ?? ''
+  expect(text).toContain('· 11-18 17:04')
+  expect(text).not.toContain('2026-11-18 09:04')
+})
+
 it('从未触发时说的是「从未触发」，不是「失败」', async () => {
   vi.mocked(api.labAlphaStatus).mockResolvedValue({
     config: { enabled: true, alpha_search_day: 5, alpha_search_profile: 'balanced', alpha_search_max_formulas: 120 },

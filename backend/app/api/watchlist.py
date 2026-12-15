@@ -358,7 +358,9 @@ def clear_all():
 
 # 自选页需要的列
 _WATCHLIST_COLS = [
-    "symbol", "close", "open", "high", "low", "prev_close", "volume",
+    # raw_close: 展示/筛选用的原始未复权价 (前端 rt_price ?? raw_close ?? close);
+    # close 仍是收益/指标口径。
+    "symbol", "close", "raw_close", "open", "high", "low", "prev_close", "volume",
     "change_pct", "change_amount", "amount",
     "turnover_rate",
     "amplitude", "annual_vol_20d",
@@ -374,11 +376,17 @@ _WATCHLIST_COLS = [
     "momentum_5d", "momentum_10d", "momentum_20d", "momentum_30d", "momentum_60d",
     "deviate_3d", "deviate_10d", "deviate_30d",
     "consecutive_limit_ups", "consecutive_limit_downs",
-    "signal_limit_up", "signal_limit_down", "signal_volume_surge",
-    "signal_ma_golden_5_20", "signal_macd_golden", "signal_n_day_high",
-    "signal_boll_breakout_upper", "signal_ma20_breakout",
-    "signal_ma_dead_5_20", "signal_macd_dead", "signal_n_day_low",
-    "signal_boll_breakdown_lower", "signal_ma20_breakdown",
+    # signal_*: 与 strategy/signal_seeds.py 的 SEED_SIGNALS column 全集对齐
+    # (20 个内置信号); 少一列前端信号标签就永远取不到值。
+    "signal_limit_up", "signal_broken_limit_up", "signal_limit_down",
+    "signal_limit_down_recovery", "signal_volume_surge",
+    "signal_ma_golden_5_20", "signal_ma_dead_5_20", "signal_ma_golden_20_60",
+    "signal_macd_golden", "signal_macd_dead",
+    "signal_ma5_breakout", "signal_ma5_breakdown",
+    "signal_ma10_breakout", "signal_ma10_breakdown",
+    "signal_ma20_breakout", "signal_ma20_breakdown",
+    "signal_n_day_high", "signal_n_day_low",
+    "signal_boll_breakout_upper", "signal_boll_breakdown_lower",
 ]
 
 

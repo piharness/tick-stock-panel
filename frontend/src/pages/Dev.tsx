@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { QK } from '@/lib/queryKeys'
 import { resetBadge } from '@/lib/monitorBadge'
+import { cnDateString } from '@/lib/format'
 
 // ── 分钟K探测 (迁移自 MinuteDataProbe) ─────────────────
 interface ProbeResult {
@@ -30,10 +31,12 @@ function MinuteProbePanel() {
     setResults([])
 
     const dates: string[] = []
-    const today = new Date()
+    // 以北京「今天」为基准回推自然日; 用 UTC 零点做日期算术, 不受本地时区 / DST 影响
+    const todayCn = cnDateString(new Date())
+    const base = new Date(`${todayCn}T00:00:00Z`)
     for (let i = 0; i < days; i++) {
-      const d = new Date(today)
-      d.setDate(d.getDate() - i)
+      const d = new Date(base)
+      d.setUTCDate(d.getUTCDate() - i)
       dates.push(d.toISOString().slice(0, 10))
     }
 

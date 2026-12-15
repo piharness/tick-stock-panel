@@ -261,6 +261,33 @@ it('巡检超过 5 分钟没更新 → 标黄提示，而不是显示一个旧�
 
 // ── 时间列口径（2026-12-11）: 不许把上一交易日的时刻冒充今天 ──────────
 
+it('「今天只写时刻」按北京日期判断: UTC 16:30 已是北京次日 00:30', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-12-15T16:30:00Z')) // 北京 2026-12-16 00:30
+    const text = await render([
+      // 北京 12-16 00:20 = 今天 → 只写时刻
+      row({ id: 'today', at: null, state: 'done', produced_at: '2026-12-15T16:20:00Z' }),
+      // 北京 12-15 23:50 = 昨天 → 写月日
+      row({ id: 'yesterday', at: null, state: 'done', produced_at: '2026-12-15T15:50:00Z' }),
+    ])
+    expect(text).toContain('00:20')
+    expect(text).toContain('12-15')
+    expect(text).not.toContain('23:50')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('带 +08:00 偏移的 ISO 按北京时间显示时刻', async () => {
+  const text = await render([
+    row({ id: 'cn', at: null, state: 'done', produced_at: '2026-12-10T20:24:00+08:00' }),
+  ])
+  // 历史日期降级为月日；时间列不得被时区偏移改成别的日期
+  expect(text).toContain('12-10')
+  expect(text).not.toContain('20:24')
+})
+
 it('承接行的时间列是月日，不是上一交易日的 15:52', async () => {
   // 现场：判据行盘前成立的是上一交易日的成品，只显示 15:52 会让人以为今天跑过。
   const text = await render([

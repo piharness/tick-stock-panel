@@ -7,7 +7,7 @@ import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { cnSignal } from '@/lib/signals'
 import { useCustomSignalNames } from '@/lib/useCustomSignalNames'
-import { fmtPct, cnDateFromUtc } from '@/lib/format'
+import { fmtPct, cnDateFromUtc, cnEpochToMonthDayTime, cnMMDDHHMMSS } from '@/lib/format'
 import { cnToday } from '@/lib/kline'
 import { shiftMonths } from '@/lib/chartRange'
 import { StockPanel, getDefaultRange } from '@/components/StockPanel'
@@ -87,11 +87,10 @@ const AB_STATUS_META: Record<string, { label: string; cls: string; bar: string; 
   watch: { label: '观察', cls: 'bg-elevated text-secondary font-semibold', bar: 'border-b border-border bg-surface', icon: 'text-secondary' },
 }
 
-/** 异动引擎计算时间 (服务端 asof 秒级时间戳 → 月-日 时:分:秒) */
+/** 异动引擎计算时间 (服务端 asof 秒级时间戳 → 北京时间 月-日 时:分:秒) */
 function fmtAbnormalCalcTime(asofSec: number): string {
-  const d = new Date(asofSec * 1000)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  if (!Number.isFinite(asofSec) || asofSec <= 0) return '—'
+  return cnMMDDHHMMSS(new Date(asofSec * 1000)) || '—'
 }
 
 
@@ -467,7 +466,7 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
                   <span className="text-[10px] font-semibold text-amber-400">⚡ 触发</span>
                   {triggerInfo.ts && (
                     <span className="text-[11px] text-secondary font-mono">
-                      {new Date(triggerInfo.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      {cnEpochToMonthDayTime(triggerInfo.ts)}
                     </span>
                   )}
                 </div>

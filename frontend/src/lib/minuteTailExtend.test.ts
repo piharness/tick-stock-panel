@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { extendMinuteTail, type TailExtendLiveRow } from './minuteTailExtend'
 import type { MinuteKlineRow } from '@/lib/api'
 
-const NOW = new Date(2026, 9, 8, 10, 30) // 2026-10-08 10:30 (连续竞价时段)
+// 明确 UTC 时刻: 北京时间 2026-10-08 10:30 (连续竞价时段), 不依赖运行机时区
+const NOW = new Date('2026-10-08T02:30:00Z')
 const TODAY = '2026-10-08'
 
 function bars(...datetimes: string[]): MinuteKlineRow[] {
@@ -35,6 +36,14 @@ describe('extendMinuteTail 新鲜度守卫', () => {
     expect(stock[2]).toMatchObject({
       datetime: `${TODAY}T10:30:00`, open: 1900, high: 1900, low: 1900, close: 1900,
     })
+  })
+
+  it('续画价优先 raw_close（分钟K原始价口径），不被前复权 close 覆盖', () => {
+    const live: TailExtendLiveRow[] = [
+      { symbol: '600519.SH', close: 95, raw_close: 100, asset_type: 'stock' },
+    ]
+    const out = extendMinuteTail(BASE, live, DATES_FRESH_STOCK_STALE_ETF, NOW)
+    expect(out['600519.SH'][2].close).toBe(100)
   })
 
   it('行情日期非当日的标的 (ETF 旧日K回退) 原样返回 — 核心回归', () => {
@@ -77,10 +86,23 @@ describe('extendMinuteTail 新鲜度守卫', () => {
   })
 
   it('非连续竞价时段 (午休/收盘后) 不续画', () => {
-    const lunch = new Date(2026, 9, 8, 12, 0)
+    const lunch = new Date('2026-10-08T04:00:00Z')      // 北京 12:00
     expect(extendMinuteTail(BASE, LIVE, DATES_FRESH_STOCK_STALE_ETF, lunch)).toBe(BASE)
-    const afterClose = new Date(2026, 9, 8, 15, 30)
+    const afterClose = new Date('2026-10-08T07:30:00Z') // 北京 15:30
     expect(extendMinuteTail(BASE, LIVE, DATES_FRESH_STOCK_STALE_ETF, afterClose)).toBe(BASE)
+  })
+
+  it('时段判定按 Asia/Shanghai: UTC 10:30 (=北京 18:30) 不续画, 北京 10:30 才续画', () => {
+    const utc1030 = new Date('2026-10-08T10:30:00Z')
+    expect(extendMinuteTail(BASE, LIVE, DATES_FRESH_STOCK_STALE_ETF, utc1030)).toBe(BASE)
+    const beijing1030 = new Date('2026-10-08T02:30:00Z')
+    const out = extendMinuteTail(BASE, LIVE, DATES_FRESH_STOCK_STALE_ETF, beijing1030)
+    expect(out['600519.SH'][2].datetime).toBe('2026-10-08T10:30:00')
+  })
+
+  it('barTs/todayStr 生成北京墙钟 naive 时间戳 (非 UTC/本地拼接)', () => {
+    const out = extendMinuteTail(BASE, LIVE, DATES_FRESH_STOCK_STALE_ETF, NOW)
+    expect(out['600519.SH'][2].datetime).toBe('2026-10-08T10:30:00')
   })
 
   it('liveRows 为空时不续画', () => {

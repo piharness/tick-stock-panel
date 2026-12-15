@@ -235,3 +235,14 @@ def test_matrix_native_resolves_raw_fields_and_protocol_warmup_without_indicator
     assert {"open", "high", "low", "close", "volume", "amount"} <= set(plan.base_columns)
     assert plan.warmup_bars == 120
     assert plan.full_feature_fallback is False
+
+
+def test_basic_filter_dependencies_declare_raw_close():
+    """价格/市值过滤依赖声明 raw_close (矩阵/engine 均按 raw_close → close 回退)。"""
+    from app.backtest.strategy import _basic_filter_dependencies
+
+    deps = _basic_filter_dependencies({"enabled": True, "price_min": 5.0})
+    assert {"symbol", "close", "raw_close"} <= deps
+    deps = _basic_filter_dependencies({"enabled": True, "market_cap_min": 1.0})
+    assert {"raw_close", "total_shares"} <= deps
+    assert _basic_filter_dependencies({"enabled": False}) == set()

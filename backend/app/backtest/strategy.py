@@ -544,7 +544,9 @@ def _filter_dependencies(strategy: StrategyDef, params: dict) -> tuple[set[str],
 def _basic_filter_dependencies(config: dict) -> set[str]:
     if not config or not config.get("enabled", True):
         return set()
-    dependencies = {"symbol", "close"}
+    # raw_close: 价格/市值过滤优先用原始未复权价 (无 raw_close 列时矩阵/
+    # engine 均回退 close)。矩阵 loader 对缺列/空值按 close 兜底。
+    dependencies = {"symbol", "close", "raw_close"}
     if any(config.get(key) is not None for key in ("amount_min", "amount_max")):
         dependencies.add("amount")
     if any(config.get(key) is not None for key in ("turnover_min", "turnover_max")):

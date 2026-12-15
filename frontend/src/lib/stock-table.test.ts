@@ -1,12 +1,77 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { getSortValue, listPrice } from './stock-table'
+import { getSignals, getSortValue, listPrice, SIGNAL_FIELDS } from './stock-table'
 import { resolveIntradayConfig, hasAuctionVolumeField, mergeColumns, resolveCandleConfig, resolveChartLink, refreshExtColumns, restoreColumnsFromBaseline } from './list-columns'
 import type { ColumnConfig } from './list-columns'
 
 function builtinCol(key: string): ColumnConfig {
   return { id: `builtin:${key}`, source: { type: 'builtin', key }, label: key, visible: false, align: 'center' }
 }
+
+// 与 backend/app/strategy/signal_seeds.py 的 SEED_SIGNALS (column + name) 逐项对齐
+const SEED_SIGNAL_FIELDS: [string, string][] = [
+  ['signal_limit_up', '涨停'],
+  ['signal_broken_limit_up', '炸板'],
+  ['signal_limit_down', '跌停'],
+  ['signal_limit_down_recovery', '跌停翘板'],
+  ['signal_volume_surge', '放量'],
+  ['signal_ma_golden_5_20', 'MA5上穿MA20'],
+  ['signal_ma_dead_5_20', 'MA5下穿MA20'],
+  ['signal_ma_golden_20_60', 'MA20上穿MA60'],
+  ['signal_macd_golden', 'MACD金叉'],
+  ['signal_macd_dead', 'MACD死叉'],
+  ['signal_ma5_breakout', '突破MA5'],
+  ['signal_ma5_breakdown', '跌破MA5'],
+  ['signal_ma10_breakout', '突破MA10'],
+  ['signal_ma10_breakdown', '跌破MA10'],
+  ['signal_ma20_breakout', '突破MA20'],
+  ['signal_ma20_breakdown', '跌破MA20'],
+  ['signal_n_day_high', '60日新高'],
+  ['signal_n_day_low', '60日新低'],
+  ['signal_boll_breakout_upper', '突破布林上轨'],
+  ['signal_boll_breakdown_lower', '跌破布林下轨'],
+]
+
+describe('SIGNAL_FIELDS / getSignals: 与后端 20 个内置信号种子对齐', () => {
+  it('字段与标签逐一对应 signal_seeds.py, 不含不存在的 signal_broken_board_recovery', () => {
+    expect(SIGNAL_FIELDS.map(([key, label]) => [key, label]))
+      .toEqual(SEED_SIGNAL_FIELDS)
+    expect(new Set(SIGNAL_FIELDS.map(([key]) => key)).size).toBe(20)
+    expect(SIGNAL_FIELDS.some(([key]) => key === 'signal_broken_board_recovery')).toBe(false)
+  })
+
+  it('类型全部为 bull/bear/neutral, 且多空语义有映射', () => {
+    const byKey = Object.fromEntries(SIGNAL_FIELDS.map(([key, , type]) => [key, type]))
+    for (const [, , type] of SIGNAL_FIELDS) {
+      expect(['bull', 'bear', 'neutral']).toContain(type)
+    }
+    expect(byKey.signal_limit_up).toBe('bull')
+    expect(byKey.signal_broken_limit_up).toBe('bear')
+    expect(byKey.signal_limit_down).toBe('bear')
+    expect(byKey.signal_limit_down_recovery).toBe('bull')
+    expect(byKey.signal_volume_surge).toBe('neutral')
+    expect(byKey.signal_ma5_breakout).toBe('bull')
+    expect(byKey.signal_ma5_breakdown).toBe('bear')
+    expect(byKey.signal_ma10_breakout).toBe('bull')
+    expect(byKey.signal_ma10_breakdown).toBe('bear')
+  })
+
+  it('getSignals 能取出全部 20 个真实信号, 未知/不存在字段不出现', () => {
+    const row: Record<string, unknown> = Object.fromEntries(
+      SEED_SIGNAL_FIELDS.map(([key]) => [key, true]),
+    )
+    row.signal_broken_board_recovery = true // 旧误写字段: 不得被展示
+    const signals = getSignals(row)
+    expect(signals).toHaveLength(20)
+    expect(signals.map(s => s.label)).toEqual(SEED_SIGNAL_FIELDS.map(([, label]) => label))
+    expect(signals.some(s => s.label === '反包')).toBe(false)
+  })
+
+  it('getSignals 忽略 false/null 信号, 全部未命中返回空数组', () => {
+    expect(getSignals({ signal_limit_up: false, signal_limit_down: null })).toEqual([])
+    expect(getSignals({})).toEqual([])
+  })
+})
 
 describe('listPrice / getSortValue: 展示用市价优先 raw_close (未复权)', () => {
   it('listPrice 优先 raw_close, 缺失 (null/undefined) 回退前复权 close', () => {

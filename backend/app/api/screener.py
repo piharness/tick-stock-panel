@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.db_safe import is_valid_ext_ident, quote_ident
+from app.services import limit_state as limit_state_svc
 from app.services import strategy_cache, strategy_run_queue
 from app.services.screener import ScreenerService
 from app.strategy import config as strategy_config
@@ -1132,15 +1133,85 @@ def limit_ladder(
     sealed_counts_up = _count_sealed(up_map, sealed_up_ready)
     sealed_counts_down = _count_sealed(down_map, sealed_down_ready)
 
-    # 加载前一日的 prev consecutive_limit_ups/downs
-    # 窄读: 仅取前一交易日的 [symbol, consec_col] 两列 (存储列, 直接谓词下推读 parquet),
-    # 替代旧的 range(1,10) 循环逐日 _load_enriched_for_date 全量指标重算 (最坏 9× 全市场重算)。
-    prev_consec: pl.DataFrame = svc.load_prior_consecutive(as_of, consec_col)
+    # 连板数单一事实源：当前日与前一交易日的 boards 都来自共享重算
+    # (app.services.limit_state；存储列在快照分区会丢前一日状态)。重算不可用/
+    # 无数据时回退存储列与旧窄读，保持降级行为不变。
+    data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
+    lstate = None
+    if data_dir is not None:
+        try:
+            lstate = limit_state_svc.get_limit_state(data_dir, as_of)
+        except Exception:  # noqa: BLE001 — 重算失败回退存储列
+            logger.warning("limit_ladder limit_state recompute failed for %s", as_of, exc_info=True)
+            lstate = None
 
-    if not prev_consec.is_empty():
-        df = df.join(prev_consec, on="symbol", how="left")
+    state_ready = (
+        lstate is not None
+        and lstate.as_of == as_of
+        and bool(lstate.up or lstate.down)
+    )
+    if state_ready:
+        # 两个方向的当前日连板列都换成重算值（当前 direction 的列用于 boards 输出）
+        for col, mapping in (
+            (consec_col, lstate.down if is_down else lstate.up),
+            (
+                "consecutive_limit_ups" if is_down else "consecutive_limit_downs",
+                lstate.up if is_down else lstate.down,
+            ),
+        ):
+            if mapping:
+                df = df.join(
+                    pl.DataFrame({
+                        "symbol": list(mapping.keys()),
+                        "_recomputed_boards": [int(v) for v in mapping.values()],
+                    }),
+                    on="symbol", how="left",
+                )
+            else:
+                df = df.with_columns(
+                    pl.lit(None).cast(pl.UInt32).alias("_recomputed_boards")
+                )
+            if col in df.columns:
+                df = df.with_columns(
+                    pl.coalesce(
+                        pl.col("_recomputed_boards").cast(pl.UInt32),
+                        pl.col(col).cast(pl.UInt32),
+                    ).fill_null(0).alias(col)
+                )
+            else:
+                df = df.with_columns(
+                    pl.col("_recomputed_boards").cast(pl.UInt32).fill_null(0).alias(col)
+                )
+            df = df.drop("_recomputed_boards")
+
+        prev_map = lstate.prev_down if is_down else lstate.prev_up
+        if lstate.prev_as_of is None:
+            df = df.with_columns(pl.lit(0).cast(pl.UInt32).alias("prev_consec"))
+        elif prev_map:
+            prev_df = pl.DataFrame({
+                "symbol": list(prev_map.keys()),
+                "prev_consec": [int(v) for v in prev_map.values()],
+            }).with_columns(pl.col("prev_consec").cast(pl.UInt32))
+            df = df.join(prev_df, on="symbol", how="left")
+            df = df.with_columns(pl.col("prev_consec").fill_null(0).cast(pl.UInt32))
+        else:
+            # 前一交易日目录存在但窗口未产出该日行（缺分区）→ 回退旧窄读
+            prev_consec = svc.load_prior_consecutive(as_of, consec_col)
+            if not prev_consec.is_empty():
+                df = df.join(prev_consec, on="symbol", how="left")
+            if "prev_consec" not in df.columns:
+                df = df.with_columns(pl.lit(0).cast(pl.UInt32).alias("prev_consec"))
+            else:
+                df = df.with_columns(pl.col("prev_consec").fill_null(0).cast(pl.UInt32))
     else:
-        df = df.with_columns(pl.lit(0).cast(pl.UInt32).alias("prev_consec"))
+        # 无重算结果（无数据/缺分区/异常）：保持旧行为，回退存储列。
+        prev_consec: pl.DataFrame = svc.load_prior_consecutive(as_of, consec_col)
+        if not prev_consec.is_empty():
+            df = df.join(prev_consec, on="symbol", how="left")
+        else:
+            df = df.with_columns(pl.lit(0).cast(pl.UInt32).alias("prev_consec"))
+        if "prev_consec" in df.columns:
+            df = df.with_columns(pl.col("prev_consec").fill_null(0).cast(pl.UInt32))
 
     # 表达式
     is_limit = pl.col(sig_col).fill_null(False) if sig_col in df.columns else pl.lit(False)

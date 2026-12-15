@@ -20,6 +20,7 @@ import {
   type WatchlistGroupColorOption,
 } from '@/lib/watchlist-group-colors'
 import { boardTag } from '@/components/stock-table/primitives'
+import { listPrice } from '@/lib/stock-table'
 import { GroupStatsSettings } from '@/components/GroupStatsSettings'
 
 /**
@@ -118,7 +119,8 @@ const GroupCard = React.memo(function GroupCard({
         <div className="flex flex-col">
           {visible.map((r: any, i: number) => {
             const pct = rowPct(r)
-            const price = r.rt_price ?? r.close
+            // 展示市价口径: 实时 > 原始未复权 raw_close > 前复权 close（与自选表/排序同源）
+            const price = r.rt_price ?? listPrice(r)
             const cls = priceColorClass(pct)
             const board = boardTag(r.symbol)
             return (

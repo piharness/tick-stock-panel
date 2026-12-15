@@ -624,3 +624,67 @@ def test_dates_etf_none_when_no_etf_in_watchlist(monkeypatch):
 
     assert res["dates"]["stock"] == "2026-10-08"
     assert res["dates"]["etf"] is None
+
+
+# ===== raw_close / 内置信号列投影 =====
+
+def test_watchlist_cols_align_with_signal_seeds_and_raw_close():
+    """_WATCHLIST_COLS 必须含 raw_close 与 signal_seeds 的全部 20 个内置信号列。"""
+    from app.strategy.signal_seeds import SEED_SIGNALS
+
+    seed_cols = {s["column"] for s in SEED_SIGNALS}
+    watch_signals = {c for c in wl_api._WATCHLIST_COLS if c.startswith("signal_")}
+    assert watch_signals == seed_cols, (
+        f"缺失: {sorted(seed_cols - watch_signals)}, 多余: {sorted(watch_signals - seed_cols)}"
+    )
+    assert "raw_close" in wl_api._WATCHLIST_COLS
+    assert "signal_broken_board_recovery" not in wl_api._WATCHLIST_COLS
+
+
+def test_watchlist_enriched_projects_raw_close_and_all_signals(monkeypatch):
+    """自选 enriched 行带 raw_close 与全部真实信号列, 前端 getSignals 才取得到值。"""
+    from app.strategy.signal_seeds import SEED_SIGNALS
+
+    signal_cols = [s["column"] for s in SEED_SIGNALS]
+    row = {
+        "symbol": "600519.SH",
+        "close": 5.0,          # 前复权
+        "raw_close": 10.25,    # 原始价 (展示/筛选口径)
+        "change_pct": 0.01,
+        "amount": 1e9,
+        "turnover_rate": 1.0,
+    }
+    for col in signal_cols:
+        row[col] = True
+    enriched = pl.DataFrame([row])
+
+    monkeypatch.setattr(wl_api.watchlist, "list_symbols",
+                        lambda: [{"symbol": "600519.SH"}])
+    repo = _FakeRepo(
+        enriched_df=enriched,
+        enriched_date="2026-12-15",
+        name_map={"600519.SH": "贵州茅台"},
+    )
+
+    res = wl_api.watchlist_enriched(_make_request(repo), ext_columns=None)
+    got = res["rows"][0]
+    assert got["close"] == 5.0
+    assert got["raw_close"] == 10.25
+    for col in signal_cols:
+        assert got[col] is True, f"{col} 未投影到自选行"
+
+
+def test_watchlist_enriched_without_raw_close_or_signals_is_safe(monkeypatch):
+    """旧 enriched 帧缺 raw_close/signal_* 列时按列存在性裁剪, 不报错。"""
+    monkeypatch.setattr(wl_api.watchlist, "list_symbols",
+                        lambda: [{"symbol": "600519"}])
+    repo = _FakeRepo(
+        enriched_df=_enriched_df([("600519", 1800.0, 1.2, 1e9)]),
+        enriched_date="2026-07-08",
+    )
+
+    res = wl_api.watchlist_enriched(_make_request(repo), ext_columns=None)
+    got = res["rows"][0]
+    assert got["close"] == 1800.0
+    assert "raw_close" not in got
+    assert not any(k.startswith("signal_") for k in got)

@@ -1,8 +1,9 @@
 /**
  * 股票列表共享逻辑(无 JSX)：信号提取、排序取值、不可排序列集合。
  *
- * 自选页与策略页共用，避免两边各维护一份导致口径漂移（历史上策略页 14 个信号、
- * 自选页 13 个，缺一个均线金叉/死叉变体）。
+ * 自选页与策略页共用，避免两边各维护一份导致口径漂移。
+ * 信号清单以 backend/app/strategy/signal_seeds.py 的 SEED_SIGNALS 为单一事实源
+ * (column → 标签/类型映射见下；改种子时同步更新并跑 stock-table.test.ts)。
  */
 import type { ColumnConfig } from '@/lib/list-columns'
 import type { MinuteKlineRow } from '@/lib/api'
@@ -17,22 +18,34 @@ export interface Signal {
   type: SignalType
 }
 
-/** 信号字段定义：[行字段名, 展示标签, 信号类型] */
+/**
+ * 信号字段定义：[行字段名, 展示标签, 信号类型]
+ * 标签取 signal_seeds.py 的 name；类型按信号语义映射 (bull=偏多, bear=偏空,
+ * neutral=中性/仅提示)，与 strategy-builder-step1.md 的方向表一致。
+ */
 export const SIGNAL_FIELDS: [string, string, SignalType][] = [
   ['signal_limit_up', '涨停', 'bull'],
-  ['signal_broken_board_recovery', '反包', 'bull'],
+  // 炸板: 触及涨停未封住, 偏空; 跌停翘板: 跌停后回升收阳, 偏多
+  ['signal_broken_limit_up', '炸板', 'bear'],
+  ['signal_limit_down', '跌停', 'bear'],
+  ['signal_limit_down_recovery', '跌停翘板', 'bull'],
   ['signal_volume_surge', '放量', 'neutral'],
-  ['signal_ma_golden_5_20', 'MA金叉', 'bull'],
-  ['signal_ma_dead_5_20', 'MA死叉', 'bear'],
-  ['signal_ma_golden_20_60', '均线金叉', 'bull'],
+  ['signal_ma_golden_5_20', 'MA5上穿MA20', 'bull'],
+  ['signal_ma_dead_5_20', 'MA5下穿MA20', 'bear'],
+  ['signal_ma_golden_20_60', 'MA20上穿MA60', 'bull'],
   ['signal_macd_golden', 'MACD金叉', 'bull'],
   ['signal_macd_dead', 'MACD死叉', 'bear'],
-  ['signal_ma20_breakout', '站上MA20', 'bull'],
+  ['signal_ma5_breakout', '突破MA5', 'bull'],
+  ['signal_ma5_breakdown', '跌破MA5', 'bear'],
+  ['signal_ma10_breakout', '突破MA10', 'bull'],
+  ['signal_ma10_breakdown', '跌破MA10', 'bear'],
+  ['signal_ma20_breakout', '突破MA20', 'bull'],
   ['signal_ma20_breakdown', '跌破MA20', 'bear'],
   ['signal_n_day_high', '60日新高', 'bull'],
   ['signal_n_day_low', '60日新低', 'bear'],
-  ['signal_boll_breakout_upper', '布林突破', 'bull'],
-  ['signal_boll_breakdown_lower', '布林下破', 'bear'],
+  // 布林突破/下破沿用既有动量方向着色 (打开上轨偏多、跌破下轨偏空)
+  ['signal_boll_breakout_upper', '突破布林上轨', 'bull'],
+  ['signal_boll_breakdown_lower', '跌破布林下轨', 'bear'],
 ]
 
 /** 从一行数据中提取已命中的信号列表 */

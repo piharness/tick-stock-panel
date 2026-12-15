@@ -90,3 +90,44 @@ def test_calendar_board_and_k3_share_cycle_no(tmp_path: Path):
     dates = hist["date"].to_list()
     _state_map, lifecycle = k3._lifecycle(hist, dates[-300:], dates[-1])
     assert lifecycle["cycle"] == board_no
+
+
+def test_lifecycle_calendar_invalidates_when_parquet_changes(tmp_path: Path):
+    """parquet 更新后日历缓存必须失效；缓存仍按 data_dir 单条覆盖不增长。"""
+    root = _build_data_dir(tmp_path)
+    etc._CAL_CACHE.clear()
+
+    state_map1, spans1 = etc.lifecycle_calendar(root)
+    last1 = max(state_map1)
+    # 同一文件连续调用命中缓存（值不变且只占一条缓存）
+    state_map1b, spans1b = etc.lifecycle_calendar(root)
+    assert state_map1b == state_map1 and spans1b == spans1
+    assert len(etc._CAL_CACHE) == 1
+
+    # 改写 parquet：追加一段完整下跌 + 反弹，日期/状态/轮次都应更新
+    raw = pl.read_parquet(root / "index_history" / "000001.SH.parquet").sort("date")
+    post = raw.filter(pl.col("date").cast(pl.Date) >= ml.DATA_START)
+    tail_start = post["date"].max()
+    extra = (
+        list(np.linspace(176, 100, 120))
+        + list(np.linspace(100, 240, 150))
+        + list(np.linspace(240, 230, 30))
+    )
+    extra_frame = pl.DataFrame({
+        "date": [tail_start + timedelta(days=i + 1) for i in range(len(extra))],
+        "close": extra,
+    })
+    # 避开与既有日期重叠的周末无关紧要，交易日按行位置推进即可
+    pl.concat([
+        raw,
+        extra_frame.with_columns(pl.col("date").cast(raw.schema["date"])),
+    ]).write_parquet(root / "index_history" / "000001.SH.parquet")
+
+    state_map2, spans2 = etc.lifecycle_calendar(root)
+    last2 = max(state_map2)
+    assert last2 > last1
+    assert len(state_map2) > len(state_map1)
+    assert spans2 != spans1
+    assert state_map2[last2] in ml.STATE_LABELS
+    # 失效是原地覆盖：同一 data_dir 仍只有一条缓存
+    assert len(etc._CAL_CACHE) == 1

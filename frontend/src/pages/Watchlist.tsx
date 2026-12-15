@@ -45,7 +45,7 @@ import { MiniCandlestick } from '@/components/stock-table/MiniCandlestick'
 import { MiniIntraday, type MiniIntradayYMode } from '@/components/stock-table/MiniIntraday'
 import { boardLimitRate } from '@/lib/price-limit'
 import { boardTag, renderBuiltinDataCell } from '@/components/stock-table/primitives'
-import { getSignals, signalCls, getSortValue, getIntradaySortValue, UNSORTABLE_KEYS } from '@/lib/stock-table'
+import { getSignals, signalCls, getSortValue, getIntradaySortValue, listPrice, UNSORTABLE_KEYS } from '@/lib/stock-table'
 import { resolveCandleConfig, resolveIntradayConfig, resolveChartLink } from '@/lib/list-columns'
 import { useAuctionConfig, useAuctionSeries } from '@/lib/intraday-auction'
 import { useQuoteStatus, useCapabilities, usePreferences } from '@/lib/useSharedQueries'
@@ -527,7 +527,8 @@ const StockCard = React.memo(function StockCard({
   groupChangePending: boolean
 }) {
   const board = boardTag(r.symbol)
-  const price = r.rt_price ?? r.close
+  // 展示市价口径: 实时 > 原始未复权 raw_close > 前复权 close (与排序同源)
+  const price = r.rt_price ?? listPrice(r)
   const pct = r.rt_pct ?? r.change_pct
   const name = r.rt_name ?? r.name
   const signals = getSignals(r)
@@ -1891,7 +1892,8 @@ export function Watchlist() {
                   return renderExtCell(r, col, expandedCells, handleToggleExpand, setDimensionTarget, extSeriesData)
                 }
                 const key = col.source.key
-                const price = r.rt_price ?? r.close
+                // 展示市价口径: 实时 > 原始未复权 raw_close > 前复权 close (与 getSortValue 同源)
+                const price = r.rt_price ?? listPrice(r)
                 const pct = r.rt_pct ?? r.change_pct
                 const name = r.rt_name ?? r.name
                 // 自选页 symbol 列：预览 + 内嵌删除（减号图标，二次确认）
@@ -1991,6 +1993,14 @@ export function Watchlist() {
                 }
                 if (key === 'amount') {
                   return <td className={`${numCls} text-secondary`}>{fmtBigNum(r.rt_amount ?? r.amount)}</td>
+                }
+                // 流通市值与现价/排序同口径: 实时 > raw_close > close（共享原语未含 rt_price 覆盖）
+                if (key === 'float_val') {
+                  return (
+                    <td className={`${numCls} text-secondary`}>
+                      {r.float_shares && price ? fmtBigNum(r.float_shares * price) : '—'}
+                    </td>
+                  )
                 }
                 if (key === 'turnover') {
                   return <td className={`${numCls} ${turnoverColor(r.turnover_rate)}`}>{r.turnover_rate != null ? `${r.turnover_rate.toFixed(2)}%` : '—'}</td>

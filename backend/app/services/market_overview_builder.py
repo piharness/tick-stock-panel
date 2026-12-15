@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import math
 import os
 import re
@@ -21,10 +22,13 @@ from typing import Any
 
 import polars as pl
 
+from app.services import limit_state as limit_state_svc
 from app.services.ext_data import ExtConfig, ExtConfigStore
 from app.services.index_const import CORE_INDEX_NAMES, CORE_INDEX_SYMBOLS
 from app.services.screener import ScreenerService
 from app.tickflow.partitions import iter_partition_dirs, parse_partition_range
+
+logger = logging.getLogger(__name__)
 
 # ================================================================
 # 常量(核心指数清单单一权威: app.services.index_const)
@@ -519,6 +523,27 @@ def build_market_overview(
         rows = [r for r in rows
                 if (_finite(r.get("volume")) or 0) > 0
                 or (_finite(r.get("change_pct")) or 0) != 0]
+
+    # 连板数单一事实源：存储列在快照分区会丢前一日状态（见 limit_state 模块说明），
+    # 用共享重算的 as_of boards 覆盖每行 consecutive_limit_ups，再计算
+    # limit_up / tiers / max_boards / tier2_count；重算不可用时保留存储列降级。
+    data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
+    if rows and data_dir is not None:
+        try:
+            recomputed = limit_state_svc.get_limit_state(data_dir, as_of)
+        except Exception:  # noqa: BLE001 — 看板降级，不让重算拖垮页面
+            logger.warning("overview limit_state recompute failed for %s", as_of, exc_info=True)
+            recomputed = None
+        if (
+            recomputed is not None
+            and recomputed.as_of == as_of
+            and recomputed.up
+        ):
+            up_map = recomputed.up
+            for r in rows:
+                sym = str(r.get("symbol") or "")
+                if sym in up_map:
+                    r["consecutive_limit_ups"] = up_map[sym]
 
     total = len(rows)
     up = sum(1 for r in rows if (_finite(r.get("change_pct")) or 0) > 0)

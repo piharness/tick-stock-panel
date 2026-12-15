@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -166,8 +167,11 @@ def build_theme_panel(meta, dates, o_arr, h_arr, l_arr, c_arr, a_arr, consistent
     return themes, cr, co, ch, cl, elig
 
 
-# ---- 上证生命周期日历（按 data_dir 缓存） ----
-_CAL_CACHE: dict[str, tuple[dict, list[dict]]] = {}
+# ---- 上证生命周期日历（按 data_dir 缓存，随源文件 stat 失效） ----
+# 缓存值首元素是源 parquet 的 `mtime_ns|size` 指纹；每个 data_dir 只保留一条，
+# 文件更新时原地覆盖，不无限增长。
+_CAL_CACHE: dict[str, tuple[str, dict, list[dict]]] = {}
+_CAL_CACHE_LOCK = threading.Lock()
 
 
 def lifecycle_calendar(data_dir: str | Path = "data") -> tuple[dict, list[dict]]:
@@ -177,10 +181,14 @@ def lifecycle_calendar(data_dir: str | Path = "data") -> tuple[dict, list[dict]]
     （`Lifecycle` 内部统一按 `market_lifecycle.DATA_START` 截断）。
     """
     key = str(Path(data_dir).resolve())
-    hit = _CAL_CACHE.get(key)
-    if hit is not None:
-        return hit
-    f = pl.read_parquet(Path(data_dir) / "index_history" / "000001.SH.parquet").sort("date")
+    fpath = Path(data_dir) / "index_history" / "000001.SH.parquet"
+    st = fpath.stat()
+    stamp = f"{st.st_mtime_ns}|{st.st_size}"
+    with _CAL_CACHE_LOCK:
+        hit = _CAL_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1], hit[2]
+    f = pl.read_parquet(fpath).sort("date")
     f = f.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
     lc = Lifecycle("000001.SH", f, DEFAULT_THRESHOLD, with_stats=False)
     state_map = {d: p.state for d, p in zip(lc.dates, lc.points, strict=True)}
@@ -200,7 +208,8 @@ def lifecycle_calendar(data_dir: str | Path = "data") -> tuple[dict, list[dict]]
             "dn_ret": round(float(cur.dn.ret), 4) if cur.dn else None,
         })
     spans.sort(key=lambda x: x["no"])
-    _CAL_CACHE[key] = (state_map, spans)
+    with _CAL_CACHE_LOCK:
+        _CAL_CACHE[key] = (stamp, state_map, spans)
     return state_map, spans
 
 

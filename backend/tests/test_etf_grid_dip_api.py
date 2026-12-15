@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import polars as pl
 import pytest
 from fastapi import HTTPException
 
@@ -66,3 +67,65 @@ def test_cache_invalidates_on_rewrite(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert get_etf_grid_dip(_req(tmp_path))["as_of"] == "2026-12-11"
+
+
+def _write_stock_state(root: Path, *, bf: int, n: int = 10, as_of: str = "2026-12-11") -> None:
+    """写 gate 读取的三份 stock_state 文件（transitions 无事件，progress 与分布同日）。"""
+    pl.DataFrame({
+        "date": [as_of],
+        "n": [n],
+        "uptrend": [1],
+        "top_forming": [1],
+        "downtrend": [1],
+        "bottom_forming": [bf],
+        "range": [n - bf - 3],
+    }).write_parquet(root / "stock_state_history.parquet")
+    pl.DataFrame({
+        "date": [as_of],
+        "to_bottom_forming": [0],
+        "to_downtrend": [0],
+    }).write_parquet(root / "stock_state_transitions.parquet")
+    pl.DataFrame({
+        "symbol": ["a"],
+        "state": ["bottom_forming"],
+        "gap_pp": [4.0],
+        "since": [as_of],
+        "as_of": [as_of],
+    }).write_parquet(root / "stock_state_progress.parquet")
+
+
+def test_gate_refreshes_when_stock_state_changes_not_latest_json(tmp_path: Path) -> None:
+    """latest.json 不变时，gate 源文件变化后第二次调用必须返回新 gate。"""
+    p = _write(tmp_path, {"as_of": "2026-12-11", "stats": {}, "watch": [], "recent": []})
+    _write_stock_state(tmp_path, bf=6)  # 60% >= 40%，不阻断
+    out1 = get_etf_grid_dip(_req(tmp_path))
+    assert out1["gate"] is not None
+    assert out1["gate"]["blocked"] is False
+    assert out1["gate"]["as_of"] == "2026-12-11"
+
+    latest_before = p.stat()
+    _write_stock_state(tmp_path, bf=2, n=20)  # 10% < 40%，阻断；尺寸变化确保指纹变化
+    latest_after = p.stat()
+    assert (latest_before.st_mtime_ns, latest_before.st_size) == (
+        latest_after.st_mtime_ns, latest_after.st_size,
+    )
+    out2 = get_etf_grid_dip(_req(tmp_path))
+    assert out2["gate"] is not None
+    assert out2["gate"]["blocked"] is True
+    assert out2["gate"]["bf_share"] == 0.1
+    assert any("底部形成占比" in r for r in out2["gate"]["reasons"])
+    # 原地缓存对象未被写入 gate，且每次返回独立副本
+    assert "gate" not in p.read_text(encoding="utf-8")
+    assert out1 is not out2
+
+
+def test_gate_failure_degrades_to_none_not_500(tmp_path: Path, monkeypatch) -> None:
+    _write(tmp_path, {"as_of": "2026-12-11", "stats": {"n": 1}, "watch": [], "recent": []})
+
+    def boom(root):
+        raise RuntimeError("gate 数据坏了")
+
+    monkeypatch.setattr("app.api.etf_grid_dip._grid_gate", boom)
+    out = get_etf_grid_dip(_req(tmp_path))
+    assert out["as_of"] == "2026-12-11"
+    assert out["gate"] is None
