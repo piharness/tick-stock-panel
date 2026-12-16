@@ -145,6 +145,11 @@ export function fmtNum(v: number | null | undefined, digits = 2): string {
   return x.toFixed(digits)
 }
 
+export function fmtShare(v: number | null | undefined, digits = 0): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${fmtNum(v, digits)}%`
+}
+
 export function toneOf(v: number | null | undefined): string {
   if (v == null) return 'text-muted'
   return v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-muted'

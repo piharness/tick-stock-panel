@@ -31,8 +31,9 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from app.services import etf_adjust
+from app.services import etf_adjust, etf_signal_forward
 from app.services.etf_theme_core import (
+    COST_RT,
     HORIZONS,
     MIN_AMOUNT,
     WINDOW,
@@ -49,7 +50,7 @@ SMALL_LO, SMALL_HI = 3, 30
 MIN_DAYS = 2
 BASELINE_PATH = Path(__file__).resolve().with_name("etf_k3_baseline.json")
 SNAPSHOT_NAME = "etf_signals_snapshot.json"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 STAMP_TTL_S = 20.0
 LOAD_PARTITIONS = 271   # 供 20 日均额、20 日 scale、63 日窗口与 21 日上市过滤使用
 AMT20_DAYS = 20
@@ -85,6 +86,7 @@ _CODE_PATHS = (
     Path(__file__).with_name("k3_patterns.py"),
     Path(__file__).with_name("market_lifecycle.py"),
     Path(__file__).with_name("etf_adjust.py"),
+    Path(__file__).with_name("etf_signal_forward.py"),
 )
 
 
@@ -105,6 +107,114 @@ def baseline_lookup(base: dict | None, code: str, cat: str, h: int) -> dict | No
     if not p:
         return None
     return p["cats"].get(cat, {}).get(str(h))
+
+
+def _load_share_changes(
+    data_dir: Path, syms: list[str], as_of: str,
+) -> tuple[dict[str, dict], str | None]:
+    """执行载体/主题份额 20 个交易日变化。份额数据缺失时返回空观察，不影响快照。"""
+    path = data_dir / "etf_shares" / "etf_shares.parquet"
+    try:
+        sh = pl.read_parquet(path, columns=["symbol", "date", "shares"]).with_columns(
+            pl.col("date").cast(pl.Utf8).str.slice(0, 10),
+        ).filter(
+            pl.col("symbol").is_in(syms) & (pl.col("date") <= as_of) & (pl.col("shares") > 0),
+        )
+    except (OSError, ValueError, pl.exceptions.PolarsError):  # 份额是观察层，缺失/损坏不能阻塞信号快照
+        return {}, None
+    if sh.height == 0:
+        return {}, None
+    dates = sorted(sh["date"].unique().to_list())
+    if len(dates) < 21:
+        return {}, dates[-1]
+    latest, base = dates[-1], dates[-21]
+    a = sh.filter(pl.col("date") == latest).select(
+        "symbol", pl.col("shares").alias("latest"))
+    b = sh.filter(pl.col("date") == base).select(
+        "symbol", pl.col("shares").alias("base"))
+    joined = a.join(b, on="symbol", how="inner")
+    out: dict[str, dict] = {}
+    for r in joined.iter_rows(named=True):
+        base_v = float(r["base"]) if r.get("base") is not None else 0.0
+        latest_v = float(r["latest"]) if r.get("latest") is not None else 0.0
+        if base_v > 0 and latest_v > 0:
+            out[str(r["symbol"])] = {
+                "base": base_v, "latest": latest_v, "chg": latest_v / base_v - 1.0,
+            }
+    return out, latest
+
+
+def _theme_observations(
+    meta: pl.DataFrame, syms: list[str], dates: list[str], c_arr: np.ndarray,
+    a_arr: np.ndarray, consistent: np.ndarray, share_chg: dict[str, dict],
+    share_as_of: str | None, share_stale_days: int | None,
+) -> dict[str, dict]:
+    """主题观察层：成分广度、top1 成交额占比、主题/载体份额 20 日变化。
+
+    全部只用 as_of 当日及以前的数据；份额是日频外部数据，show `as_of` 与滞后天数。
+    观察字段只展示、不参与 `executable` 门槛，也不进 2013 基线。
+    """
+    last = len(dates) - 1
+    theme_meta = meta["theme"].to_list()
+    members: dict[str, list[int]] = collections.defaultdict(list)
+    for i, th in enumerate(theme_meta):
+        members[str(th)].append(i)
+    out: dict[str, dict] = {}
+    for th, cols in members.items():
+        cols_arr = np.asarray(cols, dtype=np.int64)
+        cur_ok = (
+            consistent[last, cols_arr]
+            & np.isfinite(c_arr[last, cols_arr])
+            & (c_arr[last, cols_arr] > 0)
+        )
+        valid = cols_arr[cur_ok]
+        n = int(valid.size)
+        above_pct = pos5_pct = top1_pct = None
+        if n:
+            px = c_arr[:, valid]
+            last_px = px[last]
+            if last >= 19:
+                win = px[last - 19:last + 1]
+                ok20 = np.isfinite(win).all(axis=0)
+                if ok20.any():
+                    ma = win[:, ok20].mean(axis=0)
+                    above_pct = round(float((last_px[ok20] > ma).mean() * 100), 1)
+            if last >= 5:
+                prev = px[last - 5]
+                ok5 = np.isfinite(prev) & (prev > 0)
+                if ok5.any():
+                    pos5_pct = round(float((last_px[ok5] > prev[ok5]).mean() * 100), 1)
+            amts = a_arr[last, valid]
+            ok_a = np.isfinite(amts) & (amts > 0)
+            if ok_a.any() and float(amts[ok_a].sum()) > 0:
+                top1_pct = round(float(amts[ok_a].max() / amts[ok_a].sum() * 100), 1)
+
+        theme_syms = [syms[i] for i in cols]
+        covered = [share_chg[s] for s in theme_syms if s in share_chg]
+        theme_chg = None
+        if covered:
+            base_sum = sum(float(v["base"]) for v in covered)
+            latest_sum = sum(float(v["latest"]) for v in covered)
+            if base_sum > 0:
+                theme_chg = round((latest_sum / base_sum - 1.0) * 100, 2)
+        out[th] = {
+            "breadth": {
+                "members": n,
+                "total_members": len(cols),
+                "above_ma20_pct": above_pct,
+                "pos5_pct": pos5_pct,
+                "top1_amount_share_pct": top1_pct,
+            },
+            "share": {
+                "as_of": share_as_of,
+                "stale_days": share_stale_days,
+                "theme_chg_20_pct": theme_chg,
+                "carrier_chg_20_pct": None,
+                "theme_members_covered": len(covered),
+                "theme_members_total": len(theme_syms),
+            },
+        }
+    return out
 
 
 def classify(
@@ -323,6 +433,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
                 "cn": cn, "family": fam, "n": len(t), "days": nd,
                 "themes_n": len(set(g.tolist())),
                 "mean": mean, "median": float(np.median(dmn)),
+                "p10": float(np.percentile(exc, 10)),
                 "t": float(mean / (sd / np.sqrt(nd))) if sd > 0 else None,
                 "h1": float(np.mean(h1)) if h1 else None,
                 "h1_days": len(h1),
@@ -356,10 +467,16 @@ def build_snapshot(data_dir: str | Path) -> dict:
             "status": baseline_status,
         }
     aligned = baseline_status == "aligned"
+    cost_rt = float(base.get("cost_rt")) if base and base.get("cost_rt") is not None else COST_RT
     state_map, spans = lifecycle_calendar(data_dir)
     as_of = dates[-1]
     cur_state = state_map.get(as_of)
     cur_cycle = cycle_of(as_of, spans)
+    share_chg, share_as_of = _load_share_changes(data_dir, syms, as_of)
+    share_stale = sum(1 for d in dates if d > share_as_of) if share_as_of else None
+    theme_observe = _theme_observations(
+        meta, syms, dates, c_arr, a_arr, consistent, share_chg, share_as_of, share_stale,
+    )
 
     # 最新日成交额 > 1 亿的股票型 ETF 全名单 + 20 日均额（缺失日按 0）
     last = last.join(meta, on="symbol", how="inner")
@@ -432,9 +549,13 @@ def build_snapshot(data_dir: str | Path) -> dict:
                 bl_view = None
                 if bl_raw:
                     stt = bl_raw.get("states", {}).get(cur_state) if cur_state else None
+                    bl_p10 = bl_raw.get("p10")
                     bl_view = {
                         "n": bl_raw["n"], "days": bl_raw["days"], "themes_n": bl_raw["themes_n"],
                         "mean_pct": _pct(bl_raw["mean"]), "median_pct": _pct(bl_raw["median"]),
+                        "p10_pct": _pct(bl_p10) if bl_p10 is not None else None,
+                        "net_mean_pct": _pct(bl_raw["mean"] - cost_rt),
+                        "net_p10_pct": _pct(bl_p10 - cost_rt) if bl_p10 is not None else None,
                         "t": bl_raw["t"], "pos_cycles": bl_raw["pos_cycles"],
                         "n_cycles": bl_raw["n_cycles"],
                         "state_mean_pct": _pct(stt[0]) if stt else None,
@@ -450,6 +571,14 @@ def build_snapshot(data_dir: str | Path) -> dict:
                         },
                     }
                 ex = exec_info(th)
+                obs_base = theme_observe.get(th)
+                observe = None
+                if obs_base:
+                    share_row = dict(obs_base["share"])
+                    sc = share_chg.get(str(ex.get("symbol")))
+                    if sc and sc.get("chg") is not None:
+                        share_row["carrier_chg_20_pct"] = round(float(sc["chg"]) * 100, 2)
+                    observe = {"breadth": dict(obs_base["breadth"]), "share": share_row}
                 signals.append({
                     "tier": tier, "reasons": reasons,
                     "pattern": code, "pattern_cn": info["cn"], "family": info["family"],
@@ -457,17 +586,26 @@ def build_snapshot(data_dir: str | Path) -> dict:
                     "recent": {
                         "n": st["n"], "days": st["days"], "themes_n": st["themes_n"],
                         "mean_pct": _pct(st["mean"]), "median_pct": _pct(st["median"]),
+                        "p10_pct": _pct(st["p10"]),
+                        "net_mean_pct": _pct(st["mean"] - cost_rt),
+                        "net_p10_pct": _pct(st["p10"] - cost_rt),
                         "t": _r(st["t"], 2), "h1_pct": _pct(st["h1"]), "h1_days": st["h1_days"],
                         "h2_pct": _pct(st["h2"]), "h2_days": st["h2_days"],
                     },
                     "theme": th, "category": theme_cat[th],
-                    "exec": ex, "baseline": bl_view, "matured_through": mature[str(h)],
+                    "exec": ex, "baseline": bl_view, "observe": observe,
+                    "matured_through": mature[str(h)], "cost_rt": cost_rt,
                 })
     tier_rows = {tier: [] for tier in TIER_ORDER}
     for s in signals:
         tier_rows[s["tier"]].append(s)
     for tier in TIER_ORDER:
         tier_rows[tier].sort(key=lambda r: (-r["recent"]["mean_pct"], r["horizon"], r["pattern_cn"]))
+    forward_ledger = etf_signal_forward.sync(
+        data_dir, as_of=as_of, signals=signals, dates=dates, themes=themes,
+        fwd=fwd, elig=elig, cat_id=cat_id, o_arr=o_arr, c_arr=c_arr, syms=syms,
+        cost_rt=cost_rt,
+    )
 
     non_adj_cols = [i for i, s in enumerate(syms) if s not in adj_syms]
     non_adj_extreme = 0
@@ -482,7 +620,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
         "matured_through": mature,
         "lifecycle": {"cycle": cur_cycle, "state": cur_state},
         "baseline": {**(baseline_meta or {}), "aligned": aligned,
-                     "status": baseline_status,
+                     "status": baseline_status, "cost_rt": cost_rt,
                      "path": "backend/app/services/etf_k3_baseline.json"},
         "gates": {
             "bl_t_min": BL_T_MIN, "bl_state_t_min": BL_STATE_T_MIN,
@@ -516,6 +654,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
         "theme_count": len(leaders),
         "category_count": dict(collections.Counter(x["category"] for x in uni_rows)),
         "signals": {tier: tier_rows[tier] for tier in TIER_ORDER},
+        "forward_ledger": forward_ledger,
         "listing": uni_rows,
         "data_quality": {
             "kept_equity_etfs": n_s,
@@ -590,6 +729,7 @@ def data_stamp(data_dir: str | Path) -> tuple[str, str]:
     parts.append(f"baseline:{_file_stamp(BASELINE_PATH)}")
     parts.append(f"instruments_etf:{_file_stamp(root / 'instruments_etf' / 'instruments_etf.parquet')}")
     parts.append(f"adj:{_file_stamp(root / 'etf_lifecycle' / 'daily_adj.parquet')}")
+    parts.append(f"shares:{_file_stamp(root / 'etf_shares' / 'etf_shares.parquet')}")
     parts.append(f"index:{_file_stamp(root / 'index_history' / '000001.SH.parquet')}")
     for p in _CODE_PATHS:
         parts.append(f"code:{p.name}:{_file_stamp(p)}")

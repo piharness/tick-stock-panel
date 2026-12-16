@@ -3314,6 +3314,75 @@ def _etf_grid_dip_reconciler_item(repo):
     )
 
 
+def _etf_signals_forward_reconciler_item(repo):
+    """ETF 信号前向账本的每日登记判据。
+
+    产物是 `data/user_data/etf_signals_forward_state.json`，as_of 必须等于预期
+    交易日；账本本身由 `analysis/etf_signals_forward.py --record` 幂等登记。
+    只有数据日当天、入场前（t+1 开盘）登记的记录才进入正式汇总；迟到记录不会
+    伪装成前向样本。`due` 复用 ETF 公共判据（收盘后 + 行情已齐），因此不会在
+    当日 enriched 还没落盘时先把旧 as_of 记成“完成”。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    base = Path(data_dir)
+    state_path = base / "user_data" / "etf_signals_forward_state.json"
+
+    def _state() -> dict | None:
+        try:
+            return json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        state = _state()
+        return bool(state and state.get("as_of") == exp)
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_signals_forward.py",
+                args=["--record"],
+                progress=progress,
+                stage="etf_signals_forward",
+            )
+            if not _verify():
+                raise RuntimeError("ETF 信号前向账本未对齐预期交易日")
+            state = _state() or {}
+            return {"as_of": state.get("as_of"), "summary": state.get("summary")}
+
+        return _run_tracked(
+            _job, "etf_signals_forward", kind="etf_signals_forward",
+            source="etf_signals_forward",
+        )
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        return {
+            "etf_part": _stat_stamp(
+                base / "kline_etf_enriched" / f"date={exp}" / "part.parquet"
+            ) if exp else None,
+            "daily_adj": _stat_stamp(base / "etf_lifecycle" / "daily_adj.parquet"),
+            "shares": _stat_stamp(base / "etf_shares" / "etf_shares.parquet"),
+        }
+
+    return Item(
+        id="etf_signals_forward",
+        label="ETF 信号前向账本",
+        due=lambda: _etf_due(data_dir, need_upstream=False),
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
 #: 个股五态分布的兜底时刻：官方日K 16:2x-16:5x 才发布，18:30 足够稳。
 _STOCK_STATE_BACKSTOP_HM = (18, 30)
 #: 盘前维表同步的兜底时刻（cron 09:10 主跑之后 30 分钟）。
@@ -3926,6 +3995,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _minute_completeness_reconciler_item(repo, capset),
             _etf_5min_fill_reconciler_item(repo),
             _etf_grid_dip_reconciler_item(repo),
+            _etf_signals_forward_reconciler_item(repo),
             _stock_state_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day

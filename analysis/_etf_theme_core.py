@@ -12,6 +12,7 @@ from app.services.etf_theme_core import (  # noqa: F401
     ALIAS,
     BROAD,
     BROAD_EXACT,
+    COST_RT,
     ETF_EXCLUDE,
     ETF_EXCLUDE_SYMBOLS,
     EXTRA_MANAGERS,

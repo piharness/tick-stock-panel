@@ -10,6 +10,7 @@ import { SearchField, Segmented } from '@/components/ui/Controls'
 import { StatStrip } from '@/components/ui/Stats'
 import { Tabs } from '@/components/ui/Tabs'
 
+import { ForwardLedgerView } from './ForwardLedger'
 import {
   GATE_LABEL,
   RULE_LABEL,
@@ -22,6 +23,7 @@ import {
   filterSignals,
   fmtExc,
   fmtNum,
+  fmtShare,
   formatGateValue,
   formatRuleValue,
   gateArr,
@@ -57,25 +59,59 @@ function BlCell({ bl }: { bl: EtfSignal['baseline'] }) {
   const t = bl.t == null ? '—' : fmtNum(bl.t, 3)
   const st = bl.state_mean_pct == null ? '' : `；态 ${fmtExc(bl.state_mean_pct)}`
   return (
-    <span className="font-mono text-[10px] tabular-nums text-muted">
-      {fmtExc(bl.mean_pct)} / t{t}
-      <span className="text-muted/80">（n{bl.n}/{bl.days}日，轮 {bl.pos_cycles}/{bl.n_cycles}{st}）</span>
+    <span className="block font-mono text-[10px] tabular-nums text-muted">
+      <span className="block">
+        {fmtExc(bl.mean_pct)} / t{t}
+        <span className="text-muted/80">（n{bl.n}/{bl.days}日，轮 {bl.pos_cycles}/{bl.n_cycles}{st}）</span>
+      </span>
+      <span className="block">
+        净 <span className={toneOf(bl.net_mean_pct)}>{fmtExc(bl.net_mean_pct)}</span>
+        <span className="text-muted/70"> · p10 </span>
+        <span className={toneOf(bl.p10_pct)}>{fmtExc(bl.p10_pct)}</span>
+      </span>
     </span>
   )
 }
 
 function RecentCell({ r }: { r: EtfSignal['recent'] }) {
   return (
-    <span className="font-mono text-[10px] tabular-nums">
-      <span className={toneOf(r.mean_pct)}>{fmtExc(r.mean_pct)}</span>
-      <span className="text-muted"> / {fmtExc(r.median_pct)} / t{fmtNum(r.t, 2)}</span>
-      <span className="text-muted/80">（{r.n}/{r.days}日/{r.themes_n}主题）</span>
+    <span className="block font-mono text-[10px] tabular-nums">
+      <span className="block">
+        <span className={toneOf(r.mean_pct)}>{fmtExc(r.mean_pct)}</span>
+        <span className="text-muted"> / {fmtExc(r.median_pct)} / t{fmtNum(r.t, 2)}</span>
+        <span className="text-muted/80">（{r.n}/{r.days}日/{r.themes_n}主题）</span>
+      </span>
+      <span className="block">
+        <span className="text-muted/70">净 </span>
+        <span className={toneOf(r.net_mean_pct)}>{fmtExc(r.net_mean_pct)}</span>
+        <span className="text-muted/70"> · p10 </span>
+        <span className={toneOf(r.p10_pct)}>{fmtExc(r.p10_pct)}</span>
+      </span>
+    </span>
+  )
+}
+
+function ObserveCell({ o }: { o: EtfSignal['observe'] }) {
+  if (!o) return <span className="text-muted">—</span>
+  const b = o.breadth
+  const s = o.share
+  return (
+    <span className="block font-mono text-[10px] tabular-nums text-muted">
+      <span className="block" title="成分中收盘 > MA20 的比例 / 近 5 日正收益比例">
+        广度 {fmtShare(b.above_ma20_pct)}↑ / {fmtShare(b.pos5_pct)}+
+        <span className="text-muted/70"> (n{b.members})</span>
+      </span>
+      <span className="block" title="主题成员份额合计的 20 日变化；份额数据日期见括号">
+        份额 {fmtExc(s.theme_chg_20_pct)}
+        <span className="text-muted/70"> ({s.as_of ? s.as_of.slice(5) : '—'})</span>
+      </span>
     </span>
   )
 }
 
 function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSnapshot }) {
   const bl = row.baseline
+  const obs = row.observe
   const cyc = bl ? baselineCycleRows(bl) : []
   const sts = bl ? baselineStateRows(bl) : []
   const startYear = snapshot.baseline.start ? String(snapshot.baseline.start).slice(0, 4) : '—'
@@ -90,6 +126,7 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
           <div className="text-[11px] font-medium text-foreground">近 {windowDays} 个交易日（窗口内主题事件）</div>
           <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
             <li>均超额 {fmtExc(row.recent.mean_pct)} · 中位 {fmtExc(row.recent.median_pct)} · t {fmtNum(row.recent.t)}</li>
+            <li>净均超额 <span className={toneOf(row.recent.net_mean_pct)}>{fmtExc(row.recent.net_mean_pct)}</span> · p10 <span className={toneOf(row.recent.p10_pct)}>{fmtExc(row.recent.p10_pct)}</span>（事件级毛超额 10% 分位）</li>
             <li>n={row.recent.n} · 独立事件日 {row.recent.days} · 覆盖主题 {row.recent.themes_n}</li>
             <li>前半段 {fmtExc(row.recent.h1_pct)}（{row.recent.h1_days}日）· 后半段 {fmtExc(row.recent.h2_pct)}（{row.recent.h2_days}日）</li>
             <li>已成熟至 {row.matured_through}（t 收盘信号 → t+1 开盘 → t+{row.horizon} 收盘）</li>
@@ -100,6 +137,7 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
           {bl ? (
             <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
               <li>全样本 {fmtExc(bl.mean_pct)} · 中位 {fmtExc(bl.median_pct)} · t {fmtNum(bl.t, 3)}</li>
+              <li>净均 <span className={toneOf(bl.net_mean_pct)}>{fmtExc(bl.net_mean_pct)}</span> · p10 <span className={toneOf(bl.p10_pct)}>{fmtExc(bl.p10_pct)}</span> · 净p10 {fmtExc(bl.net_p10_pct)}</li>
               <li>n={bl.n} · 事件日 {bl.days} · 覆盖主题 {bl.themes_n} · 轮次正 {bl.pos_cycles}/{bl.n_cycles}</li>
               <li>当前态（{stateCn(snapshot.lifecycle.state)}）{fmtExc(bl.state_mean_pct)} · t {fmtNum(bl.state_t, 3)} · {bl.state_days ?? '—'} 日</li>
             </ul>
@@ -117,6 +155,29 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
           </ul>
         </div>
       </div>
+      {obs && (
+        <div className="mt-3 grid gap-3 border-t border-border/70 pt-3 text-[10px] text-secondary md:grid-cols-2">
+          <div>
+            <div className="text-[11px] font-medium text-foreground">主题广度（观察，不参与分层）</div>
+            <div className="mt-1 font-mono tabular-nums">
+              成员 {obs.breadth.members}/{obs.breadth.total_members} · 站上MA20 {fmtShare(obs.breadth.above_ma20_pct)}
+              {' '}· 5日正 {fmtShare(obs.breadth.pos5_pct)} · top1额占比 {fmtShare(obs.breadth.top1_amount_share_pct, 1)}
+            </div>
+            <div className="mt-1 text-muted">仅 as_of 当日；单成员主题的 100%/0% 不是广度证据。</div>
+          </div>
+          <div>
+            <div className="text-[11px] font-medium text-foreground">份额20日（观察，不参与分层）</div>
+            <div className="mt-1 font-mono tabular-nums">
+              主题 <span className={toneOf(obs.share.theme_chg_20_pct)}>{fmtExc(obs.share.theme_chg_20_pct)}</span>
+              {' '}· 载体 <span className={toneOf(obs.share.carrier_chg_20_pct)}>{fmtExc(obs.share.carrier_chg_20_pct)}</span>
+              {' '}· 成员覆盖 {obs.share.theme_members_covered}/{obs.share.theme_members_total}
+            </div>
+            <div className="mt-1 text-muted">
+              数据截至 {obs.share.as_of ?? '—'}（滞后 {obs.share.stale_days ?? '—'} 个交易日；份额为外部日频数据，仅近期可用）。
+            </div>
+          </div>
+        </div>
+      )}
       {bl && (cyc.length > 0 || sts.length > 0) && (
         <div className="mt-3 grid gap-4 border-t border-border/70 pt-3 md:grid-cols-2">
           {cyc.length > 0 && (
@@ -193,9 +254,10 @@ function SignalTable({
           <tr className="border-b border-border text-muted">
             <th className="px-2 py-1.5 font-medium">主题 → 执行 ETF</th>
             <th className="px-2 py-1.5 font-medium">形态 / H</th>
-            <th className="px-2 py-1.5 text-right font-medium">近{windowDays}日 均超额/中位/t</th>
+            <th className="px-2 py-1.5 text-right font-medium">近{windowDays}日 均/中位/t · 净/p10</th>
             <th className="px-2 py-1.5 text-right font-medium">前半 / 后半 (日)</th>
-            <th className="px-2 py-1.5 font-medium">历史基线</th>
+            <th className="px-2 py-1.5 font-medium">历史基线 · 净/p10</th>
+            <th className="px-2 py-1.5 font-medium" title="成分广度仅 as_of 当日；份额为外部日频数据，仅近期可用">观察（广度/份额）</th>
             <th className="px-2 py-1.5 font-medium">原因</th>
           </tr>
         </thead>
@@ -233,6 +295,7 @@ function SignalTable({
                   {fmtExc(r.recent.h1_pct)}({r.recent.h1_days}) / {fmtExc(r.recent.h2_pct)}({r.recent.h2_days})
                 </td>
                 <td className="px-2 py-1.5"><BlCell bl={r.baseline} /></td>
+                <td className="px-2 py-1.5"><ObserveCell o={r.observe} /></td>
                 <td className="whitespace-normal break-words px-2 py-1.5 text-[10px] text-muted">{r.reasons.map(reasonLabel).join('·')}</td>
               </tr>
             )
@@ -248,7 +311,7 @@ export function EtfSignals() {
     queryKey: QK.etfSignals,
     queryFn: () => api.etfSignals(),
   })
-  const [tab, setTab] = useState<'tiers' | 'universe' | 'rules'>('tiers')
+  const [tab, setTab] = useState<'tiers' | 'universe' | 'rules' | 'forward'>('tiers')
   const [category, setCategory] = useState<'all' | 'broad' | 'sector'>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -346,6 +409,7 @@ export function EtfSignals() {
             { key: 'tiers', label: '信号分层' },
             { key: 'universe', label: `全名单 ${snap ? snap.universe_count : ''}`.trim() },
             { key: 'rules', label: '口径与门槛' },
+            { key: 'forward', label: '前向账本' },
           ]}
         />
       )}
@@ -481,6 +545,8 @@ export function EtfSignals() {
             </Panel>
           )}
 
+          {tab === 'forward' && <ForwardLedgerView ledger={snap.forward_ledger} />}
+
           {tab === 'rules' && (
             <div className="space-y-3">
               <Panel className="p-3">
@@ -504,7 +570,10 @@ export function EtfSignals() {
                 <ul className="mt-1 space-y-1 text-[11px] text-secondary">
                   <li>历史基线：{snap.baseline.start ?? '—'} 起；对齐状态：{baselineStatusLabel}（当前 cutoff {snap.baseline.cutoff ?? '—'}）；完整轮次 {(snap.baseline.complete_cycles ?? []).join('/') || '—'}（不含进行中轮）；受测格 {snap.baseline.tested_cells ?? '—'}{snap.baseline.generated_at ? `；生成于 ${snap.baseline.generated_at}` : ''}。</li>
                   <li>收益口径：{snap.baseline.note ?? '—'}</li>
+                  <li>p10：事件级毛超额第 10 百分位（不是日均值分位）；净额 = 毛额 − 往返成本，用于左尾观察。</li>
                   <li>成本：往返 {costLabel}；页面均超额为毛超额，未扣交易成本，请自行扣除。</li>
+                  <li>观察层：主题广度（成分站上 MA20 / 5 日正收益 / top1 成交额占比）与份额 20 日仅展示，不参与分层；份额数据截至日期见行/详情。</li>
+                  <li>前向账本：只把信号日当天登记的记录计入正式汇总；迟到单列；不回填历史，账本随页面/刷新/CLI 构建快照时登记。</li>
                   <li>基线成交额代理：{snap.baseline.liquidity_proxy ?? '—'}</li>
                   <li>数据质量：拆分复权表覆盖 {snap.data_quality.adj_covered} 只 · 池内不在拆分复权表 {snap.data_quality.non_adj_in_pool} 只 · 历史&lt;{minHistoryDays}日 {snap.data_quality.insufficient_history_in_pool} 只 · 非复权成员 &gt;{nonAdjPct}% 跳变 {snap.data_quality.non_adj_extreme_ret ?? 0} 次</li>
                   <li>重建基线：<code className="font-mono text-[10px]">backend/.venv/Scripts/python.exe analysis/_etf_k3_baseline.py</code></li>

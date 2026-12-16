@@ -45,7 +45,7 @@ def test_reconciler_registers_all_items_in_dependency_order():
         "instruments", "limit_up_pool", "depth_finalize", "market_data", "lifecycle_board",
         "daily_slate",
         "five_min_fill", "minute_completeness",
-        "etf_5min", "etf_grid_dip", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
+        "etf_5min", "etf_grid_dip", "etf_signals_forward", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
     ]
     # 盘前维表最早（09:40 兜底），涨停池不依赖行情管道且页面要早看、排在行情管道前，

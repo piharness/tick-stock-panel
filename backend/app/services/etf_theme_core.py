@@ -31,6 +31,7 @@ from app.services.market_lifecycle import DEFAULT_THRESHOLD, Lifecycle
 MIN_AMOUNT = 1e8
 WINDOW = 63
 HORIZONS = (3, 5, 10, 20)
+COST_RT = 0.0015  # 往返交易成本近似：15bp；毛超额扣在信号侧
 
 
 def forward_returns(cr: np.ndarray, co: np.ndarray, h: int) -> np.ndarray:

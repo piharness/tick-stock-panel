@@ -20,7 +20,11 @@ function signal(partial: Partial<import('@/lib/api').EtfSignal>): import('@/lib/
   return {
     tier: 'candidate', reasons: ['bl_weak_t'],
     pattern: 'g_143', pattern_cn: '小阳-大阴-小阴', family: 'grammar', horizon: 5,
-    recent: { n: 10, days: 5, themes_n: 8, mean_pct: 0.42, median_pct: 0.35, t: 1.09, h1_pct: 0.08, h1_days: 3, h2_pct: 0.6, h2_days: 5 },
+    recent: {
+      n: 10, days: 5, themes_n: 8, mean_pct: 0.42, median_pct: 0.35,
+      p10_pct: -0.8, net_mean_pct: 0.27, net_p10_pct: -0.95,
+      t: 1.09, h1_pct: 0.08, h1_days: 3, h2_pct: 0.6, h2_days: 5,
+    },
     theme: '沪深300', category: 'broad',
     exec: {
       symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad',
@@ -28,10 +32,18 @@ function signal(partial: Partial<import('@/lib/api').EtfSignal>): import('@/lib/
       bars: 271, insufficient_history: false, theme_members_pool: 6,
     },
     baseline: {
-      n: 125, days: 109, themes_n: 20, mean_pct: -0.11, median_pct: -0.09, t: -1.7,
+      n: 125, days: 109, themes_n: 20, mean_pct: -0.11, median_pct: -0.09,
+      p10_pct: -0.8, net_mean_pct: -0.26, net_p10_pct: -0.95, t: -1.7,
       pos_cycles: 0, n_cycles: 4, state_mean_pct: -0.1, state_t: -1.2, state_days: 38,
       cycles: { '20': [-0.148, 32, 44] },
       states: { top_forming: [-0.098, 38, 46, -1.16] },
+    },
+    observe: {
+      breadth: { members: 6, total_members: 6, above_ma20_pct: 66.7, pos5_pct: 50, top1_amount_share_pct: 52.2 },
+      share: {
+        as_of: '2026-12-11', stale_days: 2, theme_chg_20_pct: 1.2, carrier_chg_20_pct: -0.5,
+        theme_members_covered: 6, theme_members_total: 6,
+      },
     },
     matured_through: '2026-11-30',
     ...partial,
@@ -77,6 +89,36 @@ function snapshot(): EtfSignalsSnapshot {
         },
       })],
       watch: [],
+    },
+    forward_ledger: {
+      cost_rt: 0.0015,
+      note: '只把信号日当天登记的记录计入正式汇总；迟到登记单列。',
+      entries: [
+        {
+          id: '2026-12-10|g_143|5|沪深300', as_of: '2026-12-10', tier: 'candidate',
+          reasons: ['bl_weak_t'], pattern: 'g_143', pattern_cn: '小阳-大阴-小阴', horizon: 5,
+          theme: '沪深300', category: 'broad', exec_symbol: '510300.SH', exec_name: '沪深300ETF华泰柏瑞',
+          recent: { mean_pct: 0.42 }, baseline: { mean_pct: -0.11 },
+          recorded_at: '2026-12-10T18:00:00+08:00', late: false, status: 'matured',
+          entry_date: '2026-12-11', exit_date: '2026-12-17',
+          theme_excess_pct: 1.2, net_theme_pct: 1.05, exec_ret_pct: 1.4, net_exec_pct: 1.25,
+          matured_through: '2026-12-10',
+        },
+        {
+          id: '2026-12-14|g_223|3|人工智能', as_of: '2026-12-14', tier: 'avoid',
+          reasons: ['recent_strong_neg'], pattern: 'g_223', pattern_cn: '十字-小阴-大阴', horizon: 3,
+          theme: '人工智能', category: 'sector', exec_symbol: '159819.SZ', exec_name: '人工智能ETF易方达',
+          recent: { mean_pct: -0.7 }, baseline: null,
+          recorded_at: '2026-12-15T10:00:00+08:00', late: true, status: 'pending',
+          entry_date: null, exit_date: null,
+        },
+      ],
+      summary: {
+        total: 2, on_time: 1, late: 1, matured: 1, pending: 0, unavailable: 0,
+        late_matured: 0, late_pending: 1, theme_excess_mean_pct: 1.2, net_theme_mean_pct: 1.05,
+        theme_hit_rate_pct: 100, exec_ret_mean_pct: 1.4, net_exec_mean_pct: 1.25,
+        exec_hit_rate_pct: 100, corrupt_lines: 0,
+      },
     },
     listing: [
       { symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad', close: 4.07, change_pct: 0.07, amount_yi: 35.76, amt20_yi: 75.11, bars: 271, insufficient_history: false, in_adj: true, is_exec: true },
@@ -174,13 +216,28 @@ it('切到口径与门槛：门槛常量由后端下发渲染，嵌套 tiers 不
   expect(host.textContent).toContain('不构成投资建议')
 })
 
-it('详情内联到选中层级之后，并显示成熟度与窗口内K线口径', async () => {
+it('切到前向账本：只看按时记录汇总，迟到单列', async () => {
   await render()
+  clickText('前向账本')
+  expect(host.textContent).toContain('账本纪律')
+  expect(host.textContent).toContain('已结算')
+  expect(host.textContent).toContain('迟到')
+  expect(host.textContent).toContain('主题超额（毛/净）')
+  expect(host.textContent).toContain('+1.05%')
+})
+
+it('信号行显示 p10/净超额与广度/份额观察，详情解释观察不参与分层', async () => {
+  await render()
+  expect(host.textContent).toContain('净')
+  expect(host.textContent).toContain('p10')
+  expect(host.textContent).toContain('广度 67%↑ / 50%+')
+  expect(host.textContent).toContain('份额 +1.20%')
   const row = [...host.querySelectorAll('tr')].find(tr => tr.textContent?.includes('小阳-大阴-小阴'))
   expect(row).toBeTruthy()
   act(() => { row!.click() })
   const detail = host.querySelector('#etf-signal-detail')
   expect(detail).toBeTruthy()
+  expect(detail!.textContent).toContain('主题广度（观察，不参与分层）')
   expect(detail!.textContent).toContain('窗口内有效K线 271 根')
   expect(detail!.textContent).toContain('历史基线（宽基，2013 起）')
 })

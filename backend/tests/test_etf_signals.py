@@ -117,6 +117,33 @@ def test_classify_distinguishes_missing_overlap_and_gap():
     assert es.classify("pos_confirmed", st, bl, False) == ("candidate", ["baseline_overlap"])
 
 
+def test_theme_observation_breadth_and_share():
+    """广度只用当前有效成员；份额按成员合计，20 日变化并披露覆盖。"""
+    dates = [f"2026-01-{d:02d}" for d in range(1, 22)]
+    meta = pl.DataFrame({"theme": ["T", "T"]})
+    syms = ["A", "B"]
+    c = np.zeros((21, 2))
+    c[:, 0] = 1.0 + 0.01 * np.arange(21)   # 站上 MA20、5 日正
+    c[:, 1] = 2.0 - 0.01 * np.arange(21)   # 跌破 MA20、5 日负
+    a = np.zeros((21, 2))
+    a[-1] = [6e8, 4e8]
+    consistent = np.ones((21, 2), dtype=bool)
+    share_chg = {
+        "A": {"base": 100.0, "latest": 110.0, "chg": 0.1},
+        "B": {"base": 100.0, "latest": 90.0, "chg": -0.1},
+    }
+    obs = es._theme_observations(
+        meta, syms, dates, c, a, consistent, share_chg, "2026-01-21", 0,
+    )["T"]
+    assert obs["breadth"]["members"] == 2
+    assert obs["breadth"]["above_ma20_pct"] == 50.0
+    assert obs["breadth"]["pos5_pct"] == 50.0
+    assert obs["breadth"]["top1_amount_share_pct"] == 60.0
+    assert obs["share"]["theme_chg_20_pct"] == 0.0
+    assert obs["share"]["theme_members_covered"] == 2
+    assert obs["share"]["as_of"] == "2026-01-21"
+
+
 # ---------------- 最小数据夹具端到端 ----------------
 @pytest.fixture()
 def etf_data(tmp_path: Path) -> Path:
@@ -211,6 +238,8 @@ def test_build_snapshot_end_to_end(etf_data: Path):
     assert row["amt20_yi"] == pytest.approx(2.0)
     # 交替 K 线不产生任何形态 → signals 各层为空是合法输出
     assert all(len(v) == 0 for v in snap["signals"].values())
+    assert snap["forward_ledger"]["entries"] == []
+    assert snap["forward_ledger"]["summary"]["total"] == 0
     assert snap["meta"]["elapsed_s"] > 0
 
 

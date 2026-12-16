@@ -90,14 +90,14 @@ def load_history(cutoff: str):
     return meta, dates, syms, o, h, lo, c, amt
 
 
-def _stats_from_days(d: np.ndarray, n_ev: int, themes_n: int):
-    """日均值序列 → 统计格。"""
+def _stats_from_days(d: np.ndarray, n_ev: int, themes_n: int, p10: float | None = None):
+    """日均值序列 → 统计格。``p10`` 是事件级毛超额的 10% 分位（不是日均值分位）。"""
     nd = len(d)
     if nd == 0:
         return None
     mean = float(d.mean())
     sd = float(d.std(ddof=1)) if nd > 1 else 0.0
-    return {
+    out = {
         "n": int(n_ev),
         "days": nd,
         "themes_n": int(themes_n),
@@ -105,6 +105,9 @@ def _stats_from_days(d: np.ndarray, n_ev: int, themes_n: int):
         "median": round(float(np.median(d)), 6),
         "t": round(mean / (sd / np.sqrt(nd)), 3) if sd > 0 else None,
     }
+    if p10 is not None:
+        out["p10"] = round(float(p10), 6)
+    return out
 
 
 def main() -> None:
@@ -209,7 +212,11 @@ def main() -> None:
                 if not sel.any():
                     continue
                 d_sel, ut_sel, ucs_sel = d[sel], ut[sel], ucs[sel]
-                cell = _stats_from_days(d_sel, ev_per_cat[ci], th_per_cat[ci])
+                exc_cat = exc[cs == ci]
+                cell = _stats_from_days(
+                    d_sel, ev_per_cat[ci], th_per_cat[ci],
+                    p10=float(np.percentile(exc_cat, 10)) if exc_cat.size else None,
+                )
                 if cell is None:
                     continue
                 # 轮次（日均值跨日聚合；含 #16 尾部）
@@ -244,11 +251,11 @@ def main() -> None:
         patterns_out[code] = entry
 
     out = {
-        "version": 2,
+        "version": 3,
         "as_of": cutoff,
         "cutoff": cutoff,
         "start": START,
-        "cost_rt": 0.0015,
+        "cost_rt": core.COST_RT,
         "history_days": n_t,
         "themes": n_g,
         "kept_equity_in_adj": n_s,
@@ -259,9 +266,9 @@ def main() -> None:
         ),
         "note": (
             "事件=主题-日；前向收益=t 收盘→t+1 开盘→t+H 收盘；基准=同日同类别可交易"
-            "主题合成等权留一法；mean/median/t 均为事件日均值口径；states=[mean,days,n,t]"
-            "（含 range）；cycles 含尾部/当前进行中轮；complete_cycles 与 pos_cycles/n_cycles "
-            "均不含进行中轮（days≥3 才计入轮次）"
+            "主题合成等权留一法；mean/median/t 为事件日均值口径，p10 为事件级毛超额 10% 分位；"
+            "states=[mean,days,n,t]（含 range）；cycles 含尾部/当前进行中轮；"
+            "complete_cycles 与 pos_cycles/n_cycles 均不含进行中轮（days≥3 才计入轮次）"
         ),
         "patterns": patterns_out,
         "tested_cells": N_PATTERNS * 2 * len(core.HORIZONS),

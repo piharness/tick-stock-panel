@@ -5013,6 +5013,9 @@ export interface EtfBaselineView {
   themes_n: number
   mean_pct: number | null
   median_pct: number | null
+  p10_pct?: number | null
+  net_mean_pct?: number | null
+  net_p10_pct?: number | null
   t: number | null
   pos_cycles: number
   n_cycles: number
@@ -5021,6 +5024,28 @@ export interface EtfBaselineView {
   state_days: number | null
   cycles?: Record<string, [number, number, number]>
   states?: Record<string, [number, number, number, number | null]>
+}
+
+export interface EtfBreadthObservation {
+  members: number
+  total_members: number
+  above_ma20_pct: number | null
+  pos5_pct: number | null
+  top1_amount_share_pct: number | null
+}
+
+export interface EtfShareObservation {
+  as_of: string | null
+  stale_days: number | null
+  theme_chg_20_pct: number | null
+  carrier_chg_20_pct: number | null
+  theme_members_covered: number
+  theme_members_total: number
+}
+
+export interface EtfObserve {
+  breadth: EtfBreadthObservation
+  share: EtfShareObservation
 }
 
 export interface EtfSignal {
@@ -5036,6 +5061,9 @@ export interface EtfSignal {
     themes_n: number
     mean_pct: number | null
     median_pct: number | null
+    p10_pct?: number | null
+    net_mean_pct?: number | null
+    net_p10_pct?: number | null
     t: number | null
     h1_pct: number | null
     h1_days: number
@@ -5046,7 +5074,62 @@ export interface EtfSignal {
   category: string
   exec: EtfExec
   baseline: EtfBaselineView | null
+  observe?: EtfObserve | null
   matured_through: string
+}
+
+export interface EtfForwardEntry {
+  id: string
+  as_of: string
+  tier: EtfTier
+  reasons: string[]
+  pattern: string
+  pattern_cn: string
+  horizon: number
+  theme: string
+  category: string
+  exec_symbol: string | null
+  exec_name: string | null
+  recent: Record<string, number | null>
+  baseline: Record<string, number | null> | null
+  recorded_at: string | null
+  late: boolean
+  status: 'pending' | 'matured' | 'unavailable'
+  entry_date?: string | null
+  exit_date?: string | null
+  theme_excess_pct?: number | null
+  theme_fwd_pct?: number | null
+  benchmark_pct?: number | null
+  net_theme_pct?: number | null
+  exec_ret_pct?: number | null
+  net_exec_pct?: number | null
+  reason?: string | null
+  settled_at?: string | null
+  matured_through?: string | null
+  cost_rt?: number | null
+}
+
+export interface EtfForwardLedger {
+  entries: EtfForwardEntry[]
+  cost_rt?: number | null
+  summary: {
+    total: number
+    on_time: number
+    late: number
+    matured: number
+    pending: number
+    unavailable: number
+    late_matured: number
+    late_pending: number
+    theme_excess_mean_pct: number | null
+    net_theme_mean_pct: number | null
+    theme_hit_rate_pct: number | null
+    exec_ret_mean_pct: number | null
+    net_exec_mean_pct: number | null
+    exec_hit_rate_pct: number | null
+    corrupt_lines: number
+  }
+  note: string
 }
 
 export interface EtfListingRow {
@@ -5092,6 +5175,7 @@ export interface EtfSignalsSnapshot {
   theme_count: number
   category_count: Record<string, number>
   signals: Record<EtfTier, EtfSignal[]>
+  forward_ledger: EtfForwardLedger
   listing: EtfListingRow[]
   data_quality: Record<string, number>
   meta: {

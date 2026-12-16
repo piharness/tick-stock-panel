@@ -47,7 +47,9 @@ def _bl_cell(bl: dict | None) -> str:
         if bl.get("state_t") is not None:
             st += f"(t{bl['state_t']:.1f})"
     t = "—" if bl["t"] is None else f"{bl['t']:.1f}"
-    return (f"{bl['mean_pct']:+.2f}% / t{t} "
+    p10 = "" if bl.get("p10_pct") is None else f" / p10 {bl['p10_pct']:+.2f}%"
+    net = "" if bl.get("net_mean_pct") is None else f" / 净 {bl['net_mean_pct']:+.2f}%"
+    return (f"{bl['mean_pct']:+.2f}% / t{t}{p10}{net} "
             f"(n{bl['n']}/{bl['days']}日, 轮次正 {bl['pos_cycles']}/{bl['n_cycles']}{st})")
 
 
@@ -56,7 +58,7 @@ def _signal_row(r: dict) -> str:
     rec = r["recent"]
     return (
         f"| {r['theme']} → {ex['name']} {ex['symbol']} | {r['pattern_cn']} H{r['horizon']} | "
-        f"{_fmt(rec['mean_pct'])} / {_fmt(rec['median_pct'])} / t{rec['t']} "
+        f"{_fmt(rec['mean_pct'])} / {_fmt(rec['median_pct'])} / t{rec['t']} / p10 {_fmt(rec.get('p10_pct'))} / 净 {_fmt(rec.get('net_mean_pct'))} "
         f"({rec['n']}/{rec['days']}日/{rec['themes_n']}主题) | "
         f"{_fmt(rec['h1_pct'])}({rec['h1_days']}) / {_fmt(rec['h2_pct'])}({rec['h2_days']}) | "
         f"{_bl_cell(r['baseline'])} | {r['matured_through']} | "
@@ -66,8 +68,8 @@ def _signal_row(r: dict) -> str:
 
 
 SIGNAL_HEADER = (
-    "| 主题 → 执行 ETF | 形态 | 近3月 均超额/中位/t (n/日/主题数) | 前半(日) / 后半(日) | "
-    "历史基线 均超额/t (n/日, 轮次正, 当前态) | 已成熟至 | 执行ETF收盘 | 最新额/20日均额(亿) | 原因 |"
+    "| 主题 → 执行 ETF | 形态 | 近3月 均超额/中位/t/p10/净 (n/日/主题数) | 前半(日) / 后半(日) | "
+    "历史基线 均超额/t/p10/净 (n/日, 轮次正, 当前态) | 已成熟至 | 执行ETF收盘 | 最新额/20日均额(亿) | 原因 |"
 )
 SIGNAL_SEP = "|---|---|---:|---:|---|---|---:|---|---|"
 
