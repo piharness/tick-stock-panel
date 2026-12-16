@@ -383,7 +383,8 @@ def industry_layer() -> dict:
     tc = _trend_cycle()
     if not watch_p.exists():
         return dict(asof=None, rows=[], counts={}, rules=LAYER_RULES,
-                    fresh_days=FRESH_DAYS,
+                    fresh_days=FRESH_DAYS, resolution_counts={},
+                    quadrants=[], map=[],
                     note="etf_watch/latest.json 不存在，先跑 analysis/etf_watch.py")
     w = json.loads(watch_p.read_text(encoding="utf-8"))
     asof = w.get("meta", {}).get("asof")

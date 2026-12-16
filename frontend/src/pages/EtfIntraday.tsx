@@ -501,6 +501,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
   const ruleOf = useMemo(() => new Map(t.rules.map(r => [r.quad, r])), [t.rules])
   const freshDays = t.fresh_days ?? d.strategy_meta?.fresh_days ?? 30
   const res = t.resolution_counts ?? {}
+  const eventCount = d.research.lifecycle?.data?.counts.event_count
 
   return (
     <div className="space-y-6">
@@ -517,7 +518,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
       <Callout tone="warn" icon={AlertTriangle}>
         <b>五态只降级、不升级。</b>行业五态的增量不在「底部形成」这类滞后标签，而在<b className="text-foreground">状态新鲜度</b>：
         候选信号落在「底部形成/下行 + 进入状态 ≤{freshDays} 交易日」时历史为正，状态陈旧后转弱。
-        事件层按状态切分后样本很薄（段首事件 40 个），每一格都把 n / 月度 / 行业数标出来；不足 30 个独立月的格只当方向，不当规则。
+        事件层按状态切分后样本很薄（段首事件 {eventCount ?? '—'} 个），每一格都把 n / 月度 / 行业数标出来；不足 30 个独立月的格只当方向，不当规则。
       </Callout>
 
       <MarketGate g={d.market_gate} />
@@ -581,7 +582,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         no={downgraded.length > 0 ? '03' : '02'}
         title="全行业阶梯"
         right={`${rows.length} 个行业 · 按位置深度排 · 竖线 = 该象限的门槛`}
-        lead="五态状态与年龄直接写在行里：状态新鲜（≤30 日）标蓝、陈旧标琥珀；判定只看位置够不够、五态是否确认。"
+        lead="五态状态与年龄直接写在行里：状态名用 Badge，后面的年龄数字以蓝色（新鲜 ≤30 日）/琥珀（陈旧）区分；判定只看位置够不够、五态是否确认。"
       />
       <Panel className="mt-3" flush>
         <ol className="xl:columns-2 xl:gap-x-6">
@@ -630,7 +631,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         </ol>
         <div className="border-t border-border px-3 py-2 text-[10px] leading-4 text-muted">
           竖线 = 该象限的门槛；右侧 +/− 是超出或不足门槛的点数（pp）。门槛按象限分：核心 ≤ −30%、卫星 ≤ −35%（且 &gt; −50%）、观察 ≤ −45%；趋势↓·周期大不做。
-          这些是临时阈值，不是独立样本验证出来的。五态列：<span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧。
+          这些是临时阈值，不是独立样本验证出来的。五态列：状态名（Badge）表示当前五态，后面的年龄数字 <span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧。
         </div>
       </Panel>
 
@@ -747,18 +748,21 @@ function EvidenceTable({ rows, showPeriod = false }: { rows: EtfIntradayEvidence
 function RulesView({ d }: { d: EtfIntradayPayload }) {
   const research = d.research.lifecycle?.data
   const freshDays = d.today.fresh_days ?? d.strategy_meta?.fresh_days ?? 30
+  const upLow = d.market_gate?.states?.find(s => s.state === '上行·低波')
   const cards = [
     {
       name: '位置', now: '距一年高点回撤 35%–50%，按趋势 × 周期象限设门槛（核心 ≤−30%、卫星 ≤−35%、观察 ≤−45%）',
-      why: '位置梯度是排除高位的依据，不是独立 alpha；−50% 以下只剩 7 个样本（折算修正后）。',
+      why: '位置梯度是排除高位的依据，不是独立 alpha；−50% 以下样本极少，不单独成规则（见研究报告）。',
     },
     {
       name: '波动形态', now: '20 日波动的 500 日分位 > 66%',
-      why: '高波砸盘 20 日 EV +974bp、p10 −1.23%；低波阴跌 EV +198bp、p10 −6.67%（样本 20/14，仍小）。',
+      why: '高波砸盘的 20 日左尾明显薄于低波阴跌；样本仍小，见行业非对称研究报告。',
     },
     {
       name: '市场门', now: '市场状态 = 上行·低波时拦截（F3）；其余状态按五档 EV 参考',
-      why: '牛市里买「跌了 35% 的行业」是历史最差组合（−112.9bp，p_neg 99.1%）。',
+      why: upLow && upLow.ev_bp != null
+        ? `上行·低波状态下历史「低位买 20 日」EV ${bp(upLow.ev_bp)}（p_neg ${upLow.p_neg ?? '--'}%）；牛市里买「跌了 35% 的行业」是历史最差组合。`
+        : '牛市里买「跌了 35% 的行业」是历史最差组合（市场门读数缺失，详见研究报告）。',
     },
     {
       name: '容量', now: '行业 20 日均额 ≥5,000 万；同行业买点标的取 ETF 池成交额前 2，单只 ≥5,000 万',
@@ -777,7 +781,7 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
     <div className="space-y-6">
       <Callout tone="accent" icon={AlertTriangle}>
         <b>{d.strategy_meta?.name ?? '行业 ETF 策略'} · 信号与买点标的。</b>
-        本策略不回答「开几格、下多少股、挂什么价、剩余资金投国债还是逆回购」；那些属于账户/执行层，不是行业 ETF 策略的一部分。
+        本策略只回答信号分辨率与买点标的；仓位与执行属于账户层，不是行业 ETF 策略的一部分。
         <span className="mt-1 block text-muted">
           证据原则：五态不单独构成买点；状态值本身是滞后标签，增量来自「状态 × 新鲜度」的同格统计。
         </span>

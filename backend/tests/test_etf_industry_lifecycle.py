@@ -41,6 +41,21 @@ def test_resolve_is_downgrade_only():
     assert il.resolve({"available": False, "reason": "历史不足"})["tier"] == "—"
 
 
+def test_resolve_respects_fresh_days_parameter():
+    s = _state("bottom_forming", fresh=True, age=25)
+    assert il.resolve(s, fresh_days=30)["tier"] == "A"
+    assert il.resolve(s, fresh_days=20)["tier"] == "C"
+
+
+def test_resolve_stale_label_is_read_as_range_but_reason_keeps_raw_state():
+    s = _state("bottom_forming", fresh=True, age=12)
+    s["stale"] = True
+    s["state_label"] = "区间"  # 状态机对超期结构的改写
+    r = il.resolve(s)
+    assert r["tier"] == "C" and r["fresh"] is False
+    assert "底部形成" in r["reason"] and "区间" in r["reason"]
+
+
 def test_attach_targets_top2_above_f6_and_no_order_fields():
     layer = {"rows": [{"industry": "军工", "carrier": "OLD", "carrier_name": "旧载体", "close": None}]}
     pool = [

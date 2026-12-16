@@ -88,7 +88,7 @@ def _state_dict(name: str, symbol: str, lc: Lifecycle) -> dict:
         "back_px": round(st.back_px, 3) if st.back_px is not None else None,
         "ref_date": st.ref_date, "ref_px": round(st.ref_px, 3) if st.ref_px is not None else None,
         "age_pct": st.age_pct,
-        "fresh": bool(age is not None and age <= FRESH_DAYS),
+        "fresh": bool(age is not None and age <= FRESH_DAYS and not st.stale),
     }
 
 
@@ -142,31 +142,41 @@ def resolve(state: dict | None, *, fresh_days: int = FRESH_DAYS) -> dict:
         候选层 20 日：底部形成新鲜 n=124/均值 +651bp/胜率 74%；
         下行新鲜 n=146/+1019bp/胜率 90%；事件层 26 个新鲜事件均值 +1068bp。
       - 状态陈旧：同一组状态的年龄 > fresh_days。底部形成陈旧 n=23/
-        −753bp/胜率 9%；下行陈旧 +119bp/胜率 45%，且 2026 年转负。
-      - 顶部形成：指数口径的位置×波动信号在顶部形成且新鲜时显著为负
-        （n=265/−751bp）；候选口径样本仅 29 条且近期转弱 → 不升级为可执行。
-      - 上行：候选口径仅 10 条（全在 2024，均值 −487bp），与指数口径方向相反
+        −753bp/胜率 9%；下行陈旧 +119bp/胜率 45%，late(2023–2026) 只剩 +25bp。
+      - 顶部形成：指数口径的位置×波动信号在顶部形成且新鲜时均值为负
+        （n=265/−751bp，95% CI 上沿 +25bp，方向性判断而非严格显著）；
+        候选口径样本仅 29 条且近期转弱 → 不升级为可执行。
+      - 上行：候选口径仅 10 条（均在 late 2023–2026，均值 −487bp），与指数口径方向相反
         ⇒ 样本冲突，只观察。
     """
     if not state or not state.get("available"):
         return {"tier": "—", "label": "无五态", "fresh": False,
                 "reason": (state or {}).get("reason") or "行业指数历史不足"}
     st = state.get("state")
-    label = state.get("state_label") or STATE_LABELS.get(st, st)
+    raw_label = STATE_LABELS.get(st, st)
+    label = state.get("state_label") or raw_label
+    # 状态机把超期结构（stale）的 label 改写为「区间」，但 state 仍是原态；
+    # 说明文字要把原态写出来，否则「底部形成陈旧」的历史同格证据对不上显示的区间。
+    stale = bool(state.get("stale"))
+    display = raw_label if stale and raw_label != label else label
+    stale_note = "（结构过期读作区间）" if stale and display != label else ""
     age = state.get("age_days")
-    fresh = bool(state.get("fresh"))
+    # 阈值由参数决定，不读 state["fresh"]：否则改 fresh_days 时旧标记会让参数失效。
+    fresh = bool(age is not None and age <= fresh_days and not stale)
     age_txt = f"进入第 {age} 日" if age is not None else "年龄未知"
     if st in ("bottom_forming", "downtrend"):
         if fresh:
             return {"tier": "A", "label": "高分辨", "fresh": True,
-                    "reason": f"{label} · {age_txt}（≤{fresh_days}，状态新鲜）"}
+                    "reason": f"{display}{stale_note} · {age_txt}（≤{fresh_days}，状态新鲜）"}
+        why = (f">{fresh_days}，历史同格转弱/为负"
+               if age is not None and age > fresh_days else "结构过期，按区间读")
         return {"tier": "C", "label": "状态陈旧", "fresh": False,
-                "reason": f"{label} · {age_txt}（>{fresh_days}，历史同格转弱/为负）"}
+                "reason": f"{display}{stale_note} · {age_txt}（{why}）"}
     if st == "top_forming":
         return {"tier": "B", "label": "顶部形成", "fresh": fresh,
-                "reason": f"{label} · {age_txt}（指数口径同格为负，候选口径样本薄）"}
+                "reason": f"{display}{stale_note} · {age_txt}（指数口径同格均值为负，候选口径样本薄）"}
     if st == "uptrend":
         return {"tier": "B", "label": "上行样本冲突", "fresh": fresh,
-                "reason": f"{label} · {age_txt}（候选口径仅 10 条且为负，与指数口径相反）"}
-    return {"tier": "—", "label": label or "区间", "fresh": fresh,
-            "reason": f"{label} · {age_txt}（无方向证据）"}
+                "reason": f"{display}{stale_note} · {age_txt}（候选口径仅 10 条且为负，与指数口径相反）"}
+    return {"tier": "—", "label": display or "区间", "fresh": fresh,
+            "reason": f"{display} · {age_txt}（无方向证据）"}
