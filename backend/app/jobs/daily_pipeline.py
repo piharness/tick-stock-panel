@@ -2540,14 +2540,6 @@ def _etf_intraday_latest(data_dir: Path) -> dict | None:
         return None
 
 
-def _etf_intents(data_dir: Path) -> dict | None:
-    p = Path(data_dir) / "etf_intraday" / "intents.json"
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def _etf_open_orders(data_dir: Path) -> dict | None:
     """挂单账本（open_orders.json）。存在 = 有挂出待判成交的订单。"""
     p = Path(data_dir) / "etf_watch" / "open_orders.json"
@@ -2727,8 +2719,9 @@ def _etf_intraday_reconciler_item(repo):
     """ETF 决策台读数的产出物判据。
 
     `verify` 用「和上游扫描同 asof、且不早于扫描落盘」验收，而不是「等于今天」——
-    节假日 `asof` 是上一个交易日，两者都等于它才算成品；意向表的 `asof` 也必须跟上，
-    否则「seen_days」会永远停在 1。
+    节假日 `asof` 是上一个交易日，两者都等于它才算成品。
+    `intents.json` 是旧执行层的买点主张账本，已于 2026-12-16 从策略产出链解耦，
+    不再作为策略成品判据（策略页只读 latest.json 的信号与买点标的）。
     """
     from app.jobs.reconciler import Item
     from app.services import maintenance
@@ -2741,12 +2734,9 @@ def _etf_intraday_reconciler_item(repo):
             return False
         watch = _etf_watch_latest(data_dir)
         intra = _etf_intraday_latest(data_dir)
-        intents = _etf_intents(data_dir)
         if not watch or watch.get("meta", {}).get("asof") != exp:
             return False
         if not intra or (intra.get("today") or {}).get("asof") != exp:
-            return False
-        if not intents or intents.get("asof") != exp:
             return False
         w = Path(data_dir) / "etf_watch" / "latest.json"
         i = Path(data_dir) / "etf_intraday" / "latest.json"
@@ -2791,7 +2781,7 @@ def _etf_intraday_reconciler_item(repo):
 
     return Item(
         id="etf_intraday",
-        label="ETF 决策台",
+        label="ETF 策略",
         due=_due,
         verify=_verify,
         produce=_produce,

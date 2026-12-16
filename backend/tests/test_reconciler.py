@@ -999,7 +999,6 @@ def _etf_intraday_json(tmp_path, asof: str) -> None:
     d = tmp_path / "etf_intraday"
     d.mkdir(parents=True, exist_ok=True)
     (d / "latest.json").write_text(json.dumps({"today": {"asof": asof}}), encoding="utf-8")
-    (d / "intents.json").write_text(json.dumps({"asof": asof}), encoding="utf-8")
 
 
 def _monkey_etf_env(monkeypatch, tmp_path, *, phase="closed", ready=True):
@@ -1067,8 +1066,8 @@ def test_etf_watch_produce_goes_through_run_tracked(fixed_today, tmp_path, monke
     assert seen == {"label": "etf_watch", "kind": "etf_watch"}
 
 
-def test_etf_intraday_verify_requires_aligned_intents(fixed_today, tmp_path, monkeypatch):
-    """意向表 asof 必须跟上扫描，否则 seen_days 永远停在 1。"""
+def test_etf_intraday_verify_does_not_require_intents(fixed_today, tmp_path, monkeypatch):
+    """intents.json 已从策略产出链解耦：没有它，latest.json 与上游对齐就是成品。"""
     _monkey_etf_env(monkeypatch, tmp_path)
     _etf_watch_json(tmp_path, "2026-12-02")
     item = dp._etf_intraday_reconciler_item(_etf_repo(tmp_path))
@@ -1077,6 +1076,7 @@ def test_etf_intraday_verify_requires_aligned_intents(fixed_today, tmp_path, mon
     _etf_intraday_json(tmp_path, "2026-12-01")
     assert item.verify() is False, "asof 落后于上游扫描不算成品"
     _etf_intraday_json(tmp_path, "2026-12-02")
+    assert not (tmp_path / "etf_intraday" / "intents.json").exists()
     # 保证 intraday 文件 mtime 不早于 watch 文件（刚刚重写）
     assert item.verify() is True
 

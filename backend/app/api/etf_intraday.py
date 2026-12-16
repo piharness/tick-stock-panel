@@ -1,7 +1,10 @@
-"""行业 ETF 日内执行读数 API —— 只读产出物，不重算。
+"""行业 ETF 策略读数 API —— 只读产出物，不重算。
 
 产出者是 `analysis/etf_intraday.py`（盘后 CLI），落盘在
 `DATA_DIR/etf_intraday/latest.json`。本路由只做两件事：读盘 + 报新鲜度。
+2026-12-16 起 latest.json 只含策略信号与买点标的（`today` / `etf_pool` /
+`research.lifecycle`），不再生成预算、下单、意向等执行字段；`prereg` 与 `vol`
+端点保留为账户/研究层参考，`/etf-intraday` 策略页不再依赖 prereg。
 
 为什么不在后端算：同一个「14:45 比收盘便宜 8bp」如果在 API 里再算一遍，
 页面与 `analysis/etf_intraday.py` 的产出就会有两个答案（本仓母题 #1，
@@ -9,8 +12,8 @@
 
 GET /api/etf-intraday → 最新一份读数（含 data_date / daily_last / lag_sessions）
 GET /api/etf-intraday/holdings → ETF 前十大重仓股
-GET /api/etf-intraday/prereg → 前向预注册实验（协议 + 基线 + 进度）
-GET /api/etf-intraday/vol → 期权定价位置（ATM IV 分位 + 20 日跟踪波动）
+GET /api/etf-intraday/prereg → 前向预注册实验（协议 + 基线 + 进度，参考）
+GET /api/etf-intraday/vol → 期权定价位置（ATM IV 分位 + 20 日跟踪波动，参考）
 """
 from __future__ import annotations
 

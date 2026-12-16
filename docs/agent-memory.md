@@ -50,15 +50,16 @@
 - `depth_finalize` 与 `minute_completeness` 的 due 都要求上游落盘到预期交易日（enriched / daily）；盘口定稿 cron 同样门控，避免把当日快照写进昨日 depth5 分区。
 - ETF 链 `_due` 复用「行情已齐」⇒ 市场未齐时 `etf_watch` 不开工，是正确行为。
 
-## ETF 决策台（/etf-intraday）
+## ETF 策略（/etf-intraday；2026-12-16 重构）
+- **策略面只输出信号分辨率 + 买点标的**；仓位、下单、执行卡、挂单、账户结算、现金/债券腿已从 `etf_intraday` 产出链与页面移除（payload 不再生成 `strategy` / `intents` 字段）。旧六格/预注册/JB0 页面属于账户层参考，不是本策略；见 `docs/structural-edge/account-runbook.md`。
+- **行业五态**：`analysis/industry_lifecycle.py` 用同一台 `market_lifecycle.Lifecycle`（θ=25%，因果重放）对 `REP_INDEX` 20 个代表指数算当前状态；历史证据是 `analysis/_diag_etf_industry_lifecycle_result.json` 快照（`_diag_etf_industry_lifecycle.py` 生成）。
+- **五态只降级、不升级**：基础核心/卫星 仅当行业五态 ∈ {底部形成, 下行} 且 `age_days ≤ 30`（状态新鲜）保留；其余 `verdict=观察` 并写 `resolution/resolution_reason`。买点标的 = 同行业 ETF 池成交额前 2（F6 ≥5,000 万），只给代码/名称/现价/成交额。
+- 证据（生产候选 569 行 / 40 段首事件）：`底部形成+新鲜` 20 日均值 +651bp/胜率 74%（n=124），`下行+新鲜` +1019/90%（n=146）；`底部形成+陈旧` −753/9%（n=23）；`顶部形成+新鲜` 候选口径 +309 但指数口径 −751 → 标 B；`上行` 仅 10 行（2024）为负 → B。阈值 30 是经验值（20/45/60 同号），详见 `docs/etf-industry-lifecycle-20261216.md`。
+- **口径不能互借**：候选层用 `etf_watch` CANDIDATE（ETF 合成净值 dd/vol），行业五态用 `REP_INDEX` 自身收盘；两层可以背离，不能拿一边的收益数字证明另一边。
 - 5min 源 `data/etf_5min_sina/etf_5min.parquet`（新浪，1617 只）；回补用 `analysis/_fetch_etf_5min_incremental.py`（增量 append）；**不要重跑 `fetch_5min_sina.py`**（覆盖写 + checkpoint，会把历史截成 21 天）。落后看 `/api/etf-intraday` 的 `lag_sessions`。
 - 5min 已挂 cron 15:40 + reconciler `etf_5min` 16:00 兜底；回补后 `etf_intraday` 因指纹变化自动重算，不必手动跑 `etf_intraday.py`。
-- 首屏三态由 `account.meta.pending_fills` 决定；`used_slots=0` 且 `free_slots=0` 合法（`free=0 if frozen`）。
-- 收益读 `/api/etf-intraday/prereg` 的 `baseline`。`prereg` 缺席：协议缺失=404；进度缺失=200+`forward=None`。
-- 同一批腿三处三种定性（`pending_fills.note` / `etf_strategy` skipped / 账户清空后 100% 国债），须并排摊开。
-- 核销三步：判成交（限价=信号收盘×1.03，开盘≤限价即成交）→ 回写 `leg1.positions` + 删 `pending_fills` → open intent 置 `invalidated`。漏第三步挡到 60 日。
-- **实盘下单只认「当日资格段首」**（`etf_watch.seg_first_today()`，60 冷却），不认 verdict；`etf_strategy.plan` 缺 `seg_first_today` 则 fail-closed。
-- 盘后闭环顺序：`etf_watch → etf_intraday（写 today.asof）→ etf_watch_settle → etf_prereg_forward`；`settle._due` 有显式上游判据；`etf_intraday.due` 在 `open_orders.json` 存在时 not_due。
+- 盘后闭环顺序：`etf_watch → etf_intraday（写 today.asof）→ etf_watch_settle → etf_prereg_forward`；`settle._due` 有显式上游判据；`etf_intraday.due` 在 `open_orders.json` 存在时 not_due。`etf_intraday` 的 `_verify` 只要求 `today.asof` 与上游 watch 对齐且不早于 watch 落盘，**不再要求 `intents.json`**。
+- 旧执行/账户链（`etf_portfolio_run` / `etf_watch_account` / `etf_prereg_forward`）仍独立存在，属于账户层参考；它们读 `latest.json` 的 `today`/`etf_pool`，与策略页解耦。
 
 ## 生命周期（/lifecycle，12-14 已与 ETF 页融合）
 - 类图 `docs/lifecycle-domain-model.md`；ETF 侧 `analysis/etf_lifecycle.py` 直接 `from app.services.market_lifecycle import Lifecycle`（同一台状态机、θ=25%）。`app/services/lifecycle_board.py` 是加速不是来源，lookup 失败必须回落现场算。

@@ -49,7 +49,7 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/data': '数据',
   '/decisions': '决策账本',
   '/chip': '筹码久期',
-  '/etf-intraday': 'ETF 决策台',
+  '/etf-intraday': 'ETF 策略',
   '/etf-signals': 'ETF 信号',
   '/ai-qa': '问盘',
 }

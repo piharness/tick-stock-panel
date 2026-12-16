@@ -74,7 +74,7 @@ STAGES: dict[str, StageSpec] = {
     # 这三个是「整件事只有一个阶段」的产出物（analysis 脚本 / 5min 补尾），
     # 阶段名就是任务名。
     "etf_watch": StageSpec("ETF 扫描"),
-    "etf_intraday": StageSpec("ETF 决策台"),
+    "etf_intraday": StageSpec("ETF 策略"),
     "etf_5min": StageSpec("ETF 5min 回补"),
     # lifecycle 域的三个产出物（2026-12-13/14 起进了 reconciler 注册表）。
     # 都是判定/读数计算, 不写行情表 → 不归属任何数据卡。

@@ -85,7 +85,7 @@ KIND_LABEL = {
     "integrity": "数据自检",
     "extend": "历史扩展",
     "etf_watch": "ETF 扫描",
-    "etf_intraday": "ETF 决策台",
+    "etf_intraday": "ETF 策略",
     "clear": "清库",
 }
 

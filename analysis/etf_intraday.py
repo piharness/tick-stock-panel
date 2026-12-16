@@ -1,4 +1,4 @@
-"""行业 ETF 日内执行 —— 页面数据产出（唯一产地）。
+"""行业 ETF 策略与日内读数 —— 页面数据产出（唯一产地）。
 
 ## 为什么要有这个脚本
 
@@ -6,7 +6,11 @@
 同一个「尾盘便宜 8bp」如果在后端再算一遍，就有了两个答案（本仓母题 #1）。
 判定口径的产地只有这里，前端只负责排版。
 
-## 三类产出
+2026-12-16 起本脚本只产出**策略信号与买点标的**：基础位置/波动/市场门 +
+行业指数五态新鲜度，买点标的由 `etf_pool` 按成交额前 2 给出；不再产出
+预算/下单/意向/账户相关字段（`strategy` / `intents`），那些属于账户层参考。
+
+## 产出
 
 1. **时点表**：48 个 5min 时点相对当日收盘 / 当日 VWAP 的偏离，分涨跌日。
    复用 `_diag_intraday_timing_etf.py` 的 load/analyse —— 不另写一份分箱逻辑。
@@ -14,6 +18,7 @@
    「上午是否续创新高」只用 10:01–11:30 的 bar 对 09:35–10:00 比 —— 用全天 argmax
    判定等于偷看下午（母题：决议当日=偷看未来，踩过一次，见 _diag_shape_t.py 注释）。
 3. **ETF 池**：行业 ETF 的流动性 / 振幅 / 历史 T 价差，给「这只值不值得择时」。
+4. **今日信号**：`today` 行带行业指数五态、状态年龄、分辨率档、同格证据、买点标的。
 
 ## 用法
 
@@ -43,13 +48,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import etf_intents  # noqa: E402  （同目录模块，全样本无重依赖，顶层导入即可）
-import etf_portfolio  # noqa: E402  目标驱动（2026-12-09 起的唯一执行口径）
-import etf_strategy  # noqa: E402  预算/执行计划（旧口径，保留作回归对照）
+import industry_lifecycle as IL  # 行业指数五态（策略分辨率层）
 
 DATA = ROOT / "data"
 OUT_DIR = DATA / "etf_intraday"
 OUT = OUT_DIR / "latest.json"
+
+LIFECYCLE_RESULT = Path(__file__).resolve().parent / "_diag_etf_industry_lifecycle_result.json"
+CARRIERS_PER_TARGET = 2     # 买点标的：同行业取成交额前 2 只（降方差，不选 alpha）
+MIN_TARGET_AMT_YI = 0.5     # F6：单只 ETF 池内成交额中位 ≥5,000 万
 
 MIN_AMT_5M = 2.0e7          # 5min 面板的当日成交额门槛
 MIN_AMT_DAILY = 2.0e7       # 载体门槛：近 45 自然日成交额**中位数** ≥2,000 万（≥10 个交易日）
@@ -238,20 +245,73 @@ REP_INDEX = {
 
 # 位置门槛按象限分，不是全行业一条线。
 # dd_lo/dd_hi 用小数（-0.30 = 跌 30%）；None 表示该象限不做。
+# 这里只表达「信号档位与期望观察周期」；仓位/股数/挂单不属于策略层。
 LAYER_RULES = [
     dict(quad="趋势↑·周期小", bucket="核心", dd_lo=-1.0, dd_hi=-0.30,
-         hold="200 日", pos=0.60,
+         hold="200 日",
          note="低波行业的高波时刻：冲击会修复。F2 通过后 200 日中位 +6.7%"),
     dict(quad="趋势↑·周期大", bucket="卫星", dd_lo=-0.50, dd_hi=-0.35,
-         hold="20 日", pos=0.30,
-         note="产业周期本身，不会在周期内修复。到期无条件走"),
+         hold="20 日",
+         note="产业周期本身，不会在周期内修复"),
     dict(quad="趋势↓·周期小", bucket="观察", dd_lo=-1.0, dd_hi=-0.45,
-         hold="20 日", pos=0.10,
+         hold="20 日",
          note="长期趋势为负，只在更深的位置做政策博弈"),
     dict(quad="趋势↓·周期大", bucket="禁入", dd_lo=None, dd_hi=None,
-         hold="—", pos=0.0,
+         hold="—",
          note="样本不足（仅医药 1 个），不构成规则"),
 ]
+
+# 分辨率层的证据阈值：状态新鲜度。研究报告的敏感性 20/45/60 同号，暂定 30。
+FRESH_DAYS = IL.FRESH_DAYS
+
+
+def _lifecycle_evidence() -> dict | None:
+    """读 `_diag_etf_industry_lifecycle_result.json`（研究快照；缺失时页面降级）。"""
+    if not LIFECYCLE_RESULT.exists():
+        return None
+    try:
+        return json.loads(LIFECYCLE_RESULT.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _pick_evidence(evidence: dict | None, block: str, state: str, fresh: bool) -> dict | None:
+    """取与当前 (五态, 新鲜度) 同格的 20 日证据；没有同格就返回 None，不借邻格。"""
+    rows = (((evidence or {}).get(block) or {}).get("fwd20") or [])
+    for r in rows:
+        if r.get("istate") == state and bool(r.get("fresh")) == bool(fresh):
+            return r
+    return None
+
+
+def attach_targets(layer: dict, pool: list[dict], *,
+                   carriers: int = CARRIERS_PER_TARGET) -> dict:
+    """买点标的：同行业按成交额取前 k 只且要过 F6。
+
+    这是「买点标的」的唯一来源 —— 输出代码/名称/现价/成交额，不输出股数与金额。
+    只有一只过门槛时就是单标的，不为了凑两只引进装不下钱的载体。
+    """
+    by_ind: dict[str, list[dict]] = {}
+    for p in pool or []:
+        ind = p.get("industry")
+        if not ind or p.get("close") is None:
+            continue
+        if float(p.get("amt_yi") or 0) >= MIN_TARGET_AMT_YI:
+            by_ind.setdefault(str(ind), []).append(p)
+    for r in layer.get("rows") or []:
+        rows = sorted(by_ind.get(str(r.get("industry"))), key=lambda p: -(p.get("amt_yi") or 0))[:carriers] \
+            if by_ind.get(str(r.get("industry"))) else []
+        targets = [dict(symbol=p["symbol"], name=p.get("name") or p["symbol"],
+                        close=p.get("close"), amt_yi=p.get("amt_yi"),
+                        rng_bp=p.get("rng_bp"), d_mean_bp=p.get("d_mean_bp"),
+                        d_win=p.get("d_win"), score=p.get("score"))
+                   for p in rows]
+        r["targets"] = targets
+        if targets:
+            r["carrier"] = targets[0]["symbol"]
+            r["carrier_name"] = targets[0]["name"]
+            r["close"] = targets[0]["close"]
+    return layer
 
 
 def _trend_cycle() -> dict[str, dict]:
@@ -310,23 +370,28 @@ def _quadrant_stats(tc: dict[str, dict]) -> list[dict]:
 
 
 def industry_layer() -> dict:
-    """把 etf_watch 的当日扫描与行业趋势/周期叠起来，产出「今天」的候选清单。
+    """把 etf_watch 的当日扫描、行业趋势/周期与行业指数五态叠起来，产出「今天」的信号。
 
     位置/形态/容量来自 `data/etf_watch/latest.json`（上游唯一产地，不重算 dd 与 vol_pct）；
-    here 只加一层「象限 → 门槛」的判定。
+    本函数做两层判定：
+      1) 象限 → 位置门槛（原有结构层）；
+      2) 行业指数五态 + 状态年龄 → 分辨率（`industry_lifecycle.resolve`）。
+    五态只降级、不升级：基础候选只有在「底部形成/下行 + 状态新鲜 ≤30 日」时才保留
+    核心/卫星；其余状态改判「观察」并写出原因，绝不把五态当独立的买入信号。
     """
     watch_p = DATA / "etf_watch" / "latest.json"
     tc = _trend_cycle()
     if not watch_p.exists():
         return dict(asof=None, rows=[], counts={}, rules=LAYER_RULES,
+                    fresh_days=FRESH_DAYS,
                     note="etf_watch/latest.json 不存在，先跑 analysis/etf_watch.py")
     w = json.loads(watch_p.read_text(encoding="utf-8"))
     asof = w.get("meta", {}).get("asof")
+    states = IL.current_states(REP_INDEX)
+    evidence = _lifecycle_evidence()
 
     # 当日「候选段首」= etf_watch 新登记且四条全过的行业（qualified），60 日冷却已在
-    # etf_watch 里内置。这是实盘下单的唯一口径：与回测 build_events 的段首对齐，
-    # 不是「今天 verdict=核心/卫星 就下单」——后者会让一个行业在冷却期内被反复买。
-    # 缺 new_events 键（老快照）→ 空集合 → plan 全 skip（fail-closed，宁可漏不可错）。
+    # etf_watch 里内置。保留给下游执行/账户脚本做参考；本策略页不再据此下单。
     seg_first_today = [e["industry"] for e in w.get("new_events", []) if e.get("qualified")]
 
     rows = []
@@ -340,25 +405,42 @@ def industry_layer() -> dict:
         amt = float(x.get("amt20") or 0)
         rule = next((r for r in LAYER_RULES if r["quad"] == t["quad"]), LAYER_RULES[-1])
 
-        # 三个否决按顺序判：象限 → 位置 → 形态 → 容量
+        # 基础判定按顺序：象限 → 位置 → 形态 → 容量
         if rule["dd_lo"] is None:
-            verdict, reason = "禁入", "该象限不做"
+            base_verdict, base_reason = "禁入", "该象限不做"
         elif not (rule["dd_lo"] < dd <= rule["dd_hi"]):
-            verdict = "位置不够"
-            reason = f'需 dd ≤ {rule["dd_hi"]*100:.0f}%，当前 {dd*100:.1f}%' if dd > rule["dd_hi"] else "跌过头"
+            base_verdict = "位置不够"
+            base_reason = f'需 dd ≤ {rule["dd_hi"]*100:.0f}%，当前 {dd*100:.1f}%' if dd > rule["dd_hi"] else "跌过头"
         elif vp is None or vp < 0.66:
-            verdict, reason = "形态不够", f'vol 分位 {(vp or 0)*100:.0f}% < 66%'
+            base_verdict, base_reason = "形态不够", f'vol 分位 {(vp or 0)*100:.0f}% < 66%'
         elif amt < 5e7:
-            verdict, reason = "容量不够", f'{amt/1e4:.0f} 万 < 5000 万'
+            base_verdict, base_reason = "容量不够", f'{amt/1e4:.0f} 万 < 5000 万'
         else:
-            verdict, reason = rule["bucket"], rule["note"]
+            base_verdict, base_reason = rule["bucket"], rule["note"]
+
+        lc = states.get(ind)
+        res = IL.resolve(lc)
+        verdict, reason = base_verdict, base_reason
+        if base_verdict in ("核心", "卫星"):
+            if res["tier"] == "A":
+                reason = f'{base_reason} · 五态确认：{res["reason"]}'
+            else:
+                verdict = "观察"
+                reason = f'{base_reason} · 五态降级（{res["label"]}）：{res["reason"]}'
 
         rows.append(dict(
             industry=ind, dd=round(dd * 100, 1), vol_pct=None if vp is None else round(vp * 100, 0),
             amt_yi=round(amt / 1e8, 2), carrier=x.get("best_symbol"), carrier_name=x.get("best_name"),
+            close=None, targets=[],
             trend=t["trend_ann"], cyc=t["cyc"], z=t["z"], quad=t["quad"],
-            bucket=rule["bucket"], hold=rule["hold"], pos=rule["pos"],
-            verdict=verdict, reason=reason,
+            bucket=rule["bucket"], hold=rule["hold"],
+            verdict=verdict, base_verdict=base_verdict, reason=reason,
+            lifecycle=lc, resolution=res["tier"], resolution_label=res["label"],
+            resolution_reason=res["reason"], fresh=bool(res["fresh"]),
+            state_evidence=(_pick_evidence(evidence, "candidate", lc.get("state"), res["fresh"])
+                            if lc and lc.get("available") else None),
+            state_event_evidence=(_pick_evidence(evidence, "events", lc.get("state"), res["fresh"])
+                                  if lc and lc.get("available") else None),
             old_status=x.get("status"),
         ))
 
@@ -366,10 +448,20 @@ def industry_layer() -> dict:
              "容量不够": 5, "禁入": 6}
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["dd"]))
     counts = {k: sum(1 for r in rows if r["verdict"] == k) for k in order}
+    res_counts = {k: sum(1 for r in rows if r["resolution"] == k) for k in ("A", "B", "C")}
+    res_counts["downgraded"] = sum(1 for r in rows
+                                   if r["base_verdict"] in ("核心", "卫星") and r["verdict"] == "观察")
+    mp = []
+    for k, v in sorted(tc.items(), key=lambda kv: -kv[1]["trend_ann"]):
+        lc = states.get(k) or {}
+        mp.append(dict(ind=k, state=lc.get("state"), state_label=lc.get("state_label"),
+                       age_days=lc.get("age_days"), **v))
     return dict(asof=asof, rows=rows, counts=counts, rules=LAYER_RULES,
+                fresh_days=FRESH_DAYS,
+                resolution_counts=res_counts,
                 seg_first_today=seg_first_today,
                 quadrants=_quadrant_stats(tc),
-                map=[dict(ind=k, **v) for k, v in sorted(tc.items(), key=lambda kv: -kv[1]["trend_ann"])])
+                map=mp)
 
 
 # ---------- 市场状态门（F3 的分辨率升级） ----------
@@ -460,6 +552,9 @@ def research_snapshots() -> dict:
         # 拿到个股 5min（27 个月）上复算，看它是不是短样本过拟合。
         # `_diag_t_shape_stock.py` 的产出，不随每日行情刷新。
         "t_shape_stock": ("_diag_t_shape_stock_result.json", None),
+        # 行业指数五态 × 候选信号：状态新鲜度（进入状态 ≤30 交易日）的证据。
+        # `_diag_etf_industry_lifecycle.py` 的产出，不随每日行情刷新（今日状态每日重算）。
+        "lifecycle": ("_diag_etf_industry_lifecycle_result.json", None),
     }
     for key, (fn, fields) in spec.items():
         p = Path(__file__).resolve().parent / fn
@@ -590,71 +685,22 @@ def main() -> None:
     print("[etf_intraday] shape table ...", flush=True)
     shape = shape_table(m5, 1.0)
 
+    print("[etf_intraday] etf pool ...", flush=True)
+    pool, ladder = etf_pool(ind_map)
+
     print("[etf_intraday] industry layer ...", flush=True)
     layer = industry_layer()
+    # 买点标的与策略层解耦：只输出代码/名称/现价/成交额，不输出仓位、股数、限价。
+    attach_targets(layer, pool)
+    print(f"  候选 {layer['counts'].get('核心', 0)} 核心 + {layer['counts'].get('卫星', 0)} 卫星"
+          f"；五态降级 {layer['resolution_counts'].get('downgraded', 0)}"
+          f"；五态分布 A/B/C = {layer['resolution_counts'].get('A', 0)}/"
+          f"{layer['resolution_counts'].get('B', 0)}/{layer['resolution_counts'].get('C', 0)}",
+          flush=True)
 
     print("[etf_intraday] market gate ...", flush=True)
     gate = market_gate()
     print(f"  state={gate['state']} verdict={gate['verdict']}", flush=True)
-
-    # 意向表在主产出链里推进：它要「今天的 asof」才能建第一条意向，
-    # 而 asof 的产地就是 industry_layer()。单独跑 `analysis/etf_intents.py --sync`
-    # 等价（读的是本脚本刚写的 latest.json），只在补录 paper 成交时用。
-    print("[etf_intraday] intents ...", flush=True)
-    intents = etf_intents.summary(etf_intents.sync(layer))
-    print(f"  意向 {len(intents['rows'])} 条活跃  {intents['by_state']}", flush=True)
-
-    print("[etf_intraday] etf pool ...", flush=True)
-    pool, ladder = etf_pool(ind_map)
-
-    # 目标持仓：2026-12-09 起执行口径从「事件驱动」换成「目标驱动」——
-    # `etf_portfolio.build()` 给目标（已持有 ∪ 今日段首），`diff()` 给差额。
-    # 页面读的结构仍由 `to_plan()` 适配成 EtfStrategyPlan，前端不改字段。
-    # 为什么不再问 intents / open_orders：目标驱动下「是否已下单」由账本持仓回答，
-    # 那两份状态机已从调度里摘掉（见 daily_pipeline 的 ETF 段落）。
-    print("[etf_intraday] portfolio targets ...", flush=True)
-    account = {}
-    acc_p = DATA / "etf_watch" / "account.json"
-    if acc_p.exists():
-        try:
-            account = json.loads(acc_p.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            account = {}
-
-    try:
-        book = etf_portfolio.build(layer, pool, account)
-        plan = etf_portfolio.to_plan(book, pool,
-                                     account_perf=account.get("performance"))
-        # 在途委托透传给页面：目标买什么、单有没有挂出去，是两件事，
-        # 中间隔着「次日开盘」。不显示这一步，读者会把「还没成交」读成「没执行」。
-        plan["pending"] = account.get("pending") or []
-        derr = etf_portfolio.validate(book, account)
-        if derr:
-            plan["error"] = "目标自检失败：" + "；".join(derr)
-    except Exception as exc:  # 目标失败不能拖垮整份产出：页面会标「计划不可用」
-        print(f"  [warn] portfolio build failed: {exc}", flush=True)
-        plan = dict(version="v3-target", error=str(exc), orders=[], skipped=[], budget={})
-    print(f"  目标 {plan.get('budget', {}).get('used_slots')} 格在用 / "
-          f"计划 {len(plan.get('orders', []))} 格", flush=True)
-
-    # 载体统一：以**实际下单的第一腿**为准，回填到「今天」页的候选行。
-    # 否则「今天」显示 best_symbol（etf_watch 扫描口径）、「策略」按成交额前 2 下单，
-    # 同一行业在两页是两个代码（2026-12-04 电新：今天 515790、下单 159387+159755）。
-    # 顺带补 close/limit —— industry_layer 只有代码没有价格，今天页会显示 None。
-    _ord = {o["industry"]: o for o in (plan.get("orders") or []) if o.get("legs")}
-    for _r in (layer.get("rows") or []):
-        _o = _ord.get(_r.get("industry"))
-        if _o:
-            _lg = _o["legs"][0]
-            _r["carrier"], _r["carrier_name"] = _lg["symbol"], _lg["name"]
-            _r["close"], _r["limit"], _r["amount"] = _lg["close"], _lg["limit"], _o["amount"]
-            _r["legs"] = [dict(symbol=x["symbol"], name=x["name"], close=x["close"], shares=x["shares"])
-                          for x in _o["legs"]]
-        else:
-            _p = next((x for x in pool if x.get("industry") == _r.get("industry")), None)
-            if _p:
-                _r["carrier"], _r["carrier_name"] = _p["symbol"], _p["name"]
-                _r["close"] = _p.get("close")
 
     # 个股对照：27 个月的机制验证。页面上的「个股」数字必须来自这里，
     # 不能在 tsx 里硬编码 —— 否则页面与诊断脚本就有了两个真相。
@@ -709,8 +755,14 @@ def main() -> None:
         shape=shape,
         today=layer,
         market_gate=gate,
-        strategy=plan,
-        intents=intents,
+        # 策略身份：只回答「信号分辨率 × 买点标的」；仓位/下单/执行/现金腿不在本策略内。
+        strategy_meta={
+            "name": "行业 ETF 策略",
+            "version": "v4-lifecycle",
+            "scope": "信号与买点标的（行业位置/波动/市场门 × 行业指数五态新鲜度）",
+            "excludes": "仓位、下单与执行（属于账户层）",
+            "fresh_days": FRESH_DAYS,
+        },
         stock=stock,
         research=research_snapshots(),
         etf_pool=pool,
@@ -728,15 +780,6 @@ def main() -> None:
     os.replace(tmp, OUT)
     print(f"[etf_intraday] wrote {OUT}  {OUT.stat().st_size/1024:.0f} KB", flush=True)
     print(f"  data_date={data_date} daily_last={daily_last} pool={len(pool)}", flush=True)
-
-    # 出单回写放在产物落盘之后：先保证指令可见，再记「已下单」。
-    # 反过来会在写盘失败时留下 ordered_date 但没有任何指令 —— 下一次直接 0 单，静默丢单。
-    _asof = str(layer.get("asof") or "")
-    if plan.get("orders") and _asof:
-        try:
-            etf_intents.mark_ordered([o["industry"] for o in plan["orders"]], _asof)
-        except Exception as exc:  # noqa: BLE001 —— 回写失败只会导致下次重出，不吞掉已落的产物
-            print(f"  [warn] 意向表出单回写失败（下次可能重出）：{exc}", flush=True)
 
     if args.print:
         print("\n== 形状四格 ==")

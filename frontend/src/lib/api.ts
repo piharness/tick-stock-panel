@@ -8955,6 +8955,58 @@ export interface EtfIntradayPoolRow {
   score: number
 }
 
+/** 行业指数五态 + 状态年龄（analysis/industry_lifecycle.py）。 */
+export interface EtfIntradayLifecycle {
+  industry: string
+  symbol: string
+  available: boolean
+  reason?: string
+  state?: string | null
+  state_label?: string | null
+  since?: string | null
+  age_days?: number | null
+  since_months?: number | null
+  stale?: boolean
+  as_of?: string | null
+  last?: number | null
+  drawdown?: number | null
+  bounce?: number | null
+  toward_px?: number | null
+  back_px?: number | null
+  ref_date?: string | null
+  ref_px?: number | null
+  age_pct?: number | null
+  /** 进入当前状态 ≤ fresh_days（暂定 30）个交易日。 */
+  fresh?: boolean
+}
+
+/** 五态 × 新鲜度同一格的 20 日历史证据（按月簇 bootstrap）。 */
+export interface EtfIntradayEvidence {
+  istate: string
+  fresh: boolean
+  period?: string
+  n: number
+  industries: number
+  months: number
+  mean_bp: number
+  med_bp: number
+  win_pct: number
+  ci_lo: number
+  ci_hi: number
+}
+
+/** 买点标的：同行业成交额前 2 只（F6 ≥5,000 万）。 */
+export interface EtfIntradayTarget {
+  symbol: string
+  name: string
+  close: number | null
+  amt_yi: number | null
+  rng_bp?: number | null
+  d_mean_bp?: number | null
+  d_win?: number | null
+  score?: number | null
+}
+
 export interface EtfIntradayTodayRow {
   industry: string
   dd: number
@@ -8968,12 +9020,25 @@ export interface EtfIntradayTodayRow {
   quad: string
   bucket: string
   hold: string
-  pos: number
+  /** 最终判定：五态降级后可能从核心/卫星变成观察。 */
   verdict: string
+  /** 五态介入前的基础判定（用于说明「被降级」而不是凭空出现）。 */
+  base_verdict?: string
   reason: string
   old_status: string | null
-  /** 载体最新收盘价（市价，原始口径）。产物里一直有，早先的类型漏了。 */
   close?: number | null
+  /** 行业指数五态；缺失时页面显式标「无五态」。 */
+  lifecycle?: EtfIntradayLifecycle | null
+  /** 分辨率档：A 高分辨 / B 样本薄或冲突 / C 状态陈旧 / — 无五态。 */
+  resolution?: string
+  resolution_label?: string
+  resolution_reason?: string
+  fresh?: boolean
+  /** 同格（五态 × 新鲜度）的候选层 / 段首事件层 20 日证据。 */
+  state_evidence?: EtfIntradayEvidence | null
+  state_event_evidence?: EtfIntradayEvidence | null
+  /** 买点标的（代码/名称/现价/成交额），不含股数、金额、限价。 */
+  targets?: EtfIntradayTarget[]
 }
 
 export interface EtfIntradayLayerRule {
@@ -8982,7 +9047,8 @@ export interface EtfIntradayLayerRule {
   dd_lo: number | null
   dd_hi: number | null
   hold: string
-  pos: number
+  /** 旧研究层的参考仓位；已从策略规则中移除（仅兼容旧快照）。 */
+  pos?: number
   note: string
 }
 
@@ -8994,6 +9060,9 @@ export interface EtfIntradayMapRow {
   quad: string
   dd10: number
   years: number
+  state?: string | null
+  state_label?: string | null
+  age_days?: number | null
 }
 
 export interface EtfIntradayQuadrant {
@@ -9012,6 +9081,10 @@ export interface EtfIntradayToday {
   rules: EtfIntradayLayerRule[]
   quadrants: EtfIntradayQuadrant[]
   map: EtfIntradayMapRow[]
+  /** 状态新鲜度阈值（交易日）；研究快照的 fresh_days。 */
+  fresh_days?: number
+  resolution_counts?: Record<string, number>
+  seg_first_today?: string[]
   note?: string
 }
 
@@ -9103,6 +9176,41 @@ export interface EtfIntradayResearch {
   strategy?: { source: string; data: EtfStrategyResearch } | null
   /** 「T 形状四格」的个股 27 个月机制交叉验证（analysis/_diag_t_shape_stock.py 产出）。 */
   t_shape_stock?: { source: string; data: EtfTShapeStock } | null
+  /** 行业五态 × 候选信号：状态新鲜度研究（analysis/_diag_etf_industry_lifecycle.py 产出）。 */
+  lifecycle?: { source: string; data: EtfIndustryLifecycleResearch } | null
+}
+
+/** 行业五态研究快照：候选/事件/指数三个口径的 state × fresh 证据。 */
+export interface EtfIndustryLifecycleResearch {
+  meta: {
+    built_at: string
+    fresh_days: number
+    cost_bp: number
+    definition: Record<string, string>
+    caveats: string[]
+  }
+  counts: {
+    candidate_rows: number
+    candidate_dates: [string, string]
+    event_count: number
+    event_fresh: number
+    index_signal_rows: number
+  }
+  candidate: Record<string, EtfIntradayEvidence[]>
+  candidate_by_fresh: Record<string, EtfIntradayEvidence[]>
+  events: Record<string, EtfIntradayEvidence[]>
+  events_by_fresh: Record<string, EtfIntradayEvidence[]>
+  candidate_by_period: EtfIntradayEvidence[]
+  events_by_period: EtfIntradayEvidence[]
+  index_signal: Record<string, EtfIntradayEvidence[]>
+  index_signal_by_period: EtfIntradayEvidence[]
+  fresh_sensitivity: {
+    fresh_days: number
+    candidate_fwd20: EtfIntradayEvidence[]
+    candidate_bottom_forming: EtfIntradayEvidence[]
+    candidate_downtrend: EtfIntradayEvidence[]
+  }[]
+  state_only_candidate: EtfIntradayEvidence[]
 }
 
 // ===== 策略预算与执行计划（analysis/etf_strategy.py 产出） =====
@@ -9734,12 +9842,20 @@ export interface EtfIntradayPayload {
     month_consistency: Record<string, { n_month: number; same_sign: number; pct: number; ref: number }>
   } | null
   today: EtfIntradayToday
+  /** 策略身份：只回答信号与买点标的；仓位/下单/现金腿不在策略内。 */
+  strategy_meta?: {
+    name: string
+    version: string
+    scope: string
+    excludes: string
+    fresh_days: number
+  }
   /** 市场状态门（F3 分辨率升级）：五档 regime + 历史低位买 EV + 今天能否出手。 */
   market_gate?: EtfMarketGate | null
-  /** 预算与执行计划：仓位由「六格」决定，不再由 LAYER_RULES 的 pos 决定。 */
+  /** 旧执行层的预算与持仓计划：已从策略产出链移除，仅兼容旧快照。 */
   strategy?: EtfStrategyPlan | null
-  /** 策略主张：跨日累积，与 today（当日快照）不是同一件事。 */
-  intents: EtfIntentSummary
+  /** 旧执行层的买点主张账本：已从策略产出链解耦，仅兼容旧快照。 */
+  intents?: EtfIntentSummary
   research: EtfIntradayResearch
   etf_pool: EtfIntradayPoolRow[]
   liquidity_ladder: { bucket: string; n: number; d_mean: number; d_med: number; win: number }[]

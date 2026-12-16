@@ -1,70 +1,44 @@
 /**
- * 行业 ETF 决策台 —— 决策面：今天能不能动手、开几格、挂什么价、什么时候走。
+ * 行业 ETF 策略页 —— 信号与买点标的，不含仓位、下单与执行。
  *
- * 2026-12-04 二版（卡片化）。上一版把结论摊成了六张同权的表（统计条 → 口径提示 →
- * 市场门 → 意向 → 可下注 → 门槛 → 扫描矩阵）：信息是全的，但**视线没有落点**——
- * 20 个行业全在表里，判定靠一列重复的徽标，读者要先读 40 行才知道今天该做什么。
- *
- * 二版只做一件事：把「一个行业」变成一个可独立判断的对象（卡），把「今天」变成
- * 一条总判定（决策条）。页面顺序按提问的顺序排：
- *   1) 决策条：开不开、开几格、几格被冻结 —— 首屏一眼；
- *   2) 市场门：为什么是现在（五档 EV 梯），当前档高亮；
- *   3) 候选卡：档 / 深度 / 门槛 / 波动 / 载体 / 挂单或跳过 —— 一卡一行业，
- *      主张（意向）并进卡里：同一天同一个行业只出现一次，不另开一张表；
- *   4) 全行业阶梯：其余 14 个为什么不行 —— 深度尺 + 门槛刻度，替代重复文案；
- *   5) 场外主张：今日候选之外还活着的主张（已结案/失效/超期）才出现。
- *
- * 三条口径没变（也不在页面重算）：
- *   1) 位置门槛按「趋势 × 周期」象限分，不是全行业一条线；
- *   2) 仓位由六格预算给，档位只表达期望持有期；
- *   3) 不做日内 T：开仓在早盘，按限价挂单，持有到第 20 个交易日（核心档 200 日只是期望）。
- *
- * 2026-12-05 三版（口径诚实化）。二版把「一个行业一个可判断对象」做对了，但它把
- * 引擎给的三份读数当成互不相干的事实并列展示，于是首屏同时出现三句互相矛盾的话：
- *   「不开新格」+「已用 0 / 6」且「空余 0 格」+「6 个可下注 · 市场门出手」。
- * 三句都是真的，矛盾在**账本没核销**：12 条腿挂在 12-04 开盘，既没成交到账、也没作废。
- * 本版不再新增视觉语言，只做三件事：
- *   1) 格位说「占用 / 待核销」而不是「空 + 斜线」——错误状态不能长得像正常状态；
- *   2) 决策条下面加一条「账本待核销」：卡在哪 / 为什么读数不可信 / 怎么解；
- *   3) 把预注册实验升格为一等公民（今天页一行 + 规则页一张表），
- *      并把写死的证据数字改成从产出物读——写死的数字会随重跑悄悄变成假话。
+ * 口径（2026-12-16 重构）：
+ *   1) 策略只回答两件事：今天哪些行业信号分辨率高；如果要买，买点标的是哪只 ETF。
+ *   2) 分辨率 = 基础位置/波动/市场门 × 行业指数五态新鲜度（进入状态 ≤30 交易日）。
+ *      五态只降级、不升级：基础候选只有落在「底部形成/下行 + 状态新鲜」才保留核心/卫星，
+ *      其余改判观察，并把原因和同格证据摊开。
+ *   3) 仓位、股数、限价、挂单、执行卡、账户结算、现金/债券腿与行业 ETF 策略无关，
+ *      本页不展示，也不从本页计算。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Clock, Loader2, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import {
   api,
-  type EtfAccountPerf,
-  type EtfIntentRow,
+  type EtfIntradayEvidence,
   type EtfIntradayLayerRule,
   type EtfIntradayMapRow,
   type EtfIntradayPayload,
-  type EtfIntradayPrereg,
+  type EtfIntradayTarget,
   type EtfIntradayTodayRow,
   type EtfIvVol,
   type EtfMarketGate,
   type EtfMarketGateState,
-  type EtfStrategyOrder,
-  type EtfStrategyPosition,
-  type EtfWatchAccount,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
-  Badge, Button, Callout, Dot, Label, PageFrame, Panel, SectionHeading, Stat, StatStrip, Tabs,
+  Badge, Button, Callout, Label, PageFrame, Panel, SectionHeading, StatStrip, Tabs,
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 
 const TABS = [
-  { key: 'today', label: '今天', note: '能开几格' },
-  { key: 'rules', label: '规则', note: '条件与执行' },
+  { key: 'today', label: '信号', note: '分辨率与买点' },
+  { key: 'rules', label: '规则', note: '五态与证据' },
   { key: 'map', label: '行业地图', note: '趋势 × 周期' },
   { key: 'data', label: '数据', note: '来源与局限' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-// 深链 → 视图。旧 /handbook、/library 书签与已删除的 strategy/timing/shape
-// 都落到「规则」；口径页改名「数据」。
 const TAB_HASHES: Record<string, TabKey> = {
   today: 'today',
   rules: 'rules',
@@ -75,16 +49,33 @@ const TAB_HASHES: Record<string, TabKey> = {
   data: 'data',
   notes: 'data',
 }
-
 function tabFromHash(): TabKey {
   const h = window.location.hash.replace(/^#/, '')
   return TAB_HASHES[h] ?? (h ? 'data' : 'today')
 }
 
-/** 深度尺量程：0 → −55%。今天最深的行业 −49.9%，门槛最低 −45%，两端都留了余量。 */
+const STATE_LABEL: Record<string, string> = {
+  bottom_forming: '底部形成', downtrend: '下行', top_forming: '顶部形成',
+  uptrend: '上行', range: '区间',
+}
+const STATE_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
+  bottom_forming: 'accent', downtrend: undefined, top_forming: 'warn',
+  uptrend: undefined, range: undefined,
+}
+const RES_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
+  A: 'accent', B: 'warn', C: 'danger',
+}
+const VERDICT_DOT: Record<string, 'accent' | 'neutral' | 'warn' | 'danger'> = {
+  核心: 'accent', 卫星: 'neutral', 位置不够: 'neutral', 形态不够: 'warn', 容量不够: 'warn', 禁入: 'danger',
+}
+const BUCKET_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
+  核心: 'accent', 卫星: undefined, 观察: 'warn', 禁入: 'danger',
+}
+const isActionable = (r: EtfIntradayTodayRow) => r.verdict === '核心' || r.verdict === '卫星'
+const verdictRank = (r: EtfIntradayTodayRow) => (r.verdict === '核心' ? 0 : 1)
+/** 深度尺量程：0 → −55%。 */
 const DD_MAX = 55
 
-// ---------- 格式化 ----------
 function bp(v: number | null | undefined, digits = 1) {
   if (v == null || Number.isNaN(v)) return '--'
   return `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
@@ -93,74 +84,24 @@ function pct(v: number | null | undefined, digits = 1) {
   if (v == null || Number.isNaN(v)) return '--'
   return `${v.toFixed(digits)}%`
 }
-function money(v: number | null | undefined) {
-  if (v == null || Number.isNaN(v)) return '--'
-  return `${(v / 1e4).toFixed(1)} 万`
-}
-/** 成本类 bp：负 = 比基准便宜（有利），正 = 贵（不利）。不用红绿——红绿只给价格涨跌。 */
-function CostBp({ v, digits = 1 }: { v: number | null | undefined; digits?: number }) {
-  if (v == null || Number.isNaN(v)) return <span className="text-muted">--</span>
-  const tone = v < 0 ? 'text-accent' : v > 0 ? 'text-warning' : 'text-muted'
-  return <span className={cn(tone, 'tabular-nums')}>{bp(v, digits)}</span>
-}
 function Signed({ v, digits = 1 }: { v: number | null | undefined; digits?: number }) {
   if (v == null || Number.isNaN(v)) return <span className="text-muted">--</span>
   return (
-    <span className={cn(
-      'tabular-nums',
-      v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-muted',
-    )}>
+    <span className={cn('tabular-nums', v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-muted')}>
       {bp(v, digits)}
     </span>
   )
 }
-
-const BUCKET_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
-  核心: 'accent', 卫星: undefined, 观察: 'warn', 禁入: 'danger',
-}
-/** 判定 → 点色。表格与阶梯用点：整列色块会把密集区变成马赛克。 */
-const VERDICT_DOT: Record<string, 'accent' | 'neutral' | 'warn' | 'danger'> = {
-  核心: 'accent', 卫星: 'neutral', 位置不够: 'neutral', 形态不够: 'warn', 容量不够: 'warn', 禁入: 'danger',
-}
-const isActionable = (r: EtfIntradayTodayRow) => r.verdict === '核心' || r.verdict === '卫星'
-const verdictRank = (r: EtfIntradayTodayRow) => (r.verdict === '核心' ? 0 : 1)
-
-/** 象限的位置门槛（绝对值，单位 %）。规则里 dd_hi = −0.30 表示「dd ≤ −30%」。 */
 function thresholdOf(rule: EtfIntradayLayerRule | undefined): number | null {
   return rule?.dd_hi == null ? null : Math.abs(Math.round(rule.dd_hi * 100))
 }
-
-// ---------- 表格外壳（只给「场外主张」这一张台账用） ----------
-function Th({ children, align = 'right' }: { children?: React.ReactNode; align?: 'left' | 'right' }) {
-  return (
-    <th className={cn(
-      'px-2 py-2 text-[10px] font-medium uppercase tracking-wide text-muted border-b border-border',
-      align === 'left' ? 'text-left' : 'text-right',
-    )}>
-      {children}
-    </th>
-  )
-}
-function Td({ children, align = 'right', className = '' }: { children?: React.ReactNode; align?: 'left' | 'right'; className?: string }) {
-  return (
-    <td className={cn(
-      'px-2 py-[7px] text-[12px] border-b border-border/60',
-      align === 'left' ? 'text-left' : 'text-right', className,
-    )}>
-      {children}
-    </td>
-  )
+function stateLabelOf(r: EtfIntradayTodayRow): string {
+  const lc = r.lifecycle
+  if (!lc || !lc.available) return '无五态'
+  return lc.state_label || STATE_LABEL[lc.state ?? ''] || '无五态'
 }
 
-// ---------- 深度尺 ----------
-/**
- * 位置深度尺：0 → −55%，一根刻度标出该象限的入场门槛。
- *
- * 填充分两段，这是这张图上唯一「有想法」的编码：
- *   门槛之前 = 中性灰（还在路上），门槛之后 = 蓝（真正达标的那一截）。
- * 蓝的长度就是「富余几个点」，灰的长度是「离门槛还差多少」——
- * 一根条同时回答「过没过」和「过多少」，不用再回去读数字。
- */
+/** 深度尺：门槛前灰、门槛后蓝，蓝长＝富余点数，刻线＝该象限门槛。 */
 function DepthBar({
   dd, threshold, passed, size = 'md', label, className,
 }: {
@@ -202,348 +143,206 @@ function DepthBar({
   )
 }
 
-// ---------- 决策条 ----------
-type Decision = { label: string; tone: 'accent' | 'warn' | 'danger' | 'neutral'; why: string }
-type PendingFills = NonNullable<EtfWatchAccount['meta']['pending_fills']>
-
-/**
- * 今日结论。顺序即优先级：**账本没核销 > 冻结 > 有单可开 > 空着 > 满格**。
- *
- * `pending` 必须排在 `frozen` 前面：两者会同时成立（frozen 就是 pending 造成的那一句），
- * 但 frozen 的文案（「事实账待回写，先不开新格」）只说了结果，没说「哪几格、几块钱、
- * 有多大概率其实已经买了」。运营死锁要靠后一组信息来解，不是靠「不开新格」四个字。
- */
-function decisionOf(d: EtfIntradayPayload, pending?: PendingFills): Decision {
-  const plan = d.strategy
-  const bud = plan?.budget
-  const planned = plan?.counts?.planned ?? 0
-  if (pending) {
-    const legs = pending.legs ?? pending.industries.length * 2
-    return {
-      label: '格位被锁',
-      tone: 'danger',
-      why: `${legs} 条腿待核销 · ${pending.industries.length} 格占用 · 今天计划 0 单 —— 卡在账本，不在策略。`,
-    }
-  }
-  if (!bud) {
-    return { label: '账户读数缺失', tone: 'warn', why: '预算计划没有生成，今天不给格位建议；候选表仍然可读。' }
-  }
-  if (bud.frozen) return { label: '不开新格', tone: 'warn', why: bud.frozen }
-  if (planned > 0) {
-    return { label: `开 ${planned} 格`, tone: 'accent', why: `还剩 ${bud.free_slots} 格 · 每格 ${money(bud.slot_amount)}` }
-  }
-  if (bud.free_slots > 0) {
-    return { label: '今天不下单', tone: 'neutral', why: `还有 ${bud.free_slots} 格空着，但没有新的可执行候选。` }
-  }
-  return { label: '格位已满', tone: 'neutral', why: `${bud.used_slots} / ${bud.slots} 格已用，等持有期到期。` }
-}
-
-const DECISION_TEXT: Record<Decision['tone'], string> = {
-  accent: 'text-accent', warn: 'text-warning', danger: 'text-danger', neutral: 'text-foreground',
-}
-
-/**
- * 六格容量：一列一格，按「已持有 → 已挂单 → 待核销 → 空」填。
- *
- * 三种非空状态必须长得不一样，因为它们对「能不能开新格」的答案不同：
- *   持有 = 钱在标的里；已挂单 = 钱在委托里；待核销 = 钱**可能已经出去了，只是没记账**。
- * 前一版把后两种都画成空格的斜线，于是「已用 0 / 6 但空余 0 格」自相矛盾。
- * 冻结时剩下的格子画斜线而不是留空：空 = 还能开，冻结 = 不能开，两者不是一回事。
- */
-function SlotCells({
-  slots, positions, orders, frozen, pending,
-}: {
-  slots: number
-  positions: EtfStrategyPosition[]
-  orders: EtfStrategyOrder[]
-  frozen?: string
-  /** 待核销的行业名，一格一个；超出格数的部分不再画（决策条文案里有总数）。 */
-  pending?: string[]
-}) {
-  const cells = Array.from({ length: slots }, (_, i) => {
-    if (i < positions.length) return { key: `p${i}`, kind: 'used' as const, label: positions[i].industry }
-    const o = orders[i - positions.length]
-    if (o) return { key: `o${i}`, kind: 'pending' as const, label: o.industry }
-    const unsettled = pending?.[i]
-    if (unsettled) return { key: `u${i}`, kind: 'unsettled' as const, label: unsettled }
-    return { key: `e${i}`, kind: frozen ? 'frozen' as const : 'empty' as const, label: '' }
-  })
+// ---------- 证据 ----------
+/** 同格证据：候选层与段首事件层并排，样本量必须显式出现。 */
+function EvidenceText({ cand, event }: { cand?: EtfIntradayEvidence | null; event?: EtfIntradayEvidence | null }) {
+  if (!cand && !event) return <span className="text-muted">同格证据：研究快照缺失或无匹配样本</span>
+  const part = (tag: string, e?: EtfIntradayEvidence | null) => e ? (
+    <span>
+      {tag} 20 日 n={e.n} · 中位 <Signed v={e.med_bp} /> · 胜率 {pct(e.win_pct, 0)}
+      <span className="text-muted"> [{bp(e.ci_lo)}, {bp(e.ci_hi)}] · {e.months} 月 / {e.industries} 行业</span>
+    </span>
+  ) : null
   return (
-    <div className="mt-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${slots}, minmax(0, 1fr))` }}>
-      {cells.map(c => (
-        <div key={c.key} className="min-w-0">
-          <div
-            className={cn(
-              'h-2.5 rounded-[1px] border',
-              c.kind === 'used' && 'border-accent/30 bg-accent',
-              c.kind === 'pending' && 'border-accent/25 bg-accent/35',
-              c.kind === 'unsettled' && 'border-warning/45 bg-warning/10',
-              c.kind === 'empty' && 'border-border/70 bg-muted/15',
-              c.kind === 'frozen' && 'border-border/70 bg-muted/10',
-            )}
-            style={c.kind === 'unsettled'
-              ? { backgroundImage: 'repeating-linear-gradient(135deg, hsl(var(--warning) / 0.55) 0 1px, transparent 1px 3px)' }
-              : c.kind === 'frozen'
-                ? { backgroundImage: 'repeating-linear-gradient(135deg, hsl(var(--fg-muted) / 0.55) 0 1px, transparent 1px 3px)' }
-                : undefined}
-          />
-          <div className={cn(
-            'mt-1 truncate text-[10px] leading-none',
-            c.kind === 'unsettled' ? 'text-warning' : c.label ? 'text-secondary' : 'text-muted/60',
-          )}>
-            {c.label || (c.kind === 'frozen' ? '' : '空')}
-          </div>
+    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] leading-4 text-secondary">
+      {part('候选', cand)}
+      {part('段首事件', event)}
+    </div>
+  )
+}
+
+// ---------- 买点标的 ----------
+function TargetList({ targets, onPreview }: {
+  targets?: EtfIntradayTarget[]
+  onPreview: (symbol: string, name?: string) => void
+}) {
+  if (!targets?.length) {
+    return <div className="text-[11px] leading-5 text-muted">同行业没有成交额达标的买点标的（F6 ≥5,000 万）</div>
+  }
+  return (
+    <div className="space-y-1">
+      {targets.map((t, i) => (
+        <div key={t.symbol} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="w-8 shrink-0 text-[10px] leading-4 text-muted">{i === 0 ? '主' : '备'}</span>
+          <button
+            type="button"
+            onClick={() => onPreview(t.symbol, t.name)}
+            className="truncate text-left text-[11px] text-foreground transition-colors hover:text-accent hover:underline"
+            title="打开个券详情"
+          >
+            {t.name}
+          </button>
+          <span className="font-mono text-[10px] tabular-nums text-muted">{t.symbol}</span>
+          <span className="ml-auto font-mono text-[11px] tabular-nums text-secondary">
+            {t.close == null ? '--' : t.close.toFixed(3)}
+          </span>
+          <span className="font-mono text-[10px] tabular-nums text-muted">
+            {t.amt_yi == null ? '--' : `${t.amt_yi.toFixed(1)} 亿`}
+          </span>
         </div>
       ))}
     </div>
   )
 }
 
-function DecisionBar({ d, acct }: { d: EtfIntradayPayload; acct?: EtfWatchAccount }) {
-  const plan = d.strategy
-  const bud = plan?.budget
-  const gate = d.market_gate
-  const pending = acct?.meta?.pending_fills
-  const v = decisionOf(d, pending)
-  const slots = bud?.slots ?? plan?.rules?.slots ?? 6
-  const core = d.today.counts['核心'] ?? 0
-  const sat = d.today.counts['卫星'] ?? 0
-  const free = bud?.free_slots ?? 0
-  const planned = plan?.counts?.planned ?? 0
-  // 满仓且无新单：候选与持仓是同一批行业，「可下注」是错的说法（它们已经在账上）。
-  const allHeld = !pending && free === 0 && planned === 0
-  // 「可下注」必须是计划可执行数 planned，而不是候选数 core+sat：
-  // 候选 6 个但 planned=0、空余格还在时，显示「6 个可下注」会与「今天不下单」直接矛盾。
-  const hasPlan = plan?.counts != null
-  const bet = allHeld || !hasPlan ? core + sat : planned
-  // 待核销的行业按「一格一个行业」占位，与引擎 committed 的口径一致（不按笔数）。
-  const occupied = pending ? Math.min(slots, pending.industries.length) : (bud?.used_slots ?? 0)
-  const gateTone = gate?.verdict === '空仓' ? 'danger' : gate?.verdict === '降仓观察' ? 'warn' : 'accent'
+// ---------- 候选卡 ----------
+function CandidateCard({
+  row, rule, holdings, onPreview,
+}: {
+  row: EtfIntradayTodayRow
+  rule?: EtfIntradayLayerRule
+  holdings?: { codes: string[]; names: string[] }
+  onPreview: (symbol: string, name?: string) => void
+}) {
+  const [openHoldings, setOpenHoldings] = useState(false)
+  const threshold = thresholdOf(rule)
+  const passed = threshold != null && Math.abs(row.dd) >= threshold
+  const margin = threshold == null ? null : Math.abs(row.dd) - threshold
+  const lc = row.lifecycle
+  const age = lc?.age_days
+  const tone = row.verdict === '核心' ? 'accent' : undefined
 
   return (
-    <Panel bodyClassName="p-0" tone={v.tone === 'neutral' ? undefined : v.tone}>
-      <div className="grid divide-y divide-border/60 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.95fr)] lg:divide-x lg:divide-y-0">
-        <div className="px-4 py-3.5">
-          <Label>今日结论</Label>
-          <div className={cn('mt-1.5 text-[22px] font-semibold leading-none tracking-[-0.02em]', DECISION_TEXT[v.tone])}>
-            {v.label}
+    <article className="flex flex-col overflow-hidden rounded-card border border-border bg-surface/70 transition-colors hover:border-foreground/20">
+      <div className="px-3 pt-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={tone} variant="dot">{row.verdict}</Badge>
+          <Badge tone={STATE_TONE[lc?.state ?? '']} variant="dot">{stateLabelOf(row)}</Badge>
+          {row.resolution && (
+            <Badge tone={RES_TONE[row.resolution]}>{row.resolution_label ?? row.resolution}</Badge>
+          )}
+          {age != null && (
+            <span className={cn('font-mono text-[10px] tabular-nums', lc?.fresh ? 'text-accent' : 'text-warning')}>
+              进入第 {age} 日
+            </span>
+          )}
+        </div>
+        <div className="mt-1.5 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="flex items-baseline gap-2 text-[14px] font-semibold leading-5 text-foreground">
+              {row.industry}
+              <span className="text-[10px] font-normal leading-4 text-muted">信号周期 {row.hold}</span>
+            </h3>
+            <div className="mt-0.5 truncate text-[10px] leading-4 text-muted">{row.quad}</div>
           </div>
-          <p className="mt-2 text-[11px] leading-[1.6] text-secondary">{v.why}</p>
+          <div className="shrink-0 text-right">
+            <div className="font-mono text-[18px] font-semibold leading-5 tabular-nums text-foreground">
+              {row.dd.toFixed(1)}%
+            </div>
+            <div className="text-[10px] leading-4 text-muted">位置深度</div>
+          </div>
         </div>
 
-        <div className="px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-3">
-            <Label>六格容量</Label>
-            <span className="flex items-baseline gap-2">
-              {pending
-                ? <Badge tone="warn">待核销</Badge>
-                : bud?.frozen && <Badge tone="warn">冻结</Badge>}
-              <span className="font-mono text-[10px] leading-4 tabular-nums text-muted">
-                {pending ? '占用' : '已用'} {occupied}
-                <span className="text-muted/60"> / {slots}</span>
-              </span>
-            </span>
-          </div>
-          <SlotCells
-            slots={slots}
-            positions={plan?.positions ?? []}
-            orders={plan?.orders ?? []}
-            frozen={bud?.frozen}
-            pending={pending?.industries}
+        <div className="mt-2.5">
+          <DepthBar
+            dd={row.dd}
+            threshold={threshold}
+            passed={passed}
+            label={`${row.industry} 位置深度 ${row.dd.toFixed(1)}%，门槛 ${threshold == null ? '不适用' : `−${threshold}%`}`}
           />
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[10px] leading-4 text-muted">
-            <span>每格 <span className="font-mono tabular-nums text-secondary">{money(bud?.slot_amount)}</span> = 权益 ÷ {slots}</span>
-            {pending
-              ? <span className="text-warning">0 格可用 · {pending.legs ?? occupied * 2} 条腿待核销</span>
-              : <span>空余 <span className="font-mono tabular-nums text-secondary">{free}</span> 格</span>}
+          <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[10px] leading-4">
+            <span className="text-muted">0</span>
+            <span className={cn('tabular-nums', passed ? 'text-accent' : 'text-muted')}>
+              {threshold == null
+                ? '该象限不做'
+                : `门槛 −${threshold}% · ${passed ? `富余 ${margin!.toFixed(1)}pp` : `差 ${Math.abs(margin!).toFixed(1)}pp`}`}
+            </span>
+            <span className="text-muted">−{DD_MAX}%</span>
           </div>
         </div>
 
-        <div className="px-4 py-3.5">
-          <Label>候选与市场</Label>
-          <div className="mt-1.5 flex items-baseline gap-3">
-            <span className="font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
-              {bet}
-            </span>
-            <span className="text-[11px] text-muted">
-              {allHeld ? '个候选 · 已在账上' : hasPlan ? '个可下注' : '个候选'}
-            </span>
-            <span className="ml-auto flex items-baseline gap-2 text-[10px] text-muted">
-              <span>候选</span>
-              核心 <b className="font-mono font-medium tabular-nums text-accent">{core}</b>
-              卫星 <b className="font-mono font-medium tabular-nums text-secondary">{sat}</b>
-            </span>
+        <div className="mt-3 grid grid-cols-3 gap-x-3 border-t border-border/60 pt-2">
+          <div className="min-w-0">
+            <div className="truncate text-[10px] leading-4 text-muted">波动分位</div>
+            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
+              {row.vol_pct == null ? '--' : `${row.vol_pct}%`}
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-            {gate?.state ? (
-              <>
-                <Dot tone={gateTone} />
-                <span className="text-foreground">{gate.state}</span>
-                <Badge tone={gateTone}>{gate.verdict}</Badge>
-                <span className="ml-auto font-mono text-[10px] tabular-nums text-muted">
-                  低位买 EV <Signed v={gate.ev?.ev_bp} />
-                </span>
-              </>
-            ) : (
-              <span className="text-muted">市场门缺失 —— 只按行业判定</span>
+          <div className="min-w-0">
+            <div className="truncate text-[10px] leading-4 text-muted">20 日均额</div>
+            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
+              {row.amt_yi.toFixed(1)} 亿
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[10px] leading-4 text-muted">现价</div>
+            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
+              {row.close == null ? '--' : row.close.toFixed(3)}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 space-y-2 border-t border-border/60 px-3 py-2.5">
+        <div>
+          <Label>五态分辨率</Label>
+          <p className="mt-1 text-[11px] leading-[1.6] text-secondary">{row.resolution_reason ?? row.reason}</p>
+        </div>
+        <div>
+          <Label>历史同格</Label>
+          <div className="mt-1"><EvidenceText cand={row.state_evidence} event={row.state_event_evidence} /></div>
+        </div>
+        <div className="border-t border-border/60 pt-2">
+          <Label>买点标的</Label>
+          <div className="mt-1"><TargetList targets={row.targets} onPreview={onPreview} /></div>
+        </div>
+        <div className="flex items-end justify-between gap-2 border-t border-border/60 pt-2">
+          <div className="min-w-0 text-[10px] leading-4 text-muted">
+            载体不选 alpha：同行业取成交额前 2 只降方差；不足 2 只就单只
+          </div>
+          <button
+            type="button"
+            onClick={() => setOpenHoldings(o => !o)}
+            className={cn(
+              'shrink-0 rounded-chip border px-1.5 py-[1px] text-[10px] leading-4 transition-colors',
+              openHoldings ? 'border-accent/40 text-accent' : 'border-border text-muted hover:text-foreground',
             )}
-          </div>
-          {pending && (
-            <p className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-warning">
-              市场门给的是「许可」，格位给的是「容量」—— 今天两者相反：许可在，容量不在。
-            </p>
-          )}
-          {allHeld && (
-            <p className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-muted">
-              六格全在用 —— 这 {core + sat} 个候选都在账上，不重配、不追加。
-            </p>
-          )}
+            title="前十大重仓股"
+          >
+            重仓 {openHoldings ? '▴' : '▾'}
+          </button>
         </div>
       </div>
-    </Panel>
+
+      {openHoldings && (
+        <div className="border-t border-border/60 bg-elevated/30 px-3 py-2">
+          {holdings && holdings.codes.length > 0 ? (
+            <>
+              <div className="text-[10px] leading-4 text-muted">前十大重仓 · 天天基金（无权重，按占比降序）</div>
+              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+                {holdings.codes.map((c, i) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => onPreview(c, holdings.names[i])}
+                    className="text-left text-[11px] text-secondary transition-colors hover:text-accent"
+                  >
+                    {holdings.names[i]}
+                    <span className="ml-1 font-mono text-[10px] text-muted">{c}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="text-[11px] text-muted">没有持仓数据（新基金建仓期，或前十大重仓尚未抓取）。</div>
+          )}
+        </div>
+      )}
+    </article>
   )
 }
 
-// ---------- 账户绩效（账面表现，不是今日判定） ----------
-/**
- * 为什么单列一条、不并进「六格容量」：格位回答「今天还能不能开」，绩效回答
- * 「这套规则跑到今天值不值」。混在一张读数带里，读者会用当日开格数解释累计收益。
- *
- * 四个数字都不在前端算 —— `analysis/etf_watch_account.py` 写进 account.json，
- * `etf_strategy.plan` 透传。缺样本一律显「—」：补 0 会被读成"平盘"，与"没有样本"
- * 是两句话。回撤必须带窗口（nav_from）：2026-12-04 清空事实账时更早的净值没留存，
- * 那段补不回来，只能标出「从哪天起」。
- */
-function PerfBand({ perf }: { perf?: EtfAccountPerf | null }) {
-  if (!perf) return null
-  const total = perf.total_return_pct
-  const ann = perf.annual_pct
-  const win = perf.win_rate_pct
-  const tone = (v: number | null, neutral: 'muted' | 'warn' = 'muted') =>
-    v == null ? neutral : v > 0 ? 'bull' : v < 0 ? 'bear' : 'neutral'
-  return (
-    <div className="grid gap-x-5 gap-y-3 border-t border-border pt-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Stat
-        label="账户累计"
-        size="sm"
-        value={total == null ? '—' : `${total > 0 ? '+' : ''}${total.toFixed(2)}%`}
-        tone={tone(total)}
-        sub={perf.since ? `自 ${perf.since} · ${perf.sessions ?? '—'} 个交易日` : '缺启用日'}
-      />
-      <Stat
-        label="年化"
-        size="sm"
-        value={ann == null ? '—' : `${ann > 0 ? '+' : ''}${ann.toFixed(2)}%`}
-        tone={tone(ann)}
-        // 年化缺席时把依据说出来（样本几天），而不是留一个空白让人以为是 0
-        sub={ann == null ? perf.annual_note ?? '样本不足' : '几何年化 · 按交易日折算'}
-      />
-      <Stat
-        label="最大回撤"
-        size="sm"
-        value={perf.max_drawdown_pct == null ? '—' : `−${perf.max_drawdown_pct.toFixed(2)}%`}
-        tone={perf.max_drawdown_pct == null ? 'muted' : 'warn'}
-        sub={perf.nav_from ? `净值 ${perf.nav_from} 起 · ${perf.nav_points} 个点` : '无净值序列'}
-      />
-      <Stat
-        label="已平仓回合"
-        size="sm"
-        value={perf.rounds}
-        sub={
-          win == null
-            ? '尚无平仓回合'
-            : `胜率 ${win.toFixed(1)}%${perf.profit_loss_ratio == null ? '' : ` · 盈亏比 ${perf.profit_loss_ratio.toFixed(2)}`}`
-        }
-      />
-    </div>
-  )
-}
-
-// ---------- 账本待核销（三方对账） ----------
-/**
- * 为什么这一条必须在首屏，而且排在市场门前面：
- * 它是唯一「今天不解决就会漏单」的事。预算说 0 格可用、账户说 100% 国债、意向表说 6 个
- * 行业 open —— 三个读数各自都合理，只有并排才看得出它们指的是同一批钱。
- *
- * 页面不提供「核销」按钮。写账的唯一入口是 `analysis/etf_watch_account.py`：
- * 页面再开一个写入点，就会出现「页面记的和脚本记的不一样」（本仓母题 #1）。
- * 这里给的是判据和路径，不是操作。
- */
-function LedgerBand({ acct }: { acct?: EtfWatchAccount }) {
-  const pf = acct?.meta?.pending_fills
-  if (!pf) return null
-  const legs = pf.legs ?? pf.industries.length * 2
-  const perSlot = pf.industries.length ? Math.round(legs / pf.industries.length) : 1
-  const st = acct?.state
-  const cleared = acct?.meta?.cleared_at
-  const entry = acct?.meta?.entry
-
-  return (
-    <Panel
-      tone="danger"
-      title="账本待核销"
-      hint={`asof ${pf.asof} · ${legs} 条腿 · 账户 ${acct?.asof ?? '--'}`}
-    >
-      <div className="grid gap-4 lg:grid-cols-3 lg:gap-6">
-        <div className="min-w-0">
-          <Label>卡在哪</Label>
-          <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">
-            {legs} 条腿（{pf.industries.length} 个行业 × {perSlot} 只载体）在 {pf.asof} 开盘挂出后，
-            既没有成交到账、也没有作废。系统按「钱可能已经出去了」处理：锁住 {Math.min(pf.industries.length, acct?.meta?.slots ?? 6)} 格，
-            今天计划 0 单，候选全部跳过。
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {pf.industries.map(ind => (
-              <span key={ind} className="rounded-chip border border-warning/40 px-1.5 text-[10px] leading-4 text-warning">
-                {ind}
-              </span>
-            ))}
-          </div>
-          {pf.note && <div className="mt-2 text-[10px] leading-4 text-muted">账本原话：{pf.note}</div>}
-        </div>
-
-        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <Label>为什么账户读数不可信</Label>
-          <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">
-            {cleared
-              ? <>买入记录在 <span className="font-mono tabular-nums">{cleared.replace('T', ' ')}</span> 被清空、现金全额转国债，
-                所以「国债占权益 100%」不是仓位，是清空后的残值。</>
-              : <>持仓表还是空的，但这批腿可能已经成交 —— 空仓只是「没记账」的另一种说法。</>}
-            核销前，腿 1 <span className="font-mono tabular-nums text-foreground">{money(st?.leg1?.value)}</span>、
-            现金 <span className="font-mono tabular-nums text-foreground">{money(st?.cash)}</span>、
-            国债 <span className="font-mono tabular-nums text-foreground">{money(st?.defensive?.value)}</span>
-            这三项只能当占位读数，不能当仓位读数。
-          </p>
-          <p className="mt-1.5 text-[10px] leading-[1.6] text-muted">
-            判据：限价 = 信号日收盘 × {(entry?.cap_pct ?? 3).toFixed(0)}%（{entry?.mode ?? 'next_open_limit'}），
-            当日开盘价 ≤ 限价即成交、按开盘价记。12-04 的 12 条腿要用 12-03 收盘价去比 12-04 开盘价 ——
-            页面没有这两个数，所以页面不替你判。
-          </p>
-        </div>
-
-        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <Label>怎么解（三步，缺一步就还会再锁）</Label>
-          <ol className="mt-1.5 list-inside list-decimal space-y-1 text-[11px] leading-[1.65] text-secondary">
-            <li>按上面的判据逐腿判成交，得到 symbol / shares / price。</li>
-            <li>回写 <code className="text-[10px]">state.leg1.positions</code>，删掉 <code className="text-[10px]">meta.pending_fills</code> —— 格位立刻释放。</li>
-            <li>未成交的腿把对应意向置 <code className="text-[10px]">invalidated</code>：意向还是 <code className="text-[10px]">open</code> 的话，
-              该行业会一直显示「已挂单未成交」，直到 60 日自然过期。</li>
-          </ol>
-          <div className="mt-2 text-[10px] leading-4 text-muted">
-            写账走 <code className="text-[10px]">analysis/etf_watch_account.py</code>；页面不提供回写按钮。
-          </div>
-        </div>
-      </div>
-    </Panel>
-  )
-}
-
-// ---------- 市场门 + 五档 EV 梯 ----------
-/**
- * EV 梯：把「哪个市场状态适合低位买」排成一根根偏离 0 的条。
- * 沿着 0 轴看长短，比读五行「+252.9 / +147.0 / …」快得多；当前状态只加粗，
- * 不上色块——上色块会让「今天的档」看起来像「最好的档」（这一次恰好重合，下一次不会）。
- */
+// ---------- 市场状态门（参考） ----------
 function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: string | null }) {
   const rows = useMemo(
     () => [...states].sort((a, b) => (b.ev_bp ?? -1e9) - (a.ev_bp ?? -1e9)),
@@ -555,14 +354,12 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
   const span = hi - lo || 1
   const zero = (-lo / span) * 100
   const pos = (v: number) => ((v - lo) / span) * 100
-
   return (
     <div>
       <div className="flex items-baseline justify-between text-[10px] leading-4 text-muted">
         <span>五档 regime · 低位买 20 日 EV</span>
         <span>0 线左侧为负</span>
       </div>
-      {/* 列宽固定：状态名 / 条 / EV / p_neg / 胜率。窄屏藏掉后两列，条自己让位。 */}
       <div className="mt-1.5 grid grid-cols-[76px_minmax(0,1fr)_62px] items-baseline gap-x-2 border-b border-border/60 pb-1 text-[10px] leading-4 text-muted sm:grid-cols-[92px_minmax(0,1fr)_68px_56px_48px]">
         <span>状态</span>
         <span>条长 = |EV|</span>
@@ -616,14 +413,12 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
   )
 }
 
-function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg?: EtfIntradayPrereg }) {
+function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
   if (!g || !g.state) return null
   const tone = g.verdict === '空仓' ? 'danger' : g.verdict === '降仓观察' ? 'warn' : 'accent'
   const gap = g.hs300 != null && g.ma60 != null ? (g.hs300 / g.ma60 - 1) * 100 : null
-  const fwd = g.forward
-
   return (
-    <Panel title="市场状态门" hint={`asof ${g.asof ?? '--'} · 五档 regime`}>
+    <Panel title="市场状态门（参考）" hint={`asof ${g.asof ?? '--'} · 五档 regime · 基础信号的环境条件`}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:gap-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -632,8 +427,6 @@ function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg
             <Badge tone={tone}>{g.verdict}</Badge>
             {g.f3_active && <Badge tone="warn">F3 拦截中</Badge>}
           </div>
-
-          {/* 三个读数各占一列：指标名在上、数字在下，和下方五档的列宽无关，读起来是一块仪表 */}
           <div className="mt-3 grid grid-cols-3 gap-x-3">
             <div className="min-w-0 border-t border-border/60 pt-2">
               <div className="truncate text-[10px] leading-4 text-muted">沪深300</div>
@@ -664,7 +457,6 @@ function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg
               </div>
             </div>
           </div>
-
           <p className="mt-3 max-w-[46ch] text-[11px] leading-[1.7] text-secondary">
             {g.reason}。
             {g.ev?.ev_bp != null && (
@@ -677,31 +469,10 @@ function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg
               </>
             )}
           </p>
-
-          {/* 两条验证线放在读数下面并排：都在回答「这个结论靠不靠得住」，不是「今天买不买」。
-              前一条管市场门（五档 regime），后一条管仓位配置（20 日 vs 3+3）。 */}
-          {(fwd || prereg) && (
-            <div className="mt-3 space-y-1 border-t border-border/60 pt-2 text-[10px] leading-4 text-muted">
-              {fwd && (
-                <div title={fwd.read_policy}>
-                  <span className="text-secondary">前瞻影子账</span>
-                  {' '}· {fwd.status === 'COLLECTING' ? '采集中' : fwd.status === 'DECIDED' ? '已裁决' : '异常'}
-                  {' '}· 目标组 {fwd.target.progress} 月 · 对照组 {fwd.control.progress} 月
-                </div>
-              )}
-              {prereg && (
-                <div>
-                  <span className="text-secondary">前向预注册</span>
-                  {' '}· 全 20 日 vs 3+3 · {prereg.forward?.status === 'DECIDED' ? '已裁决' : '采集中'}
-                  {' '}· <span className="font-mono tabular-nums">{prereg.forward?.progress ?? prereg.forward_progress ?? '--'}</span> 簇
-                  {' '}· 最早 {prereg.forward?.evaluation_after ?? prereg.evaluation_after}
-                  {' '}<a href="#rules" className="text-accent hover:underline">对照表 →</a>
-                </div>
-              )}
-            </div>
-          )}
+          <p className="mt-2 text-[10px] leading-4 text-muted">
+            市场门是基础信号 R3 的来源（上行·低波拦截），不是行业五态；五态在候选行上另算。
+          </p>
         </div>
-
         <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
           <EvLadder states={g.states} current={g.state} />
         </div>
@@ -710,238 +481,169 @@ function MarketGate({ g, prereg }: { g: EtfMarketGate | null | undefined; prereg
   )
 }
 
-// ---------- 持有期时钟 ----------
-function HoldClock({ held, hold }: { held: number; hold: number }) {
-  const done = Math.max(0, Math.min(held, hold))
-  const left = Math.max(0, hold - done)
-  const urgent = left <= 3
-  const segmented = hold <= 30
+// ---------- 视图 1：信号 ----------
+function TodayView({ d, holdings, vol, onPreview }: {
+  d: EtfIntradayPayload
+  holdings: Record<string, { codes: string[]; names: string[] }> | undefined
+  vol?: EtfIvVol
+  onPreview: (symbol: string, name?: string) => void
+}) {
+  const t = d.today
+  const rows = t.rows
+  const actionable = useMemo(
+    () => rows.filter(isActionable).sort((a, b) => verdictRank(a) - verdictRank(b) || a.dd - b.dd),
+    [rows],
+  )
+  const downgraded = useMemo(
+    () => rows.filter(r => r.base_verdict && r.base_verdict !== r.verdict && r.base_verdict !== '观察'),
+    [rows],
+  )
+  const ruleOf = useMemo(() => new Map(t.rules.map(r => [r.quad, r])), [t.rules])
+  const freshDays = t.fresh_days ?? d.strategy_meta?.fresh_days ?? 30
+  const res = t.resolution_counts ?? {}
+
   return (
-    <div className="mt-2">
-      <div className="flex items-baseline justify-between gap-2 text-[10px] leading-4">
-        <span className="text-muted">
-          已持有 <span className="font-mono tabular-nums text-secondary">{held}</span>
-          <span className="text-muted/70"> / {hold}</span> 个交易日
-        </span>
-        <span className={cn('font-mono tabular-nums', urgent ? 'text-accent' : 'text-muted')}>
-          {left > 0 ? `剩 ${left} 日到期` : '今日收盘到期'}
-        </span>
-      </div>
-      {segmented ? (
-        <div className="mt-1.5 flex gap-[2px]">
-          {Array.from({ length: hold }, (_, i) => (
-            <span
-              key={i}
-              className={cn('h-[5px] flex-1 rounded-[1px]', i < done ? (urgent ? 'bg-accent' : 'bg-secondary') : 'bg-border')}
+    <div className="space-y-6">
+      <StatStrip
+        divider
+        items={[
+          { label: '五态确认候选', value: actionable.length, tone: 'accent', sub: `核心 ${t.counts['核心'] ?? 0} · 卫星 ${t.counts['卫星'] ?? 0}` },
+          { label: '五态降级', value: res.downgraded ?? 0, tone: (res.downgraded ?? 0) > 0 ? 'warn' : undefined, sub: '基础核心/卫星 → 观察' },
+          { label: '全行业 A/B/C', value: `${res.A ?? 0}/${res.B ?? 0}/${res.C ?? 0}`, sub: `新鲜 = 进入状态 ≤${freshDays} 交易日` },
+          { label: '今日数据', value: t.asof ?? '--', sub: `5min 样本 ${d.data_date}` },
+        ]}
+      />
+
+      <Callout tone="warn" icon={AlertTriangle}>
+        <b>五态只降级、不升级。</b>行业五态的增量不在「底部形成」这类滞后标签，而在<b className="text-foreground">状态新鲜度</b>：
+        候选信号落在「底部形成/下行 + 进入状态 ≤{freshDays} 交易日」时历史为正，状态陈旧后转弱。
+        事件层按状态切分后样本很薄（段首事件 40 个），每一格都把 n / 月度 / 行业数标出来；不足 30 个独立月的格只当方向，不当规则。
+      </Callout>
+
+      <MarketGate g={d.market_gate} />
+
+      <SectionHeading
+        no="01"
+        title="五态确认候选"
+        right={`${actionable.length} 个 · 核心 ${t.counts['核心'] ?? 0} · 卫星 ${t.counts['卫星'] ?? 0} · 五态降级 ${res.downgraded ?? 0}`}
+        lead="一卡一行业：判定 → 五态与新鲜度 → 位置深度 → 波动/容量 → 同格证据 → 买点标的。仓位与下单不在本页。"
+      />
+      {actionable.length === 0 ? (
+        <div className="border-t border-border pt-4 text-[12px] leading-[1.7] text-secondary">
+          今天没有通过五态确认的候选 —— 这是常态。被五态降级的行业见下一节，其余未达标的行业见「全行业阶梯」。
+        </div>
+      ) : (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {actionable.map(r => (
+            <CandidateCard
+              key={r.industry}
+              row={r}
+              rule={ruleOf.get(r.quad)}
+              holdings={r.carrier ? holdings?.[r.carrier] : undefined}
+              onPreview={onPreview}
             />
           ))}
         </div>
-      ) : (
-        <div className="mt-1.5 h-[5px] overflow-hidden rounded-[1px] bg-border">
-          <div className={cn('h-full', urgent ? 'bg-accent' : 'bg-secondary')} style={{ width: `${(done / hold) * 100}%` }} />
-        </div>
       )}
-    </div>
-  )
-}
 
-// ---------- 候选卡 ----------
-function Metric({ k, v, tone }: { k: string; v: React.ReactNode; tone?: 'accent' | 'muted' }) {
-  return (
-    <div className="min-w-0 border-t border-border/60 pt-2">
-      <div className="truncate text-[10px] leading-4 text-muted">{k}</div>
-      <div className={cn(
-        'mt-1 truncate font-mono text-[13px] font-semibold leading-none tabular-nums',
-        tone === 'accent' ? 'text-accent' : tone === 'muted' ? 'text-muted' : 'text-foreground',
-      )}>
-        {v}
-      </div>
-    </div>
-  )
-}
-
-/**
- * 一张卡 = 一个今天可以被判断的行业。
- *
- * 卡内信息位固定（判定 → 行业/载体 → 深度 → 三个读数 → 动作），跨卡可比：
- * 六张卡并排时，同一个数字永远在同一行，扫描成本才降得下来。
- * 主张（意向）不再单开一张表 —— 它就是同一行业的另一个事实，放在动作行下面一行。
- */
-function CandidateCard({
-  row, rule, order, position, intent, skipWhy, onPreview, holdings,
-}: {
-  row: EtfIntradayTodayRow
-  rule?: EtfIntradayLayerRule
-  order?: EtfStrategyOrder
-  position?: EtfStrategyPosition
-  intent?: EtfIntentRow
-  /** 引擎给的「今天为什么没下单」；缺省时退回候选自身的理由。 */
-  skipWhy?: string
-  holdings?: { codes: string[]; names: string[] }
-  onPreview: (symbol: string, name?: string) => void
-}) {
-  const [openHoldings, setOpenHoldings] = useState(false)
-  const threshold = thresholdOf(rule)
-  const passed = threshold != null && Math.abs(row.dd) >= threshold
-  const margin = threshold == null ? null : Math.abs(row.dd) - threshold
-  const hold = Number.parseInt(row.hold, 10)
-  const tone = row.verdict === '核心' ? 'accent' : undefined
-
-  return (
-    <article className="flex flex-col overflow-hidden rounded-card border border-border bg-surface/70 transition-colors hover:border-foreground/20">
-      <div className="px-3 pt-3">
-        <div className="flex items-center gap-1.5">
-          <Badge tone={tone} variant="dot">{row.verdict}</Badge>
-          <span className="truncate text-[10px] leading-4 text-muted">{row.quad}</span>
-        </div>
-        <div className="mt-1.5 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="flex items-baseline gap-2 text-[14px] font-semibold leading-5 text-foreground">
-              {row.industry}
-              <span className="text-[10px] font-normal leading-4 text-muted">期望持有 {row.hold}</span>
-            </h3>
-            <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-[11px]">
-              {row.carrier_name && (
-                <button
-                  type="button"
-                  onClick={() => onPreview(row.carrier!, row.carrier_name ?? undefined)}
-                  className="truncate text-left text-secondary transition-colors hover:text-accent hover:underline"
-                  title="打开个券详情"
-                >
-                  {row.carrier_name}
-                </button>
-              )}
-              <span className="shrink-0 font-mono text-[10px] text-muted">{row.carrier ?? '--'}</span>
-            </div>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="font-mono text-[18px] font-semibold leading-5 tabular-nums text-foreground">
-              {row.dd.toFixed(1)}%
-            </div>
-            <div className="text-[10px] leading-4 text-muted">位置深度</div>
-          </div>
-        </div>
-
-        <div className="mt-2.5">
-          <DepthBar
-            dd={row.dd}
-            threshold={threshold}
-            passed={passed}
-            label={`${row.industry} 位置深度 ${row.dd.toFixed(1)}%，门槛 ${threshold == null ? '不适用' : `−${threshold}%`}`}
+      {downgraded.length > 0 && (
+        <>
+          <SectionHeading
+            no="02"
+            title="被五态降级"
+            right={`${downgraded.length} 个 · 基础核心/卫星 → 观察`}
+            lead="这些行业通过了原先的位置/波动/市场门，但行业指数五态显示状态陈旧或处于顶部形成/上行。保留在页面上是为了看见「策略为什么没选它」。"
           />
-          <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[10px] leading-4">
-            <span className="text-muted">0</span>
-            <span className={cn('tabular-nums', passed ? 'text-accent' : 'text-muted')}>
-              {threshold == null
-                ? '该象限不做'
-                : `门槛 −${threshold}% · ${passed ? `富余 ${margin!.toFixed(1)}pp` : `差 ${Math.abs(margin!).toFixed(1)}pp`}`}
-            </span>
-            <span className="text-muted">−{DD_MAX}%</span>
-          </div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-3 gap-x-3">
-          <Metric k="波动分位" v={row.vol_pct == null ? '--' : `${row.vol_pct}%`} />
-          <Metric k="20 日均额" v={`${row.amt_yi.toFixed(1)} 亿`} />
-          <Metric k="现价" v={row.close == null ? '--' : row.close.toFixed(3)} />
-        </div>
-      </div>
-
-      <div className="mt-3 flex flex-1 flex-col justify-end border-t border-border/60 px-3 py-2.5">
-        {order ? (
-          <div className="space-y-1">
-            {order.legs.map(l => (
-              <div key={l.symbol} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px]">
-                <span className="text-muted">限价</span>
-                <span className="font-mono text-[13px] font-semibold tabular-nums text-accent">{l.limit.toFixed(3)}</span>
-                <span className="font-mono tabular-nums text-secondary">× {l.shares.toLocaleString('zh-CN')}</span>
-                <span className="text-muted">股</span>
-                <span className="truncate text-[10px] text-muted">{l.name}</span>
+          <div className="mt-3 space-y-2">
+            {downgraded.map(r => (
+              <div key={r.industry} className="rounded-card border border-border bg-surface/70 px-3 py-2.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-[13px] font-semibold leading-5 text-foreground">{r.industry}</span>
+                  <Badge tone={STATE_TONE[r.lifecycle?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
+                  <Badge tone={RES_TONE[r.resolution ?? '']}>{r.resolution_label ?? r.resolution ?? '降级'}</Badge>
+                  <span className="font-mono text-[10px] tabular-nums text-muted">
+                    原判定 {r.base_verdict} · 位置 {r.dd.toFixed(1)}% · 进入第 {r.lifecycle?.age_days ?? '--'} 日
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-[1.6] text-secondary">{r.resolution_reason ?? r.reason}</p>
+                <div className="mt-1.5"><EvidenceText cand={r.state_evidence} event={r.state_event_evidence} /></div>
+                <div className="mt-2 border-t border-border/60 pt-2">
+                  <div className="text-[10px] leading-4 text-muted">买点标的（若日后满足五态）</div>
+                  <div className="mt-1"><TargetList targets={r.targets} onPreview={onPreview} /></div>
+                </div>
               </div>
             ))}
-            <div className="text-[10px] leading-4 text-muted">次日开盘挂，未成交即放弃</div>
           </div>
-        ) : position ? (
-          <HoldClock held={position.held ?? 0} hold={Number.isFinite(hold) ? hold : 20} />
-        ) : (
-          <div className="flex items-start gap-1.5 text-[11px] leading-[1.5] text-muted">
-            <span aria-hidden className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-muted/60" />
-            <span className="line-clamp-2">{skipWhy ?? row.reason}</span>
-          </div>
-        )}
-
-        <div className="mt-2 flex items-end justify-between gap-2">
-          <div className="min-w-0 text-[10px] leading-4 text-muted">
-            {intent ? (
-              <>
-                主张 · {intent.state === 'open' ? '未入场' : intent.state === 'filled' ? '已成交' : '已结案'}
-                <span className="mx-1 text-border">·</span>
-                已挂 {intent.seen_days} 日
-                <span className="mx-1 text-border">·</span>
-                确认 {intent.scan_count}/{intent.seen_days}
-                {intent.seen_days - intent.scan_count > 0 && (
-                  <span className="ml-1 text-warning">漏 {intent.seen_days - intent.scan_count}</span>
-                )}
-              </>
-            ) : (
-              <span className="text-muted/70">无主张记录</span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setOpenHoldings(o => !o)}
-            className={cn(
-              'shrink-0 rounded-chip border px-1.5 py-[1px] text-[10px] leading-4 transition-colors',
-              openHoldings ? 'border-accent/40 text-accent' : 'border-border text-muted hover:text-foreground',
-            )}
-            title="前十大重仓股"
-          >
-            重仓 {openHoldings ? '▴' : '▾'}
-          </button>
-        </div>
-      </div>
-
-      {openHoldings && (
-        <div className="border-t border-border/60 bg-elevated/30 px-3 py-2">
-          {holdings && holdings.codes.length > 0 ? (
-            <>
-              <div className="text-[10px] leading-4 text-muted">前十大重仓 · 天天基金（无权重，按占比降序）</div>
-              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-                {holdings.codes.map((c, i) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => onPreview(c, holdings.names[i])}
-                    className="text-left text-[11px] text-secondary transition-colors hover:text-accent"
-                  >
-                    {holdings.names[i]}
-                    <span className="ml-1 font-mono text-[10px] text-muted">{c}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="text-[11px] text-muted">没有持仓数据（新基金建仓期，或前十大重仓尚未抓取）。</div>
-          )}
-        </div>
+        </>
       )}
-    </article>
+
+      <SectionHeading
+        no={downgraded.length > 0 ? '03' : '02'}
+        title="全行业阶梯"
+        right={`${rows.length} 个行业 · 按位置深度排 · 竖线 = 该象限的门槛`}
+        lead="五态状态与年龄直接写在行里：状态新鲜（≤30 日）标蓝、陈旧标琥珀；判定只看位置够不够、五态是否确认。"
+      />
+      <Panel className="mt-3" flush>
+        <ol className="xl:columns-2 xl:gap-x-6">
+          {rows.slice().sort((a, b) => a.dd - b.dd).map(r => {
+            const rule = ruleOf.get(r.quad)
+            const th = thresholdOf(rule)
+            const hit = th != null && Math.abs(r.dd) >= th
+            const margin = th == null ? null : Math.abs(r.dd) - th
+            const active = isActionable(r)
+            const lc = r.lifecycle
+            return (
+              <li
+                key={r.industry}
+                className="flex items-center gap-2.5 break-inside-avoid border-b border-border/50 px-3 py-[5px] transition-colors hover:bg-elevated/40"
+                title={`${r.quad} · ${r.reason}`}
+              >
+                <span className={cn('w-12 shrink-0 truncate text-[11px]', active ? 'text-foreground' : 'text-muted')}>
+                  {r.industry}
+                </span>
+                <span className="flex w-20 shrink-0 items-center gap-1">
+                  <Badge tone={STATE_TONE[lc?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
+                  {lc?.age_days != null && (
+                    <span className={cn('font-mono text-[10px] tabular-nums', lc.fresh ? 'text-accent' : 'text-warning')}>
+                      {lc.age_days}d
+                    </span>
+                  )}
+                </span>
+                <DepthBar dd={r.dd} threshold={th} passed={hit} size="sm" className="min-w-0 flex-1" />
+                <span className={cn('w-11 shrink-0 text-right font-mono text-[11px] tabular-nums', active ? 'text-foreground' : 'text-muted')}>
+                  {r.dd.toFixed(1)}%
+                </span>
+                <span className={cn(
+                  'w-[46px] shrink-0 text-right font-mono text-[10px] tabular-nums',
+                  hit ? 'text-accent' : 'text-muted/70',
+                )}>
+                  {margin == null ? '—' : `${margin >= 0 ? '+' : '−'}${Math.abs(margin).toFixed(1)}`}
+                </span>
+                <span className="w-[62px] shrink-0">
+                  <Badge tone={VERDICT_DOT[r.verdict] === 'neutral' ? undefined : VERDICT_DOT[r.verdict]} variant="dot">
+                    {r.verdict}
+                  </Badge>
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+        <div className="border-t border-border px-3 py-2 text-[10px] leading-4 text-muted">
+          竖线 = 该象限的门槛；右侧 +/− 是超出或不足门槛的点数（pp）。门槛按象限分：核心 ≤ −30%、卫星 ≤ −35%（且 &gt; −50%）、观察 ≤ −45%；趋势↓·周期大不做。
+          这些是临时阈值，不是独立样本验证出来的。五态列：<span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧。
+        </div>
+      </Panel>
+
+      {vol && <VolPanel v={vol} />}
+    </div>
   )
 }
 
-// ---------- 视图 1：今天 ----------
-/**
- * 波动定价：ATM 隐含波动率的历史分位，以及它相对 20 日跟踪波动的比价。
- *
- * 两列必须并排：它们回答的是两个不同的问题，而且**经常互相打架**。
- * 分位高只说明「IV 相对它自己的历史贵」，不代表盖得住眼前的波动；
- * 2026-12 就是个例子——500/科创的分位 84~88%，但 IV÷RV 只有 0.68~0.72。
- * 只说半句会让人以为「该卖了」。
- */
-function VolPanel({ v }: { v?: EtfIvVol }) {
+// ---------- 波动定价（参考读数） ----------
+function VolPanel({ v }: { v: EtfIvVol }) {
   if (!v || !v.rows?.length) return null
   return (
-    <Panel title="波动定价" hint={`asof ${v.as_of} · ATM 隐含波动率 vs 20 日跟踪波动`}>
+    <Panel title="波动定价（参考读数，非策略信号）" hint={`asof ${v.as_of} · ATM 隐含波动率 vs 20 日跟踪波动`}>
       <div className="space-y-1.5">
         <div className="flex items-center gap-2.5 px-1 pb-1 text-[10px] leading-none text-muted">
           <span className="w-[104px] shrink-0">标的</span>
@@ -952,9 +654,9 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
           <span className="w-10 shrink-0" />
         </div>
         {v.rows.map(r => {
-          const pct = Math.max(0, Math.min(1, r.iv_pct))
-          const tone = pct >= 0.66 ? 'warn' : pct <= 0.34 ? 'accent' : undefined
-          const word = pct >= 0.66 ? '高位' : pct <= 0.34 ? '低位' : '中位'
+          const p = Math.max(0, Math.min(1, r.iv_pct))
+          const tone = p >= 0.66 ? 'warn' : p <= 0.34 ? 'accent' : undefined
+          const word = p >= 0.66 ? '高位' : p <= 0.34 ? '低位' : '中位'
           const cheap = r.ratio != null && r.ratio < 1
           return (
             <div key={r.underlying} className="flex flex-wrap items-center gap-2.5 px-1 py-[3px]">
@@ -964,15 +666,15 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
               <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-foreground">
                 {(r.atm_iv * 100).toFixed(1)}%
               </span>
-              <span className="flex w-20 shrink-0 items-center gap-1.5" title={`${(pct * 100).toFixed(0)}% · ${r.n_hist} 个历史快照`}>
+              <span className="flex w-20 shrink-0 items-center gap-1.5" title={`${(p * 100).toFixed(0)}% · ${r.n_hist} 个历史快照`}>
                 <span className="relative h-1.5 w-11 shrink-0 overflow-hidden rounded-[1px] bg-muted/25">
                   <span
                     className={cn('absolute inset-y-0 left-0',
-                      pct >= 0.66 ? 'bg-warning/70' : pct <= 0.34 ? 'bg-accent/70' : 'bg-secondary')}
-                    style={{ width: `${pct * 100}%` }}
+                      p >= 0.66 ? 'bg-warning/70' : p <= 0.34 ? 'bg-accent/70' : 'bg-secondary')}
+                    style={{ width: `${p * 100}%` }}
                   />
                 </span>
-                <span className="font-mono text-[10px] tabular-nums text-muted">{(pct * 100).toFixed(0)}</span>
+                <span className="font-mono text-[10px] tabular-nums text-muted">{(p * 100).toFixed(0)}</span>
               </span>
               <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-secondary">
                 {r.rv20 != null ? `${(r.rv20 * 100).toFixed(1)}%` : '--'}
@@ -984,16 +686,6 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
               <span className="w-10 shrink-0">
                 <Badge tone={tone} variant="dot">{word}</Badge>
               </span>
-              <span className="w-full pl-[104px] text-[10px] leading-snug text-muted">
-                {r.path
-                  ? `同位置 n=${r.path.n} · 之后 IV÷RV 中位 ${r.path.fwd_ratio_med.toFixed(2)}`
-                    + ` · 当时 IV 赢 ${Math.round(r.path.iv_wins * 100)}%`
-                    + (r.path.episodes.length ? ` · ${r.path.episodes.slice(-3).join(' / ')}` : '')
-                  : r.proxy
-                    ? `自身快照不足 · 同类高波池化 n=${r.proxy.n}：之后 RV 降到 ${r.proxy.rv_ratio_med.toFixed(2)} 倍`
-                      + ` · ${Math.round(r.proxy.fell * 100)}% 回落`
-                    : '同位置样本不足，池化样本也不够 —— 不给结论'}
-              </span>
             </div>
           )
         })}
@@ -1001,657 +693,201 @@ function VolPanel({ v }: { v?: EtfIvVol }) {
       <div className="mt-2 border-t border-border pt-2 text-[10px] leading-[1.6] text-muted">
         {v.hist_note}　<b className="text-secondary">分位</b>答「相对自己的历史贵不贵」，
         <b className="text-secondary">IV÷RV</b>答「期权盖不盖得住眼前的真实波动」，两者会打架，不要合并读。
-        {v.state_ref && (
-          <>
-            {' '}同类高波状态下市场普遍只给 <b className="text-secondary">IV÷RV {v.state_ref.median.toFixed(2)}</b>
-            （{v.state_ref.p25.toFixed(2)}~{v.state_ref.p75.toFixed(2)}，n={v.state_ref.n}）——
-            高波时 IV 低于 RV 是常态，不是错价。
-          </>
-        )}
         这一栏是读数不是信号：三个结构（裸卖/铁鹰/买宽跨）的回测期望都在 ±0 附近。
       </div>
     </Panel>
   )
 }
 
-function TodayView({ d, acct, prereg, vol, holdings, onPreview }: {
-  d: EtfIntradayPayload
-  acct?: EtfWatchAccount
-  prereg?: EtfIntradayPrereg
-  vol?: EtfIvVol
-  holdings: Record<string, { codes: string[]; names: string[] }> | undefined
-  onPreview: (symbol: string, name?: string) => void
-}) {
-  const t = d.today
-  const plan = d.strategy
-  const bud = plan?.budget
-  const pending = acct?.meta?.pending_fills
-
-  const actionable = useMemo(
-    () => t.rows.filter(isActionable).sort((a, b) => verdictRank(a) - verdictRank(b) || a.dd - b.dd),
-    [t.rows],
-  )
-  const ruleOf = useMemo(() => new Map(t.rules.map(r => [r.quad, r])), [t.rules])
-  const posByInd = useMemo(() => new Map((plan?.positions ?? []).map(p => [p.industry, p])), [plan])
-  const orderByInd = useMemo(() => new Map((plan?.orders ?? []).map(o => [o.industry, o])), [plan])
-  const intentByInd = useMemo(() => {
-    const m = new Map<string, EtfIntentRow>()
-    for (const r of d.intents.rows) {
-      const prev = m.get(r.industry)
-      // 同一行业可能有多条历史主张：优先用还活着的，其次用最新的
-      if (!prev || (prev.state !== 'open' && prev.state !== 'filled')) m.set(r.industry, r)
-    }
-    return m
-  }, [d.intents.rows])
-  const strayIntents = useMemo(
-    () => d.intents.rows.filter(r => !actionable.some(a => a.industry === r.industry)),
-    [d.intents.rows, actionable],
-  )
-  const skipOf = useMemo(() => new Map((plan?.skipped ?? []).map(s => [s.industry, s.why])), [plan])
-
+// ---------- 视图 2：规则与证据 ----------
+function EvidenceTable({ rows, showPeriod = false }: { rows: EtfIntradayEvidence[]; showPeriod?: boolean }) {
+  if (!rows?.length) return <div className="py-4 text-[11px] text-muted">研究快照没有这一格的数据。</div>
   return (
-    <div className="space-y-6">
-      <DecisionBar d={d} acct={acct} />
-      <PerfBand perf={plan?.account_perf} />
-      <LedgerBand acct={acct} />
-
-      {bud?.frozen && !pending && (
-        <Callout tone="warn" icon={AlertTriangle} className="max-w-[100ch]">
-          <b>冻结只锁仓位，不锁判断。</b>
-          候选照常扫描、主张照常建档，只是不开新格 —— 今天下面的卡片仍然要读，明天解冻后它们就是第一批可执行的对象。
-        </Callout>
-      )}
-
-      <MarketGate g={d.market_gate} prereg={prereg} />
-
-      <VolPanel v={vol} />
-
-      <SectionHeading
-        no="01"
-        title="今日候选"
-        right={`${actionable.length} 个 · 核心 ${t.counts['核心'] ?? 0} · 卫星 ${t.counts['卫星'] ?? 0} · 按档位 → 位置排`}
-      />
-
-      {actionable.length === 0 ? (
-        <div className="border-t border-border pt-4 text-[12px] leading-[1.7] text-secondary">
-          今天没有达标的行业 —— 这是常态，不是异常。
-          <span className="ml-2 text-[11px] text-muted">
-            位置不够 {t.counts['位置不够'] ?? 0} · 禁入 {t.counts['禁入'] ?? 0} · 容量不够 {t.counts['容量不够'] ?? 0}
-          </span>
-        </div>
-      ) : (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {actionable.map(r => (
-            <CandidateCard
-              key={r.industry}
-              row={r}
-              rule={ruleOf.get(r.quad)}
-              order={orderByInd.get(r.industry)}
-              position={posByInd.get(r.industry)}
-              intent={intentByInd.get(r.industry)}
-              skipWhy={skipOf.get(r.industry)}
-              holdings={r.carrier ? holdings?.[r.carrier] : undefined}
-              onPreview={onPreview}
-            />
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr className="border-b border-border text-[10px] text-muted">
+            <th className="px-2 py-1.5 text-left font-medium">状态</th>
+            <th className="px-2 py-1.5 text-left font-medium">年龄</th>
+            {showPeriod && <th className="px-2 py-1.5 text-left font-medium">时期</th>}
+            <th className="px-2 py-1.5 text-right font-medium">n</th>
+            <th className="px-2 py-1.5 text-right font-medium">行业</th>
+            <th className="px-2 py-1.5 text-right font-medium">月</th>
+            <th className="px-2 py-1.5 text-right font-medium">20 日均值 bp</th>
+            <th className="px-2 py-1.5 text-right font-medium">中位 bp</th>
+            <th className="px-2 py-1.5 text-right font-medium">胜率</th>
+            <th className="px-2 py-1.5 text-right font-medium">95% CI</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={`${r.istate}-${r.fresh}-${r.period ?? ''}-${i}`} className="border-b border-border/50 text-[11px]">
+              <td className="px-2 py-1.5 text-foreground">{STATE_LABEL[r.istate] ?? r.istate}</td>
+              <td className="px-2 py-1.5">
+                <Badge tone={r.fresh ? 'accent' : 'warn'} variant="dot">{r.fresh ? '新鲜' : '陈旧'}</Badge>
+              </td>
+              {showPeriod && <td className="px-2 py-1.5 text-muted">{r.period ?? '--'}</td>}
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.n}</td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.industries}</td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.months}</td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums"><Signed v={r.mean_bp} /></td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums"><Signed v={r.med_bp} /></td>
+              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{pct(r.win_pct, 0)}</td>
+              <td className="px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-muted">
+                [{bp(r.ci_lo)}, {bp(r.ci_hi)}]
+              </td>
+            </tr>
           ))}
-        </div>
-      )}
-
-      <SectionHeading
-        no="02"
-        title="全行业阶梯"
-        right={`${t.rows.length} 个行业 · 按位置深度排 · 竖线 = 该象限的门槛`}
-        lead="深度尺回答「离门槛还差几个点」。判定只看两件事：位置够不够、象限做不做 —— 其余理由写在悬浮提示里。"
-      />
-
-      <Panel className="mt-3" flush>
-        {/* 两列用多栏流（不是 grid）：深度是有序的，grid 会横着填，把「越往下越深」打断 */}
-        <ol className="xl:columns-2 xl:gap-x-6">
-          {t.rows
-            .slice()
-            .sort((a, b) => a.dd - b.dd)
-            .map(r => {
-              const rule = ruleOf.get(r.quad)
-              const th = thresholdOf(rule)
-              const hit = th != null && Math.abs(r.dd) >= th
-              const margin = th == null ? null : Math.abs(r.dd) - th
-              const active = isActionable(r)
-              return (
-                <li
-                  key={r.industry}
-                  className="flex items-center gap-2.5 break-inside-avoid border-b border-border/50 px-3 py-[5px] transition-colors hover:bg-elevated/40"
-                  title={`${r.quad} · ${r.reason}`}
-                >
-                  <span className={cn('w-12 shrink-0 truncate text-[11px]', active ? 'text-foreground' : 'text-muted')}>
-                    {r.industry}
-                  </span>
-                  <DepthBar dd={r.dd} threshold={th} passed={hit} size="sm" className="min-w-0 flex-1" />
-                  <span className={cn('w-11 shrink-0 text-right font-mono text-[11px] tabular-nums', active ? 'text-foreground' : 'text-muted')}>
-                    {r.dd.toFixed(1)}%
-                  </span>
-                  <span className={cn(
-                    'w-[54px] shrink-0 text-right font-mono text-[10px] tabular-nums',
-                    hit ? 'text-accent' : 'text-muted/70',
-                  )}>
-                    {margin == null ? '—' : `${margin >= 0 ? '+' : '−'}${Math.abs(margin).toFixed(1)}`}
-                  </span>
-                  <span className="w-16 shrink-0">
-                    <Badge tone={VERDICT_DOT[r.verdict] === 'neutral' ? undefined : VERDICT_DOT[r.verdict]} variant="dot">
-                      {r.verdict}
-                    </Badge>
-                  </span>
-                </li>
-              )
-            })}
-        </ol>
-        <div className="border-t border-border px-3 py-2 text-[10px] leading-4 text-muted">
-          竖线 = 该象限的门槛，右侧 +/− 是超出或不足门槛的点数（pp）。门槛按象限分：核心 ≤ −30%、卫星 ≤ −35%（且 &gt; −50%）、观察 ≤ −45%；趋势↓·周期大不做。
-          这些是临时阈值（F2 通过后 200 日中位反推），不是独立样本验证出来的。
-        </div>
-      </Panel>
-
-      {strayIntents.length > 0 && (
-        <>
-          <SectionHeading
-            no="03"
-            title="场外主张"
-            right={`${strayIntents.length} 条 · 不在今日候选里`}
-            lead="主张跨日累积：行业掉出候选、或已结案，但持有期还没走完的，仍然记在这里。"
-          />
-          <Panel className="mt-3" flush>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr>
-                    <Th align="left">行业</Th>
-                    <Th align="left">状态</Th>
-                    <Th>档</Th>
-                    <Th>已挂</Th>
-                    <Th>确认</Th>
-                    <Th>计划</Th>
-                    <Th>成交日</Th>
-                    <Th>浮盈</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {strayIntents.map(r => {
-                    const gap = r.seen_days - r.scan_count
-                    return (
-                      <tr key={r.id}>
-                        <Td align="left">{r.industry}</Td>
-                        <Td align="left">
-                          <Badge
-                            tone={r.state === 'open' || r.state === 'filled' ? 'accent' : r.state === 'closed' ? undefined : 'warn'}
-                            variant="dot"
-                          >
-                            {r.state === 'open' ? '未入场' : r.state === 'filled' ? '已成交' : r.state === 'closed' ? '已结案' : r.state === 'invalidated' ? '已失效' : '已过期'}
-                          </Badge>
-                          {r.paper_still_held && <Badge tone="warn" className="ml-1">超期未平</Badge>}
-                        </Td>
-                        <Td className="text-muted">{r.tier}</Td>
-                        <Td className="tabular-nums">{r.seen_days} 日</Td>
-                        <Td className="tabular-nums">
-                          {r.scan_count}
-                          {gap > 0 && <span className="ml-1 text-warning">(漏 {gap})</span>}
-                        </Td>
-                        <Td className="tabular-nums text-muted">{r.hold_days ? `${r.hold_days} 日` : '--'}</Td>
-                        <Td className="tabular-nums text-muted">{r.fill_date ?? '--'}</Td>
-                        <Td>{r.ret_pct == null ? <span className="text-muted">--</span> : <Signed v={r.ret_pct} />}</Td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-        </>
-      )}
-
-      {d.intents.orphans.length > 0 && (
-        <div className="border-t border-border pt-2 text-[11px] leading-[1.6] text-warning">
-          模拟盘有 ETF 持仓、但决策台没有对应主张：{d.intents.orphans.map(o => o.symbol).join('、')}
-          （人工下单或 auto_rules 建仓，未计入主张）。
-        </div>
-      )}
+        </tbody>
+      </table>
     </div>
   )
 }
 
-/** 小数 → 百分数（预注册基线一律以小数存：0.0739 = 7.39%）。 */
-function pct1(v: number | null | undefined, digits = 1) {
-  if (v == null || Number.isNaN(v)) return '--'
-  return `${(v * 100).toFixed(digits)}%`
-}
-
-/** OOS 干跑只作基线、不作证据 —— 这一行必须写清楚，否则它会被当成「3+3 输过」的证据。 */
-function oosLine(p: EtfIntradayPrereg): string | null {
-  const e = p.oos_dry_run?.early
-  const l = p.oos_dry_run?.late
-  const ea = e?.all20
-  const e3 = e?.['3+3']
-  const la = l?.all20
-  const l3 = l?.['3+3']
-  if (!ea || !e3 || !la || !l3) return null
-  const lateCost = (la.ann - l3.ann) * 100
-  return `OOS 干跑（按簇 ${p.oos_split_cluster ?? '--'} 切前后半）：早期 3+3 的回撤反而更深（${pct1(e3.mdd)} vs ${pct1(ea.mdd)}），`
-    + `晚期更好（${pct1(l3.mdd)} vs ${pct1(la.mdd)}）但年化代价 ${lateCost.toFixed(2)}pp 超预算 —— `
-    + '干跑只作基线，不作证据；证据是前向 ≥3 簇。'
-}
-
-// ---------- 视图 2：规则 ----------
-const LEVEL_TONE: Record<string, 'accent' | 'warn' | 'danger' | undefined> = {
-  已采纳: 'accent', 已验证: undefined, 待验证: 'warn', 禁止: 'danger',
-}
-
-function RulesView({ d, acct, prereg }: { d: EtfIntradayPayload; acct?: EtfWatchAccount; prereg?: EtfIntradayPrereg }) {
-  const plan = d.strategy
-  const res = d.research.strategy?.data
-  const bud = plan?.budget
-  const holdDays = plan?.rules?.hold_days ?? 20
-  const pending = acct?.meta?.pending_fills
-  const idle = plan?.idle
-  // 闲置资金的去处是 GC001：T 日卖出、T+1 回笼，账本上没有持仓，所以这里没有
-  // 「国债市值」，只有「今天有多少钱该出借、多少手」。实盘由条件单执行（14:50）。
-  const idleReady = (idle?.lots ?? 0) > 0
-  // 收益数字一律从预注册基线读：写死的那种「依据」会随重跑悄悄变成假话。
-  const base20 = prereg?.baseline?.all20
-  const base33 = prereg?.baseline?.['3+3']
-  const costBudget = prereg?.cost_budget_pct ?? 1.5
-
-  if (!plan && !res) {
-    return (
-      <div className="py-12 text-center text-[12px] text-muted">
-        还没有策略读数：重跑 <code className="text-[11px]">analysis/etf_intraday.py</code> 生成预算块，
-        <code className="text-[11px] ml-1">analysis/etf_strategy_research.py</code> 生成证据快照。
-      </div>
-    )
-  }
-
-  // 证据数字一律来自 res（研究快照），不在页面里写死 —— 写死的那种「依据」会随着
-  // 重跑悄悄变成假话。
-  const carrier = res?.carrier
-  const exit = res?.exit
-  const tsp = res?.t_spread
-  const rules: { rule: string; now: string; why: string; level: '已采纳' | '已验证' | '待验证' | '禁止' }[] = [
+function RulesView({ d }: { d: EtfIntradayPayload }) {
+  const research = d.research.lifecycle?.data
+  const freshDays = d.today.fresh_days ?? d.strategy_meta?.fresh_days ?? 30
+  const cards = [
     {
-      rule: '入场',
-      now: '候选段首日收盘确认 → 次日开盘挂限价 = 信号收盘 × 1.03；未成交就放弃',
-      why: '34 事件 / 14 月：开盘中位 +49bp，收盘 +1.5bp（t=2.47，in-sample）',
-      level: '已采纳',
+      name: '位置', now: '距一年高点回撤 35%–50%，按趋势 × 周期象限设门槛（核心 ≤−30%、卫星 ≤−35%、观察 ≤−45%）',
+      why: '位置梯度是排除高位的依据，不是独立 alpha；−50% 以下只剩 7 个样本（折算修正后）。',
     },
     {
-      rule: '仓位',
-      now: '权益 / 6 一格，最多 6 格，剩余做 GC001 逆回购（万 0.1/天）',
-      why: base20
-        ? `JB0 回放（按日盯市、含未平仓）年化 ${pct1(base20.ann)} / MDD ${pct1(base20.mdd)} / 最差 20 日 ${pct1(base20.worst20)}`
-          + `；档位仓位在 6 个候选时合计 240%，装不下`
-        : 'JB0 回放：收益读数以预注册基线为准（协议未落盘时读不到）；档位仓位在 6 个候选时合计 240%，装不下',
-      level: '已采纳',
+      name: '波动形态', now: '20 日波动的 500 日分位 > 66%',
+      why: '高波砸盘 20 日 EV +974bp、p10 −1.23%；低波阴跌 EV +198bp、p10 −6.67%（样本 20/14，仍小）。',
     },
     {
-      rule: '载体',
-      now: '同行业拆 2 只等权（20 日均额前 2，均需 ≥5,000 万；只有一只达标就不拆）',
-      why: carrier
-        ? `行业内 20 日收益 sd 中位 ${carrier.sd_med_bp.toFixed(0)}bp、极差 ${carrier.range_med_bp.toFixed(0)}bp；载体 IC 都在 ±0.04 内 ⇒ 降方差，不选 alpha`
-        : '行业内载体离散大、无可观测变量可预测 ⇒ 拆 2 只降方差',
-      level: '已验证',
+      name: '市场门', now: '市场状态 = 上行·低波时拦截（F3）；其余状态按五档 EV 参考',
+      why: '牛市里买「跌了 35% 的行业」是历史最差组合（−112.9bp，p_neg 99.1%）。',
     },
     {
-      rule: '出场',
-      now: '第 20 个交易日收盘卖出；不设价格止损、不摊平、不加杠杆',
-      why: exit
-        ? `20 日 EV ${exit.holding.find(x => x.days === 20)?.ev_bp ?? '--'}bp、p10 ${exit.holding.find(x => x.days === 20)?.p10_bp ?? '--'}bp；−3% 止损触发 47%、EV 砍到 +755bp；−8% 止损触发 18%、EV 不变`
-        : '价格止损在跳空面前无效；风险由 p10 定仓',
-      level: '已验证',
+      name: '容量', now: '行业 20 日均额 ≥5,000 万；同行业买点标的取 ETF 池成交额前 2，单只 ≥5,000 万',
+      why: '流动性不足时点差会吞掉信号；同行业拆 2 只是降方差，不是选 alpha。',
     },
     {
-      rule: '日内 T',
-      now: '不做；开仓只在 09:30–10:00，10:00 之后不追价',
-      why: tsp
-        ? `d 与当日收益 corr ${tsp.corr_day_ret}：上涨日 ${bp(tsp.up.mean_bp)}bp、下跌日 +${tsp.down.mean_bp}bp；毛 ${tsp.d_mean_bp}bp < 双边成本 ${tsp.round_trip_cost_bp}bp`
-        : '与当日方向强负相关，胜率是样本期方向的产物',
-      level: '禁止',
+      name: '行业五态', now: `行业代表指数因果五态（θ=25%）；状态新鲜 = 进入当前状态 ≤${freshDays} 个交易日`,
+      why: '五态只降级、不升级：基础候选只有落在「底部形成/下行 + 新鲜」才保留核心/卫星；其余改判观察。',
     },
     {
-      rule: '格位分配',
-      now: '格位不够时：位置深的先上，同深度按波动分位',
-      why: '14 个排序变量里 13 个月度 CI 含 0；唯一排除 0 的关注度变量过不了多重检验 ⇒ 只当分配规则，不当 alpha',
-      level: '待验证',
-    },
-    {
-      rule: '分仓',
-      now: '不做 3 核心 + 3 卫星；维持全 20 日',
-      why: base33 && base20
-        ? `3+3 年化 ${pct1(base33.ann)}（比全 20 日少 ${((base20.ann - base33.ann) * 100).toFixed(1)}pp）`
-          + `换回撤 ${pct1(base33.mdd)}（改善 ${((base33.mdd - base20.mdd) * 100).toFixed(1)}pp）；`
-          + `但账户层配置排序在去一簇/半样本下只有 42–62% 支持 ⇒ 不可识别，等前向 ${prereg?.required_clusters ?? 3} 簇`
-        : `3+3 的尾部优势在去一簇检验里 42–62%，接近随机 ⇒ 不切换，等前向 ${prereg?.required_clusters ?? 3} 簇`,
-      level: '待验证',
+      name: '输出边界', now: '只输出信号分辨率与买点标的（代码/名称/现价/成交额）',
+      why: '仓位与执行属于账户层，与行业 ETF 策略无关，不在本策略定义内。',
     },
   ]
-
   return (
     <div className="space-y-6">
-      <Callout tone="accent" icon={Clock}>
-        <b>只有一个策略：JB0。六格等权、固定 20 个交易日、剩余资金做 GC001 逆回购。</b>
-        它和账户（<code className="text-[11px]">data/etf_watch/account.json</code>）跑同一套规则；
-        页面的「档位」只表达期望持有期，仓位由「还剩几格」决定。
+      <Callout tone="accent" icon={AlertTriangle}>
+        <b>{d.strategy_meta?.name ?? '行业 ETF 策略'} · 信号与买点标的。</b>
+        本策略不回答「开几格、下多少股、挂什么价、剩余资金投国债还是逆回购」；那些属于账户/执行层，不是行业 ETF 策略的一部分。
         <span className="mt-1 block text-muted">
-          参数已冻结（2026-12-05）：账户层的配置排序在 8 个簇下去一簇/半样本只有 42–62% 支持，
-          <b className="text-foreground">不可识别</b> —— 继续切回测是在拟合噪声，所以规则不再调，只等预注册实验。
+          证据原则：五态不单独构成买点；状态值本身是滞后标签，增量来自「状态 × 新鲜度」的同格统计。
         </span>
       </Callout>
 
-      {plan?.error && (
-        <Callout tone="warn" icon={AlertTriangle}>
-          预算计划生成失败：{plan.error}。候选表仍然可读，但今天没有可执行的格位建议。
-        </Callout>
-      )}
-
-      {bud && (
-        <StatStrip
-          divider
-          items={[
-            { label: '账户权益', value: money(bud.equity), sub: `账户读数 ${plan?.identity?.account_asof ?? '--'}` },
-            { label: '一格', value: money(bud.slot_amount), tone: 'accent', sub: `权益 / ${bud.slots}` },
-            {
-              label: '已用 / 剩余格',
-              value: `${bud.used_slots} / ${bud.free_slots}`,
-              tone: bud.frozen && bud.free_slots === 0 ? 'warn' : undefined,
-              // 腿 1 用账户事实的市值（positions 求和），不用 `bud.leg1_value`：
-              // 后者是「格数 × 每格」，等于把零钱也算成持仓，6 格时直接等于权益。
-              sub: bud.frozen ?? `腿 1 市值 ${money(acct?.state?.leg1?.value ?? bud.leg1_value)}`,
-            },
-            {
-              label: '闲置资金 · GC001',
-              value: money(idle?.target ?? 0),
-              sub: pending
-                ? `待核销 ${pending.legs ?? '?'} 条腿 · 读数失真`
-                : idleReady
-                  ? `${(idle?.lots ?? 0).toLocaleString()} 手 · 万 ${idle?.fee_bp ?? 0.1}/天 · 14:50 条件单出借`
-                  : (idle?.target ?? 0) > 0
-                    ? `不足 ${money(idle?.min ?? 1000)} 一手，留在现金`
-                    : '满格，没有闲置资金',
-            },
-          ]}
-        />
-      )}
-
       <SectionHeading
         no="01"
-        title="位置门槛：按象限分三条线"
-        right="档位只决定期望持有期，不决定仓位"
-        lead="同样是跌，趋势向上的低波行业跌 30% 就能做，趋势向下的要跌 45%。门槛写在深度尺上，读卡时不用回来查表。"
+        title="策略定义：六件事，不多不少"
+        right="信号分辨率 × 买点标的"
+        lead="每一条都只描述信号或标的；没有任何仓位、金额、股数、限价或执行时点。"
       />
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {d.today.rules.map(r => {
-          const lo = r.dd_lo == null ? null : Math.abs(Math.round(r.dd_lo * 100))
-          const hi = r.dd_hi == null ? null : Math.abs(Math.round(r.dd_hi * 100))
-          const open = lo == null || hi == null
-          return (
-            <div key={r.quad} className="rounded-card border border-border bg-surface/70 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[11px] text-secondary">{r.quad}</span>
-                <Badge tone={BUCKET_TONE[r.bucket]}>{r.bucket}</Badge>
-              </div>
-              <div className="mt-2 font-mono text-[18px] font-semibold leading-none tabular-nums text-foreground">
-                {open ? '不做' : `−${hi}%`}
-              </div>
-              <div className="mt-1 text-[10px] leading-4 text-muted">
-                {open ? '样本不足，不构成规则' : lo === 100 ? '位置够深就买，不设下界' : `且需 > −${lo}%`}
-                <span className="mx-1 text-border">·</span>
-                期望持有 {r.hold}
-              </div>
-              <div className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.55] text-muted">{r.note}</div>
-            </div>
-          )
-        })}
-      </div>
-
-      <SectionHeading no="02" title="规则与证据等级" right="已采纳 = 账户在执行；禁止 = 不要加回来" />
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {rules.map(r => (
-          <div key={r.rule} className="flex flex-col rounded-card border border-border bg-surface/70 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[13px] font-semibold leading-5 text-foreground">{r.rule}</h3>
-              <Badge tone={LEVEL_TONE[r.level]}>{r.level}</Badge>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">{r.now}</p>
-            <p className="mt-auto border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-muted">{r.why}</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {cards.map(c => (
+          <div key={c.name} className="flex flex-col rounded-card border border-border bg-surface/70 p-3">
+            <h3 className="text-[13px] font-semibold leading-5 text-foreground">{c.name}</h3>
+            <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">{c.now}</p>
+            <p className="mt-auto border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-muted">{c.why}</p>
           </div>
         ))}
       </div>
 
       <SectionHeading
-        no="03"
-        title="前向预注册：全 20 日 vs 3 核心 + 3 卫星"
-        right={prereg ? `协议 ${prereg.protocol_sha256.slice(0, 8)} · 封签 ${prereg.registered_at}` : '协议未落盘'}
-        lead="这一节回答「这套配置该不该换」，不回答「今天做什么」。规则先写死、样本后进来，收集期不输出收益 —— 否则「边看边改口径」会让两年白等。"
+        no="02"
+        title="五态 × 新鲜度：生产候选口径"
+        right={research ? `研究快照 ${research.meta.built_at.slice(0, 10)} · n=${research.counts.candidate_rows}` : '研究快照未落盘'}
+        lead="收益 = 当时候选载体 best_symbol 复权 close，信号日次日收盘进场，持有 20 交易日，扣双边 6bp；按自然月簇 bootstrap 500 次。"
       />
-      <div className="mt-3">
-        <PreregPanel p={prereg} costBudget={costBudget} />
-      </div>
+      {!research ? (
+        <Callout tone="warn" icon={AlertTriangle}>
+          还没有行业五态研究快照：先跑 <code className="text-[11px]">backend/.venv/Scripts/python.exe analysis/_diag_etf_industry_lifecycle.py</code>。
+          页面不会用写死的数字替代它。
+        </Callout>
+      ) : (
+        <div className="mt-3 space-y-4">
+          <Panel title="候选层 · 20 日" hint="state × fresh 同格">
+            <EvidenceTable rows={research.candidate.fwd20 ?? []} />
+          </Panel>
+          <Panel title="段首事件 · 20 日" hint="同行业 60 交易日冷却">
+            <EvidenceTable rows={research.events.fwd20 ?? []} />
+          </Panel>
+          <Panel title="指数口径交叉检查 · 20 日" hint="行业指数自身 dd/vol 信号，样本更大但定义不同">
+            <EvidenceTable rows={research.index_signal.fwd20 ?? []} />
+          </Panel>
+        </div>
+      )}
 
-      <SectionHeading no="04" title="执行卡" right="开仓用早盘，不做日内 T" />
-      <Panel className="mt-3" flush>
-        <table className="w-full">
-          <thead>
-            <tr><Th align="left">时间</Th><Th align="left">动作</Th><Th align="left">判据</Th></tr>
-          </thead>
-          <tbody>
-            {[
-              ['前一晚', '按「今天」页的下单行设条件单：限价 = 信号收盘 ×1.03', '未成交则第二天放弃，不追'],
-              ['09:30–10:00', '成交窗口（占全天成交约 30%）', '流动性约为均匀时段的 3 倍，冲击最小'],
-              ['10:00 之后', '不再限价追；若已错过，等下一次事件', '价格偏移的时点优势不稳定'],
-              ['持有期内', '不操作：不补仓、不摊平、不设价格止损', '−8% 止损触发率 18%，EV 不变'],
-              [`第 ${holdDays} 个交易日`, '收盘卖出', '到期无条件了结，不因候选失效提前'],
-            ].map(([a, b, c]) => (
-              <tr key={a}>
-                <Td align="left" className="whitespace-nowrap font-mono tabular-nums">{a}</Td>
-                <Td align="left">{b}</Td>
-                <Td align="left" className="text-[11px] text-muted">{c}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Panel>
+      {research && (
+        <>
+          <SectionHeading
+            no="03"
+            title="时间稳定性：溢价会衰减，也会复苏"
+            right="early ≤2019 · mid 2020–2022 · late 2023–2026"
+            lead="「充分证明」只说明过去；这里把每格按时期拆开。方向翻转或近期转负的格，不升级为可执行。"
+          />
+          <Panel className="mt-3" flush>
+            <EvidenceTable rows={research.candidate_by_period ?? []} showPeriod />
+            <div className="border-t border-border px-3 py-2 text-[10px] leading-[1.6] text-muted">
+              {research.meta.caveats.join('；')}
+            </div>
+          </Panel>
+        </>
+      )}
 
-      <SectionHeading no="05" title="挂单：低吸阶梯" right="maker · 以开盘价向下挂" />
-      <Panel className="mt-3" flush>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr>
-                <Th align="left">挂单价</Th>
-                <Th>成交率</Th>
-                <Th>成交价相对 VWAP</Th>
-                <Th>成交后 → 收盘（中位）</Th>
-                <Th>合计</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.limit_buy.map(r => (
-                <tr key={r.x}>
-                  <Td align="left" className="whitespace-nowrap font-mono tabular-nums">
-                    {r.x === 0 ? '开盘价' : `−${r.x}bp`}
-                  </Td>
-                  <Td>
-                    <div className="flex items-center justify-end gap-2">
-                      <div className="h-1 w-16 overflow-hidden rounded-[1px] bg-muted/20">
-                        <div className="h-full bg-secondary" style={{ width: `${Math.min(100, r.hit)}%` }} />
-                      </div>
-                      <span className="w-10 font-mono tabular-nums">{pct(r.hit)}</span>
-                    </div>
-                  </Td>
-                  <Td><CostBp v={r.imp_filled != null ? -r.imp_filled : null} /></Td>
-                  <Td><Signed v={r.post_med_bp} /></Td>
-                  <Td><Signed v={r.net_bp} /></Td>
+      <SectionHeading
+        no="04"
+        title="五态新鲜度阈值敏感性"
+        right={research ? `暂定 ${freshDays} 交易日` : '—'}
+        lead="阈值不是状态机内置参数。20/30/45/60 日方向同号，但幅度随阈值变化；页面只承诺「显示每格样本量」，不承诺显著性。"
+      />
+      {research ? (
+        <Panel className="mt-3" flush>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-border text-[10px] text-muted">
+                  <th className="px-2 py-1.5 text-left font-medium">阈值（交易日）</th>
+                  <th className="px-2 py-1.5 text-left font-medium">全体候选 20 日均值 bp</th>
+                  <th className="px-2 py-1.5 text-left font-medium">底部形成 · 新鲜/陈旧</th>
+                  <th className="px-2 py-1.5 text-left font-medium">下行 · 新鲜/陈旧</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="border-t border-border px-3 py-2 text-[11px] leading-[1.65] text-muted">
-          挂得越低，接到的是越弱的标的：−30bp 档成交率 86%，但成交后中位还要再跌。
-          挂单的优势在成本，不在选时；高抛侧没有对应优势，不设卖单。
-        </div>
-      </Panel>
+              </thead>
+              <tbody>
+                {research.fresh_sensitivity.map(s => {
+                  const find = (rows: EtfIntradayEvidence[], fresh: boolean) => rows.find(x => x.fresh === fresh)
+                  const fmt = (x?: EtfIntradayEvidence) => x ? `${bp(x.mean_bp)}bp · n=${x.n} · 胜率 ${pct(x.win_pct, 0)}` : '—'
+                  const cf = find(s.candidate_fwd20, true)
+                  const cs = find(s.candidate_fwd20, false)
+                  const bf = find(s.candidate_bottom_forming, true)
+                  const bs = find(s.candidate_bottom_forming, false)
+                  const df = find(s.candidate_downtrend, true)
+                  const ds = find(s.candidate_downtrend, false)
+                  return (
+                    <tr key={s.fresh_days} className="border-b border-border/50 text-[11px]">
+                      <td className="px-2 py-1.5 font-mono tabular-nums">{s.fresh_days}</td>
+                      <td className="px-2 py-1.5 text-[10px] text-secondary">新鲜 {fmt(cf)}<br />陈旧 {fmt(cs)}</td>
+                      <td className="px-2 py-1.5 text-[10px] text-secondary">{fmt(bf)}<br />{fmt(bs)}</td>
+                      <td className="px-2 py-1.5 text-[10px] text-secondary">{fmt(df)}<br />{fmt(ds)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      ) : null}
     </div>
   )
 }
 
-// ---------- 前向预注册 ----------
-/**
- * 预注册实验「全 20 日 vs 3 核心 + 3 卫星」。
- *
- * 页面在这里只做两件事，都不许省：
- *   1) 把「判据」写在「结果」旁边 —— MDD 与最差 20 日同日期配对，年化代价 ≤ 1.5pp；
- *      只写基线数字不写判据，读者会拿年化高低当唯一标准，从而得出「3+3 更差」的反向结论；
- *   2) 写明「收集期不输出收益」—— 这是这一整套东西唯一防住「边看边改口径」的机制。
- */
-function PreregPanel({ p, costBudget }: { p?: EtfIntradayPrereg; costBudget: number }) {
-  if (!p) {
-    return (
-      <Panel flush>
-        <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted">
-          还没有预注册协议：先跑 <code className="text-[10px]">analysis/etf_prereg_20_vs_3x3.py</code> 封签，
-          再由盘后任务 <code className="text-[10px]">etf_prereg_forward.py</code> 收账。
-          协议不在，就不要拿回测结论当「已验证」。
-        </div>
-      </Panel>
-    )
-  }
-  const fwd = p.forward
-  const status = fwd?.status ?? p.status
-  const decided = status === 'DECIDED'
-  const progress = fwd?.progress ?? p.forward_progress ?? '--'
-  const [doneRaw, totalRaw] = progress.split('/')
-  const done = Number.parseInt(doneRaw, 10) || 0
-  const total = Number.parseInt(totalRaw, 10) || fwd?.required_clusters || p.required_clusters
-  const all20 = p.baseline?.all20
-  const sat33 = p.baseline?.['3+3']
-  const vd = p.verdict
-  const oos = oosLine(p)
-
-  // 差列：三个指标都是「越大越好」（回撤是负数，越接近 0 越好），所以正 = 改善、负 = 代价。
-  const delta = (a?: number, b?: number, opt?: { digits?: number; scale?: number; unit?: string }) => {
-    if (a == null || b == null) return null
-    const digits = opt?.digits ?? 1
-    const unit = opt?.unit ?? 'pp'
-    const d = (b - a) * (opt?.scale ?? 100)
-    const tone = d > 0 ? 'text-accent' : d < 0 ? 'text-warning' : 'text-muted'
-    return <span className={cn('font-mono tabular-nums', tone)}>{d > 0 ? '+' : ''}{d.toFixed(digits)}{unit}</span>
-  }
-
-  return (
-    <Panel title="实验账本" hint={`asof ${fwd?.asof ?? p.forward_start} · 7 年全样本基线 · 前向 ${status}`}>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-6">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Badge tone={decided ? 'accent' : 'warn'} variant="dot">{decided ? '已裁决' : 'COLLECTING'}</Badge>
-            <span className="text-[10px] leading-4 text-muted">收集期不输出收益 —— 防「边看边改口径」</span>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-[22px] font-semibold leading-none tabular-nums text-foreground">{progress}</span>
-            <span className="text-[11px] leading-4 text-muted">簇 · 需 {total} 个新簇全部结算到 200 日</span>
-          </div>
-          <div className="mt-2 flex gap-1" aria-hidden>
-            {Array.from({ length: total }, (_, i) => (
-              <span key={i} className={cn('h-2 flex-1 rounded-[1px]', i < done ? 'bg-accent' : 'bg-border')} />
-            ))}
-          </div>
-
-          <dl className="mt-3 space-y-1 text-[10px] leading-4">
-            <div className="flex gap-2">
-              <dt className="w-[52px] shrink-0 text-muted">起始</dt>
-              <dd className="font-mono tabular-nums text-secondary">{fwd?.forward_start ?? p.forward_start}</dd>
-            </div>
-            <div className="flex gap-2">
-              <dt className="w-[52px] shrink-0 text-muted">最早评估</dt>
-              <dd className="text-secondary">{fwd?.evaluation_after ?? p.evaluation_after}</dd>
-            </div>
-            <div className="flex gap-2">
-              <dt className="w-[52px] shrink-0 text-muted">暂停线</dt>
-              <dd className="text-secondary">任一配置单簇回撤 &gt; 15% → 暂停等复核</dd>
-            </div>
-            <div className="flex gap-2">
-              <dt className="w-[52px] shrink-0 text-muted">协议</dt>
-              <dd className="break-all font-mono text-muted">{p.protocol_sha256}</dd>
-            </div>
-          </dl>
-
-          <div className="mt-2 border-t border-border/60 pt-2 text-[10px] leading-[1.65] text-muted">
-            判决条件：3+3 的 <b className="text-foreground">MDD 与最差 20 日</b>（同日期配对）都优于全 20 日，
-            且年化 ≥ 全 20 日 − {costBudget}pp。
-            {vd && (
-              <>
-                {' '}封签时的裁决{' '}
-                <span className="font-mono">
-                  tail {vd.tail_ok ? '✓' : '✗'} · cost {vd.cost_ok ? '✓' : '✗'} · switch {vd.switch ? '✓' : '✗'}
-                </span>
-                {' → '}
-                <b className="text-foreground">{p.decision === 'keep_all20' ? '维持全 20 日' : (p.decision ?? '--')}</b>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="min-w-0 border-t border-border/60 pt-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <table className="w-full">
-            <thead>
-              <tr>
-                <Th align="left">指标</Th>
-                <Th>全 20 日 · 现行</Th>
-                <Th>3 核心 + 3 卫星</Th>
-                <Th>差</Th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <Td align="left">年化</Td>
-                <Td>{pct1(all20?.ann)}</Td>
-                <Td>{pct1(sat33?.ann)}</Td>
-                <Td>{delta(all20?.ann, sat33?.ann)}</Td>
-              </tr>
-              <tr>
-                <Td align="left">最大回撤</Td>
-                <Td>{pct1(all20?.mdd)}</Td>
-                <Td>{pct1(sat33?.mdd)}</Td>
-                <Td>{delta(all20?.mdd, sat33?.mdd)}</Td>
-              </tr>
-              <tr>
-                <Td align="left">最差 20 日</Td>
-                <Td>{pct1(all20?.worst20)}</Td>
-                <Td>{pct1(sat33?.worst20)}</Td>
-                <Td>{delta(all20?.worst20, sat33?.worst20)}</Td>
-              </tr>
-              <tr>
-                <Td align="left">年化 / |MDD|</Td>
-                <Td>{all20?.ratio?.toFixed(3) ?? '--'}</Td>
-                <Td>{sat33?.ratio?.toFixed(3) ?? '--'}</Td>
-                <Td>{delta(all20?.ratio, sat33?.ratio, { digits: 3, scale: 1, unit: '' })}</Td>
-              </tr>
-            </tbody>
-          </table>
-          <div className="mt-2 space-y-1 text-[10px] leading-[1.65] text-muted">
-            <div>
-              全样本基线才 {all20?.years?.toFixed(1) ?? '--'} 年：<b className="text-foreground">差列的正负不是显著性</b>，
-              是「要收益还是要尾部」的代价表。3+3 买到的是尾部，不是收益。
-            </div>
-            {oos && <div>{oos}</div>}
-            <div>
-              两种口径别混：本节每事件 1 载体（预注册口径），账户 live 是每行业拆 2 载体 —— 所以这里的年化
-              不会等于账户实际收益。
-            </div>
-          </div>
-        </div>
-      </div>
-    </Panel>
-  )
-}
-
 // ---------- 视图 3：行业地图 ----------
-/** 轴刻度：按量程取整步长，避免「一屏只有一个 0」或刻度糊成一片。 */
 function ticks(lo: number, hi: number) {
   const span = hi - lo
   const step = span > 40 ? 10 : span > 20 ? 5 : span > 8 ? 2 : 1
@@ -1661,7 +897,6 @@ function ticks(lo: number, hi: number) {
 }
 
 function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: Set<string> }) {
-  // 右侧留 64px：标签画在点的右上方，18px 会被容器裁掉。
   const W = 760, H = 360, L = 56, R = 64, T = 18, B = 46
   if (!rows.length) return <div className="py-8 text-center text-[12px] text-muted">没有行业数据</div>
   const xs = rows.map(r => r.trend_ann)
@@ -1673,19 +908,15 @@ function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: 
   const color = (q: string) => q.startsWith('趋势↑')
     ? (q.endsWith('周期大') ? 'hsl(var(--cat-1))' : 'hsl(var(--cat-3))')
     : (q.endsWith('周期大') ? 'hsl(var(--cat-5))' : 'hsl(var(--cat-4))')
-
   const zones = [
     { q: '趋势↑·周期大', x0: x(0), x1: x(xhi), y0: y(yhi), y1: y(20) },
     { q: '趋势↓·周期大', x0: x(xlo), x1: x(0), y0: y(yhi), y1: y(20) },
     { q: '趋势↑·周期小', x0: x(0), x1: x(xhi), y0: y(20), y1: y(ylo) },
     { q: '趋势↓·周期小', x0: x(xlo), x1: x(0), y0: y(20), y1: y(ylo) },
   ]
-  // 标签描边用页面底色：20 个行业的名字必然有重叠，描边让每个名字在别人的名字上仍然读得出来
   const halo = { stroke: 'hsl(var(--base))', strokeWidth: 3, paintOrder: 'stroke' as const }
-
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="行业趋势与周期分布">
-      {/* 四象限底色：只到 5% 不透明度，用来分区，不用来分类 */}
       {zones.map(z => (
         <g key={z.q}>
           <rect
@@ -1700,9 +931,7 @@ function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: 
             fontSize={10}
             fill="hsl(var(--fg-muted))"
             opacity={0.75}
-          >
-            {z.q}
-          </text>
+          >{z.q}</text>
         </g>
       ))}
       {ticks(ylo, yhi).map(v => (
@@ -1723,7 +952,7 @@ function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: 
         const hot = candidates.has(r.ind)
         return (
           <g key={r.ind}>
-            <title>{`${r.ind} · ${r.quad} · 趋势 ${r.trend_ann.toFixed(1)}% / 周期 ${r.cyc.toFixed(1)} · 距 10 年高点 ${r.dd10.toFixed(1)}%`}</title>
+            <title>{`${r.ind} · ${r.quad} · 五态 ${r.state_label ?? '—'}${r.age_days != null ? `（${r.age_days}日）` : ''} · 趋势 ${r.trend_ann.toFixed(1)}% / 周期 ${r.cyc.toFixed(1)} · 距 10 年高点 ${r.dd10.toFixed(1)}%`}</title>
             {hot && <circle cx={x(r.trend_ann)} cy={y(r.cyc)} r={9} fill="hsl(var(--base))" fillOpacity={0.6} stroke="hsl(var(--accent))" strokeWidth={1} />}
             <circle cx={x(r.trend_ann)} cy={y(r.cyc)} r={hot ? 4.5 : 3.5} fill={color(r.quad)} opacity={hot ? 1 : 0.75} />
             <text
@@ -1733,9 +962,7 @@ function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: 
               fill={hot ? 'hsl(var(--fg-primary))' : 'hsl(var(--fg-secondary))'}
               opacity={hot ? 1 : 0.8}
               {...halo}
-            >
-              {r.ind}
-            </text>
+            >{r.ind}</text>
           </g>
         )
       })}
@@ -1756,7 +983,6 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
     [d.today.rows],
   )
   const bucketOf = useMemo(() => new Map(d.today.rules.map(r => [r.quad, r.bucket])), [d.today.rules])
-
   return (
     <div className="space-y-6">
       <Panel title="趋势 × 周期：行业的两个基因" hint="10 年对数趋势 vs 围绕趋势的残差波动">
@@ -1764,8 +990,7 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
           <Scatter rows={d.today.map} candidates={candidates} />
         </div>
         <div className="border-t border-border px-3 py-2 text-[11px] leading-[1.65] text-muted">
-          虚线在 0 与 20 处切出四格。蓝圈 = 今天的候选。右上：高波成长（电子/计算机/通信）；
-          左上：低波稳态（银行/煤炭/化工）；左下：趋势向下的低波（地产/交运）。
+          虚线在 0 与 20 处切出四格。蓝圈 = 今天的五态确认候选。悬浮可看每个行业当前五态与状态年龄。
         </div>
       </Panel>
 
@@ -1809,8 +1034,7 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
       <div className="border-t border-border pt-2 text-[11px] leading-[1.7] text-muted">
         四个象限里只有「趋势↑ · 周期小」为正（F2 通过后 +6.7%），「趋势↑ · 周期大」是 −4.2%。
         但这个 +6.7% 是 6 个行业「先各自取中位数、再取中位数」得来的 —— 去掉银行、煤炭、军工里的任意一个就翻负（−1.1%）。
-        它支撑「哪些象限能做」，<b className="text-foreground">不支撑</b>「分散了就更安全」：6 个行业涨跌同源，一次下注而已。
-        低波行业的高波是流动性冲击、会修复；高波行业的高波是产业周期，不会在 20 日内修复。
+        它支撑「哪些象限能做」，<b className="text-foreground">不支撑</b>「分散了就更安全」。
         <span className="ml-1 text-muted/80">（研究快照，不随行情更新）</span>
       </div>
     </div>
@@ -1819,6 +1043,7 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
 
 // ---------- 视图 4：数据 ----------
 function DataView({ d }: { d: EtfIntradayPayload }) {
+  const research = d.research.lifecycle?.data
   return (
     <div className="max-w-[780px] space-y-4">
       <Panel title="数据来源">
@@ -1826,7 +1051,13 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
           <p>
             <b className="text-foreground">产出者</b>：<code className="text-[11px]">analysis/etf_intraday.py</code>
             （行情就绪后自动运行）。页面只读 <code className="text-[11px]">/api/etf-intraday</code>，不重算任何口径。
-            今日候选来自 <code className="text-[11px]">data/etf_watch/latest.json</code>，本页只加「象限 → 门槛」判定。
+            今日候选来自 <code className="text-[11px]">data/etf_watch/latest.json</code>，本页叠加「象限 → 门槛」与「行业指数五态 → 新鲜度」两层判定。
+          </p>
+          <p>
+            <b className="text-foreground">五态</b>：行业代表指数（20 个）的因果五态，θ=25%；`analysis/industry_lifecycle.py`
+            用 <code className="text-[11px]">market_lifecycle.Lifecycle</code> 同一台状态机。
+            输入 = <code className="text-[11px]">data/backfill_20261117/index_daily_full.parquet</code> + 之后
+            <code className="text-[11px]"> kline_index_enriched</code> 尾部。
           </p>
           <p>
             <b className="text-foreground">样本</b>：{d.meta.n_sym} 只行业 ETF、{d.meta.n_days} 个交易日、
@@ -1834,46 +1065,51 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
           </p>
           <p>
             <b className="text-foreground">两套数据日</b>：决策更新到最近应收盘交易日（{d.today.asof ?? '--'}）；
-            研究样本是固定窗口 {d.data_date}，不随行情每天变。{d.daily_last} 之后若 5min 未覆盖，
-            只影响研究数字，不影响当天候选。
+            研究样本是固定窗口 {d.data_date}，不随行情每天变。
           </p>
+          {research && (
+            <p>
+              <b className="text-foreground">五态研究快照</b>：{research.meta.built_at.slice(0, 10)} · 生产候选
+              {research.counts.candidate_rows} 行 / 段首事件 {research.counts.event_count} 个 / 指数口径信号
+              {research.counts.index_signal_rows} 行；新鲜度阈值 {research.meta.fresh_days} 交易日（暂定）。
+            </p>
+          )}
         </div>
       </Panel>
 
-      <Panel title="局限" hint="读结论前先看这六条">
+      <Panel title="局限" hint="读结论前先看这几条">
         <ol className="list-inside list-decimal space-y-2 px-1 py-1 text-[12px] leading-relaxed text-muted">
           <li>
-            <b className="text-foreground">5min 样本短。</b>2026-08 之前每只每天只有 10–19 根 bar；
-            真正 48 根 bar 的交易日只有 32 个（2026-09-21 ~ 11-20），只覆盖一个市场状态。
+            <b className="text-foreground">五态分层后样本很薄。</b>生产候选 569 行只有 40 个段首事件；
+            「底部形成 + 新鲜」事件仅 2 个、「顶部形成 + 新鲜」3 个。格子里 n 小的只当方向，不当规则。
           </li>
           <li>
-            <b className="text-foreground">策略证据只有 17 个事件 / 10 个自然月。</b>月度 bootstrap 只有 10 个簇，
-            持有期与止损只能读方向，不能读显著性。
+            <b className="text-foreground">状态是滞后标签，增量在新鲜度。</b>单一状态（底部形成/下行）不构成买点；
+            「进入状态 ≤30 交易日」是经验阈值，20/45/60 日敏感性同号但幅度会变。
           </li>
           <li>
-            <b className="text-foreground">账户口径 ≠ 回放口径。</b>7.39% / −18.05% 是按日盯市、含未平仓的
-            7 年回放；账本上的数只在事实账核销后才对得上。回撤正在发生：峰值 2026-08-18，谷底 11-26，
-            跌了 66 个交易日，12-04 仍距峰值 −5.36%。
+            <b className="text-foreground">口径不能互借。</b>指数口径的位置/波动信号（指数自身 dd/vol）与生产候选口径
+            （ETF 合成净值 dd/vol）定义不同；两边的收益数字不互相引用，只在方向一致时作交叉检查。
           </li>
           <li>
-            <b className="text-foreground">「不止损更好」是分母错误。</b>按每笔算不止损多赚 27%，按
-            <b className="text-foreground">槽位日</b>算只多 1% —— 账户稀缺的是格位天数，不是单笔期望。
+            <b className="text-foreground">研究数字是快照。</b>五态证据来自
+            <code className="text-[11px]"> _diag_etf_industry_lifecycle.py</code>，不随行情更新；
+            今日五态每日重算，状态年龄会变。
           </li>
           <li>
-            <b className="text-foreground">研究数字是快照。</b>四象限、载体、持有期来自
-            <code className="text-[11px]"> _diag_*.py</code>，不随行情更新；要更新得重跑对应脚本。
+            <b className="text-foreground">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例更高。
           </li>
           <li>
-            <b className="text-foreground">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例更高
-            （200 日档全池测试：中位 −208bp、胜率 37.8%、43.5% 跌下去再没回来）。
+            <b className="text-foreground">策略边界。</b>本页只输出信号与买点标的（代码/名称/现价/成交额）；
+            仓位、下单与执行属于账户层，不在行业 ETF 策略内。
           </li>
         </ol>
       </Panel>
 
       <Panel title="自动更新">
         <div className="space-y-2 px-1 py-1 font-mono text-[11px] leading-relaxed text-muted">
-          <div>收盘落盘后：扫描（etf_watch）→ 决策台出表（etf_intraday）→ 推进意向表。</div>
-          <div>状态见「数据 → 同步历史」：ETF 扫描 / ETF 决策台。</div>
+          <div>收盘落盘后：扫描（etf_watch）→ 策略读数（etf_intraday，重算行业五态与买点标的）。</div>
+          <div>状态见「数据 → 同步历史」：ETF 扫描 / ETF 策略。</div>
         </div>
       </Panel>
 
@@ -1892,12 +1128,9 @@ export function EtfIntraday() {
     queryKey: QK.etfIntraday,
     queryFn: api.etfIntraday,
     staleTime: 5 * 60_000,
-    // 打开本页时每 5 分钟静默刷新一次：盘后自动产出会覆盖文件，页面无需手动刷新。
-    // 低负载（每次只读一个 100KB 出头、带 ETag 缓存的 JSON）。
     refetchInterval: 5 * 60_000,
   })
 
-  // 深链：旧 /handbook、/library 书签带 hash 重定向进来，跟着 hash 切视图、支持回退。
   useEffect(() => {
     const apply = () => setTab(tabFromHash())
     window.addEventListener('hashchange', apply)
@@ -1909,22 +1142,6 @@ export function EtfIntraday() {
     staleTime: 30 * 60_000,
     retry: false,
   })
-  // 账户快照：只为一个字段而读 —— `meta.pending_fills`。它在与不在，决定首屏是
-  // 「今天开几格」还是「格位被 12 条腿锁着」。读失败不影响其余视图（候选与规则仍可读）。
-  const { data: acct } = useQuery({
-    queryKey: QK.etfWatchAccount,
-    queryFn: () => api.etfWatchAccount(),
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
-  // 前向预注册：协议 + 基线 + 进度。404 = 还没封签，页面降级为一句提示，不报错。
-  const { data: prereg } = useQuery({
-    queryKey: QK.etfIntradayPrereg,
-    queryFn: () => api.etfIntradayPrereg(),
-    staleTime: 30 * 60_000,
-    retry: false,
-  })
-  // 期权定价位置。404 = 还没跑 `analysis/etf_opt_vol.py`，页面整块不出现，不报错。
   const { data: vol } = useQuery({
     queryKey: QK.etfIntradayVol,
     queryFn: () => api.etfIntradayVol(),
@@ -1936,26 +1153,23 @@ export function EtfIntraday() {
 
   return (
     <PageFrame
-      title="行业 ETF 决策台"
-      eyebrow="EXECUTION · INTRADAY"
-      subtitle="今天能开几格、挂什么价、什么时候走 —— 规则是 JB0 六格，档位只表达期望持有期。"
+      title="行业 ETF 策略"
+      eyebrow="STRATEGY · INDUSTRY LIFECYCLE"
+      subtitle="只回答两件事：信号分辨率有多高、买点标的是哪只。仓位、下单与执行不在本策略内。"
       meta={
         data ? (
           <span className="flex items-center gap-2">
-            <span>决策 {today?.asof ?? '--'}</span>
+            <span>信号 {today?.asof ?? '--'}</span>
             <span className="text-border">·</span>
             <span>样本 {data.data_date}</span>
             <span className="text-border">·</span>
-            <span>{data.meta.n_unit} 个 ETF×日</span>
+            <span>五态新鲜 ≤{today?.fresh_days ?? 30} 日</span>
             <span className="text-border">·</span>
             <span>产出 {data.built_at?.slice(5, 16) ?? '--'}</span>
             {data.lag_sessions > 0 && (
               <>
                 <span className="text-border">·</span>
-                <span
-                  className="text-warning"
-                  title="5min 面板落后日线的交易日数：只影响研究数字（形状、时点、挂单阶梯），不影响今天的候选与下单价"
-                >
+                <span className="text-warning" title="5min 面板落后日线的交易日数：只影响研究数字，不影响当天信号">
                   5min 样本落后 {data.lag_sessions} 日
                 </span>
               </>
@@ -1979,9 +1193,9 @@ export function EtfIntraday() {
       )}
       {error && !data && !isLoading && (
         <div className="py-16 text-center">
-          <div className="mb-2 text-[13px] text-warning">还没有行业 ETF 读数</div>
+          <div className="mb-2 text-[13px] text-warning">还没有行业 ETF 策略读数</div>
           <div className="text-[11px] text-muted">
-            行情收盘并落盘后会自动扫描并出表，稍等片刻刷新即可，无需手动执行脚本。
+            行情收盘并落盘后会自动扫描并出表，稍等片刻刷新即可。
           </div>
         </div>
       )}
@@ -1995,14 +1209,12 @@ export function EtfIntraday() {
           {tab === 'today' && (
             <TodayView
               d={data}
-              acct={acct}
-              prereg={prereg}
-              vol={vol}
               holdings={holdings?.items}
+              vol={vol}
               onPreview={(s, n) => setPreview({ symbol: s, name: n })}
             />
           )}
-          {tab === 'rules' && <RulesView d={data} acct={acct} prereg={prereg} />}
+          {tab === 'rules' && <RulesView d={data} />}
           {tab === 'map' && <MapView d={data} />}
           {tab === 'data' && <DataView d={data} />}
         </>
