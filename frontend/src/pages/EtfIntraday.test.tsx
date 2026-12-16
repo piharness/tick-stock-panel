@@ -50,7 +50,7 @@ function row(industry: string, dd: number, verdict: string, extra: Record<string
     resolution: (extra.resolution as string | undefined) ?? (fresh ? 'A' : 'C'),
     resolution_label: (extra.resolution_label as string | undefined) ?? (fresh ? '高分辨' : '状态陈旧'),
     resolution_reason: (extra.resolution_reason as string | undefined)
-      ?? (fresh ? '底部形成 · 进入第 12 日（≤30，状态新鲜）' : '下行 · 进入第 102 日（>30，历史同格转弱/为负）'),
+      ?? (fresh ? '底部形成 · 状态持续 12 日（≤30，状态新鲜）' : '下行 · 状态持续 102 日（>30，历史同格转弱/为负）'),
     fresh,
     state_evidence: extra.state_evidence ?? (fresh ? {
       istate: 'bottom_forming', fresh: true, n: 124, industries: 8, months: 11,
@@ -83,7 +83,7 @@ function payload(): EtfIntradayPayload {
     row('军工', -43.7, '核心', { lifecycle: freshLc, state_evidence: LIFE_EVIDENCE }),
     row('电新', -44.3, '观察', {
       lifecycle: staleLc, base_verdict: '卫星', resolution: 'C', resolution_label: '状态陈旧',
-      resolution_reason: '下行 · 进入第 102 日（>30，历史同格转弱/为负）',
+      resolution_reason: '下行 · 状态持续 102 日（>30，历史同格转弱/为负）',
     }),
     row('传媒', -41.4, '位置不够', {
       lifecycle: { industry: '传媒', symbol: '399810.SZ', available: true, state: 'bottom_forming', state_label: '底部形成', age_days: 12, fresh: true },
@@ -211,7 +211,7 @@ it('候选是一个行业一张卡，只给五态确认的核心/卫星', async 
   expect(cards[0].textContent).toContain('军工')
   expect(cards[0].textContent).toContain('底部形成')
   expect(cards[0].textContent).toContain('高分辨')
-  expect(cards[0].textContent).toContain('进入第 12 日')
+  expect(cards[0].textContent).toContain('状态持续 12 日')
 })
 
 it('卡片同时给出门槛标尺、同格证据与买点标的', async () => {
@@ -232,7 +232,7 @@ it('被五态降级的行业单独成段，保留原判定与原因', async () =
   expect(text).toContain('被五态降级')
   expect(text).toContain('电新')
   expect(text).toContain('原判定 卫星')
-  expect(text).toContain('进入第 102 日')
+  expect(text).toContain('状态持续 102 日')
   expect(text).toContain('状态陈旧')
 })
 

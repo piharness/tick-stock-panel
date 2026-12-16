@@ -54,6 +54,7 @@ def test_resolve_stale_label_is_read_as_range_but_reason_keeps_raw_state():
     r = il.resolve(s)
     assert r["tier"] == "C" and r["fresh"] is False
     assert "底部形成" in r["reason"] and "区间" in r["reason"]
+    assert "状态持续 12 个交易日" in r["reason"]
 
 
 def test_attach_targets_top2_above_f6_and_no_order_fields():

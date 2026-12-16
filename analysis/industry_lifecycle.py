@@ -163,7 +163,7 @@ def resolve(state: dict | None, *, fresh_days: int = FRESH_DAYS) -> dict:
     age = state.get("age_days")
     # 阈值由参数决定，不读 state["fresh"]：否则改 fresh_days 时旧标记会让参数失效。
     fresh = bool(age is not None and age <= fresh_days and not stale)
-    age_txt = f"进入第 {age} 日" if age is not None else "年龄未知"
+    age_txt = f"状态持续 {age} 个交易日" if age is not None else "状态持续时长未知"
     if st in ("bottom_forming", "downtrend"):
         if fresh:
             return {"tier": "A", "label": "高分辨", "fresh": True,

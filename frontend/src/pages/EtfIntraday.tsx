@@ -222,8 +222,11 @@ function CandidateCard({
             <Badge tone={RES_TONE[row.resolution]}>{row.resolution_label ?? row.resolution}</Badge>
           )}
           {age != null && (
-            <span className={cn('font-mono text-[10px] tabular-nums', lc?.fresh ? 'text-accent' : 'text-warning')}>
-              进入第 {age} 日
+            <span
+              className={cn('font-mono text-[10px] tabular-nums', lc?.fresh ? 'text-accent' : 'text-warning')}
+              title="行业指数进入当前五态后的交易日数，不是你的持仓/买入记录"
+            >
+              状态持续 {age} 日
             </span>
           )}
         </div>
@@ -517,7 +520,8 @@ function TodayView({ d, holdings, vol, onPreview }: {
 
       <Callout tone="warn" icon={AlertTriangle}>
         <b>五态只降级、不升级。</b>行业五态的增量不在「底部形成」这类滞后标签，而在<b className="text-foreground">状态新鲜度</b>：
-        候选信号落在「底部形成/下行 + 进入状态 ≤{freshDays} 交易日」时历史为正，状态陈旧后转弱。
+        候选信号落在「底部形成/下行 + 状态持续 ≤{freshDays} 交易日」时历史为正，状态陈旧后转弱。
+        「状态持续」是行业指数进入当前五态后的交易日数，不是你的持仓/买入记录；本页不保存任何个人入场日。
         事件层按状态切分后样本很薄（段首事件 {eventCount ?? '—'} 个），每一格都把 n / 月度 / 行业数标出来；不足 30 个独立月的格只当方向，不当规则。
       </Callout>
 
@@ -563,7 +567,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
                   <Badge tone={STATE_TONE[r.lifecycle?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
                   <Badge tone={RES_TONE[r.resolution ?? '']}>{r.resolution_label ?? r.resolution ?? '降级'}</Badge>
                   <span className="font-mono text-[10px] tabular-nums text-muted">
-                    原判定 {r.base_verdict} · 位置 {r.dd.toFixed(1)}% · 进入第 {r.lifecycle?.age_days ?? '--'} 日
+                    原判定 {r.base_verdict} · 位置 {r.dd.toFixed(1)}% · 状态持续 {r.lifecycle?.age_days ?? '--'} 日
                   </span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-[1.6] text-secondary">{r.resolution_reason ?? r.reason}</p>
@@ -582,7 +586,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         no={downgraded.length > 0 ? '03' : '02'}
         title="全行业阶梯"
         right={`${rows.length} 个行业 · 按位置深度排 · 竖线 = 该象限的门槛`}
-        lead="五态状态与年龄直接写在行里：状态名用 Badge，后面的年龄数字以蓝色（新鲜 ≤30 日）/琥珀（陈旧）区分；判定只看位置够不够、五态是否确认。"
+        lead="五态状态与状态持续天数直接写在行里：状态名用 Badge，后面的天数以蓝色（新鲜 ≤30 日）/琥珀（陈旧）区分；这个天数是行业指数的五态年龄，不是你的持仓/买入记录。"
       />
       <Panel className="mt-3" flush>
         <ol className="xl:columns-2 xl:gap-x-6">
@@ -605,7 +609,10 @@ function TodayView({ d, holdings, vol, onPreview }: {
                 <span className="flex w-20 shrink-0 items-center gap-1">
                   <Badge tone={STATE_TONE[lc?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
                   {lc?.age_days != null && (
-                    <span className={cn('font-mono text-[10px] tabular-nums', lc.fresh ? 'text-accent' : 'text-warning')}>
+                    <span
+                      className={cn('font-mono text-[10px] tabular-nums', lc.fresh ? 'text-accent' : 'text-warning')}
+                      title={`行业指数当前五态已持续 ${lc.age_days} 个交易日，不是你的持仓/买入记录`}
+                    >
                       {lc.age_days}d
                     </span>
                   )}
@@ -631,7 +638,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         </ol>
         <div className="border-t border-border px-3 py-2 text-[10px] leading-4 text-muted">
           竖线 = 该象限的门槛；右侧 +/− 是超出或不足门槛的点数（pp）。门槛按象限分：核心 ≤ −30%、卫星 ≤ −35%（且 &gt; −50%）、观察 ≤ −45%；趋势↓·周期大不做。
-          这些是临时阈值，不是独立样本验证出来的。五态列：状态名（Badge）表示当前五态，后面的年龄数字 <span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧。
+          这些是临时阈值，不是独立样本验证出来的。五态列：状态名（Badge）表示当前五态，后面的天数 <span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧；该天数是行业指数当前五态已持续的交易日数，不是你的持仓/买入记录，本页不保存个人入场日。
         </div>
       </Panel>
 
@@ -709,7 +716,7 @@ function EvidenceTable({ rows, showPeriod = false }: { rows: EtfIntradayEvidence
         <thead>
           <tr className="border-b border-border text-[10px] text-muted">
             <th className="px-2 py-1.5 text-left font-medium">状态</th>
-            <th className="px-2 py-1.5 text-left font-medium">年龄</th>
+            <th className="px-2 py-1.5 text-left font-medium">状态持续</th>
             {showPeriod && <th className="px-2 py-1.5 text-left font-medium">时期</th>}
             <th className="px-2 py-1.5 text-right font-medium">n</th>
             <th className="px-2 py-1.5 text-right font-medium">行业</th>
@@ -769,7 +776,7 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
       why: '流动性不足时点差会吞掉信号；同行业拆 2 只是降方差，不是选 alpha。',
     },
     {
-      name: '行业五态', now: `行业代表指数因果五态（θ=25%）；状态新鲜 = 进入当前状态 ≤${freshDays} 个交易日`,
+      name: '行业五态', now: `行业代表指数因果五态（θ=25%）；状态新鲜 = 行业指数进入当前状态 ≤${freshDays} 个交易日（不是你的持仓天数）`,
       why: '五态只降级、不升级：基础候选只有落在「底部形成/下行 + 新鲜」才保留核心/卫星；其余改判观察。',
     },
     {
@@ -994,7 +1001,7 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
           <Scatter rows={d.today.map} candidates={candidates} />
         </div>
         <div className="border-t border-border px-3 py-2 text-[11px] leading-[1.65] text-muted">
-          虚线在 0 与 20 处切出四格。蓝圈 = 今天的五态确认候选。悬浮可看每个行业当前五态与状态年龄。
+          虚线在 0 与 20 处切出四格。蓝圈 = 今天的五态确认候选。悬浮可看每个行业当前五态与状态持续天数。
         </div>
       </Panel>
 
@@ -1048,6 +1055,8 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
 // ---------- 视图 4：数据 ----------
 function DataView({ d }: { d: EtfIntradayPayload }) {
   const research = d.research.lifecycle?.data
+  const eventRows = research?.events?.fwd20 ?? []
+  const freshEventN = (state: string) => eventRows.find(r => r.istate === state && r.fresh)?.n
   return (
     <div className="max-w-[780px] space-y-4">
       <Panel title="数据来源">
@@ -1084,12 +1093,15 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
       <Panel title="局限" hint="读结论前先看这几条">
         <ol className="list-inside list-decimal space-y-2 px-1 py-1 text-[12px] leading-relaxed text-muted">
           <li>
-            <b className="text-foreground">五态分层后样本很薄。</b>生产候选 569 行只有 40 个段首事件；
-            「底部形成 + 新鲜」事件仅 2 个、「顶部形成 + 新鲜」3 个。格子里 n 小的只当方向，不当规则。
+            <b className="text-foreground">五态分层后样本很薄。</b>生产候选 {research?.counts.candidate_rows ?? '—'} 行只有
+            {research?.counts.event_count ?? '—'} 个段首事件；
+            「底部形成 + 新鲜」事件仅 {freshEventN('bottom_forming') ?? '—'} 个、「顶部形成 + 新鲜」
+            {freshEventN('top_forming') ?? '—'} 个。格子里 n 小的只当方向，不当规则。
           </li>
           <li>
             <b className="text-foreground">状态是滞后标签，增量在新鲜度。</b>单一状态（底部形成/下行）不构成买点；
-            「进入状态 ≤30 交易日」是经验阈值，20/45/60 日敏感性同号但幅度会变。
+            「状态持续 ≤{d.today.fresh_days ?? 30} 交易日」是经验阈值，20/45/60 日敏感性同号但幅度会变。
+            这个天数是行业指数当前五态已持续的交易日数，不是你的持仓/买入记录。
           </li>
           <li>
             <b className="text-foreground">口径不能互借。</b>指数口径的位置/波动信号（指数自身 dd/vol）与生产候选口径
@@ -1098,7 +1110,7 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
           <li>
             <b className="text-foreground">研究数字是快照。</b>五态证据来自
             <code className="text-[11px]"> _diag_etf_industry_lifecycle.py</code>，不随行情更新；
-            今日五态每日重算，状态年龄会变。
+            今日五态每日重算，状态持续天数会变。
           </li>
           <li>
             <b className="text-foreground">幸存者偏差。</b>ETF 池只含当前在市标的，已清盘的缺失 ⇒ 真实的「不回来」比例更高。
