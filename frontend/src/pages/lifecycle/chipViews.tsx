@@ -91,7 +91,7 @@ export function ChipReadout({
           : n.phase === 'hot'
             ? '参与度落在高位区——历史顶部分位中位 ' + pct(c.calibration.tops.amount_pct.median, 0) + '，但顶部同样需要价格状态确认。'
             : '参与度在中性区——既不是冰点也不是过热。'}
-        校准与反例见「证据 · 筹码校准」。
+        校准与反例见「筹码校准」。
       </p>
       {c.findings.length > 0 && (
         <ul className="mt-2 space-y-0.5">

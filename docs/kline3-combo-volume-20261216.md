@@ -126,7 +126,7 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py  # k3_baseline.
 ```
 
 实测（2026-12-16）：`backend/tests/test_k3_patterns.py` **13 passed**（含 `volume_class` 合成五档与快照 `vols`/`volume_classes`/`volume_class` 透传）；
-前端 kline-patterns 两测 **13 passed**（含「趋势详情展示量能形态条件均值」与股票表量能列）；`tsc -b` 通过；
+前端 kline-patterns 两测 **14 passed**（含「趋势详情展示量能形态条件均值」、股票表量能列与搜索无匹配提示）；`tsc -b` 通过；
 快照 schema 8 本地热启构建约 1.8s（3.5MB），`latest_quotes` 中五档分布（当日命中股票）：flat 1,892 / down 999 / trough 762 / peak 467 / up 211；
 容器重建后 `GET /api/kline-patterns` 返回 schema 8、as_of=2026-12-16、`volume_classes` 5 档、`volume_step=0.1`、`three_black_crows` 主板 H5 的 `vols` 含 up/down/peak/trough/flat、`latest_quotes['000001.SZ'].volume_class='trough'`；
 ego-browser 实测：趋势详情面板显示量能形态五格（放量递增/缩量递减/先放后缩/先缩后放/平量·温和 + 不进入分层）；买点与风控股票表有「量能形态」列；点击标的弹出个股详情，上下文条显示「量能 缩量递减」，页面仍停留在买点与风控、无横向溢出。

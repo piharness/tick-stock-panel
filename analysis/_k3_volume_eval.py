@@ -95,7 +95,8 @@ def main() -> None:
                 if bd.empty:
                     continue
                 vv = vol[(vol["code"] == code) & (vol["board"] == b) & (vol["horizon"] == h)]
-                vc = volc[(volc["code"] == code) & (volc["board"] == b) & (volc["horizon"] == h)]
+                vc = volc[(volc["code"] == code) & (volc["board"] == b)
+                          & (volc["horizon"] == h) & (volc["cycle"].isin(cycles))]
                 if vv.empty:
                     continue
                 rows = []
@@ -203,8 +204,15 @@ def main() -> None:
             if a.size > 1 and a.std(ddof=1) > 0 else None,
         }
 
+    rho_arr = np.array(rho_list, dtype=float)
+    rho_block = {
+        "n": int(rho_arr.size),
+        "mean": round(float(rho_arr.mean()), 4) if rho_arr.size else None,
+        "median": round(float(np.median(rho_arr)), 4) if rho_arr.size else None,
+        "pos_share": round(float((rho_arr > 0).mean()), 3) if rho_arr.size else None,
+    } if rho_arr.size else {"n": 0}
     out["loco"] = {
-        "vol_class_rank_rho": _summ(rho_list),
+        "vol_class_rank_rho": rho_block,
         "best_class_minus_all_pp": _summ(best_diff),
         "train_high_minus_low_pp": _summ(top_bottom_diff),
         "updown_cycles_pos": updown_pos, "updown_cycles_neg": updown_neg,

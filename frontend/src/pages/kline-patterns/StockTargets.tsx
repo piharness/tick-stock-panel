@@ -175,13 +175,15 @@ export function StockTargetsView({
   const poolHint = pool === 'all'
     ? '全部命中池'
     : pool === 'buy' ? '买点观察' : pool === 'turn' ? '转折观察' : '风险回避'
-  const emptyText = pool === 'buy'
-    ? '当前板块/H 没有达到规则的买点观察股票。宁可空着，也不把「证据不足」写成买点；可切「转折观察」「风险回避」「全部命中」查看。'
-    : pool === 'turn'
-      ? '当前板块/H 没有转折观察股票。'
-      : pool === 'avoid'
-        ? '当前板块/H 没有达到回避规则的股票。'
-        : '最新交易日没有命中任何买点/转折/回避池的股票。'
+  const emptyText = query.trim() && poolRows.length > 0
+    ? `当前搜索没有匹配的股票（${boardName} · H${horizon} 的${poolHint}共 ${poolRows.length} 只）；清空搜索词试试。`
+    : pool === 'buy'
+      ? '当前板块/H 没有达到规则的买点观察股票。宁可空着，也不把「证据不足」写成买点；可切「转折观察」「风险回避」「全部命中」查看。'
+      : pool === 'turn'
+        ? '当前板块/H 没有转折观察股票。'
+        : pool === 'avoid'
+          ? '当前板块/H 没有达到回避规则的股票。'
+          : '最新交易日没有命中任何买点/转折/回避池的股票。'
 
   return (
     <div className="space-y-5">
@@ -227,7 +229,7 @@ export function StockTargetsView({
               { key: 'all', label: '全部命中', count: rows.length },
             ]}
           />
-          <SearchField value={query} onChange={setQuery} placeholder="搜索代码 / 简称 / 命中组合" width="w-56" />
+          <SearchField value={query} onChange={setQuery} placeholder="搜索代码 / 简称 / 组合 / 量能" width="w-56" />
           <span className="ml-auto inline-flex items-center gap-1 text-[10px] leading-4 text-muted">
             <Search className="h-3 w-3" aria-hidden />
             {poolHint} {visible.length} 只
@@ -323,11 +325,11 @@ export function StockTargetsView({
       </Panel>
 
       <Callout tone="neutral" title="分层规则（后端 k3_snapshot._classify 统一计算，页面不重算）">
-        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、≥2 个事件日、日均超额 &gt;0 且后半段 &gt;0，且全样本或当前状态有显著正向背景；
+        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、≥2 个事件日、日均超额 &gt;0 且后半段 &gt;0；且正向背景成立——历史全样本 mean&gt;0、t≥1.5、轮次正≥60%，或当前状态 mean&gt;0、状态 t≥1.5、状态事件日≥60；
         {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正且无正向背景——只作逆势异动观察，不并入正向建筑块；
-        {' '}<span className="text-foreground">风险回避</span>：近 3 月为负且后半段≤0 并有历史显著负或近期强负，或历史显著负且近 3 月无正向证据。
-        门槛只做证据筛选，不是收益承诺；最新交易日信号未计次日开盘涨停与成本。同一标的可能同时命中正向与回避信号，「多空并存」只提示冲突，不构成买卖建议。
-        「量能形态」是 3 根成交额的比例关系（五档），用于观察量价配合，**不进入** `_classify` 分层。
+        {' '}<span className="text-foreground">风险回避</span>：近 3 月（n≥3、≥2 日）为负且后半段≤0，并有历史显著负或近期强负（n≥8、≥3 日、t≤−1.5）；或历史显著负且近 3 月无正向证据（含无信号）。
+        其余归入「只观察」（基线缺失/重叠单列原因码「基线缺失」「基线重叠被拒」）。门槛只做证据筛选，不是收益承诺；最新交易日信号未计次日开盘涨停与成本。同一标的可能同时命中正向与回避信号，「多空并存」只提示冲突，不构成买卖建议。
+        「量能形态」是 3 根成交额的比例关系（五档），用于观察量价配合，<span className="text-foreground">不进入</span> _classify 分层。
       </Callout>
 
       <StockPreviewDialog

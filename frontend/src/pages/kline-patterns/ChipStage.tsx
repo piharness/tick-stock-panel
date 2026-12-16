@@ -100,7 +100,7 @@ export function ChipStageView({
           {
             label: '状态×档 · 榜首组合', value: stateChip ? fmtExc(stateChip[0]) : '—',
             sub: stateChip && currentCell
-              ? `${currentCell.pattern.cn} · ${snapshot.lifecycle.state_cn} × ${bandLabel} · 事件日 ${stateChip[1]} · t ${fmtNum(stateChip[3])}${(stateChip[1] ?? 0) < 60 ? ' · 样本薄' : ''}`
+              ? `${currentCell.pattern.cn} · ${snapshot.lifecycle.state_cn} × ${bandLabel} · 事件日 ${stateChip[1]} · t ${fmtNum(stateChip[3])}${(stateChip[1] ?? 0) < 60 ? ' · 事件日<60' : ''}`
               : `${snapshot.lifecycle.state_cn} × ${bandLabel} 无基线`,
             tone: stateChip && (stateChip[0] ?? 0) > 0 ? 'bull' : stateChip && (stateChip[0] ?? 0) < 0 ? 'bear' : 'neutral',
           },
@@ -173,7 +173,9 @@ export function ChipStageView({
                         {sc ? (
                           <>
                             {fmtExc(sc[0])}
-                            <span className="text-[10px] text-muted"> · {sc[2]}次 / {sc[1]}日 · t {fmtNum(sc[3])}</span>
+                            <span className="text-[10px] text-muted">
+                              {' '}· {sc[2]}次 / {sc[1]}日 · t {fmtNum(sc[3])}{sc[1] < 60 ? ' · 日数<60' : ''}
+                            </span>
                           </>
                         ) : '—'}
                       </td>
@@ -197,7 +199,7 @@ export function ChipStageView({
       <Callout tone="warn" title="筹码档怎么看：增量在「同状态内的分化」，不是散户人数">
         <ul className="space-y-0.5">
           <li>· 参与度档 = 全市场 20 日均成交额在滚动 750 交易日中的分位（{Object.values(CHIP_BAND_LABEL).join(' / ')}），是参与行为的代理，不是开户数/搜索热度/资金流。</li>
-          <li>· 全样本历史里顶部的高参与度较稳，但「底部 = 极致缩量」只在部分底部成立；缩量半衰期与下跌时长没有稳定相关，地量之后 250 日胜率并不高于基线（见上方校准）。</li>
+          <li>· 全样本历史里顶部的高参与度较稳，但「底部 = 极致缩量」只在部分底部成立；缩量半衰期与下跌时长没有稳定相关，地量之后 250 日胜率并不高于基线（见下方「筹码校准」）。</li>
           <li>· 券商 20 日超额在底部当天并不可靠；「低位 + 券商 RS20 转正」是探索性定义（未做多重检验校正），不能当执行信号。</li>
           <li>· 形态 × 筹码档是历史分层描述：每个格子仍有重叠持有期与截面相关，轮次正 = 完整轮次里该档均值为正的轮数；样本薄（n&lt;30）只作观察，前向确认另算。</li>
         </ul>

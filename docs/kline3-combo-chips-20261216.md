@@ -111,6 +111,9 @@ board / state / cycle / cell 之外新增三个层级（`results_long*.parquet` 
 
 ## 5 复算与验证
 
+> 注：本节为 12-16 傍晚量能层加入前的实测记录（当时基线 v4 / 快照 schema v7）；随后量能层把基线升到 v5、快照升到 schema v8（约 3.5MB，字段向后兼容，`vols`/`volume_classes` 为新增）。
+
+
 ```powershell
 # 1) 面板（含到最新数据日）与带筹码分层的全样本回测（约 95s）
 backend/.venv/Scripts/python.exe analysis/_k3_panel_build.py

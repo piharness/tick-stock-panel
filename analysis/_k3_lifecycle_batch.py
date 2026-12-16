@@ -19,8 +19,10 @@
   使用 t 日收盘可得的因果状态。面板从 2005-01 起，轮次 #13 只覆盖尾部，标 partial。
 
 产物 data/.scratch/k3/
-    results_long.parquet  长表：family, code, cn, horizon, level, board, cycle, state,
+    results_long.parquet  长表：family, code, cn, horizon, level, board, cycle, state, chip,
                           n, n_days, n_stocks, mean_exc, median_exc, t_day
+                          level ∈ board/state/cycle/cell/chip/chip_cycle/state_chip/vol/vol_cycle
+                          （chip 层用 chip 列存筹码档；vol 层用 state 列存量能形态）
     run_meta.json         口径、轮次、池规模、组合覆盖、耗时
 """
 from __future__ import annotations

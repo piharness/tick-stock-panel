@@ -4,9 +4,10 @@
 脚本都从这里取定义，避免「页面一套、脚本一套」两个答案。
 
 口径：
-* 只用当日 OHLC 比值与复权日收益 `ret`（`oc/hc/lc = open|high|low ÷ close`，
+* 形态定义只用当日 OHLC 比值与复权日收益 `ret`（`oc/hc/lc = open|high|low ÷ close`，
   `body = ln(close/open)`；`scale` = 前 20 个交易日 |ret| 均值，不含当日），
   不比较跨分区复权价水平，除权/拆分/前复权基准漂移都不影响。
+* `volume_class` 是独立的三根成交额比例分类（条件层，不改价格形态掩码）。
 * 18 个经典命名组合 + 8 个阴阳序列 + 125 个实体语法组合（共 151 个），全部事前固定。
 """
 from __future__ import annotations

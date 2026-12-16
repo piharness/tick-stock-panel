@@ -403,7 +403,7 @@ export function KlinePatterns() {
               <span className="font-mono tabular-nums">
                 筹码 {chipBandLabel(snapshot.chip_band)}
                 {snapshot.chip.now.amount_pct != null ? ` ${(snapshot.chip.now.amount_pct * 100).toFixed(0)}%分位` : ''}
-                {snapshot.chip.now.shrink != null ? ` · 量能${snapshot.chip.now.shrink.toFixed(2)}×` : ''}
+                {snapshot.chip.now.shrink != null ? ` · 量能 ${snapshot.chip.now.shrink.toFixed(2)}×峰值` : ''}
                 {snapshot.chip.now.cum_turn_since_top != null ? ` · 自顶换手${snapshot.chip.now.cum_turn_since_top.toFixed(2)}次` : ''}
               </span>
             </>

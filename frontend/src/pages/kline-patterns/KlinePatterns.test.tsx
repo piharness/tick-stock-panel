@@ -290,6 +290,20 @@ it('切到买点与风控：股票标的中心；点击标的打开详情且不�
   expect(host.textContent).toContain('风险回避')
 })
 
+it('买点与风控：搜索无匹配时提示搜索无结果，不误报池为空', async () => {
+  await render()
+  clickText('买点与风控')
+  const input = host.querySelector('input[placeholder*="搜索代码"]') as HTMLInputElement | null
+  expect(input).toBeTruthy()
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setter.call(input!, '不存在的股票')
+    input!.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(host.textContent).toContain('当前搜索没有匹配的股票')
+  expect(host.textContent).not.toContain('当前板块/H 没有达到规则的买点观察股票')
+})
+
 it('切到形态手册：经典定义与全样本底牌都在', async () => {
   await render()
   clickText('形态手册')
