@@ -41,8 +41,8 @@ export function ReaderLayout({
 export function RailBlock({ label, children, className }: { label: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div className={cn('border-b border-border/60 py-3 first:pt-0 last:border-b-0', className)}>
-      <div className="text-[10px] font-medium leading-4 tracking-[0.1em] text-muted">{label}</div>
-      <div className="mt-1.5 text-[11px] leading-[1.65] text-secondary">{children}</div>
+      <div className="text-label font-medium leading-4 tracking-[0.1em] text-muted">{label}</div>
+      <div className="mt-1.5 text-meta leading-[1.65] text-secondary">{children}</div>
     </div>
   )
 }

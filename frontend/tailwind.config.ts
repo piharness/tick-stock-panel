@@ -11,7 +11,7 @@ export default {
       colors: {
         // §6.0.1 色板 — CSS variables 见 src/index.css
         // 注意: base 与字号 token 撞名, text-base 会生成 color 规则 (文字变背景色)。
-        // 字号 16px 一律写 text-[16px] leading-6, 禁用 text-base。
+        // 语义字号统一用下面的 label/meta/body/title/heading/hero，禁用 text-base。
         base:      'hsl(var(--base) / <alpha-value>)',
         surface:   'hsl(var(--surface) / <alpha-value>)',
         elevated:  'hsl(var(--elevated) / <alpha-value>)',
@@ -36,6 +36,16 @@ export default {
       fontFamily: {
         sans: ['Inter', '"HarmonyOS Sans SC"', '"PingFang SC"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', '"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+      },
+      // 语义字阶（设计语言 §2.3 的唯一实现）：页面禁止再写 text-[10px]/text-[11px] 等临时字号。
+      // label 10 / meta 11 / body 13 / title 14 / heading 18 / hero 22。
+      fontSize: {
+        label: ['10px', { lineHeight: '16px' }],
+        meta: ['11px', { lineHeight: '16px' }],
+        body: ['13px', { lineHeight: '20px' }],
+        title: ['14px', { lineHeight: '20px', letterSpacing: '-0.01em' }],
+        heading: ['18px', { lineHeight: '24px', letterSpacing: '-0.01em' }],
+        hero: ['22px', { lineHeight: '28px', letterSpacing: '-0.02em' }],
       },
       borderRadius: {
         card: '8px',

@@ -26,9 +26,11 @@ import {
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import {
-  Badge, Button, Callout, Label, PageFrame, Panel, SectionHeading, StatStrip, Tabs,
+  Badge, Button, Callout, Card, Footnote, Label, Metric, MetricGrid, PageFrame, Panel,
+  SectionHeading, SignedNumber, StatStrip, Table, TableCell, TableHeaderCell, TableRow, Tabs,
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
+import { fmtBp as bp, fmtPctPoint as pct } from '@/lib/format'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 
 const TABS = [
@@ -76,22 +78,6 @@ const verdictRank = (r: EtfIntradayTodayRow) => (r.verdict === '核心' ? 0 : 1)
 /** 深度尺量程：0 → −55%。 */
 const DD_MAX = 55
 
-function bp(v: number | null | undefined, digits = 1) {
-  if (v == null || Number.isNaN(v)) return '--'
-  return `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
-}
-function pct(v: number | null | undefined, digits = 1) {
-  if (v == null || Number.isNaN(v)) return '--'
-  return `${v.toFixed(digits)}%`
-}
-function Signed({ v, digits = 1 }: { v: number | null | undefined; digits?: number }) {
-  if (v == null || Number.isNaN(v)) return <span className="text-muted">--</span>
-  return (
-    <span className={cn('tabular-nums', v > 0 ? 'text-bull' : v < 0 ? 'text-bear' : 'text-muted')}>
-      {bp(v, digits)}
-    </span>
-  )
-}
 function thresholdOf(rule: EtfIntradayLayerRule | undefined): number | null {
   return rule?.dd_hi == null ? null : Math.abs(Math.round(rule.dd_hi * 100))
 }
@@ -149,12 +135,12 @@ function EvidenceText({ cand, event }: { cand?: EtfIntradayEvidence | null; even
   if (!cand && !event) return <span className="text-muted">同格证据：研究快照缺失或无匹配样本</span>
   const part = (tag: string, e?: EtfIntradayEvidence | null) => e ? (
     <span>
-      {tag} 20 日 n={e.n} · 中位 <Signed v={e.med_bp} /> · 胜率 {pct(e.win_pct, 0)}
+      {tag} 20 日 n={e.n} · 中位 <SignedNumber value={e.med_bp} /> · 胜率 {pct(e.win_pct, 0)}
       <span className="text-muted"> [{bp(e.ci_lo)}, {bp(e.ci_hi)}] · {e.months} 月 / {e.industries} 行业</span>
     </span>
   ) : null
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] leading-4 text-secondary">
+    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-label leading-4 text-secondary">
       {part('候选', cand)}
       {part('段首事件', event)}
     </div>
@@ -167,26 +153,26 @@ function TargetList({ targets, onPreview }: {
   onPreview: (symbol: string, name?: string) => void
 }) {
   if (!targets?.length) {
-    return <div className="text-[11px] leading-5 text-muted">同行业没有成交额达标的买点标的（F6 ≥5,000 万）</div>
+    return <div className="text-meta leading-5 text-muted">同行业没有成交额达标的买点标的（F6 ≥5,000 万）</div>
   }
   return (
     <div className="space-y-1">
       {targets.map((t, i) => (
         <div key={t.symbol} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="w-8 shrink-0 text-[10px] leading-4 text-muted">{i === 0 ? '主' : '备'}</span>
+          <span className="w-8 shrink-0 text-label leading-4 text-muted">{i === 0 ? '主' : '备'}</span>
           <button
             type="button"
             onClick={() => onPreview(t.symbol, t.name)}
-            className="truncate text-left text-[11px] text-foreground transition-colors hover:text-accent hover:underline"
+            className="truncate text-left text-meta text-foreground transition-colors hover:text-accent hover:underline"
             title="打开个券详情"
           >
             {t.name}
           </button>
-          <span className="font-mono text-[10px] tabular-nums text-muted">{t.symbol}</span>
-          <span className="ml-auto font-mono text-[11px] tabular-nums text-secondary">
+          <span className="font-mono text-label tabular-nums text-muted">{t.symbol}</span>
+          <span className="ml-auto font-mono text-meta tabular-nums text-secondary">
             {t.close == null ? '--' : t.close.toFixed(3)}
           </span>
-          <span className="font-mono text-[10px] tabular-nums text-muted">
+          <span className="font-mono text-label tabular-nums text-muted">
             {t.amt_yi == null ? '--' : `${t.amt_yi.toFixed(1)} 亿`}
           </span>
         </div>
@@ -213,7 +199,7 @@ function CandidateCard({
   const tone = row.verdict === '核心' ? 'accent' : undefined
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-card border border-border bg-surface/70 transition-colors hover:border-foreground/20">
+    <Card as="article" interactive className="flex flex-col">
       <div className="px-3 pt-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={tone} variant="dot">{row.verdict}</Badge>
@@ -223,7 +209,7 @@ function CandidateCard({
           )}
           {age != null && (
             <span
-              className={cn('font-mono text-[10px] tabular-nums', lc?.fresh ? 'text-accent' : 'text-warning')}
+              className={cn('font-mono text-label tabular-nums', lc?.fresh ? 'text-accent' : 'text-warning')}
               title="行业指数进入当前五态后的交易日数，不是你的持仓/买入记录"
             >
               状态持续 {age} 日
@@ -232,17 +218,17 @@ function CandidateCard({
         </div>
         <div className="mt-1.5 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="flex items-baseline gap-2 text-[14px] font-semibold leading-5 text-foreground">
+            <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-title text-foreground">
               {row.industry}
-              <span className="text-[10px] font-normal leading-4 text-muted">信号周期 {row.hold}</span>
+              <span className="text-label font-normal text-muted">信号周期 {row.hold}</span>
             </h3>
-            <div className="mt-0.5 truncate text-[10px] leading-4 text-muted">{row.quad}</div>
+            <div className="mt-0.5 truncate text-label text-muted">{row.quad}</div>
           </div>
           <div className="shrink-0 text-right">
-            <div className="font-mono text-[18px] font-semibold leading-5 tabular-nums text-foreground">
+            <div className="font-mono text-heading font-semibold leading-5 tabular-nums text-foreground">
               {row.dd.toFixed(1)}%
             </div>
-            <div className="text-[10px] leading-4 text-muted">位置深度</div>
+            <div className="text-label text-muted">位置深度</div>
           </div>
         </div>
 
@@ -253,7 +239,7 @@ function CandidateCard({
             passed={passed}
             label={`${row.industry} 位置深度 ${row.dd.toFixed(1)}%，门槛 ${threshold == null ? '不适用' : `−${threshold}%`}`}
           />
-          <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[10px] leading-4">
+          <div className="mt-1.5 flex items-baseline justify-between gap-2 text-label">
             <span className="text-muted">0</span>
             <span className={cn('tabular-nums', passed ? 'text-accent' : 'text-muted')}>
               {threshold == null
@@ -264,32 +250,17 @@ function CandidateCard({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-x-3 border-t border-border/60 pt-2">
-          <div className="min-w-0">
-            <div className="truncate text-[10px] leading-4 text-muted">波动分位</div>
-            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
-              {row.vol_pct == null ? '--' : `${row.vol_pct}%`}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-[10px] leading-4 text-muted">20 日均额</div>
-            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
-              {row.amt_yi.toFixed(1)} 亿
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-[10px] leading-4 text-muted">现价</div>
-            <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
-              {row.close == null ? '--' : row.close.toFixed(3)}
-            </div>
-          </div>
-        </div>
+        <MetricGrid divided className="mt-3">
+          <Metric label="波动分位" value={pct(row.vol_pct, 0)} />
+          <Metric label="20 日均额" value={`${row.amt_yi.toFixed(1)} 亿`} />
+          <Metric label="现价" value={row.close == null ? '—' : row.close.toFixed(3)} />
+        </MetricGrid>
       </div>
 
       <div className="mt-3 space-y-2 border-t border-border/60 px-3 py-2.5">
         <div>
           <Label>五态分辨率</Label>
-          <p className="mt-1 text-[11px] leading-[1.6] text-secondary">{row.resolution_reason ?? row.reason}</p>
+          <p className="mt-1 text-meta leading-[1.6] text-secondary">{row.resolution_reason ?? row.reason}</p>
         </div>
         <div>
           <Label>历史同格</Label>
@@ -300,20 +271,18 @@ function CandidateCard({
           <div className="mt-1"><TargetList targets={row.targets} onPreview={onPreview} /></div>
         </div>
         <div className="flex items-end justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="min-w-0 text-[10px] leading-4 text-muted">
+          <Footnote className="min-w-0">
             载体不选 alpha：同行业取成交额前 2 只降方差；不足 2 只就单只
-          </div>
-          <button
-            type="button"
+          </Footnote>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setOpenHoldings(o => !o)}
-            className={cn(
-              'shrink-0 rounded-chip border px-1.5 py-[1px] text-[10px] leading-4 transition-colors',
-              openHoldings ? 'border-accent/40 text-accent' : 'border-border text-muted hover:text-foreground',
-            )}
             title="前十大重仓股"
+            className={cn(openHoldings && 'border-accent/40 text-accent')}
           >
             重仓 {openHoldings ? '▴' : '▾'}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -321,27 +290,27 @@ function CandidateCard({
         <div className="border-t border-border/60 bg-elevated/30 px-3 py-2">
           {holdings && holdings.codes.length > 0 ? (
             <>
-              <div className="text-[10px] leading-4 text-muted">前十大重仓 · 天天基金（无权重，按占比降序）</div>
+              <div className="text-label text-muted">前十大重仓 · 天天基金（无权重，按占比降序）</div>
               <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
                 {holdings.codes.map((c, i) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => onPreview(c, holdings.names[i])}
-                    className="text-left text-[11px] text-secondary transition-colors hover:text-accent"
+                    className="text-left text-meta text-secondary transition-colors hover:text-accent"
                   >
                     {holdings.names[i]}
-                    <span className="ml-1 font-mono text-[10px] text-muted">{c}</span>
+                    <span className="ml-1 font-mono text-label text-muted">{c}</span>
                   </button>
                 ))}
               </div>
             </>
           ) : (
-            <div className="text-[11px] text-muted">没有持仓数据（新基金建仓期，或前十大重仓尚未抓取）。</div>
+            <div className="text-meta text-muted">没有持仓数据（新基金建仓期，或前十大重仓尚未抓取）。</div>
           )}
         </div>
       )}
-    </article>
+    </Card>
   )
 }
 
@@ -359,11 +328,11 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
   const pos = (v: number) => ((v - lo) / span) * 100
   return (
     <div>
-      <div className="flex items-baseline justify-between text-[10px] leading-4 text-muted">
+      <div className="flex items-baseline justify-between text-label leading-4 text-muted">
         <span>五档 regime · 低位买 20 日 EV</span>
         <span>0 线左侧为负</span>
       </div>
-      <div className="mt-1.5 grid grid-cols-[76px_minmax(0,1fr)_62px] items-baseline gap-x-2 border-b border-border/60 pb-1 text-[10px] leading-4 text-muted sm:grid-cols-[92px_minmax(0,1fr)_68px_56px_48px]">
+      <div className="mt-1.5 grid grid-cols-[76px_minmax(0,1fr)_62px] items-baseline gap-x-2 border-b border-border/60 pb-1 text-label leading-4 text-muted sm:grid-cols-[92px_minmax(0,1fr)_68px_56px_48px]">
         <span>状态</span>
         <span>条长 = |EV|</span>
         <span className="text-right">EV</span>
@@ -378,7 +347,7 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
           const width = v == null ? 0 : Math.abs(pos(v) - zero)
           return (
             <div key={r.state} className="contents">
-              <div className={cn('truncate py-1 text-[11px] leading-5', cur ? 'font-medium text-foreground' : 'text-muted')}>
+              <div className={cn('truncate py-1 text-meta leading-5', cur ? 'font-medium text-foreground' : 'text-muted')}>
                 {r.state}
               </div>
               <div
@@ -399,13 +368,13 @@ function EvLadder({ states, current }: { states: EtfMarketGateState[]; current: 
                   style={{ left: `${left}%`, width: `${Math.max(width, v == null ? 0 : 0.8)}%` }}
                 />
               </div>
-              <div className={cn('text-right font-mono text-[11px] leading-5 tabular-nums', cur ? '' : 'opacity-60')}>
-                <Signed v={v} />
+              <div className={cn('text-right font-mono text-meta leading-5 tabular-nums', cur ? '' : 'opacity-60')}>
+                <SignedNumber value={v} />
               </div>
-              <div className={cn('hidden text-right font-mono text-[10px] leading-5 tabular-nums text-muted sm:block', cur ? '' : 'opacity-60')}>
+              <div className={cn('hidden text-right font-mono text-label leading-5 tabular-nums text-muted sm:block', cur ? '' : 'opacity-60')}>
                 {r.p_neg == null ? '--' : `${r.p_neg}%`}
               </div>
-              <div className={cn('hidden text-right font-mono text-[10px] leading-5 tabular-nums text-muted sm:block', cur ? '' : 'opacity-60')}>
+              <div className={cn('hidden text-right font-mono text-label leading-5 tabular-nums text-muted sm:block', cur ? '' : 'opacity-60')}>
                 {r.win == null ? '--' : `${r.win}%`}
               </div>
             </div>
@@ -426,45 +395,45 @@ function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <Label>今日市场</Label>
-            <span className="text-[14px] font-semibold leading-5 text-foreground">{g.state}</span>
+            <span className="text-title font-semibold leading-5 text-foreground">{g.state}</span>
             <Badge tone={tone}>{g.verdict}</Badge>
             {g.f3_active && <Badge tone="warn">F3 拦截中</Badge>}
           </div>
           <div className="mt-3 grid grid-cols-3 gap-x-3">
             <div className="min-w-0 border-t border-border/60 pt-2">
-              <div className="truncate text-[10px] leading-4 text-muted">沪深300</div>
-              <div className="mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
+              <div className="truncate text-label leading-4 text-muted">沪深300</div>
+              <div className="mt-1 font-mono text-body font-semibold leading-none tabular-nums text-foreground">
                 {g.hs300?.toFixed(2) ?? '--'}
               </div>
             </div>
             <div className="min-w-0 border-t border-border/60 pt-2">
-              <div className="truncate text-[10px] leading-4 text-muted">MA60</div>
+              <div className="truncate text-label leading-4 text-muted">MA60</div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="font-mono text-[13px] font-semibold leading-none tabular-nums text-foreground">
+                <span className="font-mono text-body font-semibold leading-none tabular-nums text-foreground">
                   {g.ma60?.toFixed(2) ?? '--'}
                 </span>
                 {gap != null && (
-                  <span className={cn('font-mono text-[10px] tabular-nums', gap < 0 ? 'text-bear' : 'text-bull')}>
+                  <span className={cn('font-mono text-label tabular-nums', gap < 0 ? 'text-bear' : 'text-bull')}>
                     {bp(gap, 1)}%
                   </span>
                 )}
               </div>
             </div>
             <div className="min-w-0 border-t border-border/60 pt-2">
-              <div className="truncate text-[10px] leading-4 text-muted">波动分位</div>
+              <div className="truncate text-label leading-4 text-muted">波动分位</div>
               <div className={cn(
-                'mt-1 font-mono text-[13px] font-semibold leading-none tabular-nums',
+                'mt-1 font-mono text-body font-semibold leading-none tabular-nums',
                 (g.vol_pct ?? 0) > 0.8 ? 'text-warning' : 'text-foreground',
               )}>
                 {g.vol_pct == null ? '--' : `${(g.vol_pct * 100).toFixed(0)}%`}
               </div>
             </div>
           </div>
-          <p className="mt-3 max-w-[46ch] text-[11px] leading-[1.7] text-secondary">
+          <p className="mt-3 max-w-[46ch] text-meta leading-[1.7] text-secondary">
             {g.reason}。
             {g.ev?.ev_bp != null && (
               <>
-                {' '}该状态下历史「低位买 20 日」EV <Signed v={g.ev.ev_bp} />
+                {' '}该状态下历史「低位买 20 日」EV <SignedNumber value={g.ev.ev_bp} />
                 <span className="text-muted">
                   （p_neg {g.ev.p_neg}% · 胜率 {g.ev.win}% · {g.ev.months} 月 · n {g.ev.n}）
                 </span>
@@ -472,7 +441,7 @@ function MarketGate({ g }: { g: EtfMarketGate | null | undefined }) {
               </>
             )}
           </p>
-          <p className="mt-2 text-[10px] leading-4 text-muted">
+          <p className="mt-2 text-label leading-4 text-muted">
             市场门是基础信号 R3 的来源（上行·低波拦截），不是行业五态；五态在候选行上另算。
           </p>
         </div>
@@ -513,7 +482,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         items={[
           { label: '五态确认候选', value: actionable.length, tone: 'accent', sub: `核心 ${t.counts['核心'] ?? 0} · 卫星 ${t.counts['卫星'] ?? 0}` },
           { label: '五态降级', value: res.downgraded ?? 0, tone: (res.downgraded ?? 0) > 0 ? 'warn' : undefined, sub: '基础核心/卫星 → 观察' },
-          { label: '全行业 A/B/C', value: `${res.A ?? 0}/${res.B ?? 0}/${res.C ?? 0}`, sub: `新鲜 = 进入状态 ≤${freshDays} 交易日` },
+          { label: '全行业 A/B/C', value: `${res.A ?? 0}/${res.B ?? 0}/${res.C ?? 0}`, sub: `状态持续 ≤${freshDays} 交易日 = 新鲜` },
           { label: '今日数据', value: t.asof ?? '--', sub: `5min 样本 ${d.data_date}` },
         ]}
       />
@@ -534,7 +503,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
         lead="一卡一行业：判定 → 五态与新鲜度 → 位置深度 → 波动/容量 → 同格证据 → 买点标的。仓位与下单不在本页。"
       />
       {actionable.length === 0 ? (
-        <div className="border-t border-border pt-4 text-[12px] leading-[1.7] text-secondary">
+        <div className="border-t border-border pt-4 text-body leading-[1.7] text-secondary">
           今天没有通过五态确认的候选 —— 这是常态。被五态降级的行业见下一节，其余未达标的行业见「全行业阶梯」。
         </div>
       ) : (
@@ -561,22 +530,22 @@ function TodayView({ d, holdings, vol, onPreview }: {
           />
           <div className="mt-3 space-y-2">
             {downgraded.map(r => (
-              <div key={r.industry} className="rounded-card border border-border bg-surface/70 px-3 py-2.5">
+              <Card key={r.industry} tone="warn" className="px-3 py-2.5">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-[13px] font-semibold leading-5 text-foreground">{r.industry}</span>
+                  <span className="text-body font-semibold text-foreground">{r.industry}</span>
                   <Badge tone={STATE_TONE[r.lifecycle?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
                   <Badge tone={RES_TONE[r.resolution ?? '']}>{r.resolution_label ?? r.resolution ?? '降级'}</Badge>
-                  <span className="font-mono text-[10px] tabular-nums text-muted">
-                    原判定 {r.base_verdict} · 位置 {r.dd.toFixed(1)}% · 状态持续 {r.lifecycle?.age_days ?? '--'} 日
+                  <span className="font-mono text-label tabular-nums text-muted">
+                    原判定 {r.base_verdict} · 位置 {r.dd.toFixed(1)}% · 状态持续 {r.lifecycle?.age_days ?? '—'} 日
                   </span>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-[1.6] text-secondary">{r.resolution_reason ?? r.reason}</p>
+                <p className="mt-1.5 text-meta leading-[1.6] text-secondary">{r.resolution_reason ?? r.reason}</p>
                 <div className="mt-1.5"><EvidenceText cand={r.state_evidence} event={r.state_event_evidence} /></div>
                 <div className="mt-2 border-t border-border/60 pt-2">
-                  <div className="text-[10px] leading-4 text-muted">买点标的（若日后满足五态）</div>
+                  <div className="text-label text-muted">买点标的（若日后满足五态）</div>
                   <div className="mt-1"><TargetList targets={r.targets} onPreview={onPreview} /></div>
                 </div>
-              </div>
+              </Card>
             ))}
           </div>
         </>
@@ -603,14 +572,14 @@ function TodayView({ d, holdings, vol, onPreview }: {
                 className="flex items-center gap-2.5 break-inside-avoid border-b border-border/50 px-3 py-[5px] transition-colors hover:bg-elevated/40"
                 title={`${r.quad} · ${r.reason}`}
               >
-                <span className={cn('w-12 shrink-0 truncate text-[11px]', active ? 'text-foreground' : 'text-muted')}>
+                <span className={cn('w-12 shrink-0 truncate text-meta', active ? 'text-foreground' : 'text-muted')}>
                   {r.industry}
                 </span>
                 <span className="flex w-20 shrink-0 items-center gap-1">
                   <Badge tone={STATE_TONE[lc?.state ?? '']} variant="dot">{stateLabelOf(r)}</Badge>
                   {lc?.age_days != null && (
                     <span
-                      className={cn('font-mono text-[10px] tabular-nums', lc.fresh ? 'text-accent' : 'text-warning')}
+                      className={cn('font-mono text-label tabular-nums', lc.fresh ? 'text-accent' : 'text-warning')}
                       title={`行业指数当前五态已持续 ${lc.age_days} 个交易日，不是你的持仓/买入记录`}
                     >
                       {lc.age_days}d
@@ -618,11 +587,11 @@ function TodayView({ d, holdings, vol, onPreview }: {
                   )}
                 </span>
                 <DepthBar dd={r.dd} threshold={th} passed={hit} size="sm" className="min-w-0 flex-1" />
-                <span className={cn('w-11 shrink-0 text-right font-mono text-[11px] tabular-nums', active ? 'text-foreground' : 'text-muted')}>
+                <span className={cn('w-11 shrink-0 text-right font-mono text-meta tabular-nums', active ? 'text-foreground' : 'text-muted')}>
                   {r.dd.toFixed(1)}%
                 </span>
                 <span className={cn(
-                  'w-[46px] shrink-0 text-right font-mono text-[10px] tabular-nums',
+                  'w-[46px] shrink-0 text-right font-mono text-label tabular-nums',
                   hit ? 'text-accent' : 'text-muted/70',
                 )}>
                   {margin == null ? '—' : `${margin >= 0 ? '+' : '−'}${Math.abs(margin).toFixed(1)}`}
@@ -636,7 +605,7 @@ function TodayView({ d, holdings, vol, onPreview }: {
             )
           })}
         </ol>
-        <div className="border-t border-border px-3 py-2 text-[10px] leading-4 text-muted">
+        <div className="border-t border-border px-3 py-2 text-label leading-4 text-muted">
           竖线 = 该象限的门槛；右侧 +/− 是超出或不足门槛的点数（pp）。门槛按象限分：核心 ≤ −30%、卫星 ≤ −35%（且 &gt; −50%）、观察 ≤ −45%；趋势↓·周期大不做。
           这些是临时阈值，不是独立样本验证出来的。五态列：状态名（Badge）表示当前五态，后面的天数 <span className="text-accent">蓝</span> = 状态新鲜（≤30 交易日），<span className="text-warning">琥珀</span> = 状态陈旧；该天数是行业指数当前五态已持续的交易日数，不是你的持仓/买入记录，本页不保存个人入场日。
         </div>
@@ -653,7 +622,7 @@ function VolPanel({ v }: { v: EtfIvVol }) {
   return (
     <Panel title="波动定价（参考读数，非策略信号）" hint={`asof ${v.as_of} · ATM 隐含波动率 vs 20 日跟踪波动`}>
       <div className="space-y-1.5">
-        <div className="flex items-center gap-2.5 px-1 pb-1 text-[10px] leading-none text-muted">
+        <div className="flex items-center gap-2.5 px-1 pb-1 text-label leading-none text-muted">
           <span className="w-[104px] shrink-0">标的</span>
           <span className="w-12 shrink-0 text-right">ATM IV</span>
           <span className="w-20 shrink-0">历史分位</span>
@@ -668,10 +637,10 @@ function VolPanel({ v }: { v: EtfIvVol }) {
           const cheap = r.ratio != null && r.ratio < 1
           return (
             <div key={r.underlying} className="flex flex-wrap items-center gap-2.5 px-1 py-[3px]">
-              <span className="w-[104px] shrink-0 truncate text-[11px] text-foreground" title={r.underlying}>
+              <span className="w-[104px] shrink-0 truncate text-meta text-foreground" title={r.underlying}>
                 {r.name}
               </span>
-              <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-foreground">
+              <span className="w-12 shrink-0 text-right font-mono text-meta tabular-nums text-foreground">
                 {(r.atm_iv * 100).toFixed(1)}%
               </span>
               <span className="flex w-20 shrink-0 items-center gap-1.5" title={`${(p * 100).toFixed(0)}% · ${r.n_hist} 个历史快照`}>
@@ -682,12 +651,12 @@ function VolPanel({ v }: { v: EtfIvVol }) {
                     style={{ width: `${p * 100}%` }}
                   />
                 </span>
-                <span className="font-mono text-[10px] tabular-nums text-muted">{(p * 100).toFixed(0)}</span>
+                <span className="font-mono text-label tabular-nums text-muted">{(p * 100).toFixed(0)}</span>
               </span>
-              <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-secondary">
+              <span className="w-12 shrink-0 text-right font-mono text-meta tabular-nums text-secondary">
                 {r.rv20 != null ? `${(r.rv20 * 100).toFixed(1)}%` : '--'}
               </span>
-              <span className={cn('w-12 shrink-0 text-right font-mono text-[11px] tabular-nums',
+              <span className={cn('w-12 shrink-0 text-right font-mono text-meta tabular-nums',
                 cheap ? 'text-accent' : 'text-secondary')}>
                 {r.ratio != null ? r.ratio.toFixed(2) : '--'}
               </span>
@@ -698,7 +667,7 @@ function VolPanel({ v }: { v: EtfIvVol }) {
           )
         })}
       </div>
-      <div className="mt-2 border-t border-border pt-2 text-[10px] leading-[1.6] text-muted">
+      <div className="mt-2 border-t border-border pt-2 text-label leading-[1.6] text-muted">
         {v.hist_note}　<b className="text-secondary">分位</b>答「相对自己的历史贵不贵」，
         <b className="text-secondary">IV÷RV</b>答「期权盖不盖得住眼前的真实波动」，两者会打架，不要合并读。
         这一栏是读数不是信号：三个结构（裸卖/铁鹰/买宽跨）的回测期望都在 ±0 附近。
@@ -709,46 +678,44 @@ function VolPanel({ v }: { v: EtfIvVol }) {
 
 // ---------- 视图 2：规则与证据 ----------
 function EvidenceTable({ rows, showPeriod = false }: { rows: EtfIntradayEvidence[]; showPeriod?: boolean }) {
-  if (!rows?.length) return <div className="py-4 text-[11px] text-muted">研究快照没有这一格的数据。</div>
+  if (!rows?.length) return <div className="py-4 text-meta text-muted">研究快照没有这一格的数据。</div>
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-border text-[10px] text-muted">
-            <th className="px-2 py-1.5 text-left font-medium">状态</th>
-            <th className="px-2 py-1.5 text-left font-medium">状态持续</th>
-            {showPeriod && <th className="px-2 py-1.5 text-left font-medium">时期</th>}
-            <th className="px-2 py-1.5 text-right font-medium">n</th>
-            <th className="px-2 py-1.5 text-right font-medium">行业</th>
-            <th className="px-2 py-1.5 text-right font-medium">月</th>
-            <th className="px-2 py-1.5 text-right font-medium">20 日均值 bp</th>
-            <th className="px-2 py-1.5 text-right font-medium">中位 bp</th>
-            <th className="px-2 py-1.5 text-right font-medium">胜率</th>
-            <th className="px-2 py-1.5 text-right font-medium">95% CI</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.istate}-${r.fresh}-${r.period ?? ''}-${i}`} className="border-b border-border/50 text-[11px]">
-              <td className="px-2 py-1.5 text-foreground">{STATE_LABEL[r.istate] ?? r.istate}</td>
-              <td className="px-2 py-1.5">
-                <Badge tone={r.fresh ? 'accent' : 'warn'} variant="dot">{r.fresh ? '新鲜' : '陈旧'}</Badge>
-              </td>
-              {showPeriod && <td className="px-2 py-1.5 text-muted">{r.period ?? '--'}</td>}
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.n}</td>
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.industries}</td>
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{r.months}</td>
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums"><Signed v={r.mean_bp} /></td>
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums"><Signed v={r.med_bp} /></td>
-              <td className="px-2 py-1.5 text-right font-mono tabular-nums">{pct(r.win_pct, 0)}</td>
-              <td className="px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-muted">
-                [{bp(r.ci_lo)}, {bp(r.ci_hi)}]
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table>
+      <thead>
+        <TableRow>
+          <TableHeaderCell>状态</TableHeaderCell>
+          <TableHeaderCell>状态持续</TableHeaderCell>
+          {showPeriod && <TableHeaderCell>时期</TableHeaderCell>}
+          <TableHeaderCell align="right">n</TableHeaderCell>
+          <TableHeaderCell align="right">行业</TableHeaderCell>
+          <TableHeaderCell align="right">月</TableHeaderCell>
+          <TableHeaderCell align="right">20 日均值 bp</TableHeaderCell>
+          <TableHeaderCell align="right">中位 bp</TableHeaderCell>
+          <TableHeaderCell align="right">胜率</TableHeaderCell>
+          <TableHeaderCell align="right">95% CI</TableHeaderCell>
+        </TableRow>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <TableRow key={`${r.istate}-${r.fresh}-${r.period ?? ''}-${i}`} className="text-meta">
+            <TableCell className="text-foreground">{STATE_LABEL[r.istate] ?? r.istate}</TableCell>
+            <TableCell>
+              <Badge tone={r.fresh ? 'accent' : 'warn'} variant="dot">{r.fresh ? '新鲜' : '陈旧'}</Badge>
+            </TableCell>
+            {showPeriod && <TableCell muted>{r.period ?? '—'}</TableCell>}
+            <TableCell align="right" numeric>{r.n}</TableCell>
+            <TableCell align="right" numeric>{r.industries}</TableCell>
+            <TableCell align="right" numeric>{r.months}</TableCell>
+            <TableCell align="right"><SignedNumber value={r.mean_bp} /></TableCell>
+            <TableCell align="right"><SignedNumber value={r.med_bp} /></TableCell>
+            <TableCell align="right" numeric>{pct(r.win_pct, 0)}</TableCell>
+            <TableCell align="right" numeric muted className="text-label">
+              [{bp(r.ci_lo)}, {bp(r.ci_hi)}]
+            </TableCell>
+          </TableRow>
+        ))}
+      </tbody>
+    </Table>
   )
 }
 
@@ -802,11 +769,11 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
       />
       <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {cards.map(c => (
-          <div key={c.name} className="flex flex-col rounded-card border border-border bg-surface/70 p-3">
-            <h3 className="text-[13px] font-semibold leading-5 text-foreground">{c.name}</h3>
-            <p className="mt-1.5 text-[11px] leading-[1.65] text-secondary">{c.now}</p>
-            <p className="mt-auto border-t border-border/60 pt-2 text-[10px] leading-[1.6] text-muted">{c.why}</p>
-          </div>
+          <Card key={c.name} className="flex flex-col p-3">
+            <h3 className="text-body font-semibold leading-5 text-foreground">{c.name}</h3>
+            <p className="mt-1.5 text-meta leading-[1.65] text-secondary">{c.now}</p>
+            <p className="mt-auto border-t border-border/60 pt-2 text-label leading-[1.6] text-muted">{c.why}</p>
+          </Card>
         ))}
       </div>
 
@@ -818,7 +785,7 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
       />
       {!research ? (
         <Callout tone="warn" icon={AlertTriangle}>
-          还没有行业五态研究快照：先跑 <code className="text-[11px]">backend/.venv/Scripts/python.exe analysis/_diag_etf_industry_lifecycle.py</code>。
+          还没有行业五态研究快照：先跑 <code className="text-meta">backend/.venv/Scripts/python.exe analysis/_diag_etf_industry_lifecycle.py</code>。
           页面不会用写死的数字替代它。
         </Callout>
       ) : (
@@ -845,7 +812,7 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
           />
           <Panel className="mt-3" flush>
             <EvidenceTable rows={research.candidate_by_period ?? []} showPeriod />
-            <div className="border-t border-border px-3 py-2 text-[10px] leading-[1.6] text-muted">
+            <div className="border-t border-border px-3 py-2 text-label leading-[1.6] text-muted">
               {research.meta.caveats.join('；')}
             </div>
           </Panel>
@@ -860,38 +827,36 @@ function RulesView({ d }: { d: EtfIntradayPayload }) {
       />
       {research ? (
         <Panel className="mt-3" flush>
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border text-[10px] text-muted">
-                  <th className="px-2 py-1.5 text-left font-medium">阈值（交易日）</th>
-                  <th className="px-2 py-1.5 text-left font-medium">全体候选 20 日均值 bp</th>
-                  <th className="px-2 py-1.5 text-left font-medium">底部形成 · 新鲜/陈旧</th>
-                  <th className="px-2 py-1.5 text-left font-medium">下行 · 新鲜/陈旧</th>
-                </tr>
-              </thead>
-              <tbody>
-                {research.fresh_sensitivity.map(s => {
-                  const find = (rows: EtfIntradayEvidence[], fresh: boolean) => rows.find(x => x.fresh === fresh)
-                  const fmt = (x?: EtfIntradayEvidence) => x ? `${bp(x.mean_bp)}bp · n=${x.n} · 胜率 ${pct(x.win_pct, 0)}` : '—'
-                  const cf = find(s.candidate_fwd20, true)
-                  const cs = find(s.candidate_fwd20, false)
-                  const bf = find(s.candidate_bottom_forming, true)
-                  const bs = find(s.candidate_bottom_forming, false)
-                  const df = find(s.candidate_downtrend, true)
-                  const ds = find(s.candidate_downtrend, false)
-                  return (
-                    <tr key={s.fresh_days} className="border-b border-border/50 text-[11px]">
-                      <td className="px-2 py-1.5 font-mono tabular-nums">{s.fresh_days}</td>
-                      <td className="px-2 py-1.5 text-[10px] text-secondary">新鲜 {fmt(cf)}<br />陈旧 {fmt(cs)}</td>
-                      <td className="px-2 py-1.5 text-[10px] text-secondary">{fmt(bf)}<br />{fmt(bs)}</td>
-                      <td className="px-2 py-1.5 text-[10px] text-secondary">{fmt(df)}<br />{fmt(ds)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table>
+            <thead>
+              <TableRow>
+                <TableHeaderCell>阈值（交易日）</TableHeaderCell>
+                <TableHeaderCell>全体候选 20 日均值 bp</TableHeaderCell>
+                <TableHeaderCell>底部形成 · 新鲜/陈旧</TableHeaderCell>
+                <TableHeaderCell>下行 · 新鲜/陈旧</TableHeaderCell>
+              </TableRow>
+            </thead>
+            <tbody>
+              {research.fresh_sensitivity.map(s => {
+                const find = (rows: EtfIntradayEvidence[], fresh: boolean) => rows.find(x => x.fresh === fresh)
+                const fmt = (x?: EtfIntradayEvidence) => x ? `${bp(x.mean_bp)}bp · n=${x.n} · 胜率 ${pct(x.win_pct, 0)}` : '—'
+                const cf = find(s.candidate_fwd20, true)
+                const cs = find(s.candidate_fwd20, false)
+                const bf = find(s.candidate_bottom_forming, true)
+                const bs = find(s.candidate_bottom_forming, false)
+                const df = find(s.candidate_downtrend, true)
+                const ds = find(s.candidate_downtrend, false)
+                return (
+                  <TableRow key={s.fresh_days} className="text-meta">
+                    <TableCell numeric>{s.fresh_days}</TableCell>
+                    <TableCell className="text-label text-secondary">新鲜 {fmt(cf)}<br />陈旧 {fmt(cs)}</TableCell>
+                    <TableCell className="text-label text-secondary">{fmt(bf)}<br />{fmt(bs)}</TableCell>
+                    <TableCell className="text-label text-secondary">{fmt(df)}<br />{fmt(ds)}</TableCell>
+                  </TableRow>
+                )
+              })}
+            </tbody>
+          </Table>
         </Panel>
       ) : null}
     </div>
@@ -909,7 +874,7 @@ function ticks(lo: number, hi: number) {
 
 function Scatter({ rows, candidates }: { rows: EtfIntradayMapRow[]; candidates: Set<string> }) {
   const W = 760, H = 360, L = 56, R = 64, T = 18, B = 46
-  if (!rows.length) return <div className="py-8 text-center text-[12px] text-muted">没有行业数据</div>
+  if (!rows.length) return <div className="py-8 text-center text-body text-muted">没有行业数据</div>
   const xs = rows.map(r => r.trend_ann)
   const ys = rows.map(r => r.cyc)
   const xlo = Math.floor(Math.min(...xs) - 1), xhi = Math.ceil(Math.max(...xs) + 1)
@@ -1000,7 +965,7 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
         <div className="px-1 pt-1">
           <Scatter rows={d.today.map} candidates={candidates} />
         </div>
-        <div className="border-t border-border px-3 py-2 text-[11px] leading-[1.65] text-muted">
+        <div className="border-t border-border px-3 py-2 text-meta leading-[1.65] text-muted">
           虚线在 0 与 20 处切出四格。蓝圈 = 今天的五态确认候选。悬浮可看每个行业当前五态与状态持续天数。
         </div>
       </Panel>
@@ -1010,19 +975,19 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
         {q.map(r => {
           const bucket = bucketOf.get(r.quad)
           return (
-            <div key={r.quad} className="rounded-card border border-border bg-surface/70 p-3">
+            <Card key={r.quad} className="p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold leading-5 text-foreground">{r.quad}</span>
+                <span className="text-body font-semibold leading-5 text-foreground">{r.quad}</span>
                 <Badge tone={BUCKET_TONE[bucket ?? '']}>{bucket ?? '—'}</Badge>
               </div>
               <div className="mt-2 flex items-baseline gap-2">
-                <span className="font-mono text-[18px] font-semibold leading-none tabular-nums">
-                  <Signed v={r.f2_med} />
+                <span className="font-mono text-heading font-semibold leading-none tabular-nums">
+                  <SignedNumber value={r.f2_med} />
                 </span>
-                <span className="text-[10px] leading-4 text-muted">F2 通过后 200 日中位 · {r.n_ind} 个行业</span>
+                <span className="text-label leading-4 text-muted">F2 通过后 200 日中位 · {r.n_ind} 个行业</span>
               </div>
               <div className="mt-2.5">
-                <div className="flex items-baseline justify-between text-[10px] leading-4 text-muted">
+                <div className="flex items-baseline justify-between text-label leading-4 text-muted">
                   <span>200 日胜率</span>
                   <span className="font-mono tabular-nums text-secondary">{pct(r.win)}</span>
                 </div>
@@ -1031,18 +996,18 @@ function MapView({ d }: { d: EtfIntradayPayload }) {
                   <span aria-hidden className="absolute -top-[2px] -bottom-[2px] left-1/2 w-px bg-foreground/40" />
                 </div>
               </div>
-              <div className="mt-2 flex items-baseline gap-2 text-[10px] leading-4">
+              <div className="mt-2 flex items-baseline gap-2 text-label leading-4">
                 <span className="text-muted">全体中位</span>
-                <span className="font-mono tabular-nums text-secondary"><Signed v={r.med} /></span>
+                <span className="font-mono tabular-nums text-secondary"><SignedNumber value={r.med} /></span>
               </div>
-              <div className="mt-2 border-t border-border/60 pt-2 text-[11px] leading-[1.6] text-muted">
+              <div className="mt-2 border-t border-border/60 pt-2 text-meta leading-[1.6] text-muted">
                 {r.industries.join('、')}
               </div>
-            </div>
+            </Card>
           )
         })}
       </div>
-      <div className="border-t border-border pt-2 text-[11px] leading-[1.7] text-muted">
+      <div className="border-t border-border pt-2 text-meta leading-[1.7] text-muted">
         四个象限里只有「趋势↑ · 周期小」为正（F2 通过后 +6.7%），「趋势↑ · 周期大」是 −4.2%。
         但这个 +6.7% 是 6 个行业「先各自取中位数、再取中位数」得来的 —— 去掉银行、煤炭、军工里的任意一个就翻负（−1.1%）。
         它支撑「哪些象限能做」，<b className="text-foreground">不支撑</b>「分散了就更安全」。
@@ -1060,17 +1025,17 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
   return (
     <div className="max-w-[780px] space-y-4">
       <Panel title="数据来源">
-        <div className="space-y-3 px-1 py-1 text-[12px] leading-relaxed text-muted">
+        <div className="space-y-3 px-1 py-1 text-body leading-relaxed text-muted">
           <p>
-            <b className="text-foreground">产出者</b>：<code className="text-[11px]">analysis/etf_intraday.py</code>
-            （行情就绪后自动运行）。页面只读 <code className="text-[11px]">/api/etf-intraday</code>，不重算任何口径。
-            今日候选来自 <code className="text-[11px]">data/etf_watch/latest.json</code>，本页叠加「象限 → 门槛」与「行业指数五态 → 新鲜度」两层判定。
+            <b className="text-foreground">产出者</b>：<code className="text-meta">analysis/etf_intraday.py</code>
+            （行情就绪后自动运行）。页面只读 <code className="text-meta">/api/etf-intraday</code>，不重算任何口径。
+            今日候选来自 <code className="text-meta">data/etf_watch/latest.json</code>，本页叠加「象限 → 门槛」与「行业指数五态 → 新鲜度」两层判定。
           </p>
           <p>
             <b className="text-foreground">五态</b>：行业代表指数（20 个）的因果五态，θ=25%；`analysis/industry_lifecycle.py`
-            用 <code className="text-[11px]">market_lifecycle.Lifecycle</code> 同一台状态机。
-            输入 = <code className="text-[11px]">data/backfill_20261117/index_daily_full.parquet</code> + 之后
-            <code className="text-[11px]"> kline_index_enriched</code> 尾部。
+            用 <code className="text-meta">market_lifecycle.Lifecycle</code> 同一台状态机。
+            输入 = <code className="text-meta">data/backfill_20261117/index_daily_full.parquet</code> + 之后
+            <code className="text-meta"> kline_index_enriched</code> 尾部。
           </p>
           <p>
             <b className="text-foreground">样本</b>：{d.meta.n_sym} 只行业 ETF、{d.meta.n_days} 个交易日、
@@ -1091,7 +1056,7 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
       </Panel>
 
       <Panel title="局限" hint="读结论前先看这几条">
-        <ol className="list-inside list-decimal space-y-2 px-1 py-1 text-[12px] leading-relaxed text-muted">
+        <ol className="list-inside list-decimal space-y-2 px-1 py-1 text-body leading-relaxed text-muted">
           <li>
             <b className="text-foreground">五态分层后样本很薄。</b>生产候选 {research?.counts.candidate_rows ?? '—'} 行只有
             {research?.counts.event_count ?? '—'} 个段首事件；
@@ -1109,7 +1074,7 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
           </li>
           <li>
             <b className="text-foreground">研究数字是快照。</b>五态证据来自
-            <code className="text-[11px]"> _diag_etf_industry_lifecycle.py</code>，不随行情更新；
+            <code className="text-meta"> _diag_etf_industry_lifecycle.py</code>，不随行情更新；
             今日五态每日重算，状态持续天数会变。
           </li>
           <li>
@@ -1123,13 +1088,13 @@ function DataView({ d }: { d: EtfIntradayPayload }) {
       </Panel>
 
       <Panel title="自动更新">
-        <div className="space-y-2 px-1 py-1 font-mono text-[11px] leading-relaxed text-muted">
+        <div className="space-y-2 px-1 py-1 font-mono text-meta leading-relaxed text-muted">
           <div>收盘落盘后：扫描（etf_watch）→ 策略读数（etf_intraday，重算行业五态与买点标的）。</div>
           <div>状态见「数据 → 同步历史」：ETF 扫描 / ETF 策略。</div>
         </div>
       </Panel>
 
-      <div className="border-t border-border pt-3 text-[11px] leading-relaxed text-muted">
+      <div className="border-t border-border pt-3 text-meta leading-relaxed text-muted">
         <b>免责声明</b>：以上内容基于公开数据和量化分析，仅供参考，不构成投资建议。市场有风险，投资需谨慎。
         任何投资决策应结合个人风险承受能力、资金状况和投资目标独立判断，必要时咨询持牌专业机构。过往表现不预示未来收益。
       </div>
@@ -1202,15 +1167,15 @@ export function EtfIntraday() {
       sticky
     >
       {isLoading && (
-        <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted">
+        <div className="flex items-center justify-center gap-2 py-16 text-body text-muted">
           <Loader2 size={16} className="animate-spin" />
           正在读取盘后读数…
         </div>
       )}
       {error && !data && !isLoading && (
         <div className="py-16 text-center">
-          <div className="mb-2 text-[13px] text-warning">还没有行业 ETF 策略读数</div>
-          <div className="text-[11px] text-muted">
+          <div className="mb-2 text-body text-warning">还没有行业 ETF 策略读数</div>
+          <div className="text-meta text-muted">
             行情收盘并落盘后会自动扫描并出表，稍等片刻刷新即可。
           </div>
         </div>

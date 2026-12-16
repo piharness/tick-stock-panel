@@ -34,7 +34,7 @@ export function Button({
       title={title}
       className={cn(
         'inline-flex items-center gap-1.5 whitespace-nowrap rounded-btn border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50',
-        size === 'sm' ? 'h-6 px-2 text-[10px]' : 'h-7 px-2.5 text-[11px]',
+        size === 'sm' ? 'h-6 px-2 text-label' : 'h-7 px-2.5 text-meta',
         variant === 'solid' && 'border-accent/40 bg-accent/10 text-accent hover:bg-accent/15',
         variant === 'outline' && 'border-border bg-surface text-secondary hover:bg-elevated hover:text-foreground',
         variant === 'ghost' && 'border-transparent text-secondary hover:bg-elevated hover:text-foreground',
@@ -98,12 +98,12 @@ export function Segmented<K extends string>({
             aria-pressed={on}
             className={cn(
               'inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] font-medium transition-colors',
-              size === 'sm' ? 'h-5 px-1.5 text-[10px]' : 'h-6 px-2 text-[11px]',
+              size === 'sm' ? 'h-5 px-1.5 text-label' : 'h-6 px-2 text-meta',
               on ? 'bg-surface text-foreground shadow-sm' : 'text-muted hover:text-secondary',
             )}
           >
             {it.label}
-            {it.count != null && <span className="font-mono text-[9px] tabular-nums opacity-70">{it.count}</span>}
+            {it.count != null && <span className="font-mono text-label tabular-nums opacity-70">{it.count}</span>}
           </button>
         )
       })}
@@ -131,7 +131,7 @@ export function SearchField({
         value={value}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-[11px] text-foreground outline-none placeholder:text-muted/60"
+        className="min-w-0 flex-1 bg-transparent text-meta text-foreground outline-none placeholder:text-muted/60"
       />
       {value && (
         <button type="button" onClick={() => onChange('')} className="text-muted hover:text-foreground" aria-label="清除">

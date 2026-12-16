@@ -40,26 +40,26 @@ export function PageHeader({ title, subtitle, titleExtra, right, eyebrow, meta, 
     >
       <div className="flex min-w-[15rem] flex-1 flex-col justify-center gap-0.5">
         {eyebrow && (
-          <div className="flex items-center gap-1.5 text-[10px] font-medium leading-4 tracking-[0.12em] text-muted">
+          <div className="flex items-center gap-1.5 text-label font-medium leading-4 tracking-[0.12em] text-muted">
             {eyebrow}
           </div>
         )}
         <div className="flex min-w-0 items-center gap-2">
-          <h1 className="truncate bg-gradient-to-b from-foreground via-foreground to-accent/80 bg-clip-text text-[18px] font-semibold leading-6 tracking-[-0.01em] text-transparent">
+          <h1 className="truncate bg-gradient-to-b from-foreground via-foreground to-accent/80 bg-clip-text text-heading font-semibold leading-6 tracking-[-0.01em] text-transparent">
             {title}
           </h1>
           {titleExtra}
         </div>
         {subtitle && (
           <span className={cn(
-            'text-[10px] leading-[1.6] text-muted',
+            'text-label leading-[1.6] text-muted',
             wrapSubtitle ? 'max-w-[92ch]' : 'max-w-[120ch] truncate whitespace-nowrap',
           )}>
             {subtitle}
           </span>
         )}
         {meta && (
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] leading-4 text-muted">{meta}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label leading-4 text-muted">{meta}</div>
         )}
       </div>
       {right && <div className="flex shrink-0 items-center gap-1.5 pt-0.5">{right}</div>}

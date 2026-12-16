@@ -179,8 +179,8 @@
     `test_etf_strategy_plan`、`test_etf_portfolio`、`test_etf_intents`、`test_etf_watch_ledger`、
     `test_pipeline_reconciler_items`、`test_etf_theme_cycle`、`test_etf_lifecycle_api`）
     → **180 passed**。
-  - `frontend: pnpm exec vitest run src/pages/EtfIntraday.test.tsx src/lib/navOrder.test.ts`
-    → 22 passed；`pnpm build` → 成功。
+  - `frontend: pnpm exec vitest run src/pages/EtfIntraday.test.tsx src/lib/navOrder.test.ts src/components/ui/design-system.test.ts`
+    → 25 passed；`pnpm build` → 成功。
   - 容器重建后已用 ego-browser 打开 `/etf-intraday`（信号页与规则页）核对无 JB0/挂单/执行卡，
     截图见 `screenshots/etf-strategy-20261216.png`、`screenshots/etf-strategy-rules-20261216.png`。
 

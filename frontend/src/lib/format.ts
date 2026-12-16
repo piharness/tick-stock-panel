@@ -1,5 +1,23 @@
 // 数字 / 价格 / 涨跌幅 格式化(§6.0.2 等宽数字)
 
+/**
+ * 原始 bp 值（已经是 bp 单位，不再乘 100）：+650.6 / -753.3。
+ * 与 fmtPct 的区别：fmtPct 吃小数比例（0.0366 → +3.66%），本函数吃 bp。
+ */
+export function fmtBp(v: number | null | undefined, digits = 1): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
+}
+
+/**
+ * 百分点值（已经是 % 单位，不再乘 100）：90 → 90.0%。
+ * 与 fmtPct 的区别：fmtPct 吃小数比例（0.9 → +90.0%），本函数吃百分点。
+ */
+export function fmtPctPoint(v: number | null | undefined, digits = 1): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v.toFixed(digits)}%`
+}
+
 export function fmtPrice(v: number | null | undefined, digits = 2): string {
   if (v == null || Number.isNaN(v)) return '—'
   return v.toFixed(digits)

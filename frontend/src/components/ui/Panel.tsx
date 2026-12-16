@@ -51,8 +51,8 @@ export function Panel({
           <div className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="h-3 w-[2px] shrink-0 rounded-full bg-gradient-to-b from-accent to-accent/20" />
             {Icon && <Icon className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />}
-            <h2 className="truncate text-[12px] font-semibold leading-4 text-foreground">{title}</h2>
-            {hint != null && <span className="truncate font-mono text-[10px] leading-4 text-muted">{hint}</span>}
+            <h2 className="truncate text-body font-semibold leading-4 text-foreground">{title}</h2>
+            {hint != null && <span className="truncate font-mono text-label leading-4 text-muted">{hint}</span>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
         </header>
@@ -80,13 +80,13 @@ export function SectionHeading({
   return (
     <section id={id} className={cn('scroll-mt-24', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">
-        <h2 className="flex min-w-0 items-baseline gap-2.5 text-[14px] font-semibold leading-[1.45] tracking-[-0.01em] text-foreground">
-          {no && <span className="shrink-0 font-mono text-[10px] font-medium tabular-nums text-muted">{no}</span>}
+        <h2 className="flex min-w-0 items-baseline gap-2.5 text-title font-semibold leading-[1.45] tracking-[-0.01em] text-foreground">
+          {no && <span className="shrink-0 font-mono text-label font-medium tabular-nums text-muted">{no}</span>}
           <span className="min-w-0">{title}</span>
         </h2>
-        {right && <div className="shrink-0 text-[10px] text-muted">{right}</div>}
+        {right && <div className="shrink-0 text-label text-muted">{right}</div>}
       </div>
-      {lead && <div className="mt-2 max-w-[76ch] text-[12px] leading-[1.75] text-secondary">{lead}</div>}
+      {lead && <div className="mt-2 max-w-[76ch] text-body leading-[1.75] text-secondary">{lead}</div>}
       {children}
     </section>
   )

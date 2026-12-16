@@ -34,14 +34,14 @@ export function Stat({
   className?: string
   title?: string
 }) {
-  const vs = size === 'lg' ? 'text-[22px]' : size === 'sm' ? 'text-[14px]' : 'text-[18px]'
+  const vs = size === 'lg' ? 'text-hero' : size === 'sm' ? 'text-title' : 'text-heading'
   return (
     <div className={cn('min-w-0', className)} title={title}>
-      <div className="text-[10px] font-medium leading-4 tracking-[0.08em] text-muted">{label}</div>
+      <div className="text-label font-medium leading-4 tracking-[0.08em] text-muted">{label}</div>
       <div className={cn('mt-1 truncate font-mono font-semibold leading-none tabular-nums tracking-[-0.01em]', vs, STAT_TONE[tone])}>
         {value}
       </div>
-      {sub && <div className="mt-1 text-[10px] leading-[1.5] text-muted">{sub}</div>}
+      {sub && <div className="mt-1 text-label leading-[1.5] text-muted">{sub}</div>}
     </div>
   )
 }
@@ -89,8 +89,8 @@ export function StatStrip({
 export function InlineStat({ label, value, tone = 'neutral' }: { label: ReactNode; value: ReactNode; tone?: StatTone }) {
   return (
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-      <span className="text-[10px] text-muted">{label}</span>
-      <span className={cn('font-mono text-[11px] font-medium tabular-nums', STAT_TONE[tone])}>{value}</span>
+      <span className="text-label text-muted">{label}</span>
+      <span className={cn('font-mono text-meta font-medium tabular-nums', STAT_TONE[tone])}>{value}</span>
     </span>
   )
 }

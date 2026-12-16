@@ -9,5 +9,8 @@ export { Tabs, type TabItem } from './Tabs'
 export { Panel, SectionHeading } from './Panel'
 export { Stat, StatStrip, InlineStat, type StatTone } from './Stats'
 export { Badge, CatBadge, Dot, Callout, Label, SubHeading, type Tone, type CatTone } from './primitives'
+export {
+  Card, Metric, MetricGrid, Table, TableRow, TableHeaderCell, TableCell, Footnote, SignedNumber,
+} from './Content'
 export { Button, IconButton, Segmented, SearchField, Toolbar } from './Controls'
 export { Prose, ReaderLayout, RailBlock } from './Prose'

@@ -3,6 +3,10 @@
 > 这份文档是**判据**，不是风格建议。新增页面、改版、二开插件都按这里写；
 > 代码里的唯一实现是 `frontend/src/components/ui/`，配色 token 在
 > `frontend/src/index.css`，Tailwind 映射在 `frontend/tailwind.config.ts`。
+>
+> **风格基线（2026-12-16）：Linear / IBM Carbon 式高密度工具界面**——低噪表面、1px hairline、
+> 单一 accent、语义色、等宽数字、8px 网格、紧凑但可读的语义字阶；不做玻璃拟态、装饰性渐变、
+> 阴影撒点、随机图标和批量描边。产品内页以「像精密仪器」而不是「像营销落地页」为准。
 
 ## 0. 为什么要有这一版
 
@@ -53,18 +57,39 @@ v2 的目标不是"更好看"，而是让**换页不重新对焦**：同一套�
 **禁用**：`text-red-600`、`bg-emerald-500/10` 这类原生调色板。深色主题下它们
 不跟随 token，且会与涨跌红绿抢同一套视觉语言。需要新语义时先加 token。
 
-### 2.3 字号（只有六档）
+### 2.3 字号（六档语义 token）
 
-| 档 | 用途 |
-| --- | --- |
-| 22 | hero 数字/判定（一页最多一个） |
-| 18 | 页标题（`PageHeader`，唯一来源） |
-| 14 | 节标题、卡片主标题 |
-| 13 | 正文（密集页 12.5–13，长文 14 + `tf-prose`） |
-| 11 | 辅助说明、表格单元 |
-| 10 | 标签、元信息、口径（必须带 `tracking`） |
+字号在 `frontend/tailwind.config.ts` 里只有六个语义 token；**页面禁止再写 `text-[10px]` 等临时字号**。
 
-不再出现 `.5` 字号。它不构成层级，只构成噪声。
+| token | px / 行高 | 用途 |
+| --- | --- | --- |
+| `text-hero` | 22 / 28 | hero 数字/判定（一页最多一个） |
+| `text-heading` | 18 / 24 | 页标题、卡片大数字（`PageHeader` 是标题唯一来源） |
+| `text-title` | 14 / 20 | 节标题、卡片主标题 |
+| `text-body` | 13 / 20 | 正文（长文用 `tf-prose` 的 14/1.75） |
+| `text-meta` | 11 / 16 | 辅助说明、表格单元 |
+| `text-label` | 10 / 16 | 标签、元信息、口径（需要字距时显式加 `tracking-[…]`） |
+
+不再出现 `.5` 字号。它不构成层级，只构成噪声。需要更紧的行高时用 `leading-[…]` 显式覆盖，
+但字号本身必须来自上表。
+
+> 迁移策略：存量页面不一次性全站改写；**本次及以后改动到的页面/组件**必须使用 token，
+> 已有页面逐步随功能改动迁移。`components/ui/design-system.test.ts` 先对核心原语与
+> `/etf-intraday` 示范页做源码守卫，后续把新迁移的页面加入列表。
+
+### 2.3.1 基础设施约定（2026-12-16）
+
+1. **数字格式化唯一入口**：`lib/format.ts`。`fmtBp` 吃 bp 值（`+650.6`），`fmtPct` 吃小数比例
+   （`0.0366 → +3.66%`），`fmtPctPoint` 吃百分点（`90 → 90.0%`），三者不可互借；页面不再
+   各自写 `bp / pct / money / Signed`。
+2. **带符号数字**：`SignedNumber`（`components/ui`），涨跌色只表达正负；空值不补 0。
+3. **内容原语**：卡片用 `Card`，卡片内指标用 `MetricGrid` + `Metric`，表格用
+   `Table / TableRow / TableHeaderCell / TableCell`，脚注用 `Footnote`。页面不再手写
+   一套 `rounded-card border …`、`<table>` 单元格样式或 `text-[…]` 的脚注。
+4. **图标**：统一 lucide，`strokeWidth={2}`；按钮/提示内图标用 `h-3.5 w-3.5`，极小徽标
+   用 `h-3 w-3`。状态用 `Badge`/`Dot`（语义色），不用 emoji 或颜色块代替文字。
+5. **一行一对象**：页头 `PageFrame` → 节 `SectionHeading` → 面板 `Panel`/`Card` → 表格
+   `Table`；一页只允许一层带边框的容器；卡片内分组用 hairline，不套第二层边框。
 
 ### 2.4 圆角与节奏
 
@@ -108,8 +133,13 @@ v2 的目标不是"更好看"，而是让**换页不重新对焦**：同一套�
 | `Tabs` | 同一页的另一面（视图切换） | 过滤、排序、单次动作 |
 | `Segmented` | 2–5 项互斥筛选 | 超过 5 项（改 Tabs 或下拉） |
 | `Panel` | 一个可独立命名/操作的对象 | 只是分组（用 `SectionHeading`） |
+| `Card` | 网格中的一张结果卡（候选/降级/标的） | 只是分组（用 hairline）；不要套在 `Panel` 里 |
 | `SectionHeading` | 文章的一节 | 卡片内部（用 `SubHeading`） |
 | `Stat` / `StatStrip` | 截面读数，横向可比 | 单个数字（直接写） |
+| `Metric` / `MetricGrid` | 卡片内的 2–4 个属性（波动、成交额、现价） | 页面级读数带（用 `StatStrip`） |
+| `Table` / `TableRow` / `TableHeaderCell` / `TableCell` | 证据、明细表 | 需要合并单元格/复杂布局的 Excel 式表 |
+| `Footnote` | 区块或卡片底部的口径说明 | 风险提示（用 `Callout`） |
+| `SignedNumber` | 带正负号的 bp/收益数字 | 普通计数/文本数字 |
 | `Figure`（`pages/structural-edge/ui.tsx`） | 卡片内的几项属性：候选卡的波动分位、持仓卡的买入价/现价/浮盈 | 一排要横向比较的截面（用 `Stat`） |
 | `Badge` / `CatBadge` | 状态/类别，去掉颜色会失去意义 | 纯装饰色块 |
 | `Callout` | 边界、口径、风险提示 | 普通段落 |

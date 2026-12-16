@@ -80,7 +80,7 @@ export function Badge({
 }) {
   if (variant === 'dot') {
     return (
-      <span title={title} className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] leading-4', TONE_TEXT[tone], className)}>
+      <span title={title} className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-meta leading-4', TONE_TEXT[tone], className)}>
         <span aria-hidden className={cn('h-[5px] w-[5px] shrink-0 rounded-full', TONE_DOT[tone])} />
         <span className={mono ? 'font-mono tabular-nums' : undefined}>{children}</span>
       </span>
@@ -90,7 +90,7 @@ export function Badge({
     <span
       title={title}
       className={cn(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded-chip border px-1.5 py-[1px] text-[11px] font-medium leading-4',
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-chip border px-1.5 py-[1px] text-meta font-medium leading-4',
         TONE_SOFT[tone],
         mono && 'font-mono tabular-nums',
         className,
@@ -114,7 +114,7 @@ export function CatBadge({
 }) {
   if (variant === 'dot') {
     return (
-      <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] leading-4 text-secondary', className)}>
+      <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-meta leading-4 text-secondary', className)}>
         <span aria-hidden className={cn('h-[5px] w-[5px] shrink-0 rounded-full', CAT_DOT[tone])} />
         <span className={mono ? 'font-mono tabular-nums' : undefined}>{children}</span>
       </span>
@@ -122,7 +122,7 @@ export function CatBadge({
   }
   return (
     <span className={cn(
-      'inline-flex items-center gap-1 whitespace-nowrap rounded-chip border px-1.5 py-[1px] text-[11px] font-medium leading-4',
+      'inline-flex items-center gap-1 whitespace-nowrap rounded-chip border px-1.5 py-[1px] text-meta font-medium leading-4',
       CAT_SOFT[tone],
       mono && 'font-mono tabular-nums',
       className,
@@ -155,10 +155,10 @@ export function Callout({
 }) {
   const bar = tone === 'warn' ? 'border-warning/60' : tone === 'danger' ? 'border-danger/60' : tone === 'accent' || tone === 'ok' ? 'border-accent/50' : 'border-border'
   return (
-    <div className={cn('border-l-2 py-0.5 pl-2.5 text-[11px] leading-[1.7] text-secondary', bar, className)}>
+    <div className={cn('max-w-[100ch] break-words border-l-2 py-0.5 pl-2.5 text-meta leading-[1.7] text-secondary', bar, className)}>
       {(title || Icon) && (
-        <div className={cn('mb-0.5 flex items-center gap-1.5 text-[11px] font-medium', TONE_TEXT[tone])}>
-          {Icon && <Icon className="h-3 w-3 shrink-0" />}
+        <div className={cn('mb-0.5 flex items-center gap-1.5 text-meta font-medium', TONE_TEXT[tone])}>
+          {Icon && <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
           {title}
         </div>
       )}
@@ -169,7 +169,7 @@ export function Callout({
 
 /** 元信息标签: 10px + 字距。只给栏目标签用, 正文不要用它。 */
 export function Label({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('text-[10px] font-medium leading-4 tracking-[0.12em] text-muted', className)}>{children}</div>
+  return <div className={cn('text-label font-medium leading-4 tracking-[0.12em] text-muted', className)}>{children}</div>
 }
 
 /**
@@ -179,8 +179,8 @@ export function Label({ className, children }: { className?: string; children: R
 export function SubHeading({ right, className, children }: { right?: ReactNode; className?: string; children: ReactNode }) {
   return (
     <div className={cn('flex items-baseline justify-between gap-3', className)}>
-      <h3 className="text-[11px] font-medium text-foreground">{children}</h3>
-      {right && <div className="shrink-0 text-[10px] text-muted">{right}</div>}
+      <h3 className="text-meta font-medium text-foreground">{children}</h3>
+      {right && <div className="shrink-0 text-label text-muted">{right}</div>}
     </div>
   )
 }

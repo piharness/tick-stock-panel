@@ -108,7 +108,7 @@ export function Tabs<K extends string>({
                 onClick={() => onChange(t.key)}
                 onKeyDown={e => onKeyDown(e, i)}
                 className={cn(
-                  'group relative flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40',
+                  'group relative flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-body transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40',
                   stacked ? 'flex-col items-start gap-0 pb-1.5 pt-2' : 'py-[7px]',
                   on
                     ? 'border-accent text-foreground'
@@ -120,7 +120,7 @@ export function Tabs<K extends string>({
                   <span className={on ? 'font-medium' : undefined}>{t.label}</span>
                   {t.count != null && (
                     <span className={cn(
-                      'rounded-[3px] px-1 font-mono text-[10px] leading-4 tabular-nums',
+                      'rounded-[3px] px-1 font-mono text-label leading-4 tabular-nums',
                       on ? 'bg-accent/[0.12] text-accent' : 'bg-elevated text-muted',
                     )}>
                       {t.count}
@@ -128,13 +128,13 @@ export function Tabs<K extends string>({
                   )}
                 </span>
                 {stacked && t.note && (
-                  <span className="text-[10px] leading-4 text-muted/85">{t.note}</span>
+                  <span className="text-label leading-4 text-muted/85">{t.note}</span>
                 )}
               </button>
             )
           })}
         </div>
-        {aside && <div className="hidden shrink-0 pb-1.5 text-[10px] leading-4 text-muted lg:block">{aside}</div>}
+        {aside && <div className="hidden shrink-0 pb-1.5 text-label leading-4 text-muted lg:block">{aside}</div>}
       </div>
     </div>
   )
