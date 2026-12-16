@@ -30,6 +30,7 @@ import { PageFrame, Panel, SectionHeading, StatStrip, Badge, Callout, Label, Pro
 import { cn } from '@/lib/cn'
 import { STATE_TONE, STATE_CN } from '@/lib/etfLifecycleState'
 import { EtfCarriersView, EtfTakeProfitEvidence, GridDipView, GridRulesView, TakeProfitCallout } from './lifecycle/etfViews'
+import { ChipEvidence, ChipReadout } from './lifecycle/chipViews'
 
 const pct = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(d)}%`
@@ -1013,6 +1014,8 @@ function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: Lifecycle
 }
 
 
+
+
 /**
  * 个股明细视图 —— 谱的下钻：分段 × 行业 × 个股。
  *
@@ -1248,6 +1251,14 @@ export function Lifecycle() {
     queryFn: () => api.lifecycleSignals({ symbol: sym, threshold: thrVal }),
     staleTime: 5 * 60 * 1000,
   })
+  // 筹码层同样走独立端点：它要扫 2005 起全市场日线，不挂在主 payload 上。
+  // 判定页看读数，证据页看校准，两处共用这一份查询。
+  const chipQ = useQuery({
+    queryKey: [...QK.lifecycle, 'chips', sym, thrVal],
+    queryFn: () => api.lifecycleChips({ symbol: sym, threshold: thrVal }),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
   // 默认落在「判定」：先给结论与条件，截面/证据/执行是另外三面。
@@ -1434,18 +1445,21 @@ export function Lifecycle() {
       )}
     >
       {view === 'verdict' && (
-        <VerdictPanel
-          d={d}
-          sig={qs.data}
-          tpSlot={etfQ.data && sseQ.data?.state ? (
-            // board 不可读时不出结论：「上证当前是「—」」是假话——判不了就不写
-            <TakeProfitCallout
-              sseState={sseQ.data.state.state}
-              sseLabel={sseQ.data.state.state_label}
-              rule={etfQ.data.takeprofit.rule}
-            />
-          ) : undefined}
-        />
+        <>
+          <VerdictPanel
+            d={d}
+            sig={qs.data}
+            tpSlot={etfQ.data && sseQ.data?.state ? (
+              // board 不可读时不出结论：「上证当前是「—」」是假话——判不了就不写
+              <TakeProfitCallout
+                sseState={sseQ.data.state.state}
+                sseLabel={sseQ.data.state.state_label}
+                rule={etfQ.data.takeprofit.rule}
+              />
+            ) : undefined}
+          />
+          <ChipReadout c={chipQ.data} loading={chipQ.isLoading} error={chipQ.error} />
+        </>
       )}
       {view === 'carriers' && (
         <div className="space-y-6">
@@ -1729,6 +1743,8 @@ export function Lifecycle() {
         <CycleTable rows={d.cycles} asOf={d.as_of} selected={sel} onSelect={pick} />
       </Panel>
 
+      <ChipEvidence c={chipQ.data} />
+
       <Panel
         title="位置精度"
         hint="精度不是把月换成天：起点给区间、极值给确认状态、阈值给余量"
@@ -2010,7 +2026,7 @@ export function Lifecycle() {
         </div>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 本页只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。板块拥挤度（成交占比 / 相对换手）在市场环境页；ETF 载体分布与止盈实测在本页「截面」与「证据 · 执行证据」节——它们由 ETF 快照链产出，不与指数轮回混算</span>
+        <span>口径：收盘价 ZigZag({Math.round(d.threshold * 100)}%)（不是盘中高低点，所以「顶/底」与最高/最低价有别）· 全面牛 = 上行 ≥50% 且 ≥4 个月 · 所有均值为 {ph.n} 个数，不做统计推断 · 时间按 21 个交易日 ≈ 1 月折算 · 价格轮回只看价格、时间与同轮量能比：跨 30 年成交量口径不可比。筹码层另取 2005 起全市场成交额/换手/券商（只比滚动分位，不跨年代比绝对值），在判定页「筹码博弈」与证据页「筹码校准」节；板块拥挤度（成交占比 / 相对换手）在市场环境页；ETF 载体分布与止盈实测在本页「截面」与「证据 · 执行证据」节——它们由 ETF 快照链产出，不与指数轮回混算</span>
       </div>
     </PageFrame>
   )

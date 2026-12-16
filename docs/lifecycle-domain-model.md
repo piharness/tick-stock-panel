@@ -362,6 +362,26 @@ Lifecycle(symbol, frame, threshold)
 判断只需要**每日收盘 + 日期**。本地没有份额、资金流、估值，所以不把政策或资金写成假设——
 没有数据支撑的条件，事后只会变成解释。
 
+### 1.14 `lifecycle_chips` — 筹码层（2026-12-16）
+
+与价格层并列，不改五态机：价格层回答「第几个月」，筹码层回答「谁还在场」。独立模块
+`app/services/lifecycle_chips.py`、独立端点 `GET /api/lifecycle/chips`（不冻进 board：
+它扫 2005 起全市场 `kline_daily_enriched`，约 1500 万行、首算约 1.5s，自带 300s 缓存）。
+详见 `docs/lifecycle-chips-20261216.md`。
+
+- **参与度**：全市场 20 日均成交额在滚动 750 个交易日中的分位，分 5 档（冰点 <20% / 冷清 / 中性 /
+  活跃 / 过热 ≥80%）；另给 `shrink`（÷ 近 250 日峰值）与换手分位 `turn_pct`。
+- **出清**：自本轮顶部以来每日「成交额 ÷ 推算流通市值」之和（`cum_turn_since_top`，单位次）；
+  历史上 6 个完整下跌段的半衰期、缩量比、累计换手与下跌天数。
+- **券商先行**：同花顺「证券」行业等权 20 日收益 − 全市场等权 20 日；成交占比相对 250 日中位。
+- **校准**：历史 6 个顶/底的分位、缩量比、券商超额分布；4 个事件族（地量、地量+极致缩量、
+  券商 RS20 转正、低位券商转正）的 60/120/250 日事件研究（事件段按 120 交易日去重）。
+- 页面：判定 tab 的「筹码博弈」读数卡 + 证据 tab 的「筹码校准」表（`pages/lifecycle/chipViews.tsx`）。
+- 纪律：**代理不是资金流**；`findings` 由本次数字格式化（不写死）；空值保持 null，不补 0；
+  「低位券商转正」是探索性定义，页面明确标为校准，不构成可执行信号。
+
+---
+
 ## 2 不变量清单（构造时校验，不靠约定）
 
 1. `Pivot.price > 0`。
@@ -414,6 +434,7 @@ Lifecycle(symbol, frame, threshold)
 | `precision` | `{zone, low_confirm, provisional, votes, max_threshold}` | 位置精度层（§1.10） |
 | `scenarios` | `{rows[{label, floor, ceiling, kill_px, share, status, deadline}], next_down, next_up}` | 出路与证伪（§1.11） |
 | `peer.divergence` | `{top_gap_months, dd_gap, ...}` | 广度对比 |
+| `GET /api/lifecycle/chips` | `{now, bands, history, calibration, validation, findings, caveats}` | 筹码层（§1.14）；与主接口分开取 |
 
 一条纪律：**前端不再做任何跨行聚合**。看到 `Lifecycle.tsx` 里出现 `reduce/filter(...).length`
 算统计量，就是这次改造被回退了。

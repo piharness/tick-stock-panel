@@ -1185,6 +1185,125 @@ export interface LifecycleSignals {
   unknown: number
 }
 
+/** 筹码博弈层：参与度 / 出清 / 券商先行的代理量 + 历史校准。 */
+export interface LifecycleChipReading {
+  date: string
+  amount_pct: number | null
+  shrink: number | null
+  turn_pct: number | null
+  sec_rs20: number | null
+}
+
+export interface LifecycleChipClearance {
+  dn_days: number
+  half_life_days: number | null
+  shrink_at_bottom: number | null
+  cum_turnover: number | null
+  bottom_amount_pct: number | null
+  bottom_sec_rs20: number | null
+}
+
+export interface LifecycleChipNow {
+  date: string
+  amount_20d_yi: number | null
+  amount_pct: number | null
+  shrink: number | null
+  turn_pct: number | null
+  sec_rs20: number | null
+  sec_share: number | null
+  sec_share_ratio: number | null
+  sec_n: number
+  n_stocks: number
+  phase: string
+  phase_label: string
+  cum_turn_since_top: number | null
+  days_since_top: number | null
+  since_top_months: number | null
+  cycle_no: number | null
+  top: string | null
+}
+
+export interface LifecycleChipRow {
+  cycle_no: number
+  low: string
+  high: string | null
+  next_low: string | null
+  full_bull: boolean
+  complete: boolean
+  up_months: number | null
+  dn_months: number | null
+  high_chip: LifecycleChipReading | null
+  low_chip: LifecycleChipReading | null
+  bottom_chip: LifecycleChipReading | null
+  clearance?: LifecycleChipClearance
+}
+
+export interface LifecycleChipMetric {
+  n: number
+  median: number | null
+  min: number | null
+  max: number | null
+  rows: Array<{ date: string; value: number | null }>
+}
+
+export interface LifecycleChipStudyHorizon {
+  n: number
+  median: number | null
+  win: number | null
+}
+
+export interface LifecycleChipStudy {
+  id: string
+  label: string
+  rule: string
+  episodes: number
+  days: number
+  dates: string[]
+  horizons: Record<'60' | '120' | '250', LifecycleChipStudyHorizon>
+  base: Record<'60' | '120' | '250', LifecycleChipStudyHorizon>
+}
+
+export interface LifecycleChipsPayload {
+  available: boolean
+  reason?: string
+  as_of: string
+  data_start: string
+  symbol: string
+  name: string
+  threshold: number
+  now: LifecycleChipNow
+  bands: Array<{ key: string; label: string; lo: number; hi: number }>
+  history: LifecycleChipRow[]
+  calibration: {
+    bottoms: {
+      n_dates: number
+      amount_pct: LifecycleChipMetric
+      shrink: LifecycleChipMetric
+      sec_rs20: LifecycleChipMetric
+      turn_pct: LifecycleChipMetric
+    }
+    tops: {
+      n_dates: number
+      amount_pct: LifecycleChipMetric
+      shrink: LifecycleChipMetric
+      sec_rs20: LifecycleChipMetric
+      turn_pct: LifecycleChipMetric
+    }
+    clearance: {
+      n: number
+      half_life_vs_dn: { n: number; rho: number | null }
+      shrink_vs_dn: { n: number; rho: number | null }
+      rows: Array<{ cycle_no: number; dn_months: number | null } & LifecycleChipClearance>
+      cum_turnover_median: number | null
+    }
+    baseline: { amount_pct_median: number; shrink_median: number; n_days: number }
+  }
+  validation: LifecycleChipStudy[]
+  findings: string[]
+  caveats: string[]
+  source: string
+}
+
 export interface LifecycleCurrent extends LifecycleMarketState {
   cycle_no: number
   /** 本轮类型：当前轮是慢牛，出清段就该拿历史的慢牛分组做分母。 */
@@ -6173,6 +6292,14 @@ export const api = {
     if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
     const qs = p.toString()
     return request<LifecycleSignals>(`/api/lifecycle/signals${qs ? `?${qs}` : ''}`)
+  },
+  /** 筹码博弈层：参与度/出清/券商先行 + 历史校准。与主接口分开取（扫 2005 起全市场日线）。 */
+  lifecycleChips: (opts?: { symbol?: string; threshold?: number }) => {
+    const p = new URLSearchParams()
+    if (opts?.symbol) p.set('symbol', opts.symbol)
+    if (opts?.threshold != null) p.set('threshold', String(opts.threshold))
+    const qs = p.toString()
+    return request<LifecycleChipsPayload>(`/api/lifecycle/chips${qs ? `?${qs}` : ''}`, { quiet: true })
   },
   regimeLatest: () => request<{ row: RegimeRow | null }>('/api/regime/latest'),
   /** 参照系：各指标历史分位 + 同类日子的次日表现 */

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
 
-from app.services import lifecycle_signals, market_lifecycle, stock_state
+from app.services import lifecycle_chips, lifecycle_signals, market_lifecycle, stock_state
 
 router = APIRouter(prefix="/api/lifecycle", tags=["lifecycle"])
 _stocks_cache: dict[str, tuple[str, dict]] = {}
@@ -73,6 +73,24 @@ def signals(
     """
     data_dir = request.app.state.repo.store.data_dir
     return lifecycle_signals.build(data_dir, symbol=symbol, threshold=threshold)
+
+
+@router.get("/chips")
+def chips(
+    request: Request,
+    symbol: str = Query("000001.SH", description="主指数"),
+    threshold: float = Query(
+        market_lifecycle.DEFAULT_THRESHOLD, ge=0.10, le=0.50,
+        description="与主接口同一个阈值：顶/底按它划分，筹码读数本身与阈值无关",
+    ),
+):
+    """筹码博弈层：参与度 / 出清 / 券商先行 + 历史校准。
+
+    与主接口分开取：要扫 2005 年起的全市场 enriched（约 1500 万行），
+    挂在主接口上会让 board 的 25 个组合重复算同一份全市场数据。
+    """
+    data_dir = request.app.state.repo.store.data_dir
+    return lifecycle_chips.build(data_dir, symbol=symbol, threshold=threshold)
 
 
 @router.get("")
