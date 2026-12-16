@@ -11,6 +11,14 @@
   - 流动性/振幅：近 63 个交易日（与 etf_theme_core.WINDOW 一致）均值；振幅=(high-low)/prev_close
   - 抗跌：历史"6个月到底部"窗口（上证 25% ZigZag 周期低点前 126 个交易日）相对上证超额，
           辅以 2021-09→2024-02 全熊段、2026-05-13→2026-12-15 当前下跌段、近3年下跌日捕获率
+  - 排序：用 2023-08-03→2024-02-05 这一所有 54 只共有窗口（w24_ex）统一排序；med_ex（可用窗口中位）
+          只作参考——49 只只有 1 个窗口、5 只有 2 个窗口，直接按 med_ex 排序会把 2019 窗口好的基金抬高
+已知口径限制（2026-12-16 审计）：
+  - daily_adj 只还原份额拆分（etf_adjust.py），不还原 ETF 现金分红；收益为价格收益，高分红行业被低估约 3-5%/年；
+    已知 512400 于 2026-09-09 除息 0.08 元（约 -4.2%），其当前段 -40.0% 含该除息。
+  - 项目 category_of 把 159680（中证1000增强）、159259（成长）、588020（科创成长）归为 sector，本文显式剔除；
+    "红利/银行"按项目口径保留在行业/主题池。
+  - 股票池为当前 instruments_etf（存续 ETF），有存活偏差；历史窗口锚定已确认的周期低点（事后视角）。
 运行：backend/.venv/Scripts/python.exe analysis/_diag_etf_bear_resilience_20261216.py
 """
 from __future__ import annotations
@@ -128,43 +136,52 @@ def main():
         (out["amp63"] >= 0.02) & (out["amt63"] > MIN_AMOUNT) & (out["ad63"] >= 60)
         & out["amp63"].notna() & out["amt63"].notna()
     )
+    # 2024-02-05 窗口是 54 只 pass&n_win>=1 全部可用的公共窗口 → 统一排序口径
+    out["w24_ex"] = out["ex_2024-02-05"]
+    # 项目 category_of 把 3 只宽基/风格增强误归 sector；用户问的是"板块和行业" → 显式剔除
+    NON_INDUSTRY = {"159680.SZ", "159259.SZ", "588020.SH"}  # 中证1000增强、成长、科创成长
+    out["industry_ok"] = out["pass"] & ~out.index.isin(NON_INDUSTRY)
 
     cols = ["name", "theme", "amp63", "amt63", "amp20", "amt20", "amp120", "amt120", "ad63",
-            "n_win", "med_ex", "worst_ex", "hit", "bear21_ex", "cur_ret", "cur_ex",
-            "dn_cap_3y", "beta_3y", "pass"]
+            "n_win", "w24_ex", "med_ex", "worst_ex", "hit", "bear21_ex", "cur_ret", "cur_ex",
+            "dn_cap_3y", "beta_3y", "pass", "industry_ok"]
     out[cols].to_csv(ROOT / "reports/2026-12-16_抗跌ETF筛选结果.csv", encoding="utf-8-sig")
 
-    p = out[out["pass"]].sort_values("med_ex", ascending=False)
+    p = out[out["industry_ok"]].sort_values("w24_ex", ascending=False)
     print("windows (start, low, SSE return):")
     for start, low, sr in windows:
         print(f"  {start} -> {low}  SSE {sr:+.3f}")
-    print(f"\nsector ETFs={len(base)}  pass={int(out['pass'].sum())}  pass&n_win>=1={int((p['n_win'] >= 1).sum())}")
-    print("pass n_win distribution:", p["n_win"].value_counts(dropna=False).to_dict())
-    print("\n=== pass & n_win>=1, sorted by med_ex (top 20) ===")
-    print(p[p["n_win"] >= 1][cols[:17]].head(20).to_string(formatters={
+    print(f"\nsector ETFs={len(base)}  pass(project category)={int(out['pass'].sum())}  "
+          f"pass&industry={int(out['industry_ok'].sum())}  "
+          f"pass&industry&n_win>=1={int((out['industry_ok'] & (out['n_win'] >= 1)).sum())}")
+    print("pass&industry n_win distribution:", p["n_win"].value_counts(dropna=False).to_dict())
+    print("\n=== pass & industry & n_win>=1, sorted by w24_ex (uniform 2023-08-03→2024-02-05 window) ===")
+    print(p[p["n_win"] >= 1][["name", "theme", "amp63", "amt63", "amp20", "amt120", "n_win", "w24_ex", "med_ex",
+                               "bear21_ex", "cur_ret", "cur_ex", "dn_cap_3y", "beta_3y"]].head(20).to_string(formatters={
         "amp63": "{:.4f}".format, "amp20": "{:.4f}".format, "amp120": "{:.4f}".format,
-        "amt63": "{:.2e}".format, "amt20": "{:.2e}".format, "amt120": "{:.2e}".format,
-        "med_ex": "{:+.3f}".format, "worst_ex": "{:+.3f}".format, "hit": "{:.2f}".format,
+        "amt63": "{:.2e}".format, "w24_ex": "{:+.3f}".format, "med_ex": "{:+.3f}".format,
         "bear21_ex": "{:+.3f}".format, "cur_ret": "{:+.3f}".format, "cur_ex": "{:+.3f}".format,
         "dn_cap_3y": "{:.2f}".format, "beta_3y": "{:.2f}".format,
     }))
-    print("\n=== pass & n_win==0 (no 6m-to-bottom window; newest listings) count =", int((p["n_win"] == 0).sum()))
+    print("\n=== pass & industry & n_win==0 (no 6m-to-bottom window; newest listings) count =",
+          int((p["n_win"] == 0).sum()))
     print(p[p["n_win"] == 0].sort_values("amt63", ascending=False)[
         ["name", "theme", "amp63", "amt63", "cur_ret", "dn_cap_3y", "beta_3y"]].head(15).to_string(formatters={
             "amp63": "{:.4f}".format, "amt63": "{:.2e}".format, "cur_ret": "{:+.3f}".format,
             "dn_cap_3y": "{:.2f}".format, "beta_3y": "{:.2f}".format}))
-    print("\n=== historically defensive, failing filter (top 15 by med_ex) ===")
-    nf = out[(~out["pass"]) & out["med_ex"].notna()].sort_values("med_ex", ascending=False)
-    print(nf[["name", "theme", "amp63", "amt63", "med_ex", "bear21_ex", "cur_ret", "dn_cap_3y"]].head(15).to_string(formatters={
-        "amp63": "{:.4f}".format, "amt63": "{:.2e}".format, "med_ex": "{:+.3f}".format,
-        "bear21_ex": "{:+.3f}".format, "cur_ret": "{:+.3f}".format, "dn_cap_3y": "{:.2f}".format}))
-    print("\n=== coal/energy/oil themes (all, pass or not) ===")
-    print(out[out["theme"].str.contains("煤炭|能源|石油")].sort_values("med_ex", ascending=False)[
-        ["name", "theme", "amp63", "amt63", "amp20", "n_win", "med_ex", "bear21_ex", "cur_ret", "dn_cap_3y", "pass"]
-    ].to_string(formatters={
-        "amp63": "{:.4f}".format, "amt63": "{:.2e}".format, "amp20": "{:.4f}".format,
+    print("\n=== historically defensive, failing filter (top 15 by w24_ex; all sector ETFs, incl. style) ===")
+    nf = out[(~out["pass"]) & out["w24_ex"].notna()].sort_values("w24_ex", ascending=False)
+    print(nf[["name", "theme", "amp63", "amt63", "w24_ex", "med_ex", "bear21_ex", "cur_ret", "dn_cap_3y"]].head(15).to_string(formatters={
+        "amp63": "{:.4f}".format, "amt63": "{:.2e}".format, "w24_ex": "{:+.3f}".format,
         "med_ex": "{:+.3f}".format, "bear21_ex": "{:+.3f}".format, "cur_ret": "{:+.3f}".format,
         "dn_cap_3y": "{:.2f}".format}))
+    print("\n=== coal/energy/oil themes (all, pass or not) ===")
+    print(out[out["theme"].str.contains("煤炭|能源|石油")].sort_values("w24_ex", ascending=False)[
+        ["name", "theme", "amp63", "amt63", "amp20", "n_win", "w24_ex", "med_ex", "bear21_ex", "cur_ret", "dn_cap_3y", "pass"]
+    ].to_string(formatters={
+        "amp63": "{:.4f}".format, "amt63": "{:.2e}".format, "amp20": "{:.4f}".format,
+        "w24_ex": "{:+.3f}".format, "med_ex": "{:+.3f}".format, "bear21_ex": "{:+.3f}".format,
+        "cur_ret": "{:+.3f}".format, "dn_cap_3y": "{:.2f}".format}))
 
 
 if __name__ == "__main__":
