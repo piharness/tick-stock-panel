@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date as _date
 from pathlib import Path
@@ -30,6 +31,33 @@ FULL_DAY_BARS = 240
 COMPLETE_RATIO = 0.9
 # 单次扫描最多返回的缺口行数 (避免全市场缺口清单撑爆响应)
 MAX_GAP_ROWS = 2000
+
+_DATE_PART_RE = re.compile(r"date=(\d{4}-\d{2}-\d{2})")
+
+
+def recent_local_sessions(
+    data_dir: Path, end_day: str, limit: int = 20,
+) -> list[str]:
+    """本地已落盘 enriched 分区中最近 limit 个交易日（≤ end_day）。
+
+    用途：完整性对账窗口的「应有日」清单。以 kline_daily_enriched 的分区日为
+    本地权威交易日（2005 起逐交易日一份，完整且离线可得），不依赖在线日历。
+    没有任何分区 / end_day 未落盘时退回 [end_day]，保持「只审当天」的旧语义。
+    """
+    root = Path(data_dir) / "kline_daily_enriched"
+    if not root.exists():
+        return [end_day]
+    try:
+        days = sorted({
+            m.group(1) for p in root.iterdir()
+            if p.is_dir() and (m := _DATE_PART_RE.fullmatch(p.name))
+            and m.group(1) <= end_day
+        })
+    except OSError:
+        return [end_day]
+    if end_day not in days:
+        days.append(end_day)
+    return days[-max(1, limit):]
 
 
 @dataclass(frozen=True)

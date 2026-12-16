@@ -47,6 +47,7 @@ def test_reconciler_registers_all_items_in_dependency_order():
         "five_min_fill", "minute_completeness",
         "etf_5min", "etf_grid_dip", "etf_signals_forward", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
+        "dragon_tiger_seats",
     ]
     # 盘前维表最早（09:40 兜底），涨停池不依赖行情管道且页面要早看、排在行情管道前，
     # 盘口定稿（15:30）在行情管道（15:35）之前；行情管道仍是其余行情下游的最前一项。
@@ -283,6 +284,56 @@ def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypa
     assert item.produce(), "产出应成功"
     assert set(captured["symbols"]) == {"600519.SH", "000001.SZ"}
     # 只差「那一天」：按 days=10 全量回溯会为每只多拉九天（实测整轮 5–6.7M 行）
+    assert captured["days"] == 1
+
+
+def test_minute_completeness_checks_rolling_window_not_only_today(monkeypatch, tmp_path):
+    """2026-12-15 实录：12-15 的 1min 只剩每股 1 根，12-16 只审当天 ∴ 永远不补。
+
+    现在 verify 扫最近窗口（以本地 enriched 分区为应有日），窗口里任一天有缺口
+    就判未完成；produce 只拉缺口标的并覆盖整个最早缺口窗口，补完再 verify。
+    """
+    import app.services.kline_sync as ks
+    import app.services.minute_gaps as mg
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-04", "postclose"))
+    for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
+        (tmp_path / "kline_daily_enriched" / f"date={day}").mkdir(parents=True)
+        (tmp_path / "kline_minute" / f"date={day}").mkdir(parents=True)
+
+    calls: list[list[str] | None] = []
+
+    def _scan(_dir, *, today, now_hm, dates=None, **_k):
+        calls.append(list(dates or []))
+        if "2026-12-03" in (dates or []):
+            return {
+                "summary_by_date": [{"date": "2026-12-03", "gap_symbols": 1}],
+                "gaps": [{"symbol": "600519.SH", "date": "2026-12-03"}],
+                "whole_day_gaps": [],
+            }
+        return {"summary_by_date": [], "gaps": [], "whole_day_gaps": []}
+
+    monkeypatch.setattr(mg, "scan_minute_gaps", _scan)
+    captured: dict = {}
+
+    def _fake_sync(symbols, _repo, _capset, **kw):
+        captured["symbols"] = list(symbols)
+        captured["days"] = kw.get("days")
+        monkeypatch.setattr(
+            mg, "scan_minute_gaps",
+            lambda *a, **k: {"summary_by_date": [], "gaps": [], "whole_day_gaps": []},
+        )
+        return len(symbols)
+
+    monkeypatch.setattr(ks, "sync_and_persist_minute", _fake_sync)
+    monkeypatch.setattr(dp, "_run_tracked", lambda job, *a, **k: job())
+    item = dp._minute_completeness_reconciler_item(repo, capset=None)
+
+    assert item.verify() is False, "今天(12-04)完整、昨天(12-03)残缺也必须判未完成"
+    assert calls and "2026-12-03" in calls[0]
+    assert item.produce()
+    assert captured["symbols"] == ["600519.SH"]
     assert captured["days"] == 1
 
 

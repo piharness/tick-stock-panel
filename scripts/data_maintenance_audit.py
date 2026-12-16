@@ -46,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "backend"))
 
 import trading_calendar as cal  # noqa: E402  (交易日唯一权威，见 analysis/trading_calendar.py)
 
@@ -190,9 +191,11 @@ REGISTRY: tuple[Asset, ...] = (
           "一日一文件，只追加", "none",
           "daily_pipeline.py:1776；2026-11-10、11-26、11-27 三天缺失"),
     Asset("dragon_tiger_seats", "dragon_tiger_seats", "龙虎榜席位", "session",
-          "analysis/_fetch_dragon_tiger_seats.py（东财免费接口，手工）", MANUAL,
-          "无", "none", "无", "none", "一日一 parquet，只追加", "none",
-          "citizenship.py:1058 读它算席位接力；停更时页面只显示旧席位，不会变红"),
+          "reconciler 项 dragon_tiger_seats → analysis/_fetch_dragon_tiger_seats.py（翻页+count 核对+_meta.json）", CRON,
+          "verify：dragon_tiger 每一天的 seats 行数 == _meta.json（缺文件/meta 不符即缺）", "audit",
+          "reconciler 判据驱动：缺文件 / 行数 != meta / 无 meta 的日期重抓", "auto",
+          "一日一 parquet + _meta.json", "none",
+          "daily_pipeline.py:_dragon_tiger_seats_reconciler_item；citizenship.py:1058 读它算席位接力"),
     Asset("shareholder", "shareholder", "股东户数/十大流通", "monthly",
           "analysis 系列脚本（手工），目录内混放研究图与 parquet", MANUAL,
           "无", "none", "无", "none", "只增不减", "none",
@@ -254,6 +257,38 @@ REGISTRY: tuple[Asset, ...] = (
           "无（state.json 单文件，无 schema 版本、无损坏检测）", "none",
           "无", "none", "单文件覆盖写（每次 6.5 MB 全量重写）", "overwrite",
           "services/upgrade_guard.py；22:35 仍在写，体量随 live/ 累积"),
+    Asset("catalog", "_catalog", "表覆盖目录", "runtime",
+          "app/table_writer.record 随每次落盘提交覆盖（每表 head.json）", LAZY,
+          "无独立校验；损坏时读方回退慢路径", "none",
+          "由写入自动重建/补齐", "auto", "按表覆盖写", "overwrite",
+          "app/catalog.py；/api/data/status 的统计来源"),
+    # ---------------- E. 2026-12-16 补登记：盘上真实资产、原先落在 REGISTRY 外 ----------------
+    Asset("limit_up_pool", "limit_up_pool", "涨停池", "session",
+          "reconciler 项 limit_up_pool（原 cron 迁移；同花顺优先、龙虎榜兜底）", CRON,
+          "quality_report：rows≥1 + reason_rate≥0.90", "audit",
+          "reconciler 判据驱动补齐", "auto", "一日一 parquet，只增不减", "none",
+          "daily_pipeline.py:_limit_up_pool_reconciler_item；services/limit_up_pool.py"),
+    Asset("etf_lifecycle", "etf_lifecycle", "ETF 生命周期长历史", "session",
+          "long_history_sync 追加尾部（lifecycle_board reconciler）+ 手工种子", CRON,
+          "etf_adjust：拆分识别 + 每日加载时重建 daily_adj", "audit",
+          "splits/daily_adj 按指纹重建", "auto", "单文件覆盖写", "overwrite",
+          "services/etf_adjust.py；long_history_sync.py:157"),
+    Asset("etf_shares", "etf_shares", "ETF 份额", "ondemand",
+          "analysis/_fetch_etf_shares.py（手工）", MANUAL,
+          "无", "none", "无", "none", "单文件覆盖写 + 原始快照", "overwrite",
+          "services/etf_adjust.py:200 / lifecycle_signals.py:141 读它"),
+    Asset("index_daily_5y", "index_daily_5y", "指数 5 年日线（研究底座）", "ondemand",
+          "analysis/_fetch_index_5y.py（手工）", MANUAL,
+          "无（按 symbol 分区，_failed.json 记失败）", "none", "无", "none",
+          "按 symbol 分区", "none", "研究产物；不入 canonical kline_index_daily"),
+    Asset("option_iv", "option_iv", "期权链/隐含波动", "ondemand",
+          "analysis/_fetch_option_iv.py（手工）", MANUAL,
+          "无", "none", "无", "none", "chain.parquet + raw/", "overwrite",
+          "etf_opt_vol.py 读 chain.parquet"),
+    Asset("cb", "cb", "可转债面板", "ondemand",
+          "analysis/_cb_build_universe.py / _cb_fetch_*.py（手工）", MANUAL,
+          "无", "none", "无", "none", "panel/universe/downrev_events", "overwrite",
+          "研究产物，非面板链路"),
 )
 
 #: 只增不减且有实际体积的目录（脚本不判断用途，只报体量，防磁盘静默增长）
@@ -280,6 +315,7 @@ SCRATCH_EXACT = {
     "stock_5min_sina": "fetch_5min_sina.py 一次性拉取（11-21），非面板链路",
     "etf_5min_sina": "同上；只被 _diag_etf_microstructure.py 读",
     "cb_5min_sina": "同上；只被 _diag_feasible_region.py 读",
+    "_aiqa_check": "AI QA 临时检查产物，非数据资产",
 }
 
 #: 与 /api/data/status 的交叉核对：同一天，两种量法。
@@ -314,6 +350,99 @@ class Observed:
     #: `behind` 量的是最新分区与预期之间的**距离**，不是缺失的**个数**：
     #: 11-10 缺一天、11-26/27 缺两天，behind 都可能只报 1。洞要靠这个列。
     holes: list[date] = field(default_factory=list)
+    #: 日内表近 30 个交易日的部分残缺日（行/bar 级覆盖率 < 75%，见 data_coverage）。
+    partials: list[date] = field(default_factory=list)
+
+
+def _ledger_unrecoverable() -> dict[str, set[date]]:
+    """已登记的「物理不可补」缺口（data/maintenance/coverage_ledger.json）→ {asset: {date}}。
+
+    台账条目的是「补不回来的」且带理由/证据；它们从 holes/partials 里扣除，
+    不再冒充可补缺口（但仍会以「不可补」汇总数出现在 JSON 里，不被伪装成完整）。
+    """
+    p = DATA / "maintenance" / "coverage_ledger.json"
+    try:
+        payload = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    out: dict[str, set[date]] = {}
+    for e in payload.get("entries") or []:
+        asset = e.get("asset")
+        if not asset:
+            continue
+        ds = out.setdefault(str(asset), set())
+        for d in e.get("dates") or []:
+            try:
+                ds.add(date.fromisoformat(str(d)[:10]))
+            except ValueError:
+                continue
+    return out
+
+
+def _first_data_date(path: Path) -> date | None:
+    """目录里最早的数据日：日分区取文件名，月分区取该月 1 日（只作「出生前不算缺」的边界）。"""
+    first: date | None = None
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                if not e.name.startswith("date="):
+                    continue
+                tail = e.name[5:]
+                try:
+                    if len(tail) == 10 and tail[4] == "-" and tail[7] == "-":
+                        d = date.fromisoformat(tail)
+                    elif len(tail) == 7 and tail[4] == "-":
+                        d = date(int(tail[:4]), int(tail[5:7]), 1)
+                    else:
+                        continue
+                except ValueError:
+                    continue
+                if first is None or d < first:
+                    first = d
+    except OSError:
+        return first
+    return first
+
+
+def _monthly_days_in_window(path: Path, window: list[date]) -> set[date]:
+    """月分区在给定窗口内的真实日期（优先 manifest.days，老分区读当月 date 列）。"""
+    months = {d.isoformat()[:7] for d in window}
+    out: set[date] = set()
+    for month in months:
+        p = path / f"date={month}"
+        if not p.is_dir():
+            continue
+        man = p / "manifest.json"
+        if man.exists():
+            try:
+                mj = json.loads(man.read_text(encoding="utf-8"))
+                for v in mj.get("days") or []:
+                    out.add(date.fromisoformat(str(v)[:10]))
+                continue
+            except (OSError, ValueError, TypeError):
+                pass
+        try:
+            import polars as pl
+            for f in sorted(p.glob("*.parquet")):
+                df = pl.read_parquet(f, columns=["date"])
+                for v in df["date"].drop_nulls().unique().to_list():
+                    out.add(date.fromisoformat(str(v)[:10]))
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def _partial_days(asset_key: str, window: list[date], have: set[date]) -> list[date]:
+    """日内表 bar 级部分残缺（近 30 交易日窗口；只 stat 元数据行数，秒级）。"""
+    try:
+        from app.services import data_coverage
+    except Exception:  # noqa: BLE001 — 导入失败不阻断主审计
+        return []
+    days = [d.isoformat() for d in window if d in have]
+    try:
+        return [date.fromisoformat(d) for d in data_coverage.partial_days(DATA, asset_key, days)]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _walk(path: Path) -> tuple[int, float, date | None]:
@@ -478,18 +607,29 @@ def observe(asset: Asset, today: date) -> Observed:
         else:
             obs.behind = 0
         have = _partition_days(path)
-        # 两个前提才谈得上「哪天缺了」：① 布局真是一目录一天（有月分区就不是，
-        # kline_daily 现在正是「旧日分区 + 新整月」混存）；② 只算它自己的存续期
-        # （depth5 从 11-12 才开始有数据，拿 30 日窗去比会把出生前算成缺口）。
-        if have and not _has_monthly(path):
-            first = min(have)
-            window = []
-            cur = expected
-            for _ in range(30):
-                window.append(cur)
-                cur = _prev_session(cur)
-            obs.holes = sorted(d for d in window
-                               if d >= first and d not in have)
+        window: list[date] = []
+        cur = expected
+        for _ in range(30):
+            window.append(cur)
+            cur = _prev_session(cur)
+        first = _first_data_date(path)
+        if first is not None:
+            have_window = set(have)
+            # 月分区（kline_daily 旧段）：窗口内月份的真实日期从 manifest/date 列读，
+            # 否则月分区资产会被当成「一天都没有」。窗口只覆盖 2~3 个月，成本可忽略。
+            if _has_monthly(path):
+                have_window |= _monthly_days_in_window(path, window)
+            unrec = _ledger_unrecoverable().get(asset.key, set())
+            obs.holes = sorted(
+                d for d in window
+                if d >= first and d not in have_window and d not in unrec
+            )
+            # 部分残缺（日内表行/bar 级）：老判据只看分区/最新日，12-15 每股 1 根
+            # 也绿；这里只对窗口内已有分区做元数据行数判据，与 data_coverage 同源。
+            obs.partials = sorted(
+                d for d in _partial_days(asset.key, window, have_window)
+                if d not in unrec
+            )
     return obs
 
 
@@ -549,10 +689,15 @@ def verdict(obs: Observed) -> tuple[str, str]:
         return ("红" if level == "红" else "橙",
                 f"实际 {obs.size_mb:.0f} MB 超过声明上限 {cap:.0f} MB"
                 f"（{obs.size_mb / cap:.1f}×）")
-    if level == "绿" and obs.holes:
-        # 最新分区到了，不代表每一天都到了。「按时且有判据」却缺中间某天，
-        # 说明判据根本没拦住那次失败 —— 不能让它绿着。
-        return ("黄", f"按时更新且有判据，但近 30 个交易日缺 {len(obs.holes)} 天")
+    if level == "绿" and (obs.holes or obs.partials):
+        # 最新分区到了，不代表每一天都到了；分区在，也不代表每只每根 bar 都到了。
+        # 「按时且有判据」却缺中间某天/部分残，说明判据根本没拦住那次失败 —— 不能让它绿着。
+        parts = []
+        if obs.holes:
+            parts.append(f"缺 {len(obs.holes)} 天")
+        if obs.partials:
+            parts.append(f"部分残 {len(obs.partials)} 天")
+        return ("黄", f"按时更新且有判据，但近 30 个交易日{' / '.join(parts)}")
     return level, reason
 
 
@@ -618,7 +763,7 @@ def breaches(scored: list[tuple[tuple[str, str], Observed]],
            if o.asset.cap_mb and o.size_mb > o.asset.cap_mb * 1.05]
     unreg = [n for n, _f, _s in unknown]
     holed = [o.asset.label for (lvl, _r), o in scored
-             if o.holes and o.asset.update_kind in (CRON, PIPELINE)
+             if (o.holes or o.partials) and o.asset.update_kind in (CRON, PIPELINE)
              and (o.behind or 0) == 0]
     return {"red": red, "cap": cap, "unregistered": unreg, "holed": holed}
 
@@ -664,6 +809,8 @@ def main() -> int:
                 "behind_sessions": o.behind, "age_days": o.age_days,
                 "holes": [d.isoformat() for d in o.holes],
                 "holes_count": len(o.holes),
+                "partials": [d.isoformat() for d in o.partials],
+                "partials_count": len(o.partials),
                 "update_kind": o.asset.update_kind, "gate_kind": o.asset.gate_kind,
                 "repair_kind": o.asset.repair_kind,
                 "retention_kind": o.asset.retention_kind,
@@ -712,10 +859,20 @@ def main() -> int:
                 shown = "、".join(d.isoformat()[5:] for d in o.holes[:6])
                 extra = (f"；近 30 个交易日缺 {len(o.holes)} 天"
                          f"（{shown}{'…' if len(o.holes) > 6 else ''}）")
+            if o.partials:
+                shown = "、".join(d.isoformat()[5:] for d in o.partials[:6])
+                extra += (f"；部分残 {len(o.partials)} 天"
+                          f"（{shown}{'…' if len(o.partials) > 6 else ''}）")
             print(f"   └ {reason}{extra}")
-        elif o.holes:
-            shown = "、".join(d.isoformat()[5:] for d in o.holes[:6])
-            print(f"   └ {reason}：{shown}{'…' if len(o.holes) > 6 else ''}")
+        elif o.holes or o.partials:
+            segs = []
+            if o.holes:
+                segs.append("缺 " + "、".join(d.isoformat()[5:] for d in o.holes[:6])
+                            + ("…" if len(o.holes) > 6 else ""))
+            if o.partials:
+                segs.append("部分残 " + "、".join(d.isoformat()[5:] for d in o.partials[:6])
+                            + ("…" if len(o.partials) > 6 else ""))
+            print(f"   └ {reason}：{'；'.join(segs)}")
     print("-" * 118)
     tally: dict[str, int] = {}
     for (level, _), _o in scored:

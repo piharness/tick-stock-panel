@@ -25,6 +25,7 @@ depth5_touch 存在的理由: depth5 定版快照只含收盘仍在板上的股�
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -301,19 +302,39 @@ class DepthService:
             new_cache[sym] = entry
 
         # 触板轨迹: 交易日切换时重置缓冲; 每轮追加全部拉到的股票(含封住与将炸)。
+        # 2026-12-16：进程在盘中重启会丢掉纯内存缓冲（当日 12-16 因此缺
+        # depth5_touch）。每轮同时把本轮行 append 到 `.spool/date=...jsonl`，
+        # 重启后首次遇到同一交易日先从 spool 恢复；定版落 parquet 后删 spool。
         if enriched_date != self._touch_date:
             self._touch_rows = []
             self._touch_date = enriched_date
             self._touch_truncated = False
             self._touch_saw_trading_round = False
+            restored = self._load_touch_spool(enriched_date) if enriched_date else []
+            if restored:
+                self._touch_rows.extend(restored)
+                self._touch_saw_trading_round = True
+                logger.info("depth5_touch: 从 spool 恢复 %d 行 (%s)", len(restored), enriched_date)
         if self._is_trading_hours():
             self._touch_saw_trading_round = True
+        added: list[tuple] = []
         if len(self._touch_rows) < MAX_TOUCH_ROWS:
             for sym, e in new_cache.items():
-                self._touch_rows.append((
+                if len(self._touch_rows) + len(added) >= MAX_TOUCH_ROWS:
+                    if not self._touch_truncated:
+                        self._touch_truncated = True
+                        logger.warning(
+                            "depth5_touch: 当日缓冲超过 %d 行, 停止追加(极端涨停日)",
+                            MAX_TOUCH_ROWS,
+                        )
+                    break
+                added.append((
                     e["fetched_ts"], sym, e["sealed_up"], e["sealed_down"],
                     e["ask1_vol"], e["bid1_vol"], e["status"],
                 ))
+            self._touch_rows.extend(added)
+            if enriched_date and added:
+                self._append_touch_spool(enriched_date, added)
         elif not self._touch_truncated:
             self._touch_truncated = True
             logger.warning("depth5_touch: 当日缓冲超过 %d 行, 停止追加(极端涨停日)", MAX_TOUCH_ROWS)
@@ -440,6 +461,50 @@ class DepthService:
         self._persisted_date = today
         logger.info("depth sealed 落盘: %d 行 → %s", df.height, out)
 
+    def _touch_spool_path(self, d: date) -> Path | None:
+        if self._repo is None or getattr(self._repo, "store", None) is None:
+            return None
+        return (self._repo.store.data_dir / "depth5_touch" / ".spool"
+                / f"date={d.isoformat()}.jsonl")
+
+    def _load_touch_spool(self, d: date) -> list[tuple]:
+        """重启后恢复当日已追加的触板行（截断到 MAX_TOUCH_ROWS）。"""
+        p = self._touch_spool_path(d)
+        if p is None or not p.exists():
+            return []
+        rows: list[tuple] = []
+        try:
+            with p.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        arr = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(arr, list) and len(arr) == 7:
+                        rows.append(tuple(arr))
+                        if len(rows) >= MAX_TOUCH_ROWS:
+                            break
+        except OSError as e:
+            logger.warning("depth5_touch spool 读取失败 %s: %s", p, e)
+            return []
+        return rows
+
+    def _append_touch_spool(self, d: date, rows: list[tuple]) -> None:
+        p = self._touch_spool_path(d)
+        if p is None or not rows:
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as fh:
+                for r in rows:
+                    fh.write(json.dumps(list(r)) + "\n")
+        except OSError as e:
+            # spool 是重启恢复的增强，不是正确性前提；写不成只告警，内存缓冲照常。
+            logger.warning("depth5_touch spool 追加失败 %s: %s", p, e)
+
     def _persist_touch_log(self, d: date) -> None:
         """把当日盘中触板轨迹写 depth5_touch/date=今天/part.parquet(原子写)。
 
@@ -468,6 +533,12 @@ class DepthService:
         tmp = out.with_name(out.name + ".tmp")
         df.write_parquet(tmp)
         os.replace(tmp, out)
+        spool = self._touch_spool_path(d)
+        if spool is not None:
+            try:
+                spool.unlink(missing_ok=True)
+            except OSError:
+                pass
         logger.info("depth5_touch 落盘: %d 行 → %s", df.height, out)
 
     def _persisted_for_date(self, d: date) -> bool:

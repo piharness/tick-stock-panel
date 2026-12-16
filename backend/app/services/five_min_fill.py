@@ -37,6 +37,142 @@ COLS = ["symbol", "datetime", "open", "high", "low", "close", "volume", "amount"
 MORNING = dtime(9, 30)
 AFTERNOON = dtime(13, 0)
 RAW_TOL = 5e-3  # 末根 close 对日线 raw_close 的验证容差（照 _fill_1560 价差口径）
+FULL_DAY_5MIN_BARS = 48
+#: 15/30/60min 由 5min 聚合而来：每 5min 桶数（15min=3 桶、30min=6 桶、60min=12 桶）
+_PERIOD_5M_UNITS = {15: 3, 30: 6, 60: 12}
+
+
+def _session_index_expr(col: str = "datetime") -> pl.Expr:
+    """墙钟时间 → 会话内分钟序号（1min 单位）：09:31..11:30 → 1..120，13:01..15:00 → 121..240。"""
+    # dt.hour()/dt.minute() 是 i8：90*60 直接溢出成负数，必须先 cast 到 i64。
+    m = (
+        pl.col(col).dt.hour().cast(pl.Int64) * 60
+        + pl.col(col).dt.minute().cast(pl.Int64)
+    )
+    return (
+        pl.when(m <= 11 * 60 + 30)
+        .then(m - (9 * 60 + 30))
+        .otherwise(120 + (m - 13 * 60))
+    )
+
+
+def _bucket_1m_expr() -> pl.Expr:
+    """1min 时间 → 5min 桶序号（1..48，桶末）。09:31..09:35 → 1，13:01..13:05 → 25。"""
+    return (_session_index_expr() + 4) // 5
+
+
+def _bucket_5m_expr(minutes: int) -> pl.Expr:
+    """5min 桶序号（1..48）→ N 分钟桶序号（N/5 的整数倍）。"""
+    k = minutes // 5
+    return ((_bucket_1m_expr() + k - 1) // k) * k
+
+
+def _active_symbols_frame(df1: pl.DataFrame) -> list[str]:
+    """1min 当日「有成交」symbol 列表（量或额合计 > 0）；缺量列时退全量。"""
+    cols = [c for c in ("volume", "amount") if c in df1.columns]
+    if not cols or df1.is_empty():
+        return sorted(set(df1["symbol"].to_list())) if "symbol" in df1.columns else []
+    agg = df1.group_by("symbol").agg(
+        [pl.col(c).cast(pl.Float64, strict=False).fill_null(0).sum().alias(f"_s_{c}") for c in cols]
+    )
+    cond = None
+    for c in cols:
+        e = pl.col(f"_s_{c}") > 0
+        cond = e if cond is None else (cond | e)
+    return agg.filter(cond)["symbol"].to_list()
+
+
+def expected_5m_keys(data_dir: Path, day: str) -> pl.DataFrame | None:
+    """由 1min 推导当日应有的 5min 键 (symbol, _k)；_k = 1..48 桶序号。
+
+    返回 None 表示 1min 分区没有 datetime 列（旧测试/退化格式），调用方回退到
+    symbol 集判定。返回空 DataFrame 表示当日 1min 没有任何有成交的标的。
+    """
+    p = _partition(data_dir, "kline_minute", day)
+    if not p.exists():
+        return None
+    schema = pl.read_parquet_schema(p)
+    if "datetime" not in schema or "symbol" not in schema:
+        return None
+    cols = ["symbol", "datetime"]
+    activity = [c for c in ("volume", "amount") if c in schema]
+    df = pl.read_parquet(p, columns=cols + activity)
+    df = df.filter(pl.col("datetime").is_not_null())
+    active = _active_symbols_frame(df)
+    if not active:
+        return pl.DataFrame(schema={"symbol": pl.String, "_k": pl.Int64})
+    df = df.filter(pl.col("symbol").is_in(active))
+    return df.select([
+        pl.col("symbol"), _bucket_1m_expr().cast(pl.Int64).alias("_k"),
+    ]).unique()
+
+
+def _stored_5m_keys(data_dir: Path, day: str) -> pl.DataFrame | None:
+    p = _partition(data_dir, "kline_5min", day)
+    if not p.exists():
+        return None
+    schema = pl.read_parquet_schema(p)
+    if "datetime" not in schema or "symbol" not in schema:
+        return None
+    df = pl.read_parquet(p, columns=["symbol", "datetime"])
+    df = df.filter(pl.col("datetime").is_not_null())
+    return df.select([
+        pl.col("symbol"), _bucket_1m_expr().cast(pl.Int64).alias("_k"),
+    ]).unique()
+
+
+def expected_period_keys(data_dir: Path, day: str, minutes: int) -> pl.DataFrame | None:
+    """由当日 5min 推导 N 分钟表应有的键 (symbol, _k)；无 5min/datetime 返回 None。"""
+    p = _partition(data_dir, "kline_5min", day)
+    if not p.exists():
+        return None
+    schema = pl.read_parquet_schema(p)
+    if "datetime" not in schema or "symbol" not in schema:
+        return None
+    df = pl.read_parquet(p, columns=["symbol", "datetime"])
+    df = df.filter(pl.col("datetime").is_not_null())
+    return df.select([
+        pl.col("symbol"), _bucket_5m_expr(minutes).cast(pl.Int64).alias("_k"),
+    ]).unique()
+
+
+def _stored_period_keys(data_dir: Path, day: str, minutes: int) -> pl.DataFrame | None:
+    table = _PERIOD_TABLES[minutes]
+    p = _partition(data_dir, table, day)
+    if not p.exists():
+        return None
+    schema = pl.read_parquet_schema(p)
+    if "datetime" not in schema or "symbol" not in schema:
+        return None
+    df = pl.read_parquet(p, columns=["symbol", "datetime"])
+    df = df.filter(pl.col("datetime").is_not_null())
+    # N 分钟 bar 的墙钟标签已是桶末：小时分钟 / 5 → 5min 序号（1..48），再按 k 取桶
+    idx5 = (_session_index_expr() // 5).cast(pl.Int64)
+    k = minutes // 5
+    return df.select([
+        pl.col("symbol"), (((idx5 + k - 1) // k) * k).alias("_k"),
+    ]).unique()
+
+
+def periods_filled(data_dir: Path, day: str) -> bool | None:
+    """15/30/60min 是否覆盖当日 5min 的全部桶。
+
+    返回 None = 无法判定（缺 5min 或旧格式无 datetime），调用方跳过而不是判假；
+    返回 False = 有桶缺失；True = 三张表都覆盖。
+    """
+    src_ok = True
+    for minutes in _PERIOD_5M_UNITS:
+        want = expected_period_keys(data_dir, day, minutes)
+        if want is None:
+            return None
+        if want.is_empty():
+            continue
+        got = _stored_period_keys(data_dir, day, minutes)
+        if got is None:
+            return False
+        if not want.join(got, on=["symbol", "_k"], how="anti").is_empty():
+            src_ok = False
+    return src_ok
 
 
 def _bucket_label(ts: datetime) -> datetime:
@@ -118,15 +254,29 @@ def _symbols_in_5min(data_dir: Path, day: str) -> set[str]:
 
 
 def missing_symbols(data_dir: Path, day: str) -> list[str]:
-    """1min 当日有成交、5min 当日无的 symbol（含整日缺失）。"""
-    want = active_symbols_1min(data_dir, day)
-    if not want:
+    """1min 当日有成交、5min 当日缺失或 bar 不完整的 symbol。
+
+    旧实现只比较 symbol 集合：一个 symbol 只要有一根 5min 就算存在，于是
+    「5576 只各只有 1 根（应 48 根）」这种残缺分区会判为已填满。现在按
+    1min 推导出的 (symbol, 5min 桶) 键集合做差集，缺任何一根都算缺。
+    """
+    want = expected_5m_keys(data_dir, day)
+    if want is None:
+        syms = active_symbols_1min(data_dir, day)
+        if not syms:
+            return []
+        return sorted(syms - _symbols_in_5min(data_dir, day))
+    if want.is_empty():
         return []
-    return sorted(want - _symbols_in_5min(data_dir, day))
+    got = _stored_5m_keys(data_dir, day)
+    if got is None:
+        return sorted(set(want["symbol"].to_list()))
+    miss = want.join(got, on=["symbol", "_k"], how="anti")
+    return sorted(set(miss["symbol"].to_list()))
 
 
 def is_filled(data_dir: Path, day: str) -> bool:
-    """5min 当日是否已覆盖 1min 当日有成交集（reconciler 的 verify 用）。
+    """5min 当日是否覆盖 1min 当日有成交集的所有桶（reconciler 的 verify 用）。
 
     「上游还没有数据」**不等于**「已经满足」。旧实现两者都返回 True，于是：
       - 盘前 08:00 打开数据页，今日 1min 分区还没落，5min 这一行显示「完成」；
@@ -137,11 +287,17 @@ def is_filled(data_dir: Path, day: str) -> bool:
     """
     if not _partition(data_dir, "kline_minute", day).exists():
         return False
-    want = active_symbols_1min(data_dir, day)
-    if not want:
+    want = expected_5m_keys(data_dir, day)
+    if want is None:
+        syms = active_symbols_1min(data_dir, day)
+        return syms <= _symbols_in_5min(data_dir, day)
+    if want.is_empty():
         # 分区在、但整日没有任何有成交的标的 → 没有「该有」的 5min，视为已满足。
         return True
-    return want <= _symbols_in_5min(data_dir, day)
+    got = _stored_5m_keys(data_dir, day)
+    if got is None:
+        return False
+    return want.join(got, on=["symbol", "_k"], how="anti").is_empty()
 
 
 def validate_raw(df5: pl.DataFrame, data_dir: Path, day: str) -> list[str]:

@@ -2173,6 +2173,95 @@ def _dragon_tiger_reconciler_item(repo):
     )
 
 
+def _dragon_tiger_seats_reconciler_item(repo):
+    """龙虎榜席位明细（东方财富）—— 把手工脚本纳入判据驱动，补缺 + 截断检测。
+
+    旧链路只有 `analysis/_fetch_dragon_tiger_seats.py` 手工脚本，且只取第 1 页
+    500 行：单侧 >500 行的交易日被静默截断（2026-01-06 单侧 520 行，盘上恰好
+    1000 行），审计只看到「文件在」所以一直是绿的。现在：
+      - `verify` 对 `dragon_tiger` 已落盘的每一天，要求 seats parquet 在、行数与
+        `_meta.json`（上次接口 count）相等；meta 缺失或不符都算缺；
+      - `produce` 调同一脚本的默认模式：只重抓「缺文件 / 行数 != meta / 无 meta」
+        的日期（翻完所有页并用接口 count 核对，任何一页失败不落盘）；
+      - `due` 等当日龙虎榜先落盘（它是日期全集），不限时点（历史缺口任何时候都
+        可补，东财接口窗口远长于一天）。
+    """
+    from app.jobs.reconciler import Item
+
+    data_dir = Path(repo.store.data_dir)
+    seats_dir = data_dir / "dragon_tiger_seats"
+    dt_dir = data_dir / "dragon_tiger"
+
+    def _dragon_days() -> list[str]:
+        try:
+            return sorted(
+                p.name[5:15] for p in dt_dir.glob("date=*.json")
+                if len(p.name) >= 15 and p.name[4] == "="
+            )
+        except OSError:
+            return []
+
+    def _meta() -> dict[str, int] | None:
+        try:
+            payload = json.loads((seats_dir / "_meta.json").read_text(encoding="utf-8"))
+            return {str(k): int(v) for k, v in (payload.get("dates") or {}).items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+
+    def _verify() -> bool:
+        days = _dragon_days()
+        if not days:
+            return False
+        meta = _meta()
+        if meta is None:
+            return False
+        for day in days:
+            p = seats_dir / f"date={day}.parquet"
+            if not p.exists():
+                return False
+            expect = meta.get(day)
+            if expect is None:
+                return False
+            try:
+                n = pl.scan_parquet(str(p)).select(pl.len()).collect().item()
+            except Exception:  # noqa: BLE001 — 坏文件按缺处理
+                return False
+            if int(n) != expect:
+                return False
+        return True
+
+    def _due() -> tuple[bool, str]:
+        exp, phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False, "交易日历不可用"
+        if phase == "holiday":
+            return False, "休市"
+        if not (dt_dir / f"date={exp}.json").exists():
+            return False, f"等待龙虎榜 {exp} 落盘"
+        return True, ""
+
+    def _produce() -> bool:
+        from app.services import maintenance
+
+        script = Path(__file__).resolve().parents[2] / "analysis" / "_fetch_dragon_tiger_seats.py"
+
+        def _job(on_progress=None):
+            emit = on_progress or _noop
+            return maintenance.run_analysis_script(
+                script, progress=emit, stage="dragon_tiger_seats",
+            )
+
+        return _run_tracked(
+            _job, "dragon_tiger_seats", kind="dragon_tiger_seats",
+            source="reconciler_dragon_tiger_seats",
+        )
+
+    return Item(
+        id="dragon_tiger_seats", label="龙虎榜席位",
+        due=_due, verify=_verify, produce=_produce,
+    )
+
+
 def _register_review_job(scheduler, repo, hour: int, minute: int) -> None:
     """注册/更新定时复盘 job(工作日 mon-fri, Asia/Shanghai)。
 
@@ -2940,8 +3029,18 @@ def _slate_reconciler_item(repo):
     )
 
 
+#: 5min 派生的滚动对账窗口（交易日）。旧实现只审今天：2026-12-03/08/09 的
+#: kline_5min 分区分别是 5,764/5,814/6,144 行（每股 1 根，应 48 根），逐日检查
+#: 从未回头看过，残缺一直留在盘上。窗口内 1min 分区存在的日子都补，缺失由
+#: minute_completeness 项补 1min 后下一轮自动接上。
+_FIVE_MIN_WINDOW = 10
+
+
 def _fill_five_min_today(repo, on_progress=None) -> int:
-    """reconciler 的 produce 执行体：补今天 5min 缺口，再顺带补 15/30/60。返回落盘行数。"""
+    """补今天 5min 缺口，再顺带补 15/30/60。返回落盘行数。
+
+    保留旧函数名作窗口大小=1 的入口；reconciler 用 `_fill_five_min_window`。
+    """
     from app.services.five_min_fill import fill_1560, fill_tail
 
     data_dir = repo.store.data_dir
@@ -2951,10 +3050,33 @@ def _fill_five_min_today(repo, on_progress=None) -> int:
     return n
 
 
-def _five_min_fill_reconciler_item(repo):
-    """5min 面板这一件产出物的判据。
+def _fill_five_min_window(repo, on_progress=None) -> int:
+    """滚动窗口内所有 5min/15/30/60 不完整日的补齐（1min 存在且未完整才补）。"""
+    from app.services import five_min_fill
+    from app.services.minute_gaps import recent_local_sessions
 
-    `verify` 读的是 **kline_5min 当日分区本身**（覆盖 1min 当日有成交集），不是任务记录。
+    data_dir = repo.store.data_dir
+    today = cn_today().isoformat()
+    days = [
+        d for d in recent_local_sessions(data_dir, today, limit=_FIVE_MIN_WINDOW)
+        if d == today or (Path(data_dir) / "kline_minute" / f"date={d}").exists()
+    ]
+    total = 0
+    for day in days:
+        if (five_min_fill.is_filled(data_dir, day)
+                and five_min_fill.periods_filled(data_dir, day) is not False):
+            continue
+        total += five_min_fill.fill_tail(data_dir, day, on_progress)
+        total += five_min_fill.fill_1560(data_dir, day)
+    return total
+
+
+def _five_min_fill_reconciler_item(repo):
+    """5min 面板这一件产出物的判据（滚动窗口 + bar 级）。
+
+    `verify` 读的是 **kline_5min 分区本身**：不只当天，最近 `_FIVE_MIN_WINDOW` 个
+    交易日里凡 1min 已有分区的日子都要覆盖 1min 的 5min 桶集合，且 15/30/60
+    派生表要覆盖 5min 的桶集合（旧实现只比 symbol 集合，每股一根也判满）。
     `due` 的两个条件缺一不可：
       - 收盘定稿后（15:05）—— 盘中 1min 还在长，补出来是半截；
       - 今日 1min 已落盘 —— 这是 5min 派生的唯一上游。
@@ -2966,8 +3088,16 @@ def _five_min_fill_reconciler_item(repo):
     """
     from app.jobs.reconciler import Item
     from app.services import five_min_fill
+    from app.services.minute_gaps import recent_local_sessions
 
     data_dir = repo.store.data_dir
+
+    def _window() -> list[str]:
+        today = cn_today().isoformat()
+        return [
+            d for d in recent_local_sessions(data_dir, today, limit=_FIVE_MIN_WINDOW)
+            if d == today or (Path(data_dir) / "kline_minute" / f"date={d}").exists()
+        ]
 
     def _due() -> tuple[bool, str]:
         now = cn_now()
@@ -2978,11 +3108,18 @@ def _five_min_fill_reconciler_item(repo):
         return True, ""
 
     def _verify() -> bool:
-        return five_min_fill.is_filled(data_dir, cn_today().isoformat())
+        for day in _window():
+            if not five_min_fill.is_filled(data_dir, day):
+                return False
+            # 15/30/60 是 5min 的纯派生；5min 全了但派生表缺桶同样算没产出。
+            # None = 旧格式/无 5min，无法判定时不冒充完成（回退到只看 5min）。
+            if five_min_fill.periods_filled(data_dir, day) is False:
+                return False
+        return True
 
     def _produce() -> bool:
         return _run_tracked(
-            lambda on_progress=None: _fill_five_min_today(repo, on_progress),
+            lambda on_progress=None: _fill_five_min_window(repo, on_progress),
             "five_min", kind="five_min", source="five_min_fill",
         )
 
@@ -3761,24 +3898,69 @@ def _lab_reconciler_item(repo):
     )
 
 
-def _minute_completeness_reconciler_item(repo, capset):
-    """分钟数据完整性这一件产出物的判据。
+#: 分钟完整性对账窗口（交易日）。旧实现只审 expected 当天：12-15 的 1min 分区
+#: 被写成「每股一根 15:00」（5,578 行），12-16 只补了当天，12-15 的洞永远留在盘上。
+#: 窗口内逐日扫，配合 TDX 源约 98 个交易日的历史深度，在可补范围内全部自愈。
+_MINUTE_COMPLETENESS_WINDOW = 20
 
-    填补「分钟数据不完整只在读取时才发现」的空白：`verify` 用 `minute_gaps` 扫
-    预期交易日的分钟分区，有任何部分残或缺整日就判缺；`produce` 定向补拉缺口
-    标的（与页面「尝试补齐」同一条路径）。
+
+def _minute_completeness_reconciler_item(repo, capset):
+    """分钟数据完整性这一件产出物的判据（滚动窗口，不只当天）。
+
+    `verify` 扫最近 `_MINUTE_COMPLETENESS_WINDOW` 个交易日（以本地 enriched 分区为
+    应有日清单）的分区：任何一天缺整日分区、或存在残缺标的，就判未完成；
+    `produce` 把这些日子的缺口标的合并成一次定向补拉（窗口回溯到最早缺口日，
+    只拉缺口标的），补完再 verify，仍缺则记失败交给退避。
+
+    扫描结果按「窗口内各分区的 (mtime_ns, size)」缓存：无写入时每轮只 stat，
+    不重读 20 天 × 130 万行；分区一被改写（修复/新一日）自动重算。
     """
     from app.jobs.reconciler import Item
     from app.services import kline_sync, minute_gaps
 
     data_dir = repo.store.data_dir
     minute_dir = Path(data_dir) / "kline_minute"
+    cache: dict[str, object] = {"state": None, "rep": None}
+
+    def _window(exp: str) -> list[str]:
+        return minute_gaps.recent_local_sessions(
+            data_dir, exp, limit=_MINUTE_COMPLETENESS_WINDOW,
+        )
+
+    def _state(days: list[str]) -> tuple:
+        out = []
+        for d in days:
+            try:
+                st = (minute_dir / f"date={d}" / "part.parquet").stat()
+                out.append((d, st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append((d, None, None))
+        return tuple(out)
 
     def _scan(exp: str) -> dict:
+        days = _window(exp)
+        state = _state(days)
+        if cache["state"] == state and isinstance(cache["rep"], dict):
+            return cache["rep"]
         now = cn_now()
-        return minute_gaps.scan_minute_gaps(
-            minute_dir, today=cn_today(), now_hm=(now.hour, now.minute), dates=[exp],
+        rep = minute_gaps.scan_minute_gaps(
+            minute_dir, today=cn_today(), now_hm=(now.hour, now.minute), dates=days,
         )
+        rep = dict(rep)
+        # 整天分区缺失：scan 只遍历已有分区，看不见「应有却没有」的那一天。
+        # 判「缺」用分区目录存在性（与旧 verify 同口径），不要用 part.parquet。
+        rep["days_missing"] = [d for d in days if not (minute_dir / f"date={d}").exists()]
+        rep["window"] = days
+        cache["state"] = state
+        cache["rep"] = rep
+        return rep
+
+    def _dirty_days(rep: dict) -> list[str]:
+        gapped = {
+            str(c.get("date")) for c in rep.get("summary_by_date", [])
+            if c.get("gap_symbols") or c.get("missing_whole_symbols")
+        }
+        return sorted(gapped | set(rep.get("days_missing") or []))
 
     def _due() -> tuple[bool, str]:
         now = cn_now()
@@ -3804,18 +3986,35 @@ def _minute_completeness_reconciler_item(repo, capset):
         exp, _ = _expected_session_and_phase(data_dir)
         if exp is None:
             return False  # 判不了 → 不判完整（fail-closed，读者轴）
-        # 预期交易日连分钟分区都没有 = 缺，不是完整。scan 只遍历已有分区，
-        # 整天分区不存在时它会返回空 summary，被 `not any([])` 误读成「完整」。
         if not (minute_dir / f"date={exp}").exists():
             return False
         try:
             rep = _scan(exp)
         except Exception:  # noqa: BLE001 — 扫不了 → 不判完整
             return False
-        return not any(
-            c.get("gap_symbols") or c.get("missing_whole_symbols")
-            for c in rep.get("summary_by_date", [])
+        return not _dirty_days(rep)
+
+    def _symbols_for(rep: dict, day: str, total_gap: int) -> set[str]:
+        got = {
+            str(row.get("symbol")) for row in (rep.get("gaps") or [])
+            if str(row.get("date")) == day and row.get("symbol")
+        } | {
+            str(row.get("symbol")) for row in (rep.get("whole_day_gaps") or [])
+            if str(row.get("date")) == day and row.get("symbol")
+        }
+        summary = next(
+            (c for c in rep.get("summary_by_date", []) if str(c.get("date")) == day), {},
         )
+        need = int(summary.get("gap_symbols") or 0) + int(summary.get("missing_whole_symbols") or 0)
+        # 明细被 MAX_GAP_ROWS 截断（或整日分区不存在）时，明细不全，改用日线
+        # 有成交集当权威清单：否则每轮只修前 2000 只，剩下的永远轮到不。
+        if day in (rep.get("days_missing") or []) or len(got) < need or not got:
+            active = minute_gaps.daily_active_symbols(
+                Path(data_dir) / "kline_daily", day,
+            )
+            if active:
+                got |= set(active)
+        return got
 
     def _produce() -> bool:
         exp, _ = _expected_session_and_phase(data_dir)
@@ -3825,25 +4024,28 @@ def _minute_completeness_reconciler_item(repo, capset):
             rep = _scan(exp)
         except Exception:  # noqa: BLE001 — 扫不了就没法补，按失败退避
             return False
-        symbols = sorted({
-            *(g.get("symbol") for g in rep.get("gaps", [])),
-            *(w.get("symbol") for w in rep.get("whole_day_gaps", [])),
-        })
-        symbols = [s for s in symbols if s]
-        if not symbols:
-            if (minute_dir / f"date={exp}").exists():
-                return True  # 分区在但扫不出缺口 → 竞态，本轮已无缺口
-            # 整天分区缺失：scan 看不见，改用日线有成交集当补拉清单。
-            active = minute_gaps.daily_active_symbols(
-                Path(data_dir) / "kline_daily", exp,
-            )
-            if not active:
-                return False  # 日线无从核对 → 判不了补什么，退避等上游
-            symbols = sorted(active)
+        dirty = _dirty_days(rep)
+        if not dirty:
+            return True  # 分区在且无缺口 → 竞态，本轮已无缺口
+        symbols: set[str] = set()
+        unresolved: list[str] = []
+        for day in dirty:
+            got = _symbols_for(rep, day, len(dirty))
+            if not got:
+                unresolved.append(day)
+            symbols |= got
+        if not symbols or unresolved:
+            return False  # 日线无从核对 → 判不了补什么，退避等上游
+        symbols_sorted = sorted(symbols)
+        # 窗口回溯到最早缺口日（用 expected 日当锚，与 cn_today 解耦便于测试）：
+        # sync_and_persist_minute 的 days 会换算成自然日窗口 `days*7/5 + 5`。
+        earliest = min(dirty)
+        delta = max(0, (date.fromisoformat(exp) - date.fromisoformat(earliest)).days)
+        span = max(1, int(delta * 5 / 7) + 1)
 
         def _job(on_progress=None):
             emit = on_progress or _noop
-            total_gap = len(symbols)
+            total_gap = len(symbols_sorted)
 
             def _chunk(cur: int, all_: int, seg_label: str = "") -> None:
                 # 必须上报：分钟全市场补拉实测 833 秒，旧实现只在最后返回，
@@ -3854,23 +4056,22 @@ def _minute_completeness_reconciler_item(repo, capset):
                 emit("minute_fill", pct,
                      f"补拉分钟K {cur}/{all_} 段（缺口 {total_gap} 只）{tail}")
 
-            # days=1：本 item 只对**预期交易日那一天**判定缺口（verify 也只扫那天），
-            # 却按 days=10 全量回溯 —— 每只多拉 9 天、整轮 5–6.7M 行。force_full_days
-            # 的窗口是 `days*7/5 + 5` 自然日，days=1 仍有 6 天余量覆盖长假，
-            # 既能重写当天分区，又不再为「只差今天」多写九倍。
             written = kline_sync.sync_and_persist_minute(
-                symbols, repo, capset, days=1, force_full_days=True,
+                symbols_sorted, repo, capset, days=span, force_full_days=True,
                 on_chunk_done=_chunk,
             )
             if written <= 0:
-                raise RuntimeError(f"分钟补拉未写入任何行（{len(symbols)} 只缺口标的）")
+                raise RuntimeError(f"分钟补拉未写入任何行（{len(symbols_sorted)} 只缺口标的）")
+            # 补完强制重扫（即使 mtime/size 碰巧没变，例如测试替身没真写盘）
+            cache["state"] = None
+            cache["rep"] = None
             # 补完自检：缺口仍在就**记失败**（退避 5→10→30），不要返回成功 ——
             # 成功后 attempts 会被清零，下一轮 60 秒又开一次全量重拉。
             if not _verify():
                 raise RuntimeError(
-                    f"分钟补拉已写入 {written} 行，但 {exp} 仍有缺口（{len(symbols)} 只）"
+                    f"分钟补拉已写入 {written} 行，但窗口 {dirty} 仍有缺口（{len(symbols_sorted)} 只）"
                 )
-            return {"minute_rows": written}
+            return {"minute_rows": written, "days": dirty, "window_days": span}
 
         return _run_tracked(
             _job, "minute_completeness", kind="minute", source="minute_completeness",
@@ -4007,6 +4208,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _shortline_audit_reconciler_item(repo),
             _lab_reconciler_item(repo),
             _dragon_tiger_reconciler_item(repo),
+            _dragon_tiger_seats_reconciler_item(repo),
         ],
         state_path=Path(repo.store.data_dir) / "user_data" / "reconciler_state.json",
         # 长产出放后台线程：一轮巡检不再被 20 分钟的管道/16 分钟的分钟补拉占住。

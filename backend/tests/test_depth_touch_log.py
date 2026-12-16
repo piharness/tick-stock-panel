@@ -94,3 +94,28 @@ def test_empty_buffer_writes_nothing(svc: DepthService, tmp_path: Path):
     svc._touch_saw_trading_round = True
     svc._persist_touch_log(d)
     assert not (tmp_path / "depth5_touch" / f"date={d.isoformat()}").exists()
+
+
+def test_touch_buffer_survives_process_restart(tmp_path: Path, monkeypatch):
+    """2026-12-16 实录：进程重启会丢纯内存触板缓冲，当日 depth5_touch 缺失。
+
+    现在每轮增量写 `.spool/date=...jsonl`，新进程遇到同一交易日先恢复再续写；
+    定版落 parquet 后 spool 删除。
+    """
+    monkeypatch.setattr(DepthService, "_is_trading_hours", staticmethod(lambda: True))
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    d = date(2026, 11, 23)
+    first = DepthService()
+    first.set_repo(repo)
+    _seal(first, "000001.SZ", 0, 12345, d)
+    assert len(first._touch_rows) == 1
+
+    second = DepthService()
+    second.set_repo(repo)
+    _seal(second, "000001.SZ", 0, 12345, d)
+    assert len(second._touch_rows) == 2, "重启后应恢复 spool 里的旧行并续写"
+
+    second._persist_touch_log(d)
+    touch = tmp_path / "depth5_touch" / f"date={d.isoformat()}" / "part.parquet"
+    assert pl.read_parquet(touch).height == 2
+    assert not second._touch_spool_path(d).exists(), "定版后 spool 应清理"
