@@ -84,6 +84,13 @@ board / state / cycle / cell 之外新增三个层级（`results_long*.parquet` 
 
 ## 3 页面（/kline-patterns）
 
+- **买点与风控（2026-12-16 晚重构）**：从“组合清单”改为“股票标的”中心：组合只决定入选；
+  最新交易日买点/转折/回避池的股票按 symbol 合并（多组合/多信号一行，命中正向与回避并存标「多空并存」），
+  展示收盘价（raw_close）/涨跌幅/成交额/换手率/命中数，支持分池筛选、搜索、排序；
+  **点击股票弹出个股详情（StockPreviewDialog，带信号上下文条与左右切股），禁止再跳转「近3月趋势」tab**。
+  快照 schema v7：`latest_signals[code][board]` 增加全量 `symbols`（保留前 5 的 `examples` 兼容），
+  顶层新增 `latest_quotes`（名称/板块/raw_close/change_pct/amount_yi/turnover_rate）。旧快照缺 `symbols` 时前端回退 `examples`。
+
 - 页头 meta 增加当前筹码读数（档位/分位、量能×峰值、自顶换手）。
 - **趋势表**「历史全样本」列增加一行「筹码{当前档} mean (t)」；**详情面板**增加 5 档并排小格
   （当前档高亮；`n次 · t`；悬停看轮次正）与「当前状态 × 当前档」读数。
@@ -99,7 +106,7 @@ board / state / cycle / cell 之外新增三个层级（`results_long*.parquet` 
 - 每个格子仍是**事件日等权组合**的日均超额（t_day 只作参考）：持有期重叠、截面相关、共享行情；`chip_cycle` 的轮次正只看事件日是否落在该轮（#6–#12），年轻板块轮次更少。
 - 当前档条件均值是**描述性分层**：没有做多重检验校正、没有前向确认；「薄」（n<30）只作观察；不构成买卖信号，也不进入 `_classify`。
 - 校准时点用 ex-post 顶/底（`lifecycle_chips` 既有口径），不是实时识别；券商为现行 48 只同花顺分类回填，有幸存者偏差；2005–2007 换手绝对水平与 2014 后不可比，只比滚动分位与相对倍数。
-- `k3_snapshot` 的 stamp 新增覆盖：`user_data/lifecycle_chips_panel.parquet`、其 `.meta.json`、`ext_data/ext_hy_ths/part.parquet`、`lifecycle_chips.py`、`fs_utils.py`；任一变化触发快照重建（当前构建约 1.7s，快照约 2.3MB）。
+- `k3_snapshot` 的 stamp 新增覆盖：`user_data/lifecycle_chips_panel.parquet`、其 `.meta.json`、`ext_data/ext_hy_ths/part.parquet`、`lifecycle_chips.py`、`fs_utils.py`；任一变化触发快照重建（本地热启构建约 1.7s；v7 加全量命中 symbol 与 `latest_quotes` 后快照约 3.0MB）。
 - 筹码层失败（数据缺失/异常）时 `snapshot.chip=null`、`chip_band=null`，形态与价格状态层照常工作，页面 tab 显示「筹码层不可用」。
 
 ## 5 复算与验证
@@ -116,8 +123,9 @@ backend/.venv/Scripts/python.exe analysis/_k3_lifecycle_batch.py
 backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 ```
 
-实测（2026-12-16）：`backend/tests/test_k3_patterns.py` 12 passed；`chipViews.test.tsx` + kline-patterns 两测 15 passed（改完首列口径后 kline-patterns 两测 11 passed）；`npx tsc -b` 通过；
-容器重建后 `GET /api/kline-patterns` 返回 schema 6、as_of=2026-12-16、`chip_band=mid`、`three_black_crows` 主板 H20 的 `chip_mean=0.0045`/`chip_t=1.36`/`pos=5/7`、`state_chip=[0.0108,192,2694,2.04]`；ego-browser 实测页面：页头筹码读数、筹码阶段 tab、状态×档榜首、行点击回趋势并在详情面板展示 5 档条件均值，`document.scrollWidth == clientWidth`（无横向溢出）。首个容器冷启快照构建约 3.9s（窗口内首次），本地热启约 1.7s。
+实测（2026-12-16）：`backend/tests/test_k3_patterns.py` 12 passed；`chipViews.test.tsx` + kline-patterns 两测 16 passed（傍晚重构后 kline-patterns 两测 12 passed）；`npx tsc -b` 通过；
+容器重建后 `GET /api/kline-patterns` 返回 schema 7、as_of=2026-12-16、`chip_band=mid`、`three_black_crows` 主板 H20 的 `chip_mean=0.0045`/`chip_t=1.36`/`pos=5/7`、`state_chip=[0.0108,192,2694,2.04]`，`latest_quotes` 覆盖 4,331 只当日有信号股票（`g_143` 主板命中 19 只，symbols/count 一致）；
+ego-browser 实测页面：页头筹码读数、筹码阶段 tab、状态×档榜首、行点击回趋势并在详情面板展示 5 档条件均值，`document.scrollWidth == clientWidth`（无横向溢出）；「买点与风控」tab 默认显示买点池 406 只（主板 H5，去重后），点击股票行弹出个股详情（带「形态信号 · 2026-12-16 收盘 · H5 · 买点 1：小阳-小阴-小阴」上下文条与 1/406 切股），页面仍停留在买点与风控、未切到趋势；风险回避池 1,340 只并出现「多空并存」111 只。首个容器冷启快照构建约 4.2s（窗口内首次），本地热启约 1.7s。
 
 ## 6 未做 / 下一步
 

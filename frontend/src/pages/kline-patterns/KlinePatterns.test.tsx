@@ -13,6 +13,12 @@ vi.mock('@/lib/api', () => ({
   },
 }))
 
+// 个股详情弹窗是 lazy + echarts 重链，测试里换成只记录「点了谁」的替身。
+vi.mock('@/components/StockPreviewDialog', () => ({
+  StockPreviewDialog: ({ symbol, name }: { symbol: string | null; name?: string }) =>
+    symbol ? <div data-testid="stock-preview" data-symbol={symbol}>{name}</div> : null,
+}))
+
 import { api } from '@/lib/api'
 import { KlinePatterns } from './KlinePatterns'
 
@@ -139,8 +145,28 @@ function snapshot(): K3Snapshot {
       }),
     ],
     latest_signals: {
-      red_three_soldiers: { '0': { count: 2, examples: [{ symbol: '000001.SZ', name: '主板样例' }, { symbol: '000002.SZ', name: '主板对照' }] } },
-      g_143: { '0': { count: 1, examples: [{ symbol: '600000.SH', name: '浦发样例' }] } },
+      red_three_soldiers: {
+        '0': {
+          count: 2,
+          examples: [{ symbol: '000001.SZ', name: '主板样例' }, { symbol: '000002.SZ', name: '主板对照' }],
+          symbols: ['000001.SZ', '000002.SZ'],
+        },
+      },
+      g_143: { '0': { count: 1, examples: [{ symbol: '600000.SH', name: '浦发样例' }], symbols: ['600000.SH'] } },
+      big_buy: {
+        '0': {
+          count: 2,
+          examples: [{ symbol: '000001.SZ', name: '主板样例' }, { symbol: '000003.SZ', name: '招商样例' }],
+          symbols: ['000001.SZ', '000003.SZ'],
+        },
+      },
+      big_avoid: { '0': { count: 1, examples: [{ symbol: '000002.SZ', name: '主板对照' }], symbols: ['000002.SZ'] } },
+    },
+    latest_quotes: {
+      '000001.SZ': { name: '主板样例', board: 0, close: 12.34, change_pct: 0.032, amount_yi: 12.5, turnover_rate: 3.21 },
+      '000002.SZ': { name: '主板对照', board: 0, close: 8.8, change_pct: -0.015, amount_yi: 5.2, turnover_rate: 1.8 },
+      '000003.SZ': { name: '招商样例', board: 0, close: 20.1, change_pct: 0.01, amount_yi: 9.9, turnover_rate: 2.2 },
+      '600000.SH': { name: '浦发样例', board: 0, close: 9.9, change_pct: -0.005, amount_yi: 7.7, turnover_rate: 0.9 },
     },
     meta: { window_days: 40, baseline_version: 1, elapsed_s: 1.1, built_at: '2026-11-27 16:00:00' },
   }
@@ -181,6 +207,12 @@ function clickText(text: string) {
   act(() => { btn!.click() })
 }
 
+function clickButtonIncludes(text: string) {
+  const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text))
+  expect(btn, `按钮包含 ${text}`).toBeTruthy()
+  act(() => { btn!.click() })
+}
+
 it('默认打开近3月小样本趋势，并展示周度详情', async () => {
   await render()
   expect(host.textContent).toContain('近 3 个月小样本趋势')
@@ -203,13 +235,30 @@ it('切到筹码阶段：复用筹码读数 + 当前档条件均值表 + 校准�
   expect(host.textContent).toContain('不进入买点/回避分层')
 })
 
-it('切到买点与风控：买点/回避并排 + 最新交易日命中', async () => {
+it('切到买点与风控：股票标的中心；点击标的打开详情且不切到趋势 tab', async () => {
   await render()
   clickText('买点与风控')
-  expect(host.textContent).toContain('最新交易日命中')
+  expect(host.textContent).toContain('最新交易日命中股票')
+  expect(host.textContent).toContain('主板样例')
+  expect(host.textContent).toContain('招商样例')
+  expect(host.textContent).toContain('买点观察')
+  // 买点池默认展示 3 只（600000 / 000001 / 000003）；多空并存标 000001
+  const rows = Array.from(host.querySelectorAll('tbody tr'))
+  expect(rows.length).toBe(3)
+  expect(host.textContent).toContain('多空并存')
+  const stockRow = rows.find(tr => tr.textContent?.includes('招商样例'))
+  expect(stockRow).toBeTruthy()
+  act(() => { (stockRow as HTMLElement).click() })
+  const preview = host.querySelector('[data-testid="stock-preview"]')
+  expect(preview?.getAttribute('data-symbol')).toBe('000003.SZ')
+  expect(preview?.textContent).toContain('招商样例')
+  // 关键：点击标的不切换 tab
+  expect(host.textContent).toContain('最新交易日命中股票')
+  expect(host.textContent).not.toContain('近 3 个月小样本趋势')
+  // 切到风险回避池：股票仍是中心
+  clickButtonIncludes('风险回避')
+  expect(host.textContent).toContain('主板对照')
   expect(host.textContent).toContain('风险回避')
-  expect(host.textContent).toContain('今日 2 只')
-  expect(host.textContent).toContain('000001.SZ 主板样例')
 })
 
 it('切到形态手册：经典定义与全样本底牌都在', async () => {
@@ -221,21 +270,13 @@ it('切到形态手册：经典定义与全样本底牌都在', async () => {
   expect(host.textContent).toContain('口径与维护')
 })
 
-it('从买点/手册点大样本组合：跳到趋势并真正定位到该组合', async () => {
+it('从形态手册点组合：跳到趋势并真正定位到该组合（买点与风控不再跳转）', async () => {
   await render()
-  clickText('买点与风控')
-  const buyBtn = Array.from(host.querySelectorAll('button'))
-    .find(b => b.textContent?.includes('大样本买点'))
-  expect(buyBtn).toBeTruthy()
-  act(() => { buyBtn!.click() })
-  expect(host.textContent).not.toContain('当前筛选下没有形态')
-  expect(host.textContent).toContain('大样本买点 · 主板 · H5')
-  expect(host.textContent).toContain('周度超额')
-
   clickText('形态手册')
   const handBtn = Array.from(host.querySelectorAll('tr'))
     .find(tr => tr.textContent?.includes('大样本回避'))
   expect(handBtn).toBeTruthy()
   act(() => { (handBtn as HTMLElement).click() })
   expect(host.textContent).toContain('大样本回避 · 主板 · H5')
+  expect(host.textContent).toContain('周度超额')
 })

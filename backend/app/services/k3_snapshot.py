@@ -48,7 +48,7 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 STAMP_TTL_S = 20.0
 
 # 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
@@ -324,7 +324,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     if not paths:
         raise SnapshotUnavailableError("近期 enriched 分区文件不存在")
     df = pl.scan_parquet(paths).select(
-        ["symbol", "date", "open", "high", "low", "close", "change_pct", "amount"]
+        ["symbol", "date", "open", "high", "low", "close", "raw_close",
+         "change_pct", "amount", "turnover_rate"]
     ).collect()
     df = df.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
     df = df.filter(pl.col("date") >= load_dates[0])
@@ -340,6 +341,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     oc = np.full((T, S), np.nan, dtype=np.float32)
     hc = np.full((T, S), np.nan, dtype=np.float32)
     lc = np.full((T, S), np.nan, dtype=np.float32)
+    rawc = np.full((T, S), np.nan, dtype=np.float32)
+    turn = np.full((T, S), np.nan, dtype=np.float32)
     r_i = np.fromiter((didx[d] for d in df["date"].to_list() if d in didx),
                       dtype=np.int32, count=df.height)
     s_i = np.fromiter((sidx[s] for s in df["symbol"].to_list()), dtype=np.int32, count=df.height)
@@ -362,6 +365,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     oc[r_i, s_i] = oc_v.astype(np.float32)
     hc[r_i, s_i] = hc_v.astype(np.float32)
     lc[r_i, s_i] = lc_v.astype(np.float32)
+    rawc[r_i, s_i] = df["raw_close"].cast(pl.Float32).to_numpy()
+    turn[r_i, s_i] = df["turnover_rate"].cast(pl.Float32).to_numpy()
 
     # 上市日期（与全量研究一致：全交易日历 + instruments.listing_date）
     ins = pl.read_parquet(root / "instruments" / "instruments.parquet",
@@ -492,7 +497,10 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                     continue
                 ex = [{"symbol": str(symbols[j]), "name": str(names[j])}
                       for j in sel[:5]]
-                sig[str(b)] = {"count": int(sel.size), "examples": ex}
+                sig[str(b)] = {
+                    "count": int(sel.size), "examples": ex,
+                    "symbols": [str(symbols[j]) for j in sel],
+                }
             latest_signals[code] = sig
 
         res_bh: dict[tuple[int, int], dict] = {
@@ -604,6 +612,26 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                 entry["boards"][str(b)]["horizons"][str(h)] = rec
         patterns_out.append(entry)
 
+    # 最新交易日命中股票的行情快照（买点/风控 tab 的股票标的列表）：
+    # 只给出现在当日信号里的股票，市价用 raw_close（展示用市价，收益仍用复权 change_pct）。
+    hit_syms: set[str] = set()
+    for by_board in latest_signals.values():
+        for sig in by_board.values():
+            hit_syms.update(sig.get("symbols") or [])
+    latest_quotes: dict[str, dict] = {}
+    for sym in sorted(hit_syms):
+        j = sidx.get(sym)
+        if j is None:
+            continue
+        latest_quotes[sym] = {
+            "name": str(names[j]),
+            "board": int(bid[j]),
+            "close": _r(rawc[T - 1, j], 2),
+            "change_pct": _r(ret[T - 1, j], 6),
+            "amount_yi": _r(float(amt[T - 1, j]) / 1e8, 2) if np.isfinite(amt[T - 1, j]) else None,
+            "turnover_rate": _r(turn[T - 1, j], 4),
+        }
+
     return {
         "as_of": latest,
         "window": {
@@ -638,6 +666,7 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
         "classic_overlaps": list(CLASSIC_OVERLAPS),
         "patterns": patterns_out,
         "latest_signals": latest_signals,
+        "latest_quotes": latest_quotes,
         "meta": {
             "window_days": len(window_dates),
             "baseline_version": baseline.get("version", 0),

@@ -244,6 +244,87 @@ export function sortRowsByChip(rows: K3Row[], dir: 'asc' | 'desc' = 'desc'): K3R
   })
 }
 
+export type K3StockPool = 'buy' | 'turn' | 'avoid'
+
+export interface K3StockPattern {
+  code: string
+  cn: string
+  definition: string
+}
+
+/** 股票标的中心视图的一行：同一标的命中的多个组合按用法归档、报价来自最新交易日快照。 */
+export interface K3StockRow {
+  symbol: string
+  name: string
+  board: number
+  close: number | null
+  changePct: number | null
+  amountYi: number | null
+  turnoverRate: number | null
+  buy: K3StockPattern[]
+  turn: K3StockPattern[]
+  avoid: K3StockPattern[]
+}
+
+/**
+ * 把「组合 → 命中股票」翻成「股票 → 命中组合」。
+ * 只收非 watch 的组合（买点/转折/回避池）；最新交易日信号缺 symbols 时回退 examples（老快照兼容）。
+ */
+export function stockRows(snapshot: K3Snapshot, board: number, horizon: number): K3StockRow[] {
+  const map = new Map<string, K3StockRow>()
+  const bKey = String(board)
+  for (const pattern of snapshot.patterns) {
+    const cell = cellOf(pattern, board, horizon)
+    if (!cell || cell.usage === 'watch') continue
+    const sig = snapshot.latest_signals[pattern.code]?.[bKey]
+    if (!sig) continue
+    const syms = sig.symbols && sig.symbols.length > 0
+      ? sig.symbols
+      : sig.examples.map(e => e.symbol)
+    if (syms.length === 0) continue
+    const def: K3StockPattern = { code: pattern.code, cn: pattern.cn, definition: pattern.definition }
+    for (const symbol of syms) {
+      let row = map.get(symbol)
+      if (!row) {
+        const q = snapshot.latest_quotes?.[symbol]
+        const ex = sig.examples.find(e => e.symbol === symbol)
+        row = {
+          symbol,
+          name: q?.name ?? ex?.name ?? symbol,
+          board: q?.board ?? board,
+          close: q?.close ?? null,
+          changePct: q?.change_pct ?? null,
+          amountYi: q?.amount_yi ?? null,
+          turnoverRate: q?.turnover_rate ?? null,
+          buy: [], turn: [], avoid: [],
+        }
+        map.set(symbol, row)
+      }
+      row[cell.usage].push(def)
+    }
+  }
+  return [...map.values()].sort((a, b) => a.symbol.localeCompare(b.symbol))
+}
+
+export function stockPoolOf(row: K3StockRow, pool: K3StockPool): K3StockPattern[] {
+  return row[pool]
+}
+
+/** 多空信号并存：同一标的既命中正向池（买点/转折）又命中回避池。 */
+export function hasStockConflict(row: K3StockRow): boolean {
+  return row.avoid.length > 0 && (row.buy.length > 0 || row.turn.length > 0)
+}
+
+export function fmtAmountYi(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(2)}亿`
+}
+
+export function fmtTurnover(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v.toFixed(2)}%`
+}
+
 export function latestExamplesText(signal: K3LatestSignal | null, cap = 3): string {
   if (!signal || signal.examples.length === 0) return ''
   const shown = signal.examples.slice(0, cap).map(e => `${e.symbol} ${e.name}`).join(' · ')

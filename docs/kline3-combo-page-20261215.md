@@ -30,7 +30,7 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 ## 2 页面
 
 - **近3月趋势**（默认）：板块 × 持有期（H3/5/10/20）× 范围（近3月小样本 1–30 次 / 历史小样本全样本 n<500 / 全部）；按周度超额点和点大小=当周事件数的 sparkline；点击行看周度柱与定义。只统计已走完 H 日的信号（页面显示 `成熟至` 日期），未成熟信号不计入统计，但会进入「最新交易日命中」。
-- **买点与风控**：按后端 `_classify` 产出 `buy / turn / avoid / watch` 四层。买点观察与风险回避并排；下方「最新交易日命中」列出买点/转折/回避池在 latest 交易日收盘出现形态的个股（示例前 5 只，未计次日开盘涨停/成本）。点击行跳回趋势详情。
+- **买点与风控**（2026-12-16 重构为股票标的中心）：按后端 `_classify` 产出 `buy / turn / avoid / watch` 四层；组合只决定“谁入选”，页面不再逐条复述组合，而是把最新交易日命中买点/转折/回避池的股票合并为一行（同一标的命中多个组合/多类信号时去重，标注「多空并存」）。表格带收盘价/涨跌幅/成交额/换手率/命中数，可分池筛选（买点观察/转折观察/风险回避/全部命中）、搜索、排序；**点击标的不切换 tab，弹出 `StockPreviewDialog` 个股详情**（带上下文条与左右切股）。数据来自快照 `latest_signals[code][board].symbols`（全量，不再只给前 5 只）与 `latest_quotes`（raw_close 市价、复权 change_pct、成交额、换手率），未计次日开盘涨停/成本。
 - **形态手册**：151 个组合（18 经典 + 8 阴阳 + 125 语法）全样本底牌 + 当前状态均值 + 近 3 月；18 条经典定义与语法阈值；口径与维护说明。
 - **筹码阶段**（2026-12-16 新增，见 [`kline3-combo-chips-20261216.md`](kline3-combo-chips-20261216.md)）：复用 `/lifecycle/chips` 的读数/校准（`ChipReadout` / `ChipEvidence`）+ 当前参与度档（成交额 3 年分位）下的形态条件均值表 + 状态×档读数；筹码档**不进入** `_classify` 买点/回避门槛。趋势表与详情面板同步展示各筹码档条件均值。
 
@@ -56,7 +56,8 @@ backend/.venv/Scripts/python.exe analysis/_k3_export_baseline.py
 
 - `backend/tests/test_k3_patterns.py`：合成红三兵/三只乌鸦、语法/阴阳序列互斥完备、定义覆盖 151、经典定义细节与重叠包含关系、`_classify` 门槛与原因码（独立日/显著性/轮次/状态 t/半段缺失/缺失基线/重叠基线）、快照磁盘/内存缓存与 stamp 失效、跨窗口分区/依赖代码失效、并发单飞、重叠基线拒绝、强制刷新、API 404/200、最小数据夹具端到端 `build_snapshot`。
 - `frontend/src/pages/kline-patterns/model.test.ts`：范围/家族/搜索过滤、空值沉底排序、建筑块排序、板块/持有期取格子与格式语义、筹码档标签/当前档统计/排序。
-- `frontend/src/pages/kline-patterns/KlinePatterns.test.tsx`：默认趋势/买点与风控/形态手册/筹码阶段四个 tab、跨 tab 定位、筹码读数与校准复用渲染。
+- `frontend/src/pages/kline-patterns/KlinePatterns.test.tsx`：默认趋势/买点与风控/形态手册/筹码阶段四个 tab、形态手册跨 tab 定位、筹码读数与校准复用渲染、买点与风控的股票标的中心（点击标的打开详情且不切 tab、多空并存、分池筛选）。
+- `frontend/src/pages/kline-patterns/model.test.ts` 另含 `stockRows`（股票合并去重、watch 不进池、缺行情不补 0、旧快照回退 examples）与 `fmtAmountYi`/`fmtTurnover`。
 - `frontend/src/lib/navOrder.test.ts`：`/kline-patterns` 插入 `/lifecycle` 之后，25 个默认导航路径。
 
 ## 4 视觉

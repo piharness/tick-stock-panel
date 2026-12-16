@@ -34,9 +34,7 @@ import { cn } from '@/lib/cn'
 import {
   FAMILY_LABEL,
   USAGE_META,
-  USAGE_ORDER,
   allRows,
-  buildingLists,
   cellOf,
   chipBandLabel,
   costBp,
@@ -57,6 +55,7 @@ import {
 } from './model'
 import { TrendBars, TrendLegend, TrendSparkline } from './Trend'
 import { ChipStageView } from './ChipStage'
+import { StockTargetsView } from './StockTargets'
 
 type Tab = 'trend' | 'building' | 'handbook' | 'chip'
 
@@ -231,189 +230,6 @@ function DetailPanel({
         </div>
       )}
     </Panel>
-  )
-}
-
-function BuildingItem({
-  snapshot, row, board, onOpen,
-}: { snapshot: K3Snapshot; row: K3Row; board: number; onOpen: (code: string) => void }) {
-  const { pattern, cell } = row
-  const b = cell.baseline
-  const meta = USAGE_META[cell.usage]
-  const latest = latestSignalOf(snapshot, pattern.code, board)
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(pattern.code)}
-      title={`${pattern.definition}\n点击看周度趋势`}
-      className="block w-full border-b border-border/60 py-2 text-left transition-colors last:border-0 hover:bg-elevated/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
-    >
-      <div className="flex items-center gap-1.5">
-        <span className="truncate text-[12px] font-medium text-foreground">{pattern.cn}</span>
-        <Badge tone={meta.tone} variant="dot" title={meta.hint}>{meta.label}</Badge>
-        <span className="text-[10px] text-muted">{FAMILY_LABEL[pattern.family]}</span>
-        {latest && latest.count > 0 && (
-          <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-accent">
-            今日 {latest.count} 只
-          </span>
-        )}
-      </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-secondary">
-        <span>近3月 <span className={toneOf(cell.mean)}>{fmtExc(cell.mean)}</span></span>
-        <span className="text-muted">· {cell.n}次/{cell.days}日</span>
-        <span className="text-muted">· Δ <span className={toneOf(cell.delta)}>{fmtExc(cell.delta)}</span></span>
-        <span className="text-muted">· 历史 {b ? fmtExc(b.mean) : '—'} {b ? `(t ${fmtNum(b.t)})` : ''}</span>
-        {b && (
-          <span className="text-muted">
-            · 轮 {b.pos_cycles}/{b.n_cycles} · 状态 {fmtExc(b.state_mean)}
-            {b.state_t != null ? ` (t ${fmtNum(b.state_t)})` : ''}
-          </span>
-        )}
-      </div>
-      {latest && latest.count > 0 && (
-        <div className="mt-0.5 truncate font-mono text-[10px] leading-4 text-muted">
-          {latestExamplesText(latest, 3)}
-        </div>
-      )}
-    </button>
-  )
-}
-
-function BuildingView({
-  snapshot, board, horizon, rows, onOpen,
-}: {
-  snapshot: K3Snapshot
-  board: number
-  horizon: number
-  rows: K3Row[]
-  onOpen: (code: string) => void
-}) {
-  const lists = useMemo(() => buildingLists(rows), [rows])
-  const hitRows = useMemo(() => lists.latestHits
-    .map(r => ({ row: r, sig: latestSignalOf(snapshot, r.pattern.code, board) }))
-    .filter(x => (x.sig?.count ?? 0) > 0)
-    .sort((a, b) => USAGE_ORDER[a.row.cell.usage] - USAGE_ORDER[b.row.cell.usage] ||
-      (b.sig?.count ?? 0) - (a.sig?.count ?? 0)), [lists, snapshot, board])
-  const totalHitStocks = hitRows.reduce((s, x) => s + (x.sig?.count ?? 0), 0)
-  return (
-    <div className="space-y-5">
-      <StatStrip
-        divider
-        items={[
-          { label: '买点观察', value: lists.buy.length, sub: '显著正向背景 · 近3月 n≥3 转正' },
-          { label: '转折观察', value: lists.turn.length, sub: '历史显著负 · 近3月转正（逆势，待验证）' },
-          { label: '风险回避', value: lists.avoid.length, sub: '近3月为负或有历史负向支持', tone: lists.avoid.length ? 'danger' : 'neutral' },
-          {
-            label: '今日命中组合', value: hitRows.length,
-            sub: `${snapshot.as_of} 收盘 · ${totalHitStocks} 只次 · 未计次日成交`,
-          },
-        ]}
-      />
-
-      <Callout tone="neutral" title="分层规则（后端 k3_snapshot._classify 统一计算，页面不重算）">
-        <span className="text-foreground">买点观察</span>：近 3 月 n≥3、≥2 个事件日、日均超额 &gt;0 且后半段 &gt;0；且正向背景成立——历史全样本 mean&gt;0、t≥1.5、轮次正≥60%，或当前状态 mean&gt;0、状态 t≥1.5、状态事件日≥60；
-        {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正且无正向背景——只作逆势异动观察，不并入正向建筑块；
-        {' '}<span className="text-foreground">风险回避</span>：近 3 月（n≥3、≥2 日）为负且后半段≤0，并有历史显著负或近期强负（n≥8、≥3 日、t≤−1.5）；或历史显著负且近 3 月无正向证据（含无信号）。
-        其余归入「只观察」（基线缺失/重叠单列原因码「基线缺失」「基线重叠被拒」，不冒充无证据）。门槛只看证据强度，不是收益承诺；n≤30 才叫小样本，卡片直接标 n / 事件日 / 状态均值与状态 t。
-      </Callout>
-
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Panel title="买点观察" hint={`buy ${lists.buy.length} · turn ${lists.turn.length}`} actions={<Target className="h-3.5 w-3.5 text-accent" />}>
-          {(lists.buy.length + lists.turn.length) === 0 ? (
-            <p className="py-3 text-[11px] leading-[1.7] text-muted">
-              当前板块/H 没有达到规则的买点观察项。宁可空着，也不把「证据不足」写成买点。
-            </p>
-          ) : (
-            <>
-              {lists.buy.slice(0, 10).map(r => (
-                <BuildingItem key={`b-${r.pattern.code}`} snapshot={snapshot} row={r} board={board} onOpen={onOpen} />
-              ))}
-              {lists.turn.slice(0, 6).map(r => (
-                <BuildingItem key={`t-${r.pattern.code}`} snapshot={snapshot} row={r} board={board} onOpen={onOpen} />
-              ))}
-              {(lists.buy.length > 10 || lists.turn.length > 6) && (
-                <p className="pt-2 text-[10px] leading-4 text-muted">
-                  按近 3 月超额列前 10 / 前 6；完整清单在「形态手册」按用法查。
-                </p>
-              )}
-            </>
-          )}
-        </Panel>
-        <Panel title="风险回避" hint={`avoid ${lists.avoid.length}`} actions={<Badge tone="danger" variant="dot">负超额≠可做空</Badge>}>
-          {lists.avoid.length === 0 ? (
-            <p className="py-3 text-[11px] leading-[1.7] text-muted">当前板块/H 没有达到回避规则的组合。</p>
-          ) : (
-            <>
-              {lists.avoid.slice(0, 10).map(r => (
-                <BuildingItem key={`a-${r.pattern.code}`} snapshot={snapshot} row={r} board={board} onOpen={onOpen} />
-              ))}
-              {lists.avoid.length > 10 && (
-                <p className="pt-2 text-[10px] leading-4 text-muted">
-                  按近 3 月超额从最负起列前 10；A 股做空受限，这里用于回避追买/持仓检查，不是空头收益承诺。
-                </p>
-              )}
-            </>
-          )}
-        </Panel>
-      </div>
-
-      <Panel
-        title={`最新交易日命中 · ${snapshot.as_of}`}
-        hint={`${boardName(snapshot, board)} · H${horizon} · 收盘形态，未计次日开盘涨停与 ${costBp(snapshot.cost_rt)} 成本`}
-        flush
-      >
-        {hitRows.length === 0 ? (
-          <p className="p-3 text-[11px] leading-4 text-muted">
-            最新交易日，买点/转折/回避池在这些形态上没有命中。
-          </p>
-        ) : (
-          <div className="max-h-[420px] overflow-auto">
-            <table className="w-full min-w-[820px] border-collapse text-[11px]">
-              <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur">
-                <tr className="text-[10px] tracking-[0.06em] text-muted">
-                  <th className="px-2 py-2 text-left font-medium">组合</th>
-                  <th className="px-2 py-2 text-left font-medium">用法</th>
-                  <th className="px-2 py-2 text-right font-medium">今日只数</th>
-                  <th className="px-2 py-2 text-left font-medium">示例（简称/代码）</th>
-                  <th className="px-2 py-2 text-right font-medium">近3月</th>
-                  <th className="px-2 py-2 text-right font-medium">历史全样本</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hitRows.map(({ row, sig }) => {
-                  const { pattern, cell } = row
-                  const b = cell.baseline
-                  return (
-                    <tr
-                      key={`hit-${pattern.code}`}
-                      className="cursor-pointer border-t border-border/60 transition-colors hover:bg-elevated/50"
-                      onClick={() => onOpen(pattern.code)}
-                      title={pattern.definition}
-                    >
-                      <td className="px-2 py-1.5">
-                        <div className="font-medium text-foreground">{pattern.cn}</div>
-                        <div className="text-[10px] text-muted">{FAMILY_LABEL[pattern.family]} · {pattern.code}</div>
-                      </td>
-                      <td className="px-2 py-1.5">{usageBadge(cell)}</td>
-                      <td className="px-2 py-1.5 text-right font-mono tabular-nums text-accent">{sig?.count ?? 0}</td>
-                      <td className="max-w-[280px] truncate px-2 py-1.5 font-mono text-[10px] text-muted">
-                        {latestExamplesText(sig, 4)}
-                      </td>
-                      <td className={cn('px-2 py-1.5 text-right font-mono tabular-nums', toneOf(cell.mean))}>
-                        {fmtExc(cell.mean)}
-                      </td>
-                      <td className="px-2 py-1.5 text-right font-mono tabular-nums text-secondary">
-                        {b ? `${fmtExc(b.mean)} · t ${fmtNum(b.t)}` : '—'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-    </div>
   )
 }
 
@@ -772,7 +588,13 @@ export function KlinePatterns() {
       )}
 
       {tab === 'building' && (
-        <BuildingView snapshot={snapshot} board={board} horizon={horizon} rows={rows} onOpen={openInTrend} />
+        <StockTargetsView
+          key={`${board}-${horizon}`}
+          snapshot={snapshot}
+          board={board}
+          boardName={boardName(snapshot, board)}
+          horizon={horizon}
+        />
       )}
 
       {tab === 'chip' && (

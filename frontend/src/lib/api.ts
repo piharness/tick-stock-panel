@@ -5090,6 +5090,18 @@ export interface K3Week {
 export interface K3LatestSignal {
   count: number
   examples: Array<{ symbol: string; name: string }>
+  /** 最新交易日该组合命中的全部股票（老快照没有此字段时回退 examples） */
+  symbols?: string[]
+}
+
+/** 最新交易日命中股票的行情快照：市价用 raw_close（展示），涨跌用复权 change_pct */
+export interface K3LatestQuote {
+  name: string
+  board: number
+  close: number | null
+  change_pct: number | null
+  amount_yi: number | null
+  turnover_rate: number | null
 }
 
 export interface K3Snapshot {
@@ -5121,6 +5133,7 @@ export interface K3Snapshot {
   classic_overlaps?: string[]
   patterns: K3Pattern[]
   latest_signals: Record<string, Record<string, K3LatestSignal>>
+  latest_quotes?: Record<string, K3LatestQuote>
   meta: {
     window_days: number
     baseline_version: number

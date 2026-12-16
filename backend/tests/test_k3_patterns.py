@@ -316,8 +316,8 @@ def _write_fixture(root: Path, last_state_prices: list[float] | None = None):
                 h, lo = max(o, c) * 1.002, min(o, c) * 0.998
             chg = c / prev_c - 1.0 if k > 0 else 0.0
             rows_s.append({"symbol": sym, "date": dates[k], "open": o, "high": h,
-                           "low": lo, "close": c, "change_pct": chg,
-                           "amount": 1e8 + si})
+                           "low": lo, "close": c, "raw_close": c, "change_pct": chg,
+                           "amount": 1e8 + si, "turnover_rate": 1.0})
             prev_c, prev_o = c, o
         series[sym] = rows_s
     for k, d in enumerate(dates):
@@ -363,6 +363,16 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert b0h3["wm"] and len(b0h3["wm"]) == len(snap["weeks"])
     assert set(b0h3) >= {"recent_small", "usage", "median", "delta"}
     assert snap["latest_signals"]  # 至少一个形态在最新日有信号
+    # 股票标的列表：信号里带全部命中 symbol，行情快照带名称/市价/涨跌/成交额/换手
+    _, sig_boards = next(iter(snap["latest_signals"].items()))
+    sig0 = next(iter(sig_boards.values()))
+    assert sig0["count"] == len(sig0["symbols"]) >= 1
+    assert {e["symbol"] for e in sig0["examples"]} <= set(sig0["symbols"])
+    qsym = sig0["symbols"][0]
+    q = snap["latest_quotes"][qsym]
+    assert q["name"] and q["board"] in (0, 1, 2, 3)
+    assert q["close"] is not None and q["change_pct"] is not None
+    assert q["amount_yi"] is not None and q["turnover_rate"] == 1.0
 
     # 重叠基线（as_of >= 窗口起点）必须被拒绝，不把近期事件当历史
     (tmp_path / "baseline.json").write_text(_base_doc(dates[-1].isoformat()), encoding="utf-8")
