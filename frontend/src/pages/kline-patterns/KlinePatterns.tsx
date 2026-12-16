@@ -10,7 +10,7 @@
  */
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Loader2, RefreshCw, Target, TrendingUp } from 'lucide-react'
+import { BookOpen, Coins, Loader2, RefreshCw, Target, TrendingUp } from 'lucide-react'
 import {
   api,
   type K3Cell,
@@ -38,6 +38,7 @@ import {
   allRows,
   buildingLists,
   cellOf,
+  chipBandLabel,
   costBp,
   costPp,
   filterRows,
@@ -55,8 +56,9 @@ import {
   type K3SortKey,
 } from './model'
 import { TrendBars, TrendLegend, TrendSparkline } from './Trend'
+import { ChipStageView } from './ChipStage'
 
-type Tab = 'trend' | 'building' | 'handbook'
+type Tab = 'trend' | 'building' | 'handbook' | 'chip'
 
 const BOARD_FALLBACK = [
   { id: 0, name: '主板' },
@@ -167,6 +169,45 @@ function DetailPanel({
           </div>
         ))}
       </dl>
+      {b && b.chips && Object.keys(b.chips).length > 0 && (() => {
+        const bands = (snapshot.chip_bands && snapshot.chip_bands.length > 0)
+          ? snapshot.chip_bands
+          : Object.keys(b.chips).map(k => ({ key: k, label: chipBandLabel(k), lo: 0, hi: 0 }))
+        return (
+          <div className="mt-2 border-t border-border/60 pt-2">
+            <div className="flex items-center justify-between text-[10px] leading-4 text-muted">
+              <span>筹码档条件均值 · 历史全样本 · 成交额 3 年分位</span>
+              <span>当前 {chipBandLabel(b.chip_band ?? snapshot.chip_band)}</span>
+            </div>
+            <div className="mt-1 grid grid-cols-5 gap-1">
+              {bands.filter(band => b.chips?.[band.key]).map(band => {
+                const st = b.chips![band.key]
+                const on = band.key === b.chip_band
+                return (
+                  <div
+                    key={band.key}
+                    className={cn(
+                      'rounded-chip border px-1 py-0.5 text-center',
+                      on ? 'border-accent/50 bg-accent/[0.06]' : 'border-border/60',
+                    )}
+                    title={`${band.label}档 · ${st[2]} 次 / ${st[1]} 事件日 · 轮次正 ${st[4]}/${st[5]}`}
+                  >
+                    <div className="text-[10px] leading-4 text-muted">{band.label}</div>
+                    <div className={cn('font-mono text-[11px] tabular-nums', toneOf(st[0]))}>{fmtExc(st[0])}</div>
+                    <div className="font-mono text-[10px] leading-4 tabular-nums text-muted">{st[2]}次 · t{fmtNum(st[3])}</div>
+                  </div>
+                )
+              })}
+            </div>
+            {b.state_chip && (
+              <div className="mt-1.5 font-mono text-[10px] leading-4 tabular-nums text-muted">
+                当前状态×档（{snapshot.lifecycle.state_cn} × {chipBandLabel(b.chip_band)}）：
+                {fmtExc(b.state_chip[0])} · 事件日 {b.state_chip[1]} · n {b.state_chip[2]} · t {fmtNum(b.state_chip[3])}
+              </div>
+            )}
+          </div>
+        )
+      })()}
       <div className="mt-2 border-t border-border/60 pt-2 text-[11px] leading-[1.65] text-secondary">
         {pattern.definition}
       </div>
@@ -446,7 +487,7 @@ export function KlinePatterns() {
 
   const baseFrame = {
     title: '形态组合',
-    eyebrow: '形态组合 · 3 根 K 线 × 生命周期 × 状态',
+    eyebrow: '形态组合 · 3 根 K 线 × 生命周期 × 状态 × 筹码阶段',
     subtitle: '先看历史把谁证伪，再看近 3 个月小样本往哪走。正超额相对同板块可交易池，毛值另标往返成本。',
     width: 'wide' as const,
   }
@@ -479,6 +520,12 @@ export function KlinePatterns() {
   const boards = snapshot.boards.length ? snapshot.boards : BOARD_FALLBACK
   const matured = snapshot.matured_through[String(horizon)]
   const lifecycle = snapshot.lifecycle
+  const completeCycles = snapshot.complete_cycles ?? []
+  const partialCycles = snapshot.partial_cycles ?? []
+  const cycleSpan = completeCycles.length
+    ? `#${completeCycles[0]}–#${completeCycles[completeCycles.length - 1]}（${completeCycles.length} 轮）`
+    : '—'
+  const partialText = partialCycles.length ? partialCycles.map(c => `#${c}`).join('、') : '—'
   const refreshBtn = (
     <Button
       icon={refresh.isPending ? Loader2 : RefreshCw}
@@ -504,6 +551,17 @@ export function KlinePatterns() {
           <span className="font-mono tabular-nums">H{horizon} 成熟至 {matured ?? '—'}</span>
           <span aria-hidden className="text-border">·</span>
           <span>生命周期 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}</span>
+          {snapshot.chip?.available && snapshot.chip.now && (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="font-mono tabular-nums">
+                筹码 {chipBandLabel(snapshot.chip_band)}
+                {snapshot.chip.now.amount_pct != null ? ` ${(snapshot.chip.now.amount_pct * 100).toFixed(0)}%分位` : ''}
+                {snapshot.chip.now.shrink != null ? ` · 量能${snapshot.chip.now.shrink.toFixed(2)}×` : ''}
+                {snapshot.chip.now.cum_turn_since_top != null ? ` · 自顶换手${snapshot.chip.now.cum_turn_since_top.toFixed(2)}次` : ''}
+              </span>
+            </>
+          )}
           {snapshot.baseline_as_of && (
             <>
               <span aria-hidden className="text-border">·</span>
@@ -525,6 +583,7 @@ export function KlinePatterns() {
             { key: 'trend', label: '近3月趋势', icon: TrendingUp },
             { key: 'building', label: '买点与风控', icon: Target },
             { key: 'handbook', label: '形态手册', icon: BookOpen },
+            { key: 'chip', label: '筹码阶段', icon: Coins },
           ]}
         />
       )}
@@ -674,6 +733,12 @@ export function KlinePatterns() {
                                     状态 {fmtExc(b.state_mean)}
                                     {b.state_t != null ? ` (t ${fmtNum(b.state_t)})` : ''}
                                   </div>
+                                  {b.chip_band && b.chip_mean != null && (
+                                    <div className="font-mono text-[10px] tabular-nums text-muted">
+                                      筹码{chipBandLabel(b.chip_band)} {fmtExc(b.chip_mean)}
+                                      {b.chip_t != null ? ` (t ${fmtNum(b.chip_t)})` : ''}
+                                    </div>
+                                  )}
                                 </>
                               ) : (
                                 <span className="text-muted">—</span>
@@ -710,12 +775,22 @@ export function KlinePatterns() {
         <BuildingView snapshot={snapshot} board={board} horizon={horizon} rows={rows} onOpen={openInTrend} />
       )}
 
+      {tab === 'chip' && (
+        <ChipStageView
+          snapshot={snapshot}
+          boardName={boardName(snapshot, board)}
+          horizon={horizon}
+          rows={rows}
+          onOpen={openInTrend}
+        />
+      )}
+
       {tab === 'handbook' && (
         <div className="space-y-4">
           <SectionHeading
             no="02"
             title="形态手册与全样本底牌"
-            lead={`151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史基线截至 ${snapshot.baseline_as_of ?? '—'}（窗口前一日，已去重叠），近 3 月窗口 ${snapshot.window.start} → ${snapshot.window.end}；完整轮次主板 7、创业板 5、科创/北交 2，并含 #13 残段。`}
+            lead={`151 个组合 = 18 个经典命名 + 8 个阴阳序列 + 125 个实体语法组合；定义来自后端同一套计算函数。历史基线截至 ${snapshot.baseline_as_of ?? '—'}（窗口前一日，已去重叠），近 3 月窗口 ${snapshot.window.start} → ${snapshot.window.end}；完整轮次 ${cycleSpan}（年轻板块覆盖更少），另有 ${partialText} 残段只覆盖尾部、不计入逐轮统计。`}
             right={`${handbookRows.length} / ${stats.total} 个组合`}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -818,7 +893,7 @@ export function KlinePatterns() {
                 <ul className="space-y-0.5">
                   <li>入场：t 收盘出信号 → t+1 开盘；出场：t+H 收盘；T+1 与开盘涨停买不到剔除；出场日无价记未知。</li>
                   <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 {costBp(snapshot.cost_rt)} 往返成本在数值上减 {costPp(snapshot.cost_rt)}。</li>
-                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次主板 #14–#20（7）、创业板 #16–#20（5）、科创/北交 #19–#20（2），全样本均值另含 #13 残段（2005-01～07）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}。</li>
+                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次 {cycleSpan}（年轻板块覆盖更少），全样本均值另含 {partialText} 残段（只覆盖采样起点尾部）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}；筹码档 = 全市场 20 日均成交额的 3 年分位档，与 /lifecycle 同一口径，只作分辨率展示、不进入买点/回避分层。</li>
                   <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。历史基线由 <code className="font-mono text-[10px]">analysis/_k3_lifecycle_batch.py</code>（K3_EXCLUDE_WINDOW_DAYS=63 截到窗口前一日）→ <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
                   <li>快照生成于 {snapshot.meta.built_at ?? '—'} · 窗口 {snapshot.window.start} → {snapshot.window.end} · 已成熟 H{horizon} 至 {matured ?? '—'}。</li>
                 </ul>

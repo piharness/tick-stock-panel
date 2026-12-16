@@ -373,6 +373,43 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert cell_ov["baseline"] is None and cell_ov["reason"] == "baseline_overlap"
 
 
+def test_build_snapshot_chip_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """筹码档：当前档统计 / 状态×档 / 轮次正 必须从基线透传到快照；不可用时不补 0。"""
+    dates = _write_fixture(tmp_path)
+    monkeypatch.setattr(ks, "BASELINE_PATH", tmp_path / "baseline.json")
+    monkeypatch.setattr(ks.chips, "build", lambda root, *a, **k: {
+        "available": True, "as_of": dates[-1].isoformat(),
+        "now": {"phase": "mid", "phase_label": "中性"},
+    })
+    cell_base = {
+        "n": 42000, "days": 4000, "mean": -0.009, "median": -0.006, "t": -13.0,
+        "pos_cycles": 0, "n_cycles": 7,
+        "states": {"top_forming": [0.004, 800, 9000, 2.0]},
+        "chips": {
+            "ice": [-0.006, 389, 4925, -1.75, 0, 4],
+            "mid": [0.0045, 416, 4626, 1.36, 5, 7],
+        },
+        "state_chips": {"top_forming": {"mid": [0.0108, 192, 2694, 2.04]}},
+    }
+    cutoff = dates[-6].isoformat()
+    (tmp_path / "baseline.json").write_text(json.dumps({
+        "version": 4, "as_of": cutoff, "cutoff": cutoff,
+        "complete_cycles": [6, 7, 8, 9, 10, 11, 12], "partial_cycles": [5],
+        "patterns": {"red_three_soldiers": {"boards": {"0": {"horizons": {"3": cell_base}}}}},
+    }, ensure_ascii=False), encoding="utf-8")
+    snap = ks.build_snapshot(tmp_path, window_days=5)
+    assert snap["chip"]["available"] is True and snap["chip_band"] == "mid"
+    assert snap["complete_cycles"] == [6, 7, 8, 9, 10, 11, 12] and snap["partial_cycles"] == [5]
+    p = next(x for x in snap["patterns"] if x["code"] == "red_three_soldiers")
+    base = p["boards"]["0"]["horizons"]["3"]["baseline"]
+    assert base["chip_band"] == "mid"
+    assert base["chip_mean"] == 0.0045 and base["chip_t"] == 1.36
+    assert base["chip_days"] == 416 and base["chip_n"] == 4626
+    assert base["chip_pos_cycles"] == 5 and base["chip_n_cycles"] == 7
+    assert base["state_chip"] == [0.0108, 192, 2694, 2.04]
+    assert base["chips"]["ice"][4] == 0 and "hot" not in base["chips"]
+
+
 def test_data_stamp_tracks_window_data_and_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     dates = _write_fixture(tmp_path)
     dep = tmp_path / "dep.py"

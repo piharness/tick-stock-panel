@@ -55,8 +55,10 @@ def main() -> None:
     for meta_p in codes:
         patterns[meta_p["code"]] = {"family": meta_p["family"], "cn": meta_p["cn"], "boards": {}}
 
-    # 完整的轮次计数（#14–#20；年轻板块只有其实际覆盖的轮次）
-    cyc = df.filter((pl.col("level") == "cycle") & pl.col("cycle").is_between(14, 20)).to_pandas()
+    # 完整轮次：由 meta 的 cycles 派生（partial 残段不计）；轮次编号随统一数据域变化（1996 起）
+    complete_cycles = [int(s["no"]) for s in (meta.get("cycles") or []) if not s.get("partial")]
+    cyc = df.filter((pl.col("level") == "cycle")
+                    & pl.col("cycle").is_in(complete_cycles)).to_pandas()
     cyc_agg = (cyc.assign(pos=cyc["mean_exc"] > 0)
                .groupby(["code", "board", "horizon"])
                .agg(pos_cycles=("pos", "sum"), n_cycles=("pos", "size"))).reset_index()
@@ -70,6 +72,30 @@ def main() -> None:
         state_map.setdefault((r.code, int(r.board), int(r.horizon)), {})[r.state] = [
             _r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
 
+    # 筹码参与度档：board × band，以及 board × cycle × band 的轮次正计数（#14–#20）
+    chip_map: dict[tuple[str, int, int], dict] = {}
+    chip_rows = df.filter(pl.col("level") == "chip").to_pandas()
+    for r in chip_rows.itertuples():
+        chip_map.setdefault((r.code, int(r.board), int(r.horizon)), {})[r.chip] = [
+            _r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
+    chip_cyc = df.filter((pl.col("level") == "chip_cycle")
+                         & pl.col("cycle").is_in(complete_cycles)).to_pandas()
+    chip_cyc_agg = (chip_cyc.assign(pos=chip_cyc["mean_exc"] > 0)
+                    .groupby(["code", "board", "horizon", "chip"])
+                    .agg(pos=("pos", "sum"), n=("pos", "size")).reset_index())
+    chip_cyc_map = {(r.code, int(r.board), int(r.horizon), r.chip): (int(r.pos), int(r.n))
+                    for r in chip_cyc_agg.itertuples()}
+    for key, bands in chip_map.items():
+        for band, arr in bands.items():
+            pos_c, n_c = chip_cyc_map.get((*key, band), (0, 0))
+            arr.extend([pos_c, n_c])
+    # 状态 × 筹码档：board × state × band
+    state_chip_map: dict[tuple[str, int, int], dict] = {}
+    sc_rows = df.filter(pl.col("level") == "state_chip").to_pandas()
+    for r in sc_rows.itertuples():
+        state_chip_map.setdefault((r.code, int(r.board), int(r.horizon)), {}) \
+            .setdefault(r.state, {})[r.chip] = [_r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
+
     for r in board_rows.itertuples():
         code, b, h = r.code, int(r.board), int(r.horizon)
         if b not in (0, 1, 2, 3) or h not in HORIZONS:
@@ -80,18 +106,24 @@ def main() -> None:
             "mean": _r(r.mean_exc), "median": _r(r.median_exc), "t": _r(r.t_day, 2),
             "pos_cycles": pos, "n_cycles": ncy,
             "states": state_map.get((code, b, h), {}),
+            "chips": chip_map.get((code, b, h), {}),
+            "state_chips": state_chip_map.get((code, b, h), {}),
         }
         boards = patterns[code]["boards"]
         boards.setdefault(str(b), {"horizons": {}})["horizons"][str(h)] = rec
 
     out = {
-        "version": 3,
+        "version": 4,
         "as_of": meta.get("as_of"),
         "cutoff": meta.get("as_of"),
         "start": meta.get("start"),
         "cost_rt": 0.0015,
-        "complete_cycles": [14, 15, 16, 17, 18, 19, 20],
-        "note": "去重叠历史基线：截至 as_of（近 3 月窗口前一日）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]",
+        "complete_cycles": complete_cycles,
+        "partial_cycles": [int(s["no"]) for s in (meta.get("cycles") or []) if s.get("partial")],
+        "chip_bands": meta.get("chip_bands") or [],
+        "note": ("去重叠历史基线：截至 as_of（近 3 月窗口前一日）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]；"
+                 "chips 为 [mean 超额, n_days, n, t_day, 正轮次数, 轮次数]（成交额 3 年分位档，2005 起不足 3 年窗口的日子不参与）；"
+                 "state_chips 为 state × chip 的 [mean, n_days, n, t_day]"),
         "patterns": patterns,
     }
     out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

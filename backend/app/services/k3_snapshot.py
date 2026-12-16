@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from app.services import lifecycle_chips as chips
 from app.services import market_lifecycle as ml
 from app.services.k3_patterns import (
     CLASSIC_OVERLAPS,
@@ -47,7 +48,7 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 STAMP_TTL_S = 20.0
 
 # 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
@@ -70,6 +71,8 @@ _CODE_PATHS = (
     Path(__file__).resolve(),
     Path(__file__).with_name("k3_patterns.py"),
     Path(ml.__file__).resolve(),
+    Path(chips.__file__).resolve(),
+    Path(chips.__file__).with_name("fs_utils.py"),
 )
 
 
@@ -185,6 +188,9 @@ def data_stamp(data_dir: str | Path) -> tuple[str, str]:
     parts.append(f"baseline:{_file_stamp(BASELINE_PATH)}")
     parts.append(f"instruments:{_file_stamp(root / 'instruments' / 'instruments.parquet')}")
     parts.append(f"index:{_file_stamp(root / 'index_history' / '000001.SH.parquet')}")
+    parts.append(f"chip_panel:{_file_stamp(root / 'user_data' / 'lifecycle_chips_panel.parquet')}")
+    parts.append(f"chip_meta:{_file_stamp(root / 'user_data' / 'lifecycle_chips_panel.meta.json')}")
+    parts.append(f"broker_hy:{_file_stamp(root / 'ext_data' / 'ext_hy_ths' / 'part.parquet')}")
     for p in _CODE_PATHS:
         parts.append(f"code:{p.name}:{_file_stamp(p)}")
     stamp = hashlib.blake2b("|".join(parts).encode(), digest_size=16).hexdigest()
@@ -377,6 +383,19 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     listed_ok = t_idx[:, None] >= start_idx[None, :]
 
     _state_map, lifecycle = _lifecycle(hist, load_dates, latest)
+    # 筹码层（与 /lifecycle 同一实现）：当前读数 + 历史校准 + 事件研究；不改价格状态
+    chip_payload = None
+    chip_band = None
+    try:
+        chip_payload = chips.build(root)
+        if chip_payload.get("available"):
+            phase = (chip_payload.get("now") or {}).get("phase")
+            chip_band = phase if phase and phase != "unknown" else None
+        else:
+            chip_payload = None
+    except Exception:  # noqa: BLE001 - 筹码层失败不能拖垮形态快照
+        chip_payload = None
+    chip_bands = {k for k, _, _, _ in chips.PARTICIPATION_BANDS}
 
     thr = limit_thresholds(load_dates, bid)
     feat = build_features(ret, oc, hc, lc, thr)
@@ -552,6 +571,10 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                     .get("horizons", {}).get(str(h))
                 if bp:
                     st = bp.get("states", {}).get(cur_state)
+                    raw_chips = bp.get("chips") or {}
+                    band_stats = raw_chips.get(chip_band) if chip_band in chip_bands else None
+                    sc = (bp.get("state_chips") or {}).get(cur_state, {}).get(chip_band) \
+                        if chip_band in chip_bands else None
                     base_out = {
                         "n": int(bp["n"]), "days": int(bp["days"]),
                         "mean": bp.get("mean"), "median": bp.get("median"), "t": bp.get("t"),
@@ -560,6 +583,15 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                         "state_mean": st[0] if st else None,
                         "state_days": int(st[1]) if st else 0,
                         "state_t": st[3] if st and len(st) > 3 else None,
+                        "chips": {k: v for k, v in raw_chips.items() if k in chip_bands},
+                        "chip_band": chip_band if chip_band in chip_bands else None,
+                        "chip_mean": band_stats[0] if band_stats else None,
+                        "chip_days": int(band_stats[1]) if band_stats else 0,
+                        "chip_n": int(band_stats[2]) if band_stats else 0,
+                        "chip_t": band_stats[3] if band_stats and len(band_stats) > 3 else None,
+                        "chip_pos_cycles": int(band_stats[4]) if band_stats and len(band_stats) > 4 else 0,
+                        "chip_n_cycles": int(band_stats[5]) if band_stats and len(band_stats) > 5 else 0,
+                        "state_chip": sc if sc else None,
                         "history_small": int(bp["n"]) < 500,
                     }
                 else:
@@ -583,6 +615,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
         "matured_through": matured,
         "boards": [{"id": i, "name": n} for i, n in enumerate(BOARD_NAMES)],
         "lifecycle": lifecycle,
+        "chip": chip_payload,
+        "chip_band": chip_band,
         "states": [{"key": k, "label": STATE_CN[k]} for k in STATE_CN],
         "cost_rt": COST_RT,
         "classify_rules": {
@@ -595,6 +629,12 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
         "baseline_as_of": base_as_of,
         "baseline_cutoff": base_cutoff,
         "baseline_aligned": bool(base_patterns) and not baseline_overlap,
+        "complete_cycles": baseline.get("complete_cycles") or [],
+        "partial_cycles": baseline.get("partial_cycles") or [],
+        "chip_bands": [
+            {"key": k, "label": lb, "lo": lo, "hi": hi}
+            for k, lb, lo, hi in chips.PARTICIPATION_BANDS
+        ],
         "classic_overlaps": list(CLASSIC_OVERLAPS),
         "patterns": patterns_out,
         "latest_signals": latest_signals,

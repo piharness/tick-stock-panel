@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _k3_patterns import build_features, iter_patterns
+from app.services import lifecycle_chips as chip_src
 from app.services.market_lifecycle import DEFAULT_THRESHOLD, Lifecycle
 
 SCRATCH = ROOT / "data" / ".scratch" / "k3"
@@ -49,6 +50,28 @@ OPEN_LIMIT_TOL = 0.003
 STATES = ["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
 CN_STATE = {"uptrend": "上行", "top_forming": "顶部形成", "downtrend": "下行",
             "bottom_forming": "底部形成", "range": "区间"}
+# 筹码参与度档（与 /lifecycle 筹码层同一口径）：成交额 20 日均的 750 日滚动分位
+CHIP_BANDS = [k for k, _, _, _ in chip_src.PARTICIPATION_BANDS]
+
+
+def chip_clock(dates: list[str]) -> np.ndarray:
+    """每个信号日的参与度档索引（0..4），不足窗口的早期日期为 -1（不参与筹码分层）。"""
+    out = np.full(len(dates), -1, dtype=np.int8)
+    cf = chip_src._panel(ROOT / "data")
+    if cf is None or cf.is_empty():
+        return out
+    cdates = cf["date"].cast(pl.Utf8).str.slice(0, 10).to_list()
+    part = cf["part_pct"].to_numpy().astype(float)
+    cmap = {d: part[i] for i, d in enumerate(cdates)}
+    for i, d in enumerate(dates):
+        p = cmap.get(d)
+        if p is None or not np.isfinite(p):
+            continue
+        for bi, (_, _, lo, hi) in enumerate(chip_src.PARTICIPATION_BANDS):
+            if lo <= p < hi:
+                out[i] = bi
+                break
+    return out
 
 
 def limit_thresholds(dates: list[str], bid: np.ndarray) -> np.ndarray:
@@ -228,7 +251,10 @@ def main() -> None:
     state_t, cyc_t, spans, active_states = lifecycle_clock(dates)
     NS, NC = len(active_states), len(spans)
     cell_ok_t = (state_t >= 0) & (cyc_t >= 0)
-    print(f"轮次 {[s['no'] for s in spans]}，状态 {active_states}，有归属日 {int(cell_ok_t.sum())}/{T}")
+    chip_t = chip_clock(dates)
+    NCH = len(CHIP_BANDS)
+    print(f"轮次 {[s['no'] for s in spans]}，状态 {active_states}，有归属日 {int(cell_ok_t.sum())}/{T}，"
+          f"筹码档覆盖 {int((chip_t >= 0).sum())}/{T}")
     eligible &= cell_ok_t[:, None]
     pool_sizes = {}
     for b in range(4):
@@ -352,16 +378,16 @@ def main() -> None:
 
             # board level
             for g, n, nd, nst, mean, med, tstat in agg_level(b_ev, 4, tt, ss, exc, T, S):
-                rows.append((family, code, cn, h, "board", g, None, "", n, nd, nst, mean, med, tstat))
+                rows.append((family, code, cn, h, "board", g, None, "", "", n, nd, nst, mean, med, tstat))
             # state-level (board × state)
             gid = b_ev * NS + st_ev
             for g, n, nd, nst, mean, med, tstat in agg_level(gid, 4 * NS, tt, ss, exc, T, S):
                 rows.append((family, code, cn, h, "state", g // NS, None,
-                             state_names[g % NS], n, nd, nst, mean, med, tstat))
+                             state_names[g % NS], "", n, nd, nst, mean, med, tstat))
             # cycle-level (board × cycle)
             gid = b_ev * NC + cy_ev
             for g, n, nd, nst, mean, med, tstat in agg_level(gid, 4 * NC, tt, ss, exc, T, S):
-                rows.append((family, code, cn, h, "cycle", g // NC, cycle_nos[g % NC], "",
+                rows.append((family, code, cn, h, "cycle", g // NC, cycle_nos[g % NC], "", "",
                              n, nd, nst, mean, med, tstat))
             # cell-level (board × cycle × state)
             gid = (b_ev * NC + cy_ev) * NS + st_ev
@@ -370,8 +396,39 @@ def main() -> None:
                 rem = g % (NC * NS)
                 cy = rem // NS
                 st = rem % NS
-                rows.append((family, code, cn, h, "cell", b, cycle_nos[cy], state_names[st],
+                rows.append((family, code, cn, h, "cell", b, cycle_nos[cy], state_names[st], "",
                              n, nd, nst, mean, med, tstat))
+            # 筹码分层：只统计有参与度分位的信号日（早期不足 3 年窗口的日子不硬补档位）
+            ch_ev = chip_t[tt].astype(np.int64)
+            okc = ch_ev >= 0
+            if okc.any():
+                tb, sb, cb = tt[okc], ss[okc], ch_ev[okc]
+                xb, xst, xcy = b_ev[okc], st_ev[okc], cy_ev[okc]
+                # chip-level (board × band)
+                gid = xb * NCH + cb
+                for g, n, nd, nst, mean, med, tstat in agg_level(gid, 4 * NCH, tb, sb, exc[okc], T, S):
+                    rows.append((family, code, cn, h, "chip", g // NCH, None, "",
+                                 CHIP_BANDS[g % NCH], n, nd, nst, mean, med, tstat))
+                # chip-cycle (board × cycle × band)：轮次一致性
+                gid = (xb * NC + xcy) * NCH + cb
+                for g, n, nd, nst, mean, med, tstat in agg_level(
+                        gid, 4 * NC * NCH, tb, sb, exc[okc], T, S):
+                    b = g // (NC * NCH)
+                    rem = g % (NC * NCH)
+                    cy = rem // NCH
+                    ch = rem % NCH
+                    rows.append((family, code, cn, h, "chip_cycle", b, cycle_nos[cy], "",
+                                 CHIP_BANDS[ch], n, nd, nst, mean, med, tstat))
+                # state × chip (board × state × band)：在价格状态之上再加一档筹码
+                gid = (xb * NS + xst) * NCH + cb
+                for g, n, nd, nst, mean, med, tstat in agg_level(
+                        gid, 4 * NS * NCH, tb, sb, exc[okc], T, S):
+                    b = g // (NS * NCH)
+                    rem = g % (NS * NCH)
+                    st = rem // NCH
+                    ch = rem % NCH
+                    rows.append((family, code, cn, h, "state_chip", b, None, state_names[st],
+                                 CHIP_BANDS[ch], n, nd, nst, mean, med, tstat))
         del mask
         if n_patterns % 15 == 0:
             print(f"  已处理 {n_patterns} 个组合，事件 {len(rows):,} 行，{time.time()-t0:.0f}s", flush=True)
@@ -379,6 +436,7 @@ def main() -> None:
     schema = {
         "family": pl.Utf8, "code": pl.Utf8, "cn": pl.Utf8, "horizon": pl.Int16,
         "level": pl.Utf8, "board": pl.Int8, "cycle": pl.Int16, "state": pl.Utf8,
+        "chip": pl.Utf8,
         "n": pl.Int64, "n_days": pl.Int32, "n_stocks": pl.Int32,
         "mean_exc": pl.Float64, "median_exc": pl.Float64, "t_day": pl.Float64,
     }
@@ -391,7 +449,7 @@ def main() -> None:
         "open_limit_tol": OPEN_LIMIT_TOL,
         "board_counts": {BOARD_NAMES[b]: int((bid == b).sum()) for b in range(4)},
         "pool_sizes": pool_sizes,
-        "cycles": spans, "states": active_states,
+        "cycles": spans, "states": active_states, "chip_bands": CHIP_BANDS,
         "n_patterns": n_patterns, "n_rows": len(rows),
         "elapsed_s": round(time.time() - t0, 1),
         "placebo_20d": placebo_20d,

@@ -3,6 +3,8 @@ import type { K3Cell, K3Pattern, K3Snapshot } from '@/lib/api'
 import {
   allRows,
   buildingLists,
+  chipBandLabel,
+  chipStatOf,
   costBp,
   costPp,
   filterRows,
@@ -11,6 +13,7 @@ import {
   overview,
   reasonLabel,
   sortRows,
+  sortRowsByChip,
   toneOf,
   type K3Row,
 } from './model'
@@ -87,6 +90,36 @@ describe('kline-patterns model', () => {
     expect(allRows(snap, 1, 5)).toHaveLength(0)
     expect(latestSignalOf(snap, 'x', 0)?.count).toBe(2)
     expect(latestSignalOf(snap, 'x', 1)).toBeNull()
+  })
+
+  it('筹码档：标签、当前档统计与排序（缺基线/缺档不补 0、空值沉底）', () => {
+    expect(chipBandLabel('mid')).toBe('中性')
+    expect(chipBandLabel('ice')).toBe('冰点')
+    expect(chipBandLabel(null)).toBe('—')
+    expect(chipBandLabel('custom')).toBe('custom')
+    const withChip = row('a', '甲', 'classic', {
+      baseline: {
+        n: 1000, days: 500, mean: 0.001, median: 0, t: 1, pos_cycles: 3, n_cycles: 7,
+        state_mean: 0.002, state_days: 100, history_small: false,
+        chip_band: 'mid', chips: { ice: [-0.006, 389, 4925, -1.75, 0, 4], mid: [0.0045, 416, 4626, 1.36, 5, 7] },
+        state_chip: [0.0108, 192, 2694, 2.04],
+      },
+    })
+    const noBand = row('b', '乙', 'classic', {
+      baseline: {
+        n: 1000, days: 500, mean: 0.001, median: 0, t: 1, pos_cycles: 3, n_cycles: 7,
+        state_mean: 0.002, state_days: 100, history_small: false, chip_band: 'ice', chips: {},
+      },
+    })
+    const noBase = row('c', '丙', 'classic', {})
+    expect(chipStatOf(withChip)).toEqual([0.0045, 416, 4626, 1.36, 5, 7])
+    expect(chipStatOf(noBase)).toBeNull()
+    expect(chipStatOf(noBand)).toBeNull()
+    for (const dir of ['desc', 'asc'] as const) {
+      const out = sortRowsByChip([noBase, noBand, withChip], dir)
+      expect(out[0].pattern.code).toBe('a')
+      expect(out.slice(1).every(r => chipStatOf(r) == null)).toBe(true)
+    }
   })
 
   it('格式与颜色语义：空值 —，正负走 bull/bear，成本从 cost_rt 派生', () => {

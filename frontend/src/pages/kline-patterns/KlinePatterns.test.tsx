@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { K3Cell, K3Pattern, K3Snapshot } from '@/lib/api'
+import type { K3Cell, K3Pattern, K3Snapshot, LifecycleChipsPayload } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -38,6 +38,46 @@ function pattern(code: string, cn: string, family: K3Pattern['family'], c: Parti
   }
 }
 
+function chipsPayload(): LifecycleChipsPayload {
+  const metric = (median: number | null) => ({ n: 6, median, min: 0.1, max: 0.9, rows: [] })
+  return {
+    available: true, as_of: '2026-11-27', data_start: '2005-01-04',
+    symbol: '000001.SH', name: '上证指数', threshold: 0.25,
+    now: {
+      date: '2026-11-27', amount_20d_yi: 16000, amount_pct: 0.48, shrink: 0.5,
+      turn_pct: 0.55, sec_rs20: -0.025, sec_share: 0.01, sec_share_ratio: 0.82,
+      sec_n: 48, n_stocks: 5000, phase: 'mid', phase_label: '中性',
+      cum_turn_since_top: 3.38, days_since_top: 148, since_top_months: 7.1,
+      cycle_no: 12, top: '2026-05-13',
+    },
+    bands: [
+      { key: 'ice', label: '冰点', lo: 0, hi: 0.2 }, { key: 'cool', label: '冷清', lo: 0.2, hi: 0.4 },
+      { key: 'mid', label: '中性', lo: 0.4, hi: 0.6 }, { key: 'warm', label: '活跃', lo: 0.6, hi: 0.8 },
+      { key: 'hot', label: '过热', lo: 0.8, hi: 1.01 },
+    ],
+    history: [],
+    calibration: {
+      bottoms: {
+        n_dates: 6, amount_pct: metric(0.32), shrink: metric(0.47),
+        sec_rs20: metric(-0.055), turn_pct: metric(0.4),
+      },
+      tops: {
+        n_dates: 6, amount_pct: metric(1), shrink: metric(1),
+        sec_rs20: metric(0.076), turn_pct: metric(0.8),
+      },
+      clearance: {
+        n: 6, half_life_vs_dn: { n: 6, rho: -0.09 }, shrink_vs_dn: { n: 6, rho: 0.43 },
+        rows: [], cum_turnover_median: 1.52,
+      },
+      baseline: { amount_pct_median: 0.5, shrink_median: 0.6, n_days: 5332 },
+    },
+    validation: [],
+    findings: ['顶部高参与度较稳', '底部极度缩量只部分成立'],
+    caveats: ['成交额/换手只是参与行为的代理，不是资金流'],
+    source: 'kline_daily_enriched',
+  }
+}
+
 function snapshot(): K3Snapshot {
   return {
     as_of: '2026-11-27',
@@ -46,12 +86,32 @@ function snapshot(): K3Snapshot {
     boards: [{ id: 0, name: '主板' }, { id: 1, name: '创业板' }, { id: 2, name: '科创板' }, { id: 3, name: '北交所' }],
     lifecycle: { symbol: '000001.SH', name: '上证指数', cycle: 20, state: 'top_forming', state_cn: '顶部形成', threshold: 0.25 },
     states: [{ key: 'top_forming', label: '顶部形成' }],
+    chip: chipsPayload(),
+    chip_band: 'mid',
+    chip_bands: [
+      { key: 'ice', label: '冰点', lo: 0, hi: 0.2 }, { key: 'cool', label: '冷清', lo: 0.2, hi: 0.4 },
+      { key: 'mid', label: '中性', lo: 0.4, hi: 0.6 }, { key: 'warm', label: '活跃', lo: 0.6, hi: 0.8 },
+      { key: 'hot', label: '过热', lo: 0.8, hi: 1.01 },
+    ],
+    complete_cycles: [6, 7, 8, 9, 10, 11, 12], partial_cycles: [5],
     cost_rt: 0.0015, baseline_as_of: '2026-09-30', baseline_cutoff: '2026-09-30', baseline_aligned: true,
     patterns: [
       pattern('g_143', '小阳-大阴-小阴', 'grammar', {
         n: 8, days: 6, stocks: 7, mean: 0.003, median: 0.002, t: 1.8, half1: 0.001, half2: 0.005, delta: 0.004,
         wm: [0.001, null, 0.004, 0.005], wn: [2, 0, 3, 3], recent_small: true, usage: 'buy',
-        baseline: { n: 80000, days: 4000, mean: 0.0015, median: 0.0005, t: 3.9, pos_cycles: 7, n_cycles: 7, state_mean: 0.0018, state_days: 900, history_small: false },
+        baseline: {
+          n: 80000, days: 4000, mean: 0.0015, median: 0.0005, t: 3.9, pos_cycles: 7, n_cycles: 7,
+          state_mean: 0.0018, state_days: 900, history_small: false,
+          chip_band: 'mid',
+          chips: {
+            ice: [-0.002, 389, 4925, -1.75, 0, 4],
+            mid: [0.0045, 416, 4626, 1.36, 5, 7],
+            hot: [-0.001, 1026, 11768, -0.64, 2, 7],
+          },
+          chip_mean: 0.0045, chip_days: 416, chip_n: 4626, chip_t: 1.36,
+          chip_pos_cycles: 5, chip_n_cycles: 7,
+          state_chip: [0.0108, 192, 2694, 2.04],
+        },
       }),
       pattern('morning_star_gap', '早晨之星(跳空)', 'classic', {
         n: 4, days: 3, stocks: 4, mean: 0.02, median: 0.01, t: 1.2, half1: 0.01, half2: 0.03, delta: 0.02,
@@ -129,6 +189,18 @@ it('默认打开近3月小样本趋势，并展示周度详情', async () => {
   expect(host.textContent).toContain('买点观察')
   expect(host.textContent).toContain('基线缺失')
   expect(host.textContent).toContain('数据 2026-11-27')
+  expect(host.textContent).toContain('筹码中性 +0.45%')
+})
+
+it('切到筹码阶段：复用筹码读数 + 当前档条件均值表 + 校准证据', async () => {
+  await render()
+  clickText('筹码阶段')
+  expect(host.textContent).toContain('筹码博弈：谁还在场')
+  expect(host.textContent).toContain('中性')
+  expect(host.textContent).toContain('当前筹码档条件均值')
+  expect(host.textContent).toContain('小阳-大阴-小阴')
+  expect(host.textContent).toContain('筹码校准：顶与底长什么样')
+  expect(host.textContent).toContain('不进入买点/回避分层')
 })
 
 it('切到买点与风控：买点/回避并排 + 最新交易日命中', async () => {

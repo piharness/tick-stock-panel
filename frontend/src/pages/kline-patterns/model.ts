@@ -1,4 +1,4 @@
-import type { K3Cell, K3LatestSignal, K3Pattern, K3Snapshot, K3Usage } from '@/lib/api'
+import type { K3Cell, K3ChipStat, K3LatestSignal, K3Pattern, K3Snapshot, K3Usage } from '@/lib/api'
 
 export type K3Scope = 'recent_small' | 'history_small' | 'all'
 export type K3FamilyFilter = 'all' | 'classic' | 'vocab' | 'grammar'
@@ -204,6 +204,44 @@ export function toneOf(v: number | null | undefined): string {
   if (v > 0) return 'text-bull'
   if (v < 0) return 'text-bear'
   return 'text-foreground'
+}
+
+export const CHIP_BAND_LABEL: Record<string, string> = {
+  ice: '冰点', cool: '冷清', mid: '中性', warm: '活跃', hot: '过热',
+}
+
+export function chipBandLabel(key: string | null | undefined): string {
+  if (!key) return '—'
+  return CHIP_BAND_LABEL[key] ?? key
+}
+
+/** 当前筹码档（成交额 3 年分位档）下的条件统计；没有基线或该档无数据返回 null，不补 0。 */
+export function chipStatOf(row: K3Row): K3ChipStat | null {
+  const b = row.cell.baseline
+  if (!b) return null
+  const band = b.chip_band
+  if (band && b.chips && b.chips[band]) return b.chips[band]
+  if (b.chip_n) {
+    return [
+      b.chip_mean ?? null, b.chip_days ?? 0, b.chip_n, b.chip_t ?? null,
+      b.chip_pos_cycles ?? 0, b.chip_n_cycles ?? 0,
+    ]
+  }
+  return null
+}
+
+/** 筹码阶段表的排序：当前档条件均值降序，空值永远沉底；同值按组合名稳定排序。 */
+export function sortRowsByChip(rows: K3Row[], dir: 'asc' | 'desc' = 'desc'): K3Row[] {
+  const sign = dir === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const va = chipStatOf(a)?.[0] ?? null
+    const vb = chipStatOf(b)?.[0] ?? null
+    if (va == null && vb == null) return a.pattern.cn.localeCompare(b.pattern.cn, 'zh')
+    if (va == null) return 1
+    if (vb == null) return -1
+    if (va !== vb) return sign * (va - vb)
+    return a.pattern.cn.localeCompare(b.pattern.cn, 'zh')
+  })
 }
 
 export function latestExamplesText(signal: K3LatestSignal | null, cap = 3): string {

@@ -5024,6 +5024,9 @@ export interface PositionArtTail {
 // ===== 形态组合（3 根 K 线 × 生命周期 × 近 3 个月小样本趋势） =====
 export type K3Usage = 'buy' | 'turn' | 'avoid' | 'watch'
 
+/** 筹码参与度档统计：[均值超额, 事件日数, 事件数, t_day, 正轮次数, 轮次数] */
+export type K3ChipStat = [number | null, number, number, number | null, number, number]
+
 export interface K3Baseline {
   n: number
   days: number
@@ -5035,6 +5038,18 @@ export interface K3Baseline {
   state_mean: number | null
   state_days: number
   state_t?: number | null
+  /** 全历史各参与度档（成交额 3 年分位）的条件统计；键为 ice/cool/mid/warm/hot */
+  chips?: Record<string, K3ChipStat>
+  /** 当前参与度档 + 该档条件均值（不进入买点/回避分层，只作分辨率展示） */
+  chip_band?: string | null
+  chip_mean?: number | null
+  chip_days?: number
+  chip_n?: number
+  chip_t?: number | null
+  chip_pos_cycles?: number
+  chip_n_cycles?: number
+  /** 当前价格状态 × 当前筹码档的 [均值, 事件日, 事件数, t] */
+  state_chip?: [number | null, number, number, number | null] | null
   history_small: boolean
 }
 
@@ -5093,6 +5108,12 @@ export interface K3Snapshot {
     threshold: number
   }
   states: Array<{ key: string; label: string }>
+  /** 筹码博弈层（与 /lifecycle/chips 同一份后端计算）；数据不足时为 null */
+  chip?: LifecycleChipsPayload | null
+  chip_band?: string | null
+  chip_bands?: Array<{ key: string; label: string; lo: number; hi: number }>
+  complete_cycles?: number[]
+  partial_cycles?: number[]
   cost_rt: number
   baseline_as_of: string | null
   baseline_cutoff?: string | null

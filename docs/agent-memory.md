@@ -62,6 +62,7 @@
 - **`etf_lifecycle/daily.parquet` 不复权，含份额拆分 ⇒ 状态机把拆分读成暴跌**。12-14 已落地复权层：`app/services/etf_adjust.py`（单日 −30% 以下裂口 + `round(prev_close/open)∈2..5` + 份额台阶佐证 → 前复权），产物 `splits.parquet` + `daily_adj.parquet`（指纹= daily mtime/size + 口径代码 mtime/size）。**底座永不改写**（`long_history_sync` 每天 append 不复权尾部）。识别 121 只 / 126 次，confirmed 71 / null 55 / false 0；净效应 2 只五态翻转、30 只回撤差 >10pp。**任何新增 ETF 日K 读方必须走 `load_adjusted`**，直接 `read_parquet(daily.parquet)` 等于把 121 只历史读错。`adj_factor_etf` 为空，没有现成因子。
 - 两份手工种的长历史底座：`data/index_history/{sym}.parquet`、`data/etf_lifecycle/daily.parquet`。尾部补齐唯一实现 `app/services/long_history_sync.py`（只 append `date > max`，**volume 手→股 ×100**）；别手工 seed、别重跑 scratch、别拿 13 个月管道数据当长历史。
 - 筹码层（2026-12-16）：`app/services/lifecycle_chips.py` + `GET /api/lifecycle/chips` + `pages/lifecycle/chipViews.tsx`；2005 起全市场 enriched 算参与度/出清/券商先行，不冻进 board。实测顶部高参与度稳（6 顶 5 个分位≥80%），底部缩量只部分成立（6 底 4 个<40%），缩量半衰期与下跌时长 ρ≈−0.09（n=6），地量事件后 250 日胜率 36%。不要把它写成「底部=地量」或可执行信号；详见 `docs/lifecycle-chips-20261216.md`。
+- K3 形态 × 筹码档（2026-12-16）：`_k3_lifecycle_batch.py` 新增 `chip / chip_cycle / state_chip` 层，基线 v4（`chips=[mean,days,n,t,pos_cycles,n_cycles]`、`state_chips[state][band]`），快照 schema v6 透传 + `chip` 载荷（复用 lifecycle_chips.build）；页面新增「筹码阶段」tab，**不进入 `_classify`**。轮次编号在 12-15 审计后统一 1996 数据域：#5 残段、#6–#12 完整（基线导出按 meta cycles 动态取，不能写死 14–20）。详见 `docs/kline3-combo-chips-20261216.md`。
 
 ## 龙虎榜 / 涨停池
 - `pull_latest` **必须显式传目标日**（fuyao 省略 date 会滞后一交易日）；显式失败（1002/1003）才回退。
