@@ -33,6 +33,7 @@ ok=7  gap=11  unknown=0  可补缺日=27,092  部分残日=168
 | `depth5` 2026-11-16 / 11-24 / 12-07 | 不审「洞」 | 三日无分区；五档只有实时快照，无历史接口 | ledger `no_history_source`（没有回补源，不是脚本能补的） |
 | `depth5_touch` 11-24 / 12-07 / 12-16 | 同上 | 前两日随 depth5 缺；12-16 因服务当日多次重启丢失内存缓冲（日志 16:17 只落 depth5 未落 touch） | 前两日 ledger；12-16 ledger；`DepthService` 改为**每轮增量写 spool**、重启恢复、定版后删除（不再复发） |
 | `financials/shares` | 目录存在 = 视为有 | 目录为空（同步只记时间不落数据）；backfill 包有 1979 起 174,106 行 / 5,891 只 | `analysis/_backfill_fin_shares.py` 映射写入 `financials/shares/part.parquet`（`float_shares=unlimited_shares`，与 instruments 最新总股本 5,780/5,834 在 2% 内） |
+| `financials` 三张报表 | 文件存在、只取最新期 | canonical 只有 11–16 期（2022 起，各 44,635 行）；backfill 有 114–139 期（1988/1989/1996 起） | `analysis/_backfill_fin_statements.py` 并历史期：同 (symbol, period_end) 以 canonical 为准，canonical 独有列历史行补 null、backfill 独有列保留；合并后 326,631 / 338,023 / 327,212 行，无重复键 |
 
 ## 2. 机制（为什么以后不会靠打补丁）
 
@@ -89,6 +90,7 @@ ok=7  gap=11  unknown=0  可补缺日=27,092  部分残日=168
 - `analysis/_fill_5min_missing_bs.py`：指定日补齐 5min 相对当日 enriched 的缺失标的
   （2024-11-07，baostock 同日 5min）。
 - `analysis/_backfill_fin_shares.py`：股本流水 → canonical `financials/shares/part.parquet`。
+- `analysis/_backfill_fin_statements.py`：财务三表历史期并入 canonical（先备份 `part.parquet.bak-20261216`）。
 
 ## 3. 不可补台账（已登记，不反复当可补缺口报）
 
@@ -133,7 +135,8 @@ hive 核对（pyarrow 元数据）：
   kline_etf_daily              5,303 分区 / 1,585,607 行
   kline_etf_enriched           5,303 分区 / 1,585,606 行（少 1 行：compute_enriched 过滤 volume=0 占位）
   /api/data/status：index earliest 1990-12-19 (8832 天)、etf earliest 2005-02-23 (5303 天)、
-  minute earliest 2026-06-18 (123 天)、financials rows 313,593（含 shares 174,106 行）
+  minute earliest 2026-06-18 (123 天)；financials 五表合计 1,171,554 行
+  （balance 326,631 / income 338,023 / cash_flow 327,212 / metrics 5,582 / shares 174,106）
 
 修复后抽查：
   5min/15/30/60 的 12-03 / 12-08 / 12-09 / 12-15 / 12-16 五天均 filled=True / periods_filled=True；
@@ -150,8 +153,9 @@ hive 核对（pyarrow 元数据）：
   等造成的合法少 bar 需要这个容差；覆盖契约的 0.98 是日级总行数粗筛，两者分工不同。
 - 覆盖契约的 `partial` 是元数据行数粗筛（秒级）；逐 symbol 精确判据仍由
   `minute_gaps`/`five_min_fill` 在 reconcile 与补数路径执行。
-- `financials` 三张报表（income/balance/cash_flow）canonical 仍只有 16 期（11-16 同步），
-  backfill 包有 109 期但列口径不同（缺 current/noncurrent 等列）；本轮只补了可精确映射的
-  `shares`（股本），报表历史未合并，避免混入口径不一致的列。
+- `financials` 三张报表已并入历史期；但 canonical 独有列（如 `total_current_assets`、
+  `total_non_current_assets`、`operating_expenses`、`report_date_ms`）在历史行是 null，
+  backfill 独有列（`accounts_payable`/`inventory`/`fixed_asset`/比率等）只在历史行出现；
+  `metrics` 表仍是最新一期快照（canonical 设计如此，backfill 不含该表）。
 - `shareholder`/`option_iv`/`cb`/`etf_shares`/`auction_benchmark` 等按需研究/贪点数据仍非每交易日
   SLA；它们已进入维护登记表（覆盖率 strict 不再报未分类），但缺的是 as_of 不是可补洞。
