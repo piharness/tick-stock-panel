@@ -13,7 +13,7 @@
 | 报告 | `docs/etf-small-sample-watch-YYYYMMDD.md` | 手动跑 `analysis/_etf_small_sample_watch.py`，调同一份 `build_snapshot("data")` 写 Markdown |
 | 页面 | `/etf-signals`「ETF 信号」 | 只读 `GET /api/etf-signals`，前端不重算 |
 
-为什么不用 cron/reconciler：近 3 月只需要最近 271 个 ETF enriched 分区 + 一份复权表，按需 ~1.5 秒；历史基线是低频研究资产（3.2 秒可重建），两者都落在手动口子，避免定时任务空转与口径漂移。
+为什么不用 cron/reconciler：近 3 月只需要最近 271 个 ETF enriched 分区 + 一份拆分复权表，按需数秒（当前约 5.4 秒，含复权层校验/读取）；历史基线是低频研究资产（约 3.4 秒可重建），两者都落在手动口子，避免定时任务空转与口径漂移。
 
 stamp 覆盖：`DATA_DIR` 路径、最新分区日期与文件、窗口内分区、基线 JSON、`instruments_etf.parquet`、`daily_adj.parquet`（先经 `etf_adjust.rebuild` 校验/重建）、指数历史、代码依赖（含 `etf_theme_core.py`/`k3_patterns.py`/`market_lifecycle.py`/`etf_adjust.py`）与 `SCHEMA_VERSION`；任一变化触发重算。冷缓存/并发由进程内单飞锁串行；磁盘快照 stamp/schema 不符则拒绝。`daily_adj` 与 `daily.parquet` 都不可用时快照返回 404（fail-closed），不再静默按原始价判形态。手动口子：
 ```bash
@@ -39,7 +39,7 @@ PYTHONPATH=backend backend/.venv/Scripts/python.exe -m app.services.etf_signal_s
 - **回避候选** `avoid`：近 3 月为负（后半段≤0）且历史显著负（t≤−2）确认，或近期强负（n≥8、日≥3、t≤−1.5）；后半段转正的负均不归类为回避；
 - **观察** `watch`：近 3 月为正但某一半段无事件或后半段未确认。
 
-阈值随笔下发到快照的 `gates`/`rules`，前后端文案与文档同源；1208 个受测格（151 形态 × 2 类别 × 4 持有期），t≥2.0 为启发式加严，未做正式 FDR。
+阈值随快照下发到 `gates`/`rules`，前后端文案与文档同源；1208 个受测格（151 形态 × 2 类别 × 4 持有期），t≥2.0 为启发式加严，未做正式 FDR。
 
 ## 4 口径单一来源与兼容
 
