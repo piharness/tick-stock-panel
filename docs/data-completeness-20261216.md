@@ -107,12 +107,13 @@ ok=7  gap=11  unknown=0  可补缺日=27,092  部分残日=168
 ```text
 # 改代码相关测试（本轮）
 backend/.venv/Scripts/python.exe -m pytest \
-  backend/tests/test_data_maintenance_audit.py backend/tests/test_data_coverage.py \
-  backend/tests/test_five_min_fill.py backend/tests/test_depth_touch_log.py \
-  backend/tests/test_reconciler.py backend/tests/test_pipeline_reconciler_items.py \
-  backend/tests/test_minute_gaps.py backend/tests/test_minute_gap_repair.py \
-  backend/tests/test_manifest.py backend/tests/test_reconcile.py -q
-→ 164 passed
+  backend/tests/test_stage_registry.py backend/tests/test_data_maintenance_audit.py \
+  backend/tests/test_data_coverage.py backend/tests/test_five_min_fill.py \
+  backend/tests/test_depth_touch_log.py backend/tests/test_reconciler.py \
+  backend/tests/test_pipeline_reconciler_items.py backend/tests/test_minute_gaps.py \
+  backend/tests/test_minute_gap_repair.py backend/tests/test_manifest.py \
+  backend/tests/test_reconcile.py -q
+→ 172 passed（2026-12-16 bug 复查后）
 
 # 覆盖契约对账
 PYTHONPATH=backend TICK_DATA_DIR=data backend/.venv/Scripts/python.exe -m app.services.data_coverage
@@ -146,6 +147,27 @@ hive 核对（pyarrow 元数据）：
 
 > 注：`kline_index_daily` 分区数 8,832 比覆盖契约的 8,786 个「应有交易日」多 46 天——那是
 > `index_daily_full` 里某些指数在主机日历之外的交易日；属于多覆盖，不是缺口。
+
+## 4.2 自查修掉的 bug（2026-12-16 复查）
+
+1. **`dragon_tiger_seats` 阶段未登记**：`daily_pipeline` 新 reconciler 以 `stage="dragon_tiger_seats"`
+   上报，`test_stage_registry` 全量测试抓到 → 已登记进 `app/jobs/stages.py`。
+2. **depth spool 盘后污染**：原实现每轮（包括盘后 boot_check）都写 spool，重启
+   `_load_touch_spool` 恢复后会把 `_touch_saw_trading_round` 置 True，污染「首触时间」；
+   现在只有当日出现过交易时段轮次（flag=True）才写 spool，并补了回归用例。
+3. **分钟「整日缺失」判据只看目录**：`days_missing` 原用 `date=<day>` 目录存在性，mkdir 后
+   崩在半写会判完整；改为看 `date=<day>/part.parquet`，测试同步改为真实写盘。
+4. **席位脚本与 reconciler 的日期全集口径**：旧 reconciler verify 按
+   `dragon_tiger/date=<文件名>.json` 取名，脚本用 json 内 `trade_date`；fallback 文件
+   （requested_date≠trade_date）会让某天永久「缺」并空转。`_dragon_days` 改为优先读
+   `trade_date`（失败回退文件名）。
+5. **覆盖契约的 2005 前日历权威**：原来只读 `backfill_20261117/index_daily_full.parquet`
+   （临时产物，可能被清理）；改为优先读长期维护的 `index_history/000001.SH.parquet`
+   （8786 天），backfill 仅作回退。
+
+全量 `pytest backend/tests --ignore=backend/tests/backtest` 复查：6038 passed / 49 failed
+（其中 1 条即上述 stage registry 已修；其余为既有的数据/Windows 环境/seal 类失败，未动到
+本轮改动路径）。改动相关 172 用例全绿。
 
 ## 5. 已知边界（没有被伪装成解决）
 

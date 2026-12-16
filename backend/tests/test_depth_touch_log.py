@@ -96,6 +96,15 @@ def test_empty_buffer_writes_nothing(svc: DepthService, tmp_path: Path):
     assert not (tmp_path / "depth5_touch" / f"date={d.isoformat()}").exists()
 
 
+def test_after_hours_round_does_not_write_restorable_spool(svc: DepthService, tmp_path: Path, monkeypatch):
+    """盘后/周末 boot_check 的行不能进 spool，否则重启后会被当成交易时段轨迹恢复。"""
+    monkeypatch.setattr(DepthService, "_is_trading_hours", staticmethod(lambda: False))
+    d = date(2026, 11, 22)
+    _seal(svc, "000001.SZ", 0, 12345, d)
+    assert svc._touch_saw_trading_round is False
+    assert not svc._touch_spool_path(d).exists()
+
+
 def test_touch_buffer_survives_process_restart(tmp_path: Path, monkeypatch):
     """2026-12-16 实录：进程重启会丢纯内存触板缓冲，当日 depth5_touch 缺失。
 

@@ -333,7 +333,10 @@ class DepthService:
                     e["ask1_vol"], e["bid1_vol"], e["status"],
                 ))
             self._touch_rows.extend(added)
-            if enriched_date and added:
+            # 只有当日确实出现过交易时段内的轮次才写 spool：否则周末/盘后
+            # boot_check 写下的 spool 会在下一次重启被当成「交易时段轨迹」恢复，
+            # 让 (原本是 False 的) `_touch_saw_trading_round` 变 True、污染首触时间。
+            if enriched_date and added and self._touch_saw_trading_round:
                 self._append_touch_spool(enriched_date, added)
         elif not self._touch_truncated:
             self._touch_truncated = True

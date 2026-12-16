@@ -200,12 +200,19 @@ def _calendar(data_dir: Path, specs: tuple[CoverageSpec, ...]) -> list[str]:
             m = _DATE_DIR.fullmatch(p.name)
             if p.is_dir() and m:
                 days.add(m.group(1))
-    backfill = Path(data_dir) / "backfill_20261117" / "index_daily_full.parquet"
-    if backfill.exists() and days:
+    # 2005 前的「主日历」：优先用长期维护的 index_history 底座（8786 天，与
+    # 本地 enriched 日历并起来正好是 A 股完整交易日集合），退回 backfill 包
+    # （临时产物可能被清理，不能让它成为唯一日历权威）。
+    pre: Path | None = Path(data_dir) / "index_history" / "000001.SH.parquet"
+    if not pre.exists():
+        alt = Path(data_dir) / "backfill_20261117" / "index_daily_full.parquet"
+        pre = alt if alt.exists() else None
+    if pre is not None and days:
         try:
-            head = pl.scan_parquet(str(backfill)).filter(
-                pl.col("symbol") == "000001.SH"
-            ).select("date").collect()
+            head = pl.scan_parquet(str(pre))
+            if "symbol" in head.collect_schema().names():
+                head = head.filter(pl.col("symbol") == "000001.SH")
+            head = head.select("date").collect()
             for v in head["date"].drop_nulls().unique().to_list():
                 days.add(str(v)[:10])
         except Exception:  # noqa: BLE001 — 补日历失败不影响主机日历

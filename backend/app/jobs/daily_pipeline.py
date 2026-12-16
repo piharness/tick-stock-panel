@@ -2193,13 +2193,30 @@ def _dragon_tiger_seats_reconciler_item(repo):
     dt_dir = data_dir / "dragon_tiger"
 
     def _dragon_days() -> list[str]:
+        """dragon_tiger 缓存覆盖的真实交易日集合（数据集与脚本 _days() 同一口径）。
+
+        优先读 json 的 trade_date 而不是文件名 date=：显式失败时缓存可能是
+        「requested_date != trade_date」的 fallback 文件；按文件名取会让 verify 要求
+        一个永远不存在席位分区的日期，produce 每天空转。读不了时退回文件名日期。
+        """
+        days: set[str] = set()
         try:
-            return sorted(
-                p.name[5:15] for p in dt_dir.glob("date=*.json")
-                if len(p.name) >= 15 and p.name[4] == "="
-            )
+            files = list(dt_dir.glob("date=*.json"))
         except OSError:
             return []
+        for p in files:
+            if len(p.name) < 15 or p.name[4] != "=":
+                continue
+            day = p.name[5:15]
+            try:
+                payload = json.loads(p.read_text(encoding="utf-8"))
+                trade_day = str(payload.get("trade_date") or "")[:10]
+                if len(trade_day) == 10:
+                    day = trade_day
+            except (OSError, ValueError, TypeError):
+                pass
+            days.add(day)
+        return sorted(days)
 
     def _meta() -> dict[str, int] | None:
         try:
@@ -3948,8 +3965,10 @@ def _minute_completeness_reconciler_item(repo, capset):
         )
         rep = dict(rep)
         # 整天分区缺失：scan 只遍历已有分区，看不见「应有却没有」的那一天。
-        # 判「缺」用分区目录存在性（与旧 verify 同口径），不要用 part.parquet。
-        rep["days_missing"] = [d for d in days if not (minute_dir / f"date={d}").exists()]
+        # 判「缺」必须看 part.parquet（只看目录会把「mkdir 后崩在半写」判成完整）。
+        rep["days_missing"] = [
+            d for d in days if not (minute_dir / f"date={d}" / "part.parquet").exists()
+        ]
         rep["window"] = days
         cache["state"] = state
         cache["rep"] = rep

@@ -70,6 +70,7 @@ STAGES: dict[str, StageSpec] = {
     # record_skipped 落的第三态：不是失败，是「被单飞挡下、后续时点接手」
     "skipped": StageSpec("跳过"),
     "limit_up_pool": StageSpec("涨停池"),
+    "dragon_tiger_seats": StageSpec("龙虎榜席位"),
     # 这三个是「整件事只有一个阶段」的产出物（analysis 脚本 / 5min 补尾），
     # 阶段名就是任务名。
     "etf_watch": StageSpec("ETF 扫描"),

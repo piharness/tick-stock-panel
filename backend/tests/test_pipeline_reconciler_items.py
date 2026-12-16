@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import polars as pl
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.jobs import daily_pipeline as dp
@@ -275,6 +276,10 @@ def test_minute_completeness_produce_fills_whole_day_missing_from_daily(monkeypa
     def _fake_sync(symbols, _repo, _capset, **kw):
         captured["symbols"] = list(symbols)
         captured["days"] = kw.get("days")
+        # 模拟真实落盘：只建目录不算产出完成（days_missing 看 part.parquet）
+        p = tmp_path / "kline_minute" / "date=2026-12-03" / "part.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({"symbol": ["x"]}).write_parquet(p)
         return len(symbols)
 
     monkeypatch.setattr(ks, "sync_and_persist_minute", _fake_sync)
@@ -300,7 +305,9 @@ def test_minute_completeness_checks_rolling_window_not_only_today(monkeypatch, t
     monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-04", "postclose"))
     for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
         (tmp_path / "kline_daily_enriched" / f"date={day}").mkdir(parents=True)
-        (tmp_path / "kline_minute" / f"date={day}").mkdir(parents=True)
+        d = tmp_path / "kline_minute" / f"date={day}"
+        d.mkdir(parents=True)
+        pl.DataFrame({"symbol": ["x"]}).write_parquet(d / "part.parquet")
 
     calls: list[list[str] | None] = []
 
