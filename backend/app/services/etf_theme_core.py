@@ -32,6 +32,31 @@ MIN_AMOUNT = 1e8
 WINDOW = 63
 HORIZONS = (3, 5, 10, 20)
 
+
+def forward_returns(cr: np.ndarray, co: np.ndarray, h: int) -> np.ndarray:
+    """主题 t 收盘信号 → t+1 开盘 → t+h 收盘的收益（与 ``k3_snapshot`` 同口径）。
+
+    ``cr`` 是主题日收益、``co`` 是 open/close；不能用 ``cr[t+h] / co[t+1] - 1``
+    （只取退出日单日收益，漏掉中间路径）。这里按累计收盘价计算：
+    ``C[t+h]/O[t+1] = prod(1+cr[t+2..t+h]) / (O[t+1]/C[t+1])``。
+    路径中任一收益缺失时不补 0，直接返回 NaN，避免把缺日当成平盘。
+    """
+    n_t, n_g = cr.shape
+    out = np.full((n_t, n_g), np.nan)
+    if n_t <= h:
+        return out
+    tt = np.arange(n_t - h)
+    valid = np.isfinite(cr) & (cr > -1.0)
+    lr = np.where(valid, np.log1p(cr), 0.0)
+    cum = np.cumsum(lr, axis=0)
+    bad = np.cumsum((~valid).astype(np.int64), axis=0)
+    path_bad = bad[tt + h] - bad[tt + 1]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        vals = np.exp(cum[tt + h] - cum[tt + 1]) / co[tt + 1] - 1.0
+    vals = np.where((path_bad == 0) & np.isfinite(co[tt + 1]), vals, np.nan)
+    out[tt] = vals
+    return out
+
 # ---- 管理人与宽基分类（etf_lifecycle.py 共用） ----
 MANAGERS = sorted([
     "华泰柏瑞", "易方达", "南方", "华夏", "嘉实", "富国", "银华", "招商", "博时", "工银瑞信",
@@ -64,7 +89,9 @@ ETF_EXCLUDE = (
     r"债|国开|政金|短融|信用|转债|货币|现金|理财|保证金|存单|天天金|添利|日利|快线|添益|日日鑫|"
     r"天天益|财富宝|黄金ETF|金ETF|上海金|白银|豆粕|原油|能源化工|有色期货|港|恒生|H股|纳指|"
     r"纳斯达克|标普|日经|德国|法国|中概|海外|亚太|MSCI|美国|东南亚|沙特|越南|全球|大宗商品|"
-    r"中韩|道琼斯|韩国|日本|印度"
+    r"中韩|道琼斯|韩国|日本|印度|巴西|新兴亚洲|欧洲|英国|澳洲|澳大利亚|加拿大|阿根廷|墨西哥|"
+    r"印尼|印度尼西亚|泰国|马来西亚|新加坡|菲律宾|瑞士|意大利|西班牙|荷兰|挪威|瑞典|丹麦|"
+    r"芬兰|波兰|土耳其|南非|埃及|俄罗斯|金砖|东盟"
 )
 # 商品期货 ETF：名称不含「期货」，按代码剔除（159980 大成有色金属期货 ETF）
 ETF_EXCLUDE_SYMBOLS = {"159980.SZ"}
@@ -87,10 +114,14 @@ EXTRA_MANAGERS = sorted([
 ], key=len, reverse=True)
 # 宽基：只认显式宽基/板块指数名；创业板人工智能/算力/新能源等主题不算宽基
 BROAD_EXACT = re.compile(
-    r"^(中证A500|上证|上证50|上证180|上证380|沪深300|中证500|中证1000|中证2000|"
-    r"中证2000增强|中证A50|A50|创业板|创业板50|创业板成长|创业板价值|创业板300|创业板综指|"
-    r"创业综指|科创50|科创100|科创200|科创综指|科创创业50|科创创业|深证100|深300|"
-    r"深证50|深证主板50|双创50|双创|北证50|中小100|超大盘|中证500增强|300质量)$"
+    r"^(中证A500|中证A500增强|中证A50|中证A50增强|中证A100|中证100|中证800|中证800增强|"
+    r"中证500|中证500增强|中证1000|中证1000增强|中证2000|中证2000增强|"
+    r"沪深300|沪深300增强|沪深300指增|上证|上证50|上证50增强|上证180|上证380|上证综指|"
+    r"上证580|上证中盘|上证增强|创业板|创业板50|创业板成长|创业板价值|创业板300|创业板综指|"
+    r"创业板综|创业板综增强|创业板综指增强|创业板200|创业板大盘|创业板增强|创业综指|"
+    r"科创50|科创50增强|科创100|科创100增强|科创200|科创综指|科创综指增强|科创增强|"
+    r"科创创业50|科创创业|双创50|双创50增强|双创|深证100|深300|深证50|深证主板50|深证成指|"
+    r"北证50|国证2000|中小100|超大盘|A50|A500增强|A50增强|A100|中国A50|富时A50|300质量)$"
 )
 
 
@@ -218,3 +249,17 @@ def cycle_of(date: str, spans: list[dict]) -> int | None:
         if s["start"] <= date < s["end"]:
             return s["no"]
     return None
+
+
+def complete_cycle_nos(spans: list[dict], dates: list[str]) -> list[int]:
+    """历史区间内**已经结束**的完整轮次号（不含 ``9999-12-31`` 进行中轮）。
+
+    基线 ``pos_cycles/n_cycles`` 的分母只能装完整轮次；当前轮尚未走完，
+    把它算进去会随行情方向系统性抬高或压低“轮次正占比”。
+    """
+    if not dates:
+        return []
+    return [
+        s["no"] for s in spans
+        if dates[0] <= s["start"] <= dates[-1] and s.get("end") != "9999-12-31"
+    ]

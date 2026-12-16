@@ -1,23 +1,25 @@
 """ETF 历史基线构建（手动/慢变量）——主题合成 K 线 × 3 根 K 线组合的全历史统计。
 
-读 `data/etf_lifecycle/daily_adj.parquet`（2005 起 1310 只，含 volume/adj_factor），
-从 2013-01-01 起聚合到**近 3 月窗口前一日**（与 `_etf_small_sample_watch.py` 的
-窗口不重叠），产出 `backend/app/services/etf_k3_baseline.json`：
+读 `data/etf_lifecycle/daily_adj.parquet`（经 `etf_adjust.load_adjusted` 校验/重建；
+2005 起 1310 只，含 volume/adj_factor），从 2013-01-01 起聚合到**近 3 月窗口前一日**
+（与 `_etf_small_sample_watch.py` 的窗口不重叠），产出
+`backend/app/services/etf_k3_baseline.json`：
 
   patterns[code].cats[broad|sector][h] = {
       n, days, themes_n, mean, median, t,          # 全样本（事件=主题-日；mean/t 均为事件日均值口径）
-      pos_cycles, n_cycles,                         # 完整轮次中 days≥MIN_CYCLE_DAYS 的轮次：正均值个数 / 总数
-      cycles: {cno: [mean, days, n]},               # 各轮次日均值（含 #16 尾部）
-      states: {state: [mean, days, n, t]},          # 上证五态条件（日均值口径）
+      pos_cycles, n_cycles,                         # 已结束完整轮次中 days≥MIN_CYCLE_DAYS 的轮次：正均值个数 / 总数
+      cycles: {cno: [mean, days, n]},               # 各轮次日均值（含尾部/当前进行中轮）
+      states: {state: [mean, days, n, t]},          # 上证五态条件（日均值口径，含区间）
   }
 
 口径：
 * 组合：`app.services.k3_patterns` 151 个；信号对象：主题合成 K 线（`_etf_theme_core`）；
-* 成交额代理：daily_adj 内 `volume × close`（两列已同步复权调整；与 enriched 真实
+* 前向收益：t 收盘信号 → t+1 开盘 → t+H 收盘，使用 `etf_theme_core.forward_returns`；
+* 成交额代理：daily_adj 内 `volume × close`（两列已同步拆分复权调整；与 enriched 真实
   成交额 31.4 万样本中位比 1.0002、1%/99% 分位 0.975/1.030），阈值 1 亿；
 * 基准：同日同类别（宽基/行业主题）可交易主题合成等权、留一法；
-* 轮次：上证五态机（θ=25%）同一套轮次编号；2013 起覆盖 #16 尾 + #17–#20，
-  pos_cycles 只统计完整轮次 #17–#20（与股票版 #14–#20 同规则：partial 不计）。
+* 轮次：上证五态机（θ=25%）同一套轮次编号；`complete_cycle_nos` 只取**已结束**轮次，
+  进行中的当前轮只进全样本与 `cycles` 明细，不进 `pos_cycles/n_cycles` 分母。
 
 用法：backend/.venv/Scripts/python.exe analysis/_etf_k3_baseline.py
 （窗口前进后重跑以消除"基线已截止、窗口未覆盖"的空档；
@@ -41,13 +43,14 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "analysis"))
 
 import _etf_theme_core as core
+from app.services.etf_adjust import load_adjusted
 from app.services.k3_patterns import build_features, iter_patterns
 
 START = "2013-01-01"
 OUT = ROOT / "backend" / "app" / "services" / "etf_k3_baseline.json"
 MIN_CYCLE_DAYS = 3  # 轮次计入 pos_cycles/n_cycles 的最小事件日数
 N_PATTERNS = 151    # 18 经典 + 8 阴阳 + 125 语法（与 k3_patterns 一致）
-STATES = ["uptrend", "top_forming", "downtrend", "bottom_forming"]
+STATES = ["uptrend", "top_forming", "downtrend", "bottom_forming", "range"]
 
 
 def cutoff_date() -> str:
@@ -61,10 +64,9 @@ def cutoff_date() -> str:
 
 def load_history(cutoff: str):
     meta = core.load_meta()
-    adj = pl.read_parquet(
-        ROOT / "data/etf_lifecycle/daily_adj.parquet",
-        columns=["symbol", "date", "open", "high", "low", "close", "volume"],
-    ).filter(
+    adj = load_adjusted(ROOT / "data").with_columns(
+        pl.col("date").cast(pl.Utf8).str.slice(0, 10),
+    ).select(["symbol", "date", "open", "high", "low", "close", "volume"]).filter(
         pl.col("symbol").is_in(meta["symbol"].to_list())
         & (pl.col("date") >= START) & (pl.col("date") <= cutoff)
     )
@@ -144,19 +146,18 @@ def main() -> None:
         no = core.cycle_of(d, spans)
         if no is not None:
             cyc_t[i] = cyc_idx[no]
-    complete_nos = [s["no"] for s in spans if s["start"] >= dates[0] and s["start"] <= dates[-1]]
+    complete_nos = core.complete_cycle_nos(spans, dates)
     print("cycles covered:", [
-        (s["no"], s["start"], s["end"], "partial" if s["start"] < dates[0] else "")
+        (s["no"], s["start"], s["end"],
+         "ongoing" if s["end"] == "9999-12-31" else ("partial" if s["start"] < dates[0] else ""))
         for s in spans if s["start"] <= dates[-1] and s["end"] > dates[0]
     ])
 
     # 前向收益与同类别可交易池（全历史）
     fwd, psum, pcnt = {}, {}, {}
     for hzn in core.HORIZONS:
-        f = np.full((n_t, n_g), np.nan)
+        f = core.forward_returns(cr, co, hzn)
         tt = np.arange(n_t - hzn)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            f[tt] = cr[tt + hzn] / co[tt + 1] - 1
         fwd[hzn] = f
         ps = np.zeros((n_t, 2))
         pc = np.zeros((n_t, 2), dtype=np.int64)
@@ -243,7 +244,7 @@ def main() -> None:
         patterns_out[code] = entry
 
     out = {
-        "version": 1,
+        "version": 2,
         "as_of": cutoff,
         "cutoff": cutoff,
         "start": START,
@@ -253,13 +254,14 @@ def main() -> None:
         "kept_equity_in_adj": n_s,
         "complete_cycles": complete_nos,
         "liquidity_proxy": (
-            "amount ≈ volume×close（daily_adj 内两列同步复权；与 enriched 真实成交额 "
+            "amount ≈ volume×close（daily_adj 内两列同步拆分复权；与 enriched 真实成交额 "
             "31.4 万样本中位比 1.0002，1%/99% 分位 0.975/1.030）；阈值 1 亿"
         ),
         "note": (
-            "事件=主题-日；基准=同日同类别可交易主题合成等权留一法；mean/median/t 均为"
-            "事件日均值口径；states=[mean,days,n,t]；cycles 含 #16 尾部，"
-            "pos_cycles 只统计完整轮次（days≥3）"
+            "事件=主题-日；前向收益=t 收盘→t+1 开盘→t+H 收盘；基准=同日同类别可交易"
+            "主题合成等权留一法；mean/median/t 均为事件日均值口径；states=[mean,days,n,t]"
+            "（含 range）；cycles 含尾部/当前进行中轮；complete_cycles 与 pos_cycles/n_cycles "
+            "均不含进行中轮（days≥3 才计入轮次）"
         ),
         "patterns": patterns_out,
         "tested_cells": N_PATTERNS * 2 * len(core.HORIZONS),

@@ -1,4 +1,7 @@
-"""ETF 日K 的份额拆分识别与前复权（`data/etf_lifecycle/daily.parquet` 的补丁层）。
+"""ETF 日K 的份额拆分识别与**拆分前复权**（`data/etf_lifecycle/daily.parquet` 的补丁层）。
+
+注意：这里只处理份额拆分，不做现金分红/分配复权；页面与报告应称“拆分复权”，
+不能把这部分收益说成含分红的总回报。
 
 为什么要这一层
 --------------
@@ -18,7 +21,7 @@
 
 复权方式
 --------
-前复权：`ex_date` 之前的价格 ÷ratio、成交量 ×ratio，让整段可比。多次拆分累乘。
+拆分前复权（不含分红）：`ex_date` 之前的价格 ÷ratio、成交量 ×ratio，让整段可比。多次拆分累乘。
 不改写 `daily.parquet` 本身（`long_history_sync.append_etf_daily` 每天往里 append 不复权
 尾部，改写会让新旧口径混在一起）；结果落 `daily_adj.parquet` + `splits.parquet`。
 """
@@ -87,7 +90,7 @@ def _share_lookup(shares: pl.DataFrame | None) -> dict[str, list[tuple[str, floa
         return out
     for sym, dt, val in zip(shares["symbol"].to_list(),
                             shares["date"].to_list(),
-                            shares["shares"].to_list()):
+                            shares["shares"].to_list(), strict=False):
         if val is None or val <= 0:
             continue
         out.setdefault(str(sym), []).append((_norm_date(dt), float(val)))
@@ -123,7 +126,7 @@ def build_splits_table(daily: pl.DataFrame, shares: pl.DataFrame | None = None) 
         ])
     smap = _share_lookup(shares)
     jumps, confirmed = [], []
-    for sym, ex in zip(hits["symbol"].to_list(), hits["ex_date"].to_list()):
+    for sym, ex in zip(hits["symbol"].to_list(), hits["ex_date"].to_list(), strict=False):
         j = _share_jump(smap.get(sym), ex)
         jumps.append(round(j, 4) if j else None)
         confirmed.append(None if j is None else bool(j >= SHARE_CONFIRM))
@@ -268,7 +271,7 @@ def rebuild(data_dir: Path, *, force: bool = False) -> dict[str, object]:
 
 
 def load_adjusted(data_dir: Path) -> pl.DataFrame:
-    """读前复权日K。先校验缓存（`rebuild` 是 stat 级检查，命中时零重算）。
+    """读拆分前复权日K（不含分红）。先校验缓存（`rebuild` 是 stat 级检查，命中时零重算）。
 
     必须每次都进 `rebuild`：`long_history_sync.append_etf_daily` 每天只往
     `daily.parquet` append 尾部，而旧实现只在 `daily_adj.parquet` 不存在时才重建。

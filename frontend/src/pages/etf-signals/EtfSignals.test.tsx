@@ -44,9 +44,24 @@ function snapshot(): EtfSignalsSnapshot {
     window: { start: '2026-09-09', end: '2026-12-14', trading_days: 63 },
     matured_through: { '5': '2026-12-07' },
     lifecycle: { cycle: 20, state: 'top_forming' },
-    baseline: { cutoff: '2026-09-08', aligned: true, complete_cycles: [17, 18, 19, 20], tested_cells: 1208 },
-    gates: { bl_t_min: 2.0, bl_state_t_min: 2.0 },
-    rules: { pool: 'point-in-time：每个交易日当日成交额 > 1 亿的股票型 ETF', entry: 't 收盘信号 → t+1 开盘 → t+H 收盘' },
+    baseline: {
+      cutoff: '2026-09-08', start: '2013-01-01', aligned: true, status: 'aligned',
+      complete_cycles: [9, 10, 11, 12], tested_cells: 1208,
+      cost_rt: 0.0015, liquidity_proxy: 'volume×close 代理',
+      note: '事件日均值口径；前向收益 t+1 开盘→t+H 收盘', generated_at: '2026-12-16T10:00:00',
+    },
+    gates: {
+      bl_t_min: 2.0, bl_state_t_min: 2.0, bl_state_days_min: 60, bl_n_min: 200,
+      bl_days_min: 50, cycle_pos_ratio: 0.6, recent_strong_neg: [8, 3, -1.5],
+      hist_neg_t: -2, window_days: 63, amt20_days: 20, min_amount: 1e8,
+      small_n: [3, 30], min_days: 2, pattern_count: 151, min_history_days: 21,
+    },
+    rules: {
+      pool: 'point-in-time：每个交易日当日成交额 > 1 亿的股票型 ETF',
+      entry: 't 收盘信号 → t+1 开盘 → t+H 收盘',
+      small_n: [3, 30], min_days: 2,
+      tiers: { executable: '可执行信号', candidate: '候选观察', watch: '观察', avoid: '回避候选' },
+    },
     universe_count: 2, theme_count: 2, category_count: { broad: 1, sector: 1 },
     signals: {
       executable: [],
@@ -67,8 +82,8 @@ function snapshot(): EtfSignalsSnapshot {
       { symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad', close: 4.07, change_pct: 0.07, amount_yi: 35.76, amt20_yi: 75.11, bars: 271, insufficient_history: false, in_adj: true, is_exec: true },
       { symbol: '159227.SZ', name: '航空航天ETF华夏', theme: '航空航天', category: 'sector', close: 0.826, change_pct: 0.36, amount_yi: 1.03, amt20_yi: 1.47, bars: 200, insufficient_history: false, in_adj: true, is_exec: true },
     ],
-    data_quality: { adj_covered: 1260, non_adj_in_pool: 0, insufficient_history_in_pool: 0 },
-    meta: { elapsed_s: 1.9, built_at: '2026-12-15 14:00:00', schema_version: 1 },
+    data_quality: { adj_covered: 1260, non_adj_in_pool: 0, insufficient_history_in_pool: 0, non_adj_extreme_ret: 0 },
+    meta: { elapsed_s: 1.9, built_at: '2026-12-15 14:00:00', schema_version: 2 },
   } as EtfSignalsSnapshot
 }
 
@@ -147,10 +162,25 @@ it('切到全名单：执行载体 ★ 与说明列', async () => {
   expect(host.textContent).toContain('20日均额(亿)')
 })
 
-it('切到口径与门槛：门槛常量由后端下发渲染', async () => {
+it('切到口径与门槛：门槛常量由后端下发渲染，嵌套 tiers 不出现 [object Object]', async () => {
   await render()
   clickText('口径与门槛')
   expect(host.textContent).toContain('门槛常量')
-  expect(host.textContent).toContain('bl_t_min')
+  expect(host.textContent).toContain('基线全样本 t 下限')
   expect(host.textContent).toContain('2')
+  expect(host.textContent).toContain('可执行信号（executable）')
+  expect(host.textContent).not.toContain('[object Object]')
+  expect(host.textContent).toContain('未扣交易成本')
+  expect(host.textContent).toContain('不构成投资建议')
+})
+
+it('详情内联到选中层级之后，并显示成熟度与窗口内K线口径', async () => {
+  await render()
+  const row = [...host.querySelectorAll('tr')].find(tr => tr.textContent?.includes('小阳-大阴-小阴'))
+  expect(row).toBeTruthy()
+  act(() => { row!.click() })
+  const detail = host.querySelector('#etf-signal-detail')
+  expect(detail).toBeTruthy()
+  expect(detail!.textContent).toContain('窗口内有效K线 271 根')
+  expect(detail!.textContent).toContain('历史基线（宽基，2013 起）')
 })

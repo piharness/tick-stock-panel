@@ -7,10 +7,13 @@ import {
   filterSignals,
   fmtExc,
   fmtNum,
+  formatGateValue,
+  formatRuleValue,
   groupByTier,
   overview,
   reasonLabel,
   stateCn,
+  tierHint,
   toneOf,
   type EtfSignal,
 } from './model'
@@ -64,8 +67,14 @@ function snap() {
     window: { start: '2026-09-09', end: '2026-12-14', trading_days: 63 },
     matured_through: { '3': '2026-12-09', '5': '2026-12-07' },
     lifecycle: { cycle: 20, state: 'top_forming' },
-    baseline: { cutoff: '2026-09-08', aligned: true, complete_cycles: [17, 18, 19, 20], tested_cells: 1208 },
-    gates: {}, rules: { pool: 'test' },
+    baseline: { cutoff: '2026-09-08', start: '2013-01-01', aligned: true, status: 'aligned', complete_cycles: [9, 10, 11, 12], tested_cells: 1208 },
+    gates: {
+      bl_t_min: 2, bl_state_t_min: 2, bl_state_days_min: 60, bl_n_min: 200,
+      bl_days_min: 50, cycle_pos_ratio: 0.6, recent_strong_neg: [8, 3, -1.5],
+      hist_neg_t: -2, window_days: 63, amt20_days: 20, min_amount: 1e8,
+      small_n: [3, 30], min_days: 2, pattern_count: 151, min_history_days: 21,
+    },
+    rules: { pool: 'test', small_n: [3, 30], min_days: 2, tiers: { executable: '可执行信号', candidate: '候选观察', watch: '观察', avoid: '回避候选' } },
     universe_count: 190, theme_count: 85, category_count: { broad: 62, sector: 128 },
     signals: { executable: [], candidate: [s1], watch: [s3], avoid: [s2] },
     listing: [
@@ -96,6 +105,7 @@ it('筛选：类别 + 关键词（主题/ETF/形态/原因）', () => {
   expect(filterSignals(rows, { category: 'all', query: '沪深300' })).toHaveLength(1)
   expect(filterSignals(rows, { category: 'all', query: '红三兵' })).toHaveLength(1)
   expect(filterSignals(rows, { category: 'all', query: 'hist_neg' })).toHaveLength(1)
+  expect(filterSignals(rows, { category: 'all', query: '历史显著负确认' })).toHaveLength(1)
   expect(filterSignals(rows, { category: 'all', query: '不存在的' })).toHaveLength(0)
 })
 
@@ -107,14 +117,48 @@ it('概览统计与格式化', () => {
   expect(fmtExc(0.42)).toBe('+0.42%')
   expect(fmtExc(-0.7)).toBe('-0.70%')
   expect(fmtExc(null)).toBe('—')
+  expect(fmtExc(-0)).toBe('0.00%')
   expect(fmtNum(null)).toBe('—')
+  expect(fmtNum(-0, 3)).toBe('0.000')
   expect(toneOf(0.42)).toBe('text-bull')
   expect(toneOf(-0.7)).toBe('text-bear')
   expect(toneOf(null)).toBe('text-muted')
   expect(stateCn('top_forming')).toBe('顶部形成')
+  expect(stateCn('range')).toBe('区间')
   expect(stateCn(null)).toBe('—')
   expect(reasonLabel('hist_neg_confirmed')).toBe('历史显著负确认')
+  expect(reasonLabel('baseline_gap')).toBe('基线与窗口之间有缺口')
   expect(reasonLabel('unknown_code')).toBe('unknown_code')
+})
+
+it('筛选后概览计数跟随筛选，不与表格脱节', () => {
+  const s = snap()
+  const rows = filterSignals(allSignalRows(s), { category: 'sector', query: '' })
+  const o = overview(s, rows)
+  expect(o.counts.candidate).toBe(0)
+  expect(o.counts.avoid).toBe(1)
+  expect(o.counts.watch).toBe(1)
+  expect(o.total).toBe(2)
+  expect(overview(s).total).toBe(3)
+})
+
+it('后端嵌套规则对象不渲染成 [object Object]', () => {
+  expect(formatRuleValue({ executable: '可执行信号', watch: '观察' }))
+    .toBe('可执行信号（executable）；观察（watch）')
+  expect(formatRuleValue([3, 30])).toBe('3 / 30')
+  expect(formatGateValue('min_amount', 1e8)).toBe('1 亿')
+  expect(formatGateValue('recent_strong_neg', [8, 3, -1.5])).toBe('8 / 3 / -1.5')
+})
+
+it('分层提示使用后端阈值而不是写死文案', () => {
+  const s = snap()
+  expect(tierHint('executable', s)).toContain('n≥200')
+  expect(tierHint('executable', s)).toContain('轮次正≥60%')
+  expect(tierHint('avoid', s)).toContain('n≥8')
+  const custom = snap()
+  custom.gates = { ...custom.gates, bl_t_min: 2.5, recent_strong_neg: [10, 4, -2] }
+  expect(tierHint('executable', custom)).toContain('t≥2.5')
+  expect(tierHint('avoid', custom)).toContain('n≥10')
 })
 
 it('名单筛选：★执行载体与新 ETF 标记来源', () => {

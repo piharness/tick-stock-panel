@@ -7,6 +7,7 @@ ETF 信号日历与形态组合快照直接读 parquet，把 1990-1995 的 8 轮
 """
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -131,3 +132,24 @@ def test_lifecycle_calendar_invalidates_when_parquet_changes(tmp_path: Path):
     assert state_map2[last2] in ml.STATE_LABELS
     # 失效是原地覆盖：同一 data_dir 仍只有一条缓存
     assert len(etc._CAL_CACHE) == 1
+
+
+def test_complete_cycle_nos_excludes_ongoing_cycle():
+    """进行中的当前轮不得进入“完整轮次”分母。"""
+    spans = [
+        {"no": 1, "start": "2013-01-04", "end": "2016-01-01"},
+        {"no": 2, "start": "2016-01-01", "end": "2019-01-01"},
+        {"no": 3, "start": "2024-02-05", "end": "9999-12-31"},
+    ]
+    dates = ["2013-01-04", "2016-01-04", "2019-01-04", "2024-02-05", "2026-12-15"]
+    assert etc.complete_cycle_nos(spans, dates) == [1, 2]
+
+
+def test_broad_classification_and_cross_border_exclusion():
+    assert etc.category_of("中证800") == "broad"
+    assert etc.category_of("中证A100") == "broad"
+    assert etc.category_of("创业板人工智能") == "sector"
+    assert etc.category_of("中证红利") == "sector"
+    for name in ("巴西ETF易方达", "新兴亚洲ETF招商"):
+        assert re.search(etc.ETF_EXCLUDE, name), name
+    assert not re.search(etc.ETF_EXCLUDE, "战略新兴ETF华夏")

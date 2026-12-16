@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import glob
 import hashlib
 import json
@@ -30,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from app.services import etf_adjust
 from app.services.etf_theme_core import (
     HORIZONS,
     MIN_AMOUNT,
@@ -37,6 +39,7 @@ from app.services.etf_theme_core import (
     build_theme_panel,
     category_of,
     cycle_of,
+    forward_returns,
     lifecycle_calendar,
     load_meta,
 )
@@ -46,10 +49,12 @@ SMALL_LO, SMALL_HI = 3, 30
 MIN_DAYS = 2
 BASELINE_PATH = Path(__file__).resolve().with_name("etf_k3_baseline.json")
 SNAPSHOT_NAME = "etf_signals_snapshot.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 STAMP_TTL_S = 20.0
-LOAD_PARTITIONS = 271   # scale 20 日 + 窗口 63 + buffer
+LOAD_PARTITIONS = 271   # 供 20 日均额、20 日 scale、63 日窗口与 21 日上市过滤使用
 AMT20_DAYS = 20
+MIN_HISTORY_DAYS = 21
+NON_ADJ_EXTREME_RET = 0.25
 
 # ---- 证据门槛（唯一权威） ----
 BL_T_MIN = 2.0          # 基线全样本 t（多重检验加严，股票版买点 1.5 / 报告表 D 2.0）
@@ -78,6 +83,8 @@ _CODE_PATHS = (
     Path(__file__).resolve(),
     Path(__file__).with_name("etf_theme_core.py"),
     Path(__file__).with_name("k3_patterns.py"),
+    Path(__file__).with_name("market_lifecycle.py"),
+    Path(__file__).with_name("etf_adjust.py"),
 )
 
 
@@ -100,8 +107,15 @@ def baseline_lookup(base: dict | None, code: str, cat: str, h: int) -> dict | No
     return p["cats"].get(cat, {}).get(str(h))
 
 
-def classify(bucket: str, st: dict, bl: dict | None, aligned: bool) -> tuple[str | None, list[str]]:
-    """近 3 月证据 × 历史基线 → (tier, reasons)。None = 不输出。"""
+def classify(
+    bucket: str, st: dict, bl: dict | None, aligned: bool, baseline_status: str | None = None,
+) -> tuple[str | None, list[str]]:
+    """近 3 月证据 × 历史基线 → (tier, reasons)。None = 不输出。
+
+    ``baseline_status`` 显式区分 missing/overlap/gap/aligned；旧调用只传
+    ``aligned`` 时，False 视作 overlap（保持既有单测语义）。
+    """
+    status = baseline_status or ("aligned" if aligned else "overlap")
     if bucket == "pos_unconfirmed":
         reason = "half_missing" if (st["h2"] is None or st["h1"] is None or st["h1_days"] == 0) \
             else "half2_unconfirmed"
@@ -109,14 +123,18 @@ def classify(bucket: str, st: dict, bl: dict | None, aligned: bool) -> tuple[str
     if bucket == "neg":
         if st.get("h2") is not None and st["h2"] > 0:
             return None, []  # 负均值但后半段转正——负证据不成立
-        if aligned and bl and bl["mean"] < 0 and bl["t"] is not None and bl["t"] <= HIST_NEG_T:
+        if status == "aligned" and bl and bl["mean"] < 0 and bl["t"] is not None and bl["t"] <= HIST_NEG_T:
             return "avoid", ["hist_neg_confirmed"]
         if (st["n"] >= RECENT_STRONG_NEG_N and st["days"] >= RECENT_STRONG_NEG_DAYS
                 and st["t"] is not None and st["t"] <= RECENT_STRONG_NEG_T):
             return "avoid", ["recent_strong_neg"]
         return None, []
     # pos_confirmed
-    if not aligned:
+    if status != "aligned":
+        if status == "missing":
+            return "candidate", ["baseline_missing"]
+        if status == "gap":
+            return "candidate", ["baseline_gap"]
         return "candidate", ["baseline_overlap"]
     if bl is None:
         return "candidate", ["baseline_missing"]
@@ -190,27 +208,38 @@ def _load_panel(data_dir: Path):
         if i is not None and s is not None:
             o_arr[i, s], h_arr[i, s], l_arr[i, s] = r["open"], r["high"], r["low"]
             c_arr[i, s], a_arr[i, s] = r["close"], r["amount"]
-    adj_path = data_dir / "etf_lifecycle" / "daily_adj.parquet"
-    adj_syms: set[str] = set()
-    if adj_path.exists():
-        adj = pl.read_parquet(
-            adj_path, columns=["symbol", "date", "open", "high", "low", "close"],
-        ).filter(pl.col("symbol").is_in(syms) & pl.col("date").is_in(dates))
-        adj_syms = set(adj["symbol"].unique().to_list())
-        for i, s, o, h, lo, c in zip(
-            adj["date"].to_list(), adj["symbol"].to_list(), adj["open"].to_list(),
-            adj["high"].to_list(), adj["low"].to_list(), adj["close"].to_list(), strict=False,
-        ):
-            o_arr[didx[i], sidx[s]] = o
-            h_arr[didx[i], sidx[s]] = h
-            l_arr[didx[i], sidx[s]] = lo
-            c_arr[didx[i], sidx[s]] = c
+    try:
+        # 必须走 load_adjusted：它会校验 daily.parquet 尾部并重建拆分复权层。
+        adj_all = etf_adjust.load_adjusted(data_dir)
+    except Exception as exc:
+        raise SnapshotUnavailableError(
+            "缺少可用的 ETF 拆分复权表（etf_lifecycle/daily_adj.parquet 与 daily.parquet 均不可用）："
+            "先重建 ETF 生命周期/拆分复权层"
+        ) from exc
+    adj = (
+        adj_all.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10))
+        .filter(pl.col("symbol").is_in(syms) & pl.col("date").is_in(dates))
+        .select(["symbol", "date", "open", "high", "low", "close"])
+    )
+    adj_syms = set(adj["symbol"].unique().to_list())
+    for i, s, o, h, lo, c in zip(
+        adj["date"].to_list(), adj["symbol"].to_list(), adj["open"].to_list(),
+        adj["high"].to_list(), adj["low"].to_list(), adj["close"].to_list(), strict=False,
+    ):
+        o_arr[didx[i], sidx[s]] = o
+        h_arr[didx[i], sidx[s]] = h
+        l_arr[didx[i], sidx[s]] = lo
+        c_arr[didx[i], sidx[s]] = c
     last = pl.read_parquet(files[-1])
     return meta, syms, dates, o_arr, h_arr, l_arr, c_arr, a_arr, adj_syms, last
 
 
 def build_snapshot(data_dir: str | Path) -> dict:
-    """按需构建 ETF 信号快照（~2s）。纯函数：不写盘、不读缓存。"""
+    """按需构建 ETF 信号快照（~2s）。
+
+    读取前经 ``etf_adjust.load_adjusted`` 校验/重建拆分复权层（可能落盘
+    ``daily_adj.parquet``）；不读进程内快照缓存。
+    """
     t0 = time.time()
     data_dir = Path(data_dir)
     meta, syms, dates, o_arr, h_arr, l_arr, c_arr, a_arr, adj_syms, last = _load_panel(data_dir)
@@ -236,10 +265,8 @@ def build_snapshot(data_dir: str | Path) -> dict:
 
     fwd, psum, pcnt = {}, {}, {}
     for h in HORIZONS:
-        f = np.full((n_t, n_g), np.nan)
+        f = forward_returns(cr, co, h)
         tt = np.arange(n_t - h)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            f[tt] = cr[tt + h] / co[tt + 1] - 1
         fwd[h] = f
         ps = np.zeros((n_t, 2))
         pc = np.zeros((n_t, 2), dtype=int)
@@ -255,7 +282,9 @@ def build_snapshot(data_dir: str | Path) -> dict:
     half = wk0 + WINDOW // 2
     latest_hits: dict[str, dict] = {}
     stats: dict[tuple[str, int], dict] = {}
+    pattern_count = 0
     for fam, code, cn, mask in iter_patterns(feat):
+        pattern_count += 1
         hs = np.flatnonzero(mask[n_t - 1] & elig[n_t - 1])
         if hs.size:
             latest_hits[code] = {"cn": cn, "family": fam, "themes": hs.tolist()}
@@ -303,15 +332,30 @@ def build_snapshot(data_dir: str | Path) -> dict:
 
     base = load_baseline()
     baseline_meta = None
-    aligned = False
+    baseline_status = "missing"
+    expected_cutoff = dates[wk0 - 1] if wk0 > 0 else None
     if base:
+        cutoff = base.get("cutoff")
+        if not cutoff:
+            baseline_status = "missing"
+        elif cutoff >= dates[wk0]:
+            baseline_status = "overlap"
+        elif expected_cutoff and cutoff < expected_cutoff:
+            baseline_status = "gap"
+        else:
+            baseline_status = "aligned"
         baseline_meta = {
-            "cutoff": base.get("cutoff"), "as_of": base.get("as_of"), "start": base.get("start"),
+            "cutoff": cutoff, "as_of": base.get("as_of"), "start": base.get("start"),
             "complete_cycles": base.get("complete_cycles"),
             "tested_cells": base.get("tested_cells"),
             "liquidity_proxy": base.get("liquidity_proxy"),
+            "cost_rt": base.get("cost_rt"), "note": base.get("note"),
+            "generated_at": base.get("generated_at"),
+            "history_days": base.get("history_days"), "themes": base.get("themes"),
+            "kept_equity_in_adj": base.get("kept_equity_in_adj"),
+            "status": baseline_status,
         }
-        aligned = bool(base.get("cutoff")) and base["cutoff"] < dates[wk0]
+    aligned = baseline_status == "aligned"
     state_map, spans = lifecycle_calendar(data_dir)
     as_of = dates[-1]
     cur_state = state_map.get(as_of)
@@ -335,7 +379,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
             "amount_yi": round(float(r["amount"]) / 1e8, 2),
             "amt20_yi": round(float(r["amt20"]) / 1e8, 2) if r.get("amt20") is not None else None,
             "bars": bars_map.get(r["symbol"], 0),
-            "insufficient_history": bars_map.get(r["symbol"], 0) < 21,
+            "insufficient_history": bars_map.get(r["symbol"], 0) < MIN_HISTORY_DAYS,
             "in_adj": r["symbol"] in adj_syms,
         })
     leaders: dict[str, str] = {}
@@ -382,7 +426,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
             for gi in info["themes"]:
                 th = themes[gi]
                 bl_raw = baseline_lookup(base, code, theme_cat[th], h)
-                tier, reasons = classify(bucket, st, bl_raw, aligned)
+                tier, reasons = classify(bucket, st, bl_raw, aligned, baseline_status)
                 if tier is None:
                     continue
                 bl_view = None
@@ -425,6 +469,12 @@ def build_snapshot(data_dir: str | Path) -> dict:
     for tier in TIER_ORDER:
         tier_rows[tier].sort(key=lambda r: (-r["recent"]["mean_pct"], r["horizon"], r["pattern_cn"]))
 
+    non_adj_cols = [i for i, s in enumerate(syms) if s not in adj_syms]
+    non_adj_extreme = 0
+    if non_adj_cols:
+        rr = ret[wk0:, non_adj_cols]
+        non_adj_extreme = int(np.sum(np.isfinite(rr) & (np.abs(rr) > NON_ADJ_EXTREME_RET)))
+
     return {
         "version": SCHEMA_VERSION,
         "as_of": as_of,
@@ -432,6 +482,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
         "matured_through": mature,
         "lifecycle": {"cycle": cur_cycle, "state": cur_state},
         "baseline": {**(baseline_meta or {}), "aligned": aligned,
+                     "status": baseline_status,
                      "path": "backend/app/services/etf_k3_baseline.json"},
         "gates": {
             "bl_t_min": BL_T_MIN, "bl_state_t_min": BL_STATE_T_MIN,
@@ -439,15 +490,26 @@ def build_snapshot(data_dir: str | Path) -> dict:
             "bl_days_min": BL_DAYS_MIN, "cycle_pos_ratio": CYCLE_POS_RATIO,
             "recent_strong_neg": [RECENT_STRONG_NEG_N, RECENT_STRONG_NEG_DAYS, RECENT_STRONG_NEG_T],
             "hist_neg_t": HIST_NEG_T,
+            "window_days": WINDOW, "amt20_days": AMT20_DAYS,
+            "min_amount": MIN_AMOUNT, "small_n": [SMALL_LO, SMALL_HI],
+            "min_days": MIN_DAYS, "pattern_count": pattern_count,
+            "min_history_days": MIN_HISTORY_DAYS,
+            "non_adj_extreme_threshold": NON_ADJ_EXTREME_RET,
         },
         "rules": {
-            "pool": f"point-in-time：每个交易日当日成交额 > {MIN_AMOUNT/1e8:.0f} 亿的股票型 ETF",
-            "signal_object": "主题合成 K 线（同主题股票型 ETF 复权 OHLC 比值等权平均）",
-            "execution": "同主题最新日成交额 > 1 亿成员中 20 日均额（最近 20 个交易日成交额之和/20，缺失日按 0）最大者",
+            "pool": f"point-in-time：每个交易日当日成交额 > {MIN_AMOUNT/1e8:.0f} 亿的股票型 ETF；主题合成使用同主题全部股票型 ETF",
+            "signal_object": "主题合成 K 线（同主题股票型 ETF 拆分前复权 OHLC 比值等权平均；不含分红）",
+            "execution": (
+                f"同主题最新日成交额 > {MIN_AMOUNT/1e8:.0f} 亿成员中 {AMT20_DAYS} 日均额"
+                f"（最近 {AMT20_DAYS} 个交易日成交额之和/{AMT20_DAYS}，缺失日按 0）最大者"
+            ),
             "benchmark": "同日同类别（宽基/行业主题）可交易主题合成等权、留一法",
             "entry": "t 收盘信号 → t+1 开盘 → t+H 收盘",
             "small_n": [SMALL_LO, SMALL_HI], "min_days": MIN_DAYS,
-            "recent_gate": "n∈[3,30]、days≥2；正向候选还要求前/后半段都有事件且 half2>0",
+            "recent_gate": (
+                f"n∈[{SMALL_LO},{SMALL_HI}]、days≥{MIN_DAYS}；"
+                "正向候选还要求前/后半段都有事件且 half2>0"
+            ),
             "tiers": TIER_CN,
         },
         "universe_count": len(uni_rows),
@@ -460,6 +522,7 @@ def build_snapshot(data_dir: str | Path) -> dict:
             "adj_covered": len(adj_syms),
             "non_adj_in_pool": sum(1 for x in uni_rows if not x["in_adj"]),
             "insufficient_history_in_pool": sum(1 for x in uni_rows if x["insufficient_history"]),
+            "non_adj_extreme_ret": non_adj_extreme,
             "events_total": int(elig.sum()),
         },
         "meta": {"elapsed_s": round(time.time() - t0, 2)},
@@ -496,7 +559,7 @@ def _latest_ready(dates: list[str], enriched: Path) -> str | None:
 
 
 def data_stamp(data_dir: str | Path) -> tuple[str, str]:
-    """(stamp, latest_date)。覆盖：分区名集合 + 全部分区文件 + 主数据 + 复权表 +
+    """(stamp, latest_date)。覆盖：分区名集合 + 全部分区文件 + 主数据 + 拆分复权表 +
     指数历史 + 历史基线 + 代码依赖与 schema 版本。stamp 记忆 STAMP_TTL_S 秒。"""
     root = Path(data_dir)
     key = str(root.resolve())
@@ -513,6 +576,9 @@ def data_stamp(data_dir: str | Path) -> tuple[str, str]:
     latest = _latest_ready(dates_all, enriched)
     if latest is None:
         raise SnapshotUnavailableError("最新 ETF enriched 分区缺少 part.parquet：等待写入完成或重新同步")
+    # 先做一次 stat 级复权层校验，让 stamp 与 build 读到的 daily_adj 是同一版本。
+    with contextlib.suppress(OSError):
+        etf_adjust.rebuild(root)
     parts = [
         key, latest, f"schema:{SCHEMA_VERSION}",
         hashlib.blake2b("\n".join(dates_all).encode(), digest_size=8).hexdigest(),

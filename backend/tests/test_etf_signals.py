@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 
 from app.services import etf_signal_snapshot as es
+from app.services.etf_theme_core import forward_returns
 
 
 # ---------------- 分层规则（classify 纯函数） ----------------
@@ -83,6 +84,37 @@ def test_baseline_lookup():
     assert es.baseline_lookup(base, "g_143", "sector", 5) is None
     assert es.baseline_lookup(base, "nope", "broad", 5) is None
     assert es.baseline_lookup(None, "g_143", "broad", 5) is None
+
+
+def test_forward_returns_is_entry_open_to_exit_close_path():
+    """t 收盘信号 → t+1 开盘 → t+h 收盘：不是退出日单日收益 / open-close。"""
+    cr = np.array([[0.0], [0.10], [0.10], [0.10], [0.10]])
+    co = np.array([[1.0], [0.98], [1.0], [1.0], [1.0]])
+    got1 = forward_returns(cr, co, 1)
+    assert got1[0, 0] == pytest.approx(1.0 / 0.98 - 1.0)
+    got3 = forward_returns(cr, co, 3)
+    assert got3[0, 0] == pytest.approx(1.10 * 1.10 / 0.98 - 1.0)
+    # 旧公式 cr[3]/co[1]-1 = 0.10/0.98-1，正确公式必须与它明显不同
+    assert got3[0, 0] > 0.2
+    # 路径中间缺日不补 0，直接 NaN
+    cr[2, 0] = np.nan
+    assert np.isnan(forward_returns(cr, co, 3)[0, 0])
+    # entry 日 open/close 缺失也不能计算
+    co[1, 0] = np.nan
+    assert np.isnan(forward_returns(cr, co, 1)[0, 0])
+
+
+def test_classify_distinguishes_missing_overlap_and_gap():
+    st = _recent(n=10, days=5, mean=0.005, h1=0.003, h2=0.007)
+    assert es.classify("pos_confirmed", st, None, False, "missing") == (
+        "candidate", ["baseline_missing"])
+    bl = _bl()
+    assert es.classify("pos_confirmed", st, bl, False, "overlap") == (
+        "candidate", ["baseline_overlap"])
+    assert es.classify("pos_confirmed", st, bl, False, "gap") == (
+        "candidate", ["baseline_gap"])
+    # 兼容旧调用：aligned=False 仍按重叠处理
+    assert es.classify("pos_confirmed", st, bl, False) == ("candidate", ["baseline_overlap"])
 
 
 # ---------------- 最小数据夹具端到端 ----------------
@@ -168,7 +200,11 @@ def test_build_snapshot_end_to_end(etf_data: Path):
     assert snap["universe_count"] == 1 and snap["theme_count"] == 1
     assert snap["category_count"] == {"broad": 1}
     assert snap["baseline"]["aligned"] is True
+    assert snap["baseline"]["status"] == "aligned"
     assert snap["baseline"]["cutoff"] is not None
+    assert snap["gates"]["pattern_count"] == 151
+    assert snap["gates"]["window_days"] == 63
+    assert snap["data_quality"]["non_adj_extreme_ret"] == 0
     # listing：1 只执行载体
     row = snap["listing"][0]
     assert row["symbol"] == "510300.SH" and row["is_exec"] and row["in_adj"]
@@ -176,6 +212,21 @@ def test_build_snapshot_end_to_end(etf_data: Path):
     # 交替 K 线不产生任何形态 → signals 各层为空是合法输出
     assert all(len(v) == 0 for v in snap["signals"].values())
     assert snap["meta"]["elapsed_s"] > 0
+
+
+def test_build_snapshot_missing_baseline_marks_missing(etf_data: Path, monkeypatch):
+    es.clear_cache()
+    monkeypatch.setattr(es, "BASELINE_PATH", etf_data / "missing_baseline.json")
+    snap = es.build_snapshot(etf_data)
+    assert snap["baseline"]["status"] == "missing"
+    assert snap["baseline"]["aligned"] is False
+
+
+def test_build_snapshot_requires_adjusted_layer(etf_data: Path):
+    es.clear_cache()
+    (etf_data / "etf_lifecycle" / "daily_adj.parquet").unlink()
+    with pytest.raises(es.SnapshotUnavailableError):
+        es.build_snapshot(etf_data)
 
 
 def test_snapshot_cache_and_stamp(etf_data: Path):

@@ -11,6 +11,8 @@ import { StatStrip } from '@/components/ui/Stats'
 import { Tabs } from '@/components/ui/Tabs'
 
 import {
+  GATE_LABEL,
+  RULE_LABEL,
   TIER_META,
   TIER_ORDER,
   allSignalRows,
@@ -20,10 +22,15 @@ import {
   filterSignals,
   fmtExc,
   fmtNum,
+  formatGateValue,
+  formatRuleValue,
+  gateArr,
+  gateNum,
   groupByTier,
   overview,
   reasonLabel,
   stateCn,
+  tierHint,
   toneOf,
 } from './model'
 
@@ -47,7 +54,7 @@ function RefreshButton({ onDone }: { onDone?: () => void }) {
 
 function BlCell({ bl }: { bl: EtfSignal['baseline'] }) {
   if (!bl) return <span className="text-muted">基线缺</span>
-  const t = bl.t == null ? '—' : bl.t.toFixed(1)
+  const t = bl.t == null ? '—' : fmtNum(bl.t, 3)
   const st = bl.state_mean_pct == null ? '' : `；态 ${fmtExc(bl.state_mean_pct)}`
   return (
     <span className="font-mono text-[10px] tabular-nums text-muted">
@@ -71,11 +78,16 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
   const bl = row.baseline
   const cyc = bl ? baselineCycleRows(bl) : []
   const sts = bl ? baselineStateRows(bl) : []
+  const startYear = snapshot.baseline.start ? String(snapshot.baseline.start).slice(0, 4) : '—'
+  const completeSet = new Set(snapshot.baseline.complete_cycles ?? [])
+  const minAmtYi = Math.round(gateNum(snapshot, 'min_amount', 1e8) / 1e8)
+  const amt20 = gateNum(snapshot, 'amt20_days', 20)
+  const windowDays = snapshot.window.trading_days
   return (
     <Panel className="mt-2 p-3">
       <div className="grid gap-4 md:grid-cols-3">
         <div>
-          <div className="text-[11px] font-medium text-foreground">近 3 月（窗口内主题事件）</div>
+          <div className="text-[11px] font-medium text-foreground">近 {windowDays} 个交易日（窗口内主题事件）</div>
           <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
             <li>均超额 {fmtExc(row.recent.mean_pct)} · 中位 {fmtExc(row.recent.median_pct)} · t {fmtNum(row.recent.t)}</li>
             <li>n={row.recent.n} · 独立事件日 {row.recent.days} · 覆盖主题 {row.recent.themes_n}</li>
@@ -84,23 +96,23 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
           </ul>
         </div>
         <div>
-          <div className="text-[11px] font-medium text-foreground">历史基线（{row.category === 'broad' ? '宽基' : '行业主题'}，2013 起）</div>
+          <div className="text-[11px] font-medium text-foreground">历史基线（{row.category === 'broad' ? '宽基' : '行业主题'}，{startYear} 起）</div>
           {bl ? (
             <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
-              <li>全样本 {fmtExc(bl.mean_pct)} · 中位 {fmtExc(bl.median_pct)} · t {fmtNum(bl.t)}</li>
+              <li>全样本 {fmtExc(bl.mean_pct)} · 中位 {fmtExc(bl.median_pct)} · t {fmtNum(bl.t, 3)}</li>
               <li>n={bl.n} · 事件日 {bl.days} · 覆盖主题 {bl.themes_n} · 轮次正 {bl.pos_cycles}/{bl.n_cycles}</li>
-              <li>当前态（{stateCn(snapshot.lifecycle.state)}）{fmtExc(bl.state_mean_pct)} · t {fmtNum(bl.state_t)} · {bl.state_days ?? '—'} 日</li>
+              <li>当前态（{stateCn(snapshot.lifecycle.state)}）{fmtExc(bl.state_mean_pct)} · t {fmtNum(bl.state_t, 3)} · {bl.state_days ?? '—'} 日</li>
             </ul>
           ) : (
             <div className="mt-1 text-[10px] text-muted">该格在基线中没有记录（缺失即候选观察，不给买点）。</div>
           )}
         </div>
         <div>
-          <div className="text-[11px] font-medium text-foreground">执行载体（同主题 20 日均额最大）</div>
+          <div className="text-[11px] font-medium text-foreground">执行载体（同主题最新日 &gt; {minAmtYi} 亿成员中 {amt20} 日均额最大）</div>
           <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
             <li>{row.exec.name} {row.exec.symbol}</li>
-            <li>收盘 {row.exec.close?.toFixed(3)} · 最新额 {row.exec.amount_yi?.toFixed(2)} 亿 · 20日均额 {fmtNum(row.exec.amt20_yi)} 亿</li>
-            <li>主题池成员 {row.exec.theme_members_pool} 只 · 上市 {row.exec.bars} 根</li>
+            <li>收盘 {row.exec.close?.toFixed(3)} · 最新额 {row.exec.amount_yi?.toFixed(2)} 亿 · {amt20}日均额 {fmtNum(row.exec.amt20_yi)} 亿</li>
+            <li>最新日 &gt; {minAmtYi} 亿成员 {row.exec.theme_members_pool} 只 · 窗口内有效K线 {row.exec.bars} 根</li>
             <li>信号在主题合成 K 线上判定；载体自身不必出现该形态</li>
           </ul>
         </div>
@@ -113,14 +125,22 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
               <table className="mt-1 w-full font-mono text-[10px] tabular-nums">
                 <thead><tr className="text-left text-muted"><th className="pr-2 font-medium">轮次</th><th className="pr-2 font-medium">均超额</th><th className="pr-2 font-medium">事件日</th><th className="font-medium">事件</th></tr></thead>
                 <tbody>
-                  {cyc.map(r => (
-                    <tr key={r.cycle}>
-                      <td className="pr-2">#{r.cycle}</td>
-                      <td className={`pr-2 ${toneOf(r.mean)}`}>{fmtExc(r.mean)}</td>
-                      <td className="pr-2 text-muted">{r.days}</td>
-                      <td className="text-muted">{r.n}</td>
-                    </tr>
-                  ))}
+                  {cyc.map(r => {
+                    const isCurrent = snapshot.lifecycle.cycle != null && Number(r.cycle) === snapshot.lifecycle.cycle
+                    const complete = completeSet.has(Number(r.cycle))
+                    return (
+                      <tr key={r.cycle}>
+                        <td className="pr-2">
+                          #{r.cycle}
+                          {isCurrent && <span className="ml-1 text-muted/80">（进行中）</span>}
+                          {!isCurrent && !complete && <span className="ml-1 text-muted/80">（不完整）</span>}
+                        </td>
+                        <td className={`pr-2 ${toneOf(r.mean)}`}>{fmtExc(r.mean)}</td>
+                        <td className="pr-2 text-muted">{r.days}</td>
+                        <td className="text-muted">{r.n}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -135,7 +155,7 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
                     <tr key={r.state}>
                       <td className="pr-2">{stateCn(r.state)}</td>
                       <td className={`pr-2 ${toneOf(r.mean)}`}>{fmtExc(r.mean)}</td>
-                      <td className="pr-2 text-muted">{fmtNum(r.t, 1)}</td>
+                      <td className="pr-2 text-muted">{fmtNum(r.t, 3)}</td>
                       <td className="pr-2 text-muted">{r.days}</td>
                       <td className="text-muted">{r.n}</td>
                     </tr>
@@ -154,20 +174,26 @@ function DetailPanel({ row, snapshot }: { row: EtfSignal; snapshot: EtfSignalsSn
 }
 
 function SignalTable({
-  rows, selected, onSelect,
-}: { rows: EtfSignal[]; selected: string | null; onSelect: (key: string | null) => void }) {
+  rows, selected, onSelect, windowDays,
+}: {
+  rows: EtfSignal[]
+  selected: string | null
+  onSelect: (key: string | null) => void
+  windowDays: number
+}) {
   if (rows.length === 0) {
     return <div className="px-4 py-6 text-[11px] text-muted">无。</div>
   }
   const keyOf = (r: EtfSignal) => `${r.pattern}-${r.horizon}-${r.theme}`
+  const toggle = (key: string, on: boolean) => onSelect(on ? null : key)
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[900px] text-left text-[11px]">
+      <table className="w-full min-w-[820px] text-left text-[11px]">
         <thead>
           <tr className="border-b border-border text-muted">
             <th className="px-2 py-1.5 font-medium">主题 → 执行 ETF</th>
             <th className="px-2 py-1.5 font-medium">形态 / H</th>
-            <th className="px-2 py-1.5 text-right font-medium">近3月 均超额/中位/t</th>
+            <th className="px-2 py-1.5 text-right font-medium">近{windowDays}日 均超额/中位/t</th>
             <th className="px-2 py-1.5 text-right font-medium">前半 / 后半 (日)</th>
             <th className="px-2 py-1.5 font-medium">历史基线</th>
             <th className="px-2 py-1.5 font-medium">原因</th>
@@ -180,21 +206,34 @@ function SignalTable({
             return (
               <tr
                 key={key}
-                className={`cursor-pointer border-b border-border/60 hover:bg-elevated/60 ${on ? 'bg-elevated/80' : ''}`}
-                onClick={() => onSelect(on ? null : key)}
+                tabIndex={0}
+                aria-expanded={on}
+                className={`cursor-pointer border-b border-border/60 hover:bg-elevated/60 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent ${on ? 'bg-elevated/80' : ''}`}
+                onClick={() => toggle(key, on)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    toggle(key, on)
+                  }
+                }}
               >
                 <td className="px-2 py-1.5">
                   <span className="text-foreground">{r.theme}</span>
                   <span className="text-muted"> → {r.exec.name} </span>
                   <span className="font-mono text-[10px] tabular-nums text-muted">{r.exec.symbol}</span>
                 </td>
-                <td className="px-2 py-1.5">{r.pattern_cn} <span className="font-mono text-[10px] text-muted">H{r.horizon}</span></td>
+                <td className="px-2 py-1.5">
+                  {r.pattern_cn} <span className="font-mono text-[10px] text-muted">H{r.horizon}</span>
+                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-muted" title={`成熟至 ${r.matured_through}`}>
+                    至 {r.matured_through.slice(5)}
+                  </div>
+                </td>
                 <td className="px-2 py-1.5 text-right"><RecentCell r={r.recent} /></td>
                 <td className="px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-muted">
                   {fmtExc(r.recent.h1_pct)}({r.recent.h1_days}) / {fmtExc(r.recent.h2_pct)}({r.recent.h2_days})
                 </td>
                 <td className="px-2 py-1.5"><BlCell bl={r.baseline} /></td>
-                <td className="px-2 py-1.5 text-[10px] text-muted">{r.reasons.map(reasonLabel).join('·')}</td>
+                <td className="whitespace-normal break-words px-2 py-1.5 text-[10px] text-muted">{r.reasons.map(reasonLabel).join('·')}</td>
               </tr>
             )
           })}
@@ -218,13 +257,18 @@ export function EtfSignals() {
   const rows = useMemo(() => (snap ? allSignalRows(snap) : []), [snap])
   const filtered = useMemo(() => filterSignals(rows, { category, query }), [rows, category, query])
   const grouped = useMemo(() => groupByTier(filtered), [filtered])
-  const stats = useMemo(() => (snap ? overview(snap) : null), [snap])
+  const stats = useMemo(() => (snap ? overview(snap, filtered) : null), [snap, filtered])
   const listing = useMemo(
     () => (snap ? filterListing(snap.listing, { category, query }) : []),
     [snap, category, query],
   )
 
   useEffect(() => { setSelected(null) }, [category])
+  useEffect(() => {
+    if (!selected) return
+    const el = document.getElementById('etf-signal-detail')
+    el?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected])
 
   const keyOf = (r: EtfSignal) => `${r.pattern}-${r.horizon}-${r.theme}`
   const selectedRow = useMemo(
@@ -232,13 +276,54 @@ export function EtfSignals() {
     [filtered, selected],
   )
 
+  const windowDays = snap?.window.trading_days ?? 0
+  const baselineStatus = snap
+    ? (snap.baseline.status ?? (snap.baseline.aligned ? 'aligned' : 'overlap'))
+    : 'aligned'
+  const baselineWarn = baselineStatus === 'overlap'
+    ? '（⚠ 与窗口重叠）'
+    : baselineStatus === 'gap'
+      ? '（⚠ 与窗口有缺口）'
+      : baselineStatus === 'missing'
+        ? '（⚠ 基线缺失）'
+        : ''
+  const baselineStatusLabel = baselineStatus === 'aligned'
+    ? '已对齐（窗口前一日）'
+    : baselineStatus === 'overlap'
+      ? '与窗口重叠'
+      : baselineStatus === 'gap'
+        ? '与窗口之间有缺口'
+        : '缺失'
+  const cost = snap?.baseline.cost_rt
+  const costLabel = cost == null ? '—' : `${(cost * 10000).toFixed(0)}bp（${(cost * 100).toFixed(2)}pp）`
+  const minAmtYi = snap ? Math.round(gateNum(snap, 'min_amount', 1e8) / 1e8) : 1
+  const amt20 = snap ? gateNum(snap, 'amt20_days', 20) : 20
+  const patternCount = snap ? gateNum(snap, 'pattern_count', 0) : 0
+  const minHistoryDays = snap ? gateNum(snap, 'min_history_days', 21) : 21
+  const nonAdjPct = Math.round((snap ? gateNum(snap, 'non_adj_extreme_threshold', 0.25) : 0.25) * 100)
+  const startYear = snap?.baseline.start ? String(snap.baseline.start).slice(0, 4) : '—'
+  const subtitle = snap
+    ? `${patternCount} 个 3 根组合 × 近 ${windowDays} 日双门槛 × ${startYear} 年起基线；执行载体：同主题最新日 >${minAmtYi} 亿成员中 ${amt20} 日均额最大者。`
+    : '主题合成 K 线 × 小样本超额 × 历史基线'
+  const smallN = snap ? gateArr(snap, 'small_n', [3, 30]) : [3, 30]
+  const minDays = snap ? gateNum(snap, 'min_days', 2) : 2
+  const tMin = snap ? gateNum(snap, 'bl_t_min', 2).toFixed(1) : '2.0'
+  const stateTMin = snap ? gateNum(snap, 'bl_state_t_min', 2).toFixed(1) : '2.0'
+  const stateDaysMin = snap ? gateNum(snap, 'bl_state_days_min', 60) : 60
+  const blNMin = snap ? gateNum(snap, 'bl_n_min', 200) : 200
+  const blDaysMin = snap ? gateNum(snap, 'bl_days_min', 50) : 50
+  const cyclePct = snap ? Math.round(gateNum(snap, 'cycle_pos_ratio', 0.6) * 100) : 60
+  const recentNeg = snap ? gateArr(snap, 'recent_strong_neg', [8, 3, -1.5]) : [8, 3, -1.5]
+  const histNegT = snap ? gateNum(snap, 'hist_neg_t', -2) : -2
+  const testedCells = snap?.baseline.tested_cells ?? 0
+
   const headerMeta = snap && (
     <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums text-muted">
       <span>数据 {snap.as_of}</span>
       <span aria-hidden className="text-border">·</span>
-      <span>窗口 {snap.window.start} → {snap.window.end}</span>
+      <span>数据窗口 {snap.window.start} → {snap.window.end}</span>
       <span aria-hidden className="text-border">·</span>
-      <span>基线 {snap.baseline.cutoff ?? '—'} 截止{snap.baseline.aligned ? '' : '（⚠ 重叠/缺失）'}</span>
+      <span>基线 {snap.baseline.cutoff ?? '—'} 截止{baselineWarn}</span>
       <span aria-hidden className="text-border">·</span>
       <span>耗时 {fmtNum(snap.meta.elapsed_s, 1)}s</span>
     </div>
@@ -248,7 +333,7 @@ export function EtfSignals() {
     <PageFrame
       title="ETF 信号"
       eyebrow="ETF 信号 · 主题合成 K 线 × 小样本超额 × 历史基线"
-      subtitle="池（point-in-time 当日 >1 亿）内股票型 ETF 按主题合成 K 线跑 151 个 3 根组合；近 3 月双门槛 × 2013 年起历史基线，分四层：可执行信号 / 候选观察 / 回避候选 / 观察。执行载体是同主题 20 日均额最大者。"
+      subtitle={subtitle}
       meta={headerMeta}
       actions={snap ? <RefreshButton /> : undefined}
       sticky
@@ -265,7 +350,7 @@ export function EtfSignals() {
         />
       )}
     >
-      {q.isLoading && <div className="px-4 py-10 text-[11px] text-muted">计算快照中…（首次约 2 秒）</div>}
+      {q.isLoading && <div className="px-4 py-10 text-[11px] text-muted">计算快照中…</div>}
       {q.isError && (
         <Callout tone="danger" title="ETF 信号不可用">
           {(q.error as Error)?.message ?? '未知错误'}
@@ -276,10 +361,10 @@ export function EtfSignals() {
           <StatStrip
             divider
             items={[
-              { label: '可执行信号', value: stats.counts.executable, sub: '近3月双门槛 × 历史确认', tone: stats.counts.executable ? 'accent' : 'neutral' },
+              { label: '可执行信号', value: stats.counts.executable, sub: `近${windowDays}日双门槛 × 历史确认`, tone: stats.counts.executable ? 'accent' : 'neutral' },
               { label: '候选观察', value: stats.counts.candidate, sub: '历史证据不足/缺失 · 前向跟踪', tone: stats.counts.candidate ? 'warn' : 'neutral' },
               { label: '回避候选', value: stats.counts.avoid, sub: '历史显著负 / 近期强负', tone: stats.counts.avoid ? 'danger' : 'neutral' },
-              { label: '观察', value: stats.counts.watch, sub: '后半段未确认' },
+              { label: '观察', value: stats.counts.watch, sub: '后半段未确认或半段无事件' },
               { label: '池', value: `${stats.universe} / ${stats.themes}`, sub: `只 / 主题 · 上证 #${snap.lifecycle.cycle ?? '—'} ${stateCn(snap.lifecycle.state)}` },
             ]}
             cols={5}
@@ -287,10 +372,10 @@ export function EtfSignals() {
 
           {tab === 'tiers' && (
             <>
-              <Callout tone="neutral" title="分层规则（后端 etf_signal_snapshot.classify 统一计算，页面不重算）">
-                <span>可执行信号 = 近 3 月双门槛（n∈[3,30]、事件日≥2、mean&gt;0、前后半段均有事件且后半段&gt;0）且历史基线确认（全样本 t≥2.0/中位&gt;0/n≥200/日≥50/轮次正≥60%，或当前态 t≥2.0/状态日≥60）；</span>
-                <span>候选观察 = 双门槛但历史证据不足/缺失——未被充分证明的小样本按 alpha 来源保留跟踪，不构成买点；</span>
-                <span>回避候选 = 近 3 月为负且历史显著负（t≤−2）或近期强负；观察 = 后半段未确认。基线 2013 起、截止窗口前一日；1208 受测格多重检验，t≥2.0 为启发式加严。</span>
+              <Callout tone="neutral" title="分层规则（后端 classify 统一计算；阈值取自快照 gates/rules）">
+                <span>可执行信号 = 近 {windowDays} 个交易日双门槛（n∈[{smallN[0]},{smallN[1]}]、事件日≥{minDays}、mean&gt;0、前后半段均有事件且后半段&gt;0）且历史基线确认（全样本 t≥{tMin}/中位&gt;0/n≥{blNMin}/事件日≥{blDaysMin}/完整轮次正≥{cyclePct}%，或当前态 t≥{stateTMin}/状态日≥{stateDaysMin}；完整轮次不含进行中轮）；</span>
+                <span>候选观察 = 双门槛但历史证据不足/缺失——未被充分证明的小样本保留跟踪，不构成买点；</span>
+                <span>回避候选 = 近 {windowDays} 个交易日为负（后半段≤0）且历史显著负（t≤{histNegT}）确认，或近期强负（n≥{recentNeg[0]}、事件日≥{recentNeg[1]}、t≤{recentNeg[2]}）；观察 = 后半段未确认或某一半段无事件。基线 {startYear} 起、应截止窗口前一日；{testedCells} 受测格多重检验，t≥{tMin} 为启发式加严。</span>
               </Callout>
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented
@@ -303,25 +388,34 @@ export function EtfSignals() {
                     { key: 'sector', label: '行业主题' },
                   ]}
                 />
-                <SearchField value={query} onChange={setQuery} placeholder="搜主题 / ETF / 形态…" width="w-52" />
+                <SearchField value={query} onChange={setQuery} placeholder="搜主题 / ETF / 形态 / 原因…" width="w-52" />
                 <span className="text-[10px] text-muted">{filtered.length} 行</span>
+              </div>
+              <div className="text-[10px] text-muted">
+                同一形态×H 命中多个主题时，多行共享同一组近端/基线统计，仅执行载体不同。
               </div>
               {TIER_ORDER.map(tier => {
                 const rowsTier = grouped[tier]
                 const meta = TIER_META[tier]
                 return (
-                  <Panel key={tier} className="mt-2">
-                    <SectionHeading
-                      no={String(TIER_ORDER.indexOf(tier) + 1).padStart(2, '0')}
-                      title={meta.label}
-                      lead={meta.hint}
-                      right={<Badge tone={meta.tone} variant="dot">{rowsTier.length}</Badge>}
-                    />
-                    <SignalTable rows={rowsTier} selected={selected} onSelect={setSelected} />
-                  </Panel>
+                  <div key={tier}>
+                    <Panel className="mt-2">
+                      <SectionHeading
+                        no={String(TIER_ORDER.indexOf(tier) + 1).padStart(2, '0')}
+                        title={meta.label}
+                        lead={tierHint(tier, snap)}
+                        right={<Badge tone={meta.tone} variant="dot">{rowsTier.length}</Badge>}
+                      />
+                      <SignalTable rows={rowsTier} selected={selected} onSelect={setSelected} windowDays={windowDays} />
+                    </Panel>
+                    {selectedRow?.tier === tier && (
+                      <div id="etf-signal-detail" className="scroll-mt-24">
+                        <DetailPanel row={selectedRow} snapshot={snap} />
+                      </div>
+                    )}
+                  </div>
                 )
               })}
-              {selectedRow && <DetailPanel row={selectedRow} snapshot={snap} />}
             </>
           )}
 
@@ -329,8 +423,8 @@ export function EtfSignals() {
             <Panel>
               <SectionHeading
                 no="01"
-                title="全部成交额 > 1 亿股票型 ETF"
-                lead="★ = 该主题执行载体（20 日均额最大者，缺失日按 0 计）；「不在复权表」的新 ETF 用原始 OHLC 判形态。"
+                title={`全部成交额 > ${minAmtYi} 亿股票型 ETF`}
+                lead={`★ = 该主题最新日 > ${minAmtYi} 亿成员中 ${amt20} 日均额最大者（缺失日按 0 计）；「不在拆分复权表」的新 ETF 用原始 OHLC 判形态。`}
                 right={`${listing.length} 只`}
               />
               <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
@@ -357,7 +451,7 @@ export function EtfSignals() {
                       <th className="px-2 py-1.5 text-right font-medium">收盘</th>
                       <th className="px-2 py-1.5 text-right font-medium">涨跌</th>
                       <th className="px-2 py-1.5 text-right font-medium">当日额(亿)</th>
-                      <th className="px-2 py-1.5 text-right font-medium">20日均额(亿)</th>
+                      <th className="px-2 py-1.5 text-right font-medium">{amt20}日均额(亿)</th>
                       <th className="px-2 py-1.5 font-medium">说明</th>
                     </tr>
                   </thead>
@@ -374,9 +468,9 @@ export function EtfSignals() {
                         <td className="px-2 py-1 text-right font-mono text-[10px] tabular-nums">{fmtNum(x.amt20_yi)}</td>
                         <td className="px-2 py-1 text-[10px] text-muted">
                           {[
-                            x.insufficient_history && '历史不足21日',
-                            !x.in_adj && '不在复权表',
-                            x.bars < 20 && `仅${x.bars}根`,
+                            x.insufficient_history && `历史不足${minHistoryDays}日`,
+                            !x.in_adj && '不在拆分复权表',
+                            x.bars < minHistoryDays - 1 && `仅${x.bars}根`,
                           ].filter(Boolean).join('；')}
                         </td>
                       </tr>
@@ -393,7 +487,7 @@ export function EtfSignals() {
                 <div className="text-[11px] font-medium text-foreground">口径</div>
                 <ul className="mt-1 space-y-1 text-[11px] text-secondary">
                   {Object.entries(snap.rules).map(([k, v]) => (
-                    <li key={k}><span className="text-muted">{k}</span>：{String(v)}</li>
+                    <li key={k}><span className="text-muted">{RULE_LABEL[k] ?? k}</span>：{formatRuleValue(v)}</li>
                   ))}
                 </ul>
               </Panel>
@@ -401,18 +495,22 @@ export function EtfSignals() {
                 <div className="text-[11px] font-medium text-foreground">门槛常量（后端下发，页面不另设）</div>
                 <ul className="mt-1 space-y-1 font-mono text-[10px] tabular-nums text-secondary">
                   {Object.entries(snap.gates).map(([k, v]) => (
-                    <li key={k}><span className="text-muted">{k}</span> = {Array.isArray(v) ? v.join(', ') : String(v)}</li>
+                    <li key={k}><span className="text-muted">{GATE_LABEL[k] ?? k}</span> = {formatGateValue(k, v)}</li>
                   ))}
                 </ul>
               </Panel>
               <Panel className="p-3">
                 <div className="text-[11px] font-medium text-foreground">数据与维护</div>
                 <ul className="mt-1 space-y-1 text-[11px] text-secondary">
-                  <li>历史基线：2013-01 起，截止窗口前一日（当前 {snap.baseline.cutoff ?? '—'}）；完整轮次 {(snap.baseline.complete_cycles ?? []).join('/')}；受测格 {snap.baseline.tested_cells}。</li>
+                  <li>历史基线：{snap.baseline.start ?? '—'} 起；对齐状态：{baselineStatusLabel}（当前 cutoff {snap.baseline.cutoff ?? '—'}）；完整轮次 {(snap.baseline.complete_cycles ?? []).join('/') || '—'}（不含进行中轮）；受测格 {snap.baseline.tested_cells ?? '—'}{snap.baseline.generated_at ? `；生成于 ${snap.baseline.generated_at}` : ''}。</li>
+                  <li>收益口径：{snap.baseline.note ?? '—'}</li>
+                  <li>成本：往返 {costLabel}；页面均超额为毛超额，未扣交易成本，请自行扣除。</li>
+                  <li>基线成交额代理：{snap.baseline.liquidity_proxy ?? '—'}</li>
+                  <li>数据质量：拆分复权表覆盖 {snap.data_quality.adj_covered} 只 · 池内不在拆分复权表 {snap.data_quality.non_adj_in_pool} 只 · 历史&lt;{minHistoryDays}日 {snap.data_quality.insufficient_history_in_pool} 只 · 非复权成员 &gt;{nonAdjPct}% 跳变 {snap.data_quality.non_adj_extreme_ret ?? 0} 次</li>
                   <li>重建基线：<code className="font-mono text-[10px]">backend/.venv/Scripts/python.exe analysis/_etf_k3_baseline.py</code></li>
-                  <li>重建快照：页面右上「重建快照」（POST /api/etf-signals/refresh）或 <code className="font-mono text-[10px]">python -m app.services.etf_signal_snapshot</code></li>
-                  <li>数据质量：复权表覆盖 {snap.data_quality.adj_covered} 只 · 池内不在复权表 {snap.data_quality.non_adj_in_pool} 只 · {'历史<21日 ' + snap.data_quality.insufficient_history_in_pool + ' 只'}</li>
+                  <li>重建快照：页面右上「重建快照」（POST /api/etf-signals/refresh）或 <code className="font-mono text-[10px]">python -m app.services.etf_signal_snapshot</code>；重建快照只重算近端窗口，不重建基线/复权层。</li>
                   <li>快照耗时 {fmtNum(snap.meta.elapsed_s, 2)}s{snap.meta.built_at ? ` · 构建于 ${snap.meta.built_at}` : ''}</li>
+                  <li>研究观察工具，不构成投资建议。</li>
                 </ul>
               </Panel>
             </div>

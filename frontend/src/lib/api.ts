@@ -5077,6 +5077,14 @@ export interface EtfSignalsSnapshot {
     complete_cycles?: number[] | null
     tested_cells?: number | null
     aligned: boolean
+    status?: 'aligned' | 'overlap' | 'gap' | 'missing'
+    cost_rt?: number | null
+    liquidity_proxy?: string | null
+    note?: string | null
+    generated_at?: string | null
+    history_days?: number | null
+    themes?: number | null
+    kept_equity_in_adj?: number | null
   }
   gates: Record<string, number | number[]>
   rules: Record<string, string | number | number[] | Record<string, string>>

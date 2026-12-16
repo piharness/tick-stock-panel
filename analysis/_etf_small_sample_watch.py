@@ -84,14 +84,17 @@ def write_doc(out: dict) -> None:
              f"纳入红利/银行/黄金股，剔除债/货币/商品/跨境）")
     lc = out["lifecycle"]
     bl = out["baseline"]
+    status_cn = {"aligned": "已对齐窗口前一日", "overlap": "⚠ 与窗口重叠",
+                 "gap": "⚠ 与窗口之间有缺口", "missing": "⚠ 基线缺失"}.get(
+                     bl.get("status") or ("aligned" if bl.get("aligned") else "overlap"), "⚠ 未对齐")
     L.append(f"**当前生命周期**：上证 #{lc['cycle']} {lc['state']}　**历史基线**：{bl.get('cutoff')} 截止"
-             f"（{'已对齐窗口前' if bl.get('aligned') else '⚠ 与窗口重叠/缺失'}，2013-01 起 "
+             f"（{status_cn}，{bl.get('start') or '2013-01-01'} 起 "
              f"完整轮次 {'/'.join(map(str, bl.get('complete_cycles') or []))}，"
              f"受测格 {bl.get('tested_cells')}）")
     L.append("")
     L.append("> **页面**：本报告已接入 TSP `/etf-signals`（`GET /api/etf-signals`，同一份快照）。"
              "**v3 口径**：池/信号对象/执行载体/基准（point-in-time 当日 >1亿；主题合成 K 线；"
-             "20 日均额最大成员执行；同类别留一法基准）。**历史基线与证据分层**：")
+             "最新日 >1亿成员中 20 日均额最大者执行；同类别留一法基准）。**历史基线与证据分层**：")
     L.append("> - **可执行信号** = 近 3 月双门槛（n∈[3,30]、事件日≥2、mean>0、前/后半段均有事件且 half2>0）"
              "**且**历史基线确认——全样本路径：基线 mean>0、t≥2.0、median>0、n≥200、事件日≥50、完整轮次正≥60%；"
              "或当前状态路径：基线当前态 mean>0、t≥2.0、状态事件日≥60（当前态见页头）。")
@@ -99,7 +102,7 @@ def write_doc(out: dict) -> None:
              "**回避候选** = 近 3 月为负（后半段≤0）且历史显著负（t≤−2），或近期强负（n≥8、日≥3、t≤−1.5）。")
     L.append(f"> - 多重检验：{out['baseline'].get('tested_cells')} 个受测格（151 形态 × 2 类别 × 4 持有期），"
              "t≥2.0 为启发式加严，未做正式 FDR。基线由 `analysis/_etf_k3_baseline.py` 构建"
-             "（2013 起、截止窗口前一日、成交额用 volume×close 代理）。")
+             f"（{out['baseline'].get('start') or '2013-01-01'} 起、截止窗口前一日、成交额用 volume×close 代理）。")
     L.append("> - 这是研究观察工具，不是投资建议；未扣成本（15bp 往返请自减 0.15pp）。")
     L.append("")
 
@@ -136,7 +139,7 @@ def write_doc(out: dict) -> None:
         if x["insufficient_history"]:
             notes.append("历史不足21日")
         if not x["in_adj"]:
-            notes.append("不在复权表")
+            notes.append("不在拆分复权表")
         if x["bars"] < 20:
             notes.append(f"仅{x['bars']}根")
         L.append(
@@ -154,11 +157,16 @@ def write_doc(out: dict) -> None:
              "日≥50/轮次正≥60%，或当前态路径 t≥2.0/状态日≥60）同时成立；"
              "候选观察是只有近 3 月证据的格子——按「未被充分证明的小样本可能才是 alpha 来源」的思路保留并跟踪，"
              "但不构成买点；回避候选用于风险规避。")
-    L.append("- **历史基线**：2013-01 起 3323 个交易日 × 1258 只（复权表内）股票型 ETF、401 个主题；"
+    L.append("- **历史基线**：2013-01 起 " + str(out["baseline"].get("history_days") or "—") +
+             " 个交易日 × " + str(out["baseline"].get("kept_equity_in_adj") or "—") +
+             " 只（拆分复权表内）股票型 ETF、"
+             + str(out["baseline"].get("themes") or "—") + " 个主题；"
              "事件=主题-日，基准同日同类别留一法；成交额用 `volume×close` 代理（与真实成交额 31.4 万样本"
-             "中位比 1.0002）；完整轮次 #17–#20（#16 尾部计入全样本不计入轮次正统计）。"
-             "早期（2013-2018）>1亿 ETF 少，基线天然以 #19–#20 为主。基线为慢变量，窗口前进后重跑"
-             " `analysis/_etf_k3_baseline.py`（产出 `backend/app/services/etf_k3_baseline.json`）。")
+             "中位比 1.0002）；完整轮次 "
+             + "/".join(map(str, out["baseline"].get("complete_cycles") or []))
+             + "（当前进行中轮/早期尾部只进全样本与 cycles，不计入轮次正分母）。"
+             "基线为慢变量，窗口前进后重跑 `analysis/_etf_k3_baseline.py`"
+             "（产出 `backend/app/services/etf_k3_baseline.json`）。")
     L.append("- **成熟度**：H=3/5/10/20 的统计分别只到各自 `t+H` 已走完的信号日（表内`已成熟至`列）；"
              "H20 实际覆盖约 09-10 ~ 11-16。")
     L.append("- **统计口径**：近 3 月统计与基线均为主题事件的横截面池化（不是单主题自身历史）；"
@@ -167,9 +175,9 @@ def write_doc(out: dict) -> None:
              "如需更新买点，等最新收盘数据入库后重跑本脚本或刷新 `/etf-signals` 页面。")
     dq = out["data_quality"]
     L.append(
-        f"- **复权/数据**：优先 `data/etf_lifecycle/daily_adj.parquet` 前复权 OHLC；不在该表的新 ETF 用"
+        f"- **复权/数据**：优先 `data/etf_lifecycle/daily_adj.parquet` **拆分前复权 OHLC（不含分红）**；不在该表的新 ETF 用"
         f" `kline_etf_enriched` 原始 OHLC（本窗口非复权成员 >25% 跳变 {dq.get('non_adj_extreme_ret', 0)} 次；"
-        f"其中 {dq['non_adj_in_pool']} 只仍在最新 >1 亿池，表内标「不在复权表」）；黄金股 ETF 已按股票型纳入。"
+        f"其中 {dq['non_adj_in_pool']} 只仍在最新 >1 亿池，表内标「不在拆分复权表」）；黄金股 ETF 已按股票型纳入。"
     )
     L.append("- **维护**（无定时任务）：")
     L.append("```bash")
