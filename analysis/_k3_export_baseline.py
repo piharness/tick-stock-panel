@@ -96,6 +96,23 @@ def main() -> None:
         state_chip_map.setdefault((r.code, int(r.board), int(r.horizon)), {}) \
             .setdefault(r.state, {})[r.chip] = [_r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
 
+    # 3 根成交额比例（vol 层用 state 列存量能形态 up/down/peak/trough/flat）
+    vol_map: dict[tuple[str, int, int], dict] = {}
+    for r in df.filter(pl.col("level") == "vol").to_pandas().itertuples():
+        vol_map.setdefault((r.code, int(r.board), int(r.horizon)), {})[r.state] = [
+            _r(r.mean_exc), int(r.n_days), int(r.n), _r(r.t_day, 2)]
+    vol_cyc = df.filter((pl.col("level") == "vol_cycle")
+                        & pl.col("cycle").is_in(complete_cycles)).to_pandas()
+    vol_cyc_agg = (vol_cyc.assign(pos=vol_cyc["mean_exc"] > 0)
+                   .groupby(["code", "board", "horizon", "state"])
+                   .agg(pos=("pos", "sum"), n=("pos", "size")).reset_index())
+    vol_cyc_map = {(r.code, int(r.board), int(r.horizon), r.state): (int(r.pos), int(r.n))
+                   for r in vol_cyc_agg.itertuples()}
+    for key, classes in vol_map.items():
+        for vc, arr in classes.items():
+            pos_c, n_c = vol_cyc_map.get((*key, vc), (0, 0))
+            arr.extend([pos_c, n_c])
+
     for r in board_rows.itertuples():
         code, b, h = r.code, int(r.board), int(r.horizon)
         if b not in (0, 1, 2, 3) or h not in HORIZONS:
@@ -108,12 +125,13 @@ def main() -> None:
             "states": state_map.get((code, b, h), {}),
             "chips": chip_map.get((code, b, h), {}),
             "state_chips": state_chip_map.get((code, b, h), {}),
+            "vols": vol_map.get((code, b, h), {}),
         }
         boards = patterns[code]["boards"]
         boards.setdefault(str(b), {"horizons": {}})["horizons"][str(h)] = rec
 
     out = {
-        "version": 4,
+        "version": 5,
         "as_of": meta.get("as_of"),
         "cutoff": meta.get("as_of"),
         "start": meta.get("start"),
@@ -121,9 +139,11 @@ def main() -> None:
         "complete_cycles": complete_cycles,
         "partial_cycles": [int(s["no"]) for s in (meta.get("cycles") or []) if s.get("partial")],
         "chip_bands": meta.get("chip_bands") or [],
+        "vol_classes": meta.get("vol_classes") or [],
         "note": ("去重叠历史基线：截至 as_of（近 3 月窗口前一日）；states 为 [mean 超额, n_days 事件日, n 事件数, t_day]；"
                  "chips 为 [mean 超额, n_days, n, t_day, 正轮次数, 轮次数]（成交额 3 年分位档，2005 起不足 3 年窗口的日子不参与）；"
-                 "state_chips 为 state × chip 的 [mean, n_days, n, t_day]"),
+                 "state_chips 为 state × chip 的 [mean, n_days, n, t_day]；"
+                 "vols 为 3 根成交额比例关系（up/down/peak/trough/flat）的 [mean, n_days, n, t_day, 正轮次数, 轮次数]"),
         "patterns": patterns,
     }
     out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

@@ -63,6 +63,7 @@
 - 两份手工种的长历史底座：`data/index_history/{sym}.parquet`、`data/etf_lifecycle/daily.parquet`。尾部补齐唯一实现 `app/services/long_history_sync.py`（只 append `date > max`，**volume 手→股 ×100**）；别手工 seed、别重跑 scratch、别拿 13 个月管道数据当长历史。
 - 筹码层（2026-12-16）：`app/services/lifecycle_chips.py` + `GET /api/lifecycle/chips` + `pages/lifecycle/chipViews.tsx`；2005 起全市场 enriched 算参与度/出清/券商先行，不冻进 board。实测顶部高参与度稳（6 顶 5 个分位≥80%），底部缩量只部分成立（6 底 4 个<40%），缩量半衰期与下跌时长 ρ≈−0.09（n=6），地量事件后 250 日胜率 36%。不要把它写成「底部=地量」或可执行信号；详见 `docs/lifecycle-chips-20261216.md`。
 - K3 形态 × 筹码档（2026-12-16）：`_k3_lifecycle_batch.py` 新增 `chip / chip_cycle / state_chip` 层，基线 v4（`chips=[mean,days,n,t,pos_cycles,n_cycles]`、`state_chips[state][band]`），快照 schema v7 透传 + `chip` 载荷（复用 lifecycle_chips.build）；页面新增「筹码阶段」tab，**不进入 `_classify`**。轮次编号在 12-15 审计后统一 1996 数据域：#5 残段、#6–#12 完整（基线导出按 meta cycles 动态取，不能写死 14–20）。「买点与风控」已改股票标的中心：快照 `latest_signals[].symbols` 全量 + `latest_quotes`（raw_close/change_pct/amount_yi/turnover_rate），同一股票合并多组合并标多空并存；点击标的弹 `StockPreviewDialog`，**禁止跳转趋势 tab**。详见 `docs/kline3-combo-chips-20261216.md`。
+- K3 量能形态（2026-12-16）：`k3_patterns.volume_class` 按 3 根成交额比例分五档（up/down/peak/trough/flat，相邻 ±10%）；回测新增 `vol`/`vol_cycle` 层，基线 v5 加 `vols`，快照 schema v8 加 `vols`/`volume_classes`/`latest_quotes[].volume_class`。LOCO 显示档序跨轮有增量（ρ≈0.16、最优档 OOS +0.22pp）但**方向随形态变**（红三兵放量递增更差；早晨之星无跳空/多头炮 H20「先放后缩」7/7 轮正）。只作条件统计展示，不进 `_classify`；详见 `docs/kline3-combo-volume-20261216.md`。
 
 ## 龙虎榜 / 涨停池
 - `pull_latest` **必须显式传目标日**（fuyao 省略 date 会滞后一交易日）；显式失败（1002/1003）才回退。

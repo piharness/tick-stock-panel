@@ -5050,6 +5050,8 @@ export interface K3Baseline {
   chip_n_cycles?: number
   /** 当前价格状态 × 当前筹码档的 [均值, 事件日, 事件数, t] */
   state_chip?: [number | null, number, number, number | null] | null
+  /** 3 根成交额比例关系（up/down/peak/trough/flat）的 [均值, 事件日, 事件数, t, 正轮次, 轮次数] */
+  vols?: Record<string, K3ChipStat>
   history_small: boolean
 }
 
@@ -5102,6 +5104,8 @@ export interface K3LatestQuote {
   change_pct: number | null
   amount_yi: number | null
   turnover_rate: number | null
+  /** 最新交易日 3 根成交额比例关系：up/down/peak/trough/flat */
+  volume_class?: string | null
 }
 
 export interface K3Snapshot {
@@ -5124,6 +5128,9 @@ export interface K3Snapshot {
   chip?: LifecycleChipsPayload | null
   chip_band?: string | null
   chip_bands?: Array<{ key: string; label: string; lo: number; hi: number }>
+  /** 3 根成交额比例关系分类（量能形态）及定义，阈值 ±volume_step */
+  volume_classes?: Array<{ key: string; label: string; definition: string }>
+  volume_step?: number
   complete_cycles?: number[]
   partial_cycles?: number[]
   cost_rt: number

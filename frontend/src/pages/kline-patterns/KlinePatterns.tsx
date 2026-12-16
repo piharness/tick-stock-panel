@@ -48,6 +48,7 @@ import {
   reasonLabel,
   sortRows,
   toneOf,
+  volumeLabel,
   type K3FamilyFilter,
   type K3Row,
   type K3Scope,
@@ -204,6 +205,35 @@ function DetailPanel({
                 {fmtExc(b.state_chip[0])} · 事件日 {b.state_chip[1]} · n {b.state_chip[2]} · t {fmtNum(b.state_chip[3])}
               </div>
             )}
+          </div>
+        )
+      })()}
+      {b && b.vols && Object.keys(b.vols).length > 0 && (() => {
+        const classes = (snapshot.volume_classes && snapshot.volume_classes.length > 0)
+          ? snapshot.volume_classes
+          : Object.keys(b.vols).map(k => ({ key: k, label: volumeLabel(k), definition: '' }))
+        return (
+          <div className="mt-2 border-t border-border/60 pt-2">
+            <div className="flex items-center justify-between text-[10px] leading-4 text-muted">
+              <span>量能形态条件均值 · 历史全样本 · 3 根成交额比例</span>
+              <span>不进入分层</span>
+            </div>
+            <div className="mt-1 grid grid-cols-5 gap-1">
+              {classes.filter(c => b.vols?.[c.key]).map(c => {
+                const st = b.vols![c.key]
+                return (
+                  <div
+                    key={c.key}
+                    className="rounded-chip border border-border/60 px-1 py-0.5 text-center"
+                    title={`${c.label}：${c.definition} · ${st[2]} 次 / ${st[1]} 事件日 · 轮次正 ${st[4]}/${st[5]}`}
+                  >
+                    <div className="text-[10px] leading-4 text-muted">{c.label}</div>
+                    <div className={cn('font-mono text-[11px] tabular-nums', toneOf(st[0]))}>{fmtExc(st[0])}</div>
+                    <div className="font-mono text-[10px] leading-4 tabular-nums text-muted">{st[2]}次 · t{fmtNum(st[3])}</div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
         )
       })()}
@@ -715,7 +745,7 @@ export function KlinePatterns() {
                 <ul className="space-y-0.5">
                   <li>入场：t 收盘出信号 → t+1 开盘；出场：t+H 收盘；T+1 与开盘涨停买不到剔除；出场日无价记未知。</li>
                   <li>基准：同板块、同日、同规则可交易池等权买入持有（留一法）；毛超额扣 {costBp(snapshot.cost_rt)} 往返成本在数值上减 {costPp(snapshot.cost_rt)}。</li>
-                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次 {cycleSpan}（年轻板块覆盖更少），全样本均值另含 {partialText} 残段（只覆盖采样起点尾部）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}；筹码档 = 全市场 20 日均成交额的 3 年分位档，与 /lifecycle 同一口径，只作分辨率展示、不进入买点/回避分层。</li>
+                  <li>历史基线：2005-01 ~ {snapshot.baseline_as_of ?? '—'}（去重叠：截至近 3 月窗口前一日，窗口 {snapshot.window.start} 起不再计入历史），毛超额；完整轮次 {cycleSpan}（年轻板块覆盖更少），全样本均值另含 {partialText} 残段（只覆盖采样起点尾部）。{snapshot.baseline_aligned === false ? '当前基线未对齐（重叠或缺失），分层已拒绝使用，需按文档重建。' : ''} 当前状态取上证五态机 #{lifecycle.cycle ?? '—'} {lifecycle.state_cn}；筹码档 = 全市场 20 日均成交额的 3 年分位档，与 /lifecycle 同一口径；量能形态 = 三根成交额逐根比例（相邻放/缩阈值 ±{((snapshot.volume_step ?? 0.1) * 100).toFixed(0)}%：放量递增 / 缩量递减 / 先放后缩 / 先缩后放 / 平量）——两者都只作分辨率展示、不进入买点/回避分层。</li>
                   <li>维护：右上角「重建快照」强制重算近 3 个月（约 1 秒）；平时按数据日自动失效重算，无定时任务。历史基线由 <code className="font-mono text-[10px]">analysis/_k3_lifecycle_batch.py</code>（K3_EXCLUDE_WINDOW_DAYS=63 截到窗口前一日）→ <code className="font-mono text-[10px]">analysis/_k3_export_baseline.py</code> 手动重建。</li>
                   <li>快照生成于 {snapshot.meta.built_at ?? '—'} · 窗口 {snapshot.window.start} → {snapshot.window.end} · 已成熟 H{horizon} 至 {matured ?? '—'}。</li>
                 </ul>

@@ -29,9 +29,14 @@ from app.services import lifecycle_chips as chips
 from app.services import market_lifecycle as ml
 from app.services.k3_patterns import (
     CLASSIC_OVERLAPS,
+    VOLUME_CLASSES,
+    VOLUME_CN,
+    VOLUME_DEFS,
+    VOLUME_STEP,
     build_features,
     iter_patterns,
     pattern_definition,
+    volume_class,
 )
 
 BOARD_NAMES = ("主板", "创业板", "科创板", "北交所")
@@ -48,7 +53,7 @@ AMT_PCTL = 0.20
 OPEN_LIMIT_TOL = 0.003
 SNAPSHOT_NAME = "k3_patterns_snapshot.json"
 BASELINE_PATH = Path(__file__).resolve().with_name("k3_baseline.json")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 STAMP_TTL_S = 20.0
 
 # 用途分层门槛（唯一来源：_classify；页面与 docs 只做展示，不另设规则）
@@ -367,6 +372,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
     lc[r_i, s_i] = lc_v.astype(np.float32)
     rawc[r_i, s_i] = df["raw_close"].cast(pl.Float32).to_numpy()
     turn[r_i, s_i] = df["turnover_rate"].cast(pl.Float32).to_numpy()
+    # 3 根成交额比例关系（与全量回测同一实现，按 t 日对齐）
+    vol_t = volume_class(amt)
 
     # 上市日期（与全量研究一致：全交易日历 + instruments.listing_date）
     ins = pl.read_parquet(root / "instruments" / "instruments.parquet",
@@ -600,6 +607,8 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
                         "chip_pos_cycles": int(band_stats[4]) if band_stats and len(band_stats) > 4 else 0,
                         "chip_n_cycles": int(band_stats[5]) if band_stats and len(band_stats) > 5 else 0,
                         "state_chip": sc if sc else None,
+                        "vols": {k: v for k, v in (bp.get("vols") or {}).items()
+                                 if k in VOLUME_CLASSES},
                         "history_small": int(bp["n"]) < 500,
                     }
                 else:
@@ -630,6 +639,7 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
             "change_pct": _r(ret[T - 1, j], 6),
             "amount_yi": _r(float(amt[T - 1, j]) / 1e8, 2) if np.isfinite(amt[T - 1, j]) else None,
             "turnover_rate": _r(turn[T - 1, j], 4),
+            "volume_class": VOLUME_CLASSES[int(vol_t[T - 1, j])] if vol_t[T - 1, j] >= 0 else None,
         }
 
     return {
@@ -663,6 +673,11 @@ def build_snapshot(data_dir: str | Path, window_days: int = WINDOW_DAYS) -> dict
             {"key": k, "label": lb, "lo": lo, "hi": hi}
             for k, lb, lo, hi in chips.PARTICIPATION_BANDS
         ],
+        "volume_classes": [
+            {"key": k, "label": VOLUME_CN[k], "definition": VOLUME_DEFS[k]}
+            for k in VOLUME_CLASSES
+        ],
+        "volume_step": VOLUME_STEP,
         "classic_overlaps": list(CLASSIC_OVERLAPS),
         "patterns": patterns_out,
         "latest_signals": latest_signals,

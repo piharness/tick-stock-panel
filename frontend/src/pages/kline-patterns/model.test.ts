@@ -19,6 +19,7 @@ import {
   sortRowsByChip,
   stockRows,
   toneOf,
+  volumeLabel,
   type K3Row,
 } from './model'
 
@@ -148,7 +149,7 @@ describe('kline-patterns model', () => {
         p_watch: { '0': { count: 1, examples: [{ symbol: '000003.SZ', name: '丙' }] } },
       },
       latest_quotes: {
-        '000001.SZ': { name: '甲', board: 0, close: 10.5, change_pct: 0.02, amount_yi: 12.3, turnover_rate: 3.2 },
+        '000001.SZ': { name: '甲', board: 0, close: 10.5, change_pct: 0.02, amount_yi: 12.3, turnover_rate: 3.2, volume_class: 'peak' },
       },
     } as unknown as K3Snapshot
     const rows = stockRows(snap, 0, 5)
@@ -159,12 +160,14 @@ describe('kline-patterns model', () => {
     expect(a.name).toBe('甲')
     expect(a.close).toBe(10.5)
     expect(a.amountYi).toBe(12.3)
+    expect(a.volClass).toBe('peak')
     expect(a.buy.map(p => p.code)).toEqual(['p_buy'])
     expect(a.avoid.map(p => p.code)).toEqual(['p_avoid'])
     expect(hasStockConflict(a)).toBe(true)
     const b = rows.find(r => r.symbol === '000002.SZ')!
     expect(b.name).toBe('乙')          // 无行情快照时回退 examples 名称
     expect(b.close).toBeNull()          // 缺失不补 0
+    expect(b.volClass).toBeNull()
     expect(b.buy.map(p => p.code)).toEqual(['p_buy'])
     expect(hasStockConflict(b)).toBe(false)
     // 无 symbols 的旧快照走 examples
@@ -190,5 +193,9 @@ describe('kline-patterns model', () => {
     expect(fmtAmountYi(null)).toBe('—')
     expect(fmtTurnover(3.2)).toBe('3.20%')
     expect(fmtTurnover(undefined)).toBe('—')
+    expect(volumeLabel('up')).toBe('放量递增')
+    expect(volumeLabel('peak')).toBe('先放后缩')
+    expect(volumeLabel(null)).toBe('—')
+    expect(volumeLabel('unknown')).toBe('unknown')
   })
 })

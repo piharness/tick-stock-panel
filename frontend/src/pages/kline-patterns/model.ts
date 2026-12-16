@@ -215,6 +215,15 @@ export function chipBandLabel(key: string | null | undefined): string {
   return CHIP_BAND_LABEL[key] ?? key
 }
 
+export const VOLUME_LABEL: Record<string, string> = {
+  up: '放量递增', down: '缩量递减', peak: '先放后缩', trough: '先缩后放', flat: '平量/温和',
+}
+
+export function volumeLabel(key: string | null | undefined): string {
+  if (!key) return '—'
+  return VOLUME_LABEL[key] ?? key
+}
+
 /** 当前筹码档（成交额 3 年分位档）下的条件统计；没有基线或该档无数据返回 null，不补 0。 */
 export function chipStatOf(row: K3Row): K3ChipStat | null {
   const b = row.cell.baseline
@@ -261,6 +270,8 @@ export interface K3StockRow {
   changePct: number | null
   amountYi: number | null
   turnoverRate: number | null
+  /** 最新交易日 3 根成交额比例关系（up/down/peak/trough/flat） */
+  volClass: string | null
   buy: K3StockPattern[]
   turn: K3StockPattern[]
   avoid: K3StockPattern[]
@@ -296,6 +307,7 @@ export function stockRows(snapshot: K3Snapshot, board: number, horizon: number):
           changePct: q?.change_pct ?? null,
           amountYi: q?.amount_yi ?? null,
           turnoverRate: q?.turnover_rate ?? null,
+          volClass: q?.volume_class ?? null,
           buy: [], turn: [], avoid: [],
         }
         map.set(symbol, row)

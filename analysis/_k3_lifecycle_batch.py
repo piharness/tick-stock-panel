@@ -37,7 +37,7 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _k3_patterns import build_features, iter_patterns
+from _k3_patterns import build_features, iter_patterns, volume_class
 from app.services import lifecycle_chips as chip_src
 from app.services.market_lifecycle import DEFAULT_THRESHOLD, Lifecycle
 
@@ -52,6 +52,8 @@ CN_STATE = {"uptrend": "上行", "top_forming": "顶部形成", "downtrend": "�
             "bottom_forming": "底部形成", "range": "区间"}
 # 筹码参与度档（与 /lifecycle 筹码层同一口径）：成交额 20 日均的 750 日滚动分位
 CHIP_BANDS = [k for k, _, _, _ in chip_src.PARTICIPATION_BANDS]
+# 3 根 K 线成交量比例关系（k3_patterns.volume_class 同一实现）
+VOL_CLASSES = ["up", "down", "peak", "trough", "flat"]
 
 
 def chip_clock(dates: list[str]) -> np.ndarray:
@@ -253,8 +255,10 @@ def main() -> None:
     cell_ok_t = (state_t >= 0) & (cyc_t >= 0)
     chip_t = chip_clock(dates)
     NCH = len(CHIP_BANDS)
+    vol_t = volume_class(amt)
+    NV = len(VOL_CLASSES)
     print(f"轮次 {[s['no'] for s in spans]}，状态 {active_states}，有归属日 {int(cell_ok_t.sum())}/{T}，"
-          f"筹码档覆盖 {int((chip_t >= 0).sum())}/{T}")
+          f"筹码档覆盖 {int((chip_t >= 0).sum())}/{T}，量能形态覆盖 {int((vol_t >= 0).sum())}/{T}")
     eligible &= cell_ok_t[:, None]
     pool_sizes = {}
     for b in range(4):
@@ -429,6 +433,25 @@ def main() -> None:
                     ch = rem % NCH
                     rows.append((family, code, cn, h, "state_chip", b, None, state_names[st],
                                  CHIP_BANDS[ch], n, nd, nst, mean, med, tstat))
+            # 3 根 K 线成交量比例关系分层（vol: board × 量能形态；vol_cycle: board × cycle × 量能形态）
+            v_ev = vol_t[tt, ss].astype(np.int64)
+            okv = v_ev >= 0
+            if okv.any():
+                tb, sb, cb = tt[okv], ss[okv], v_ev[okv]
+                xb, xcy = b_ev[okv], cy_ev[okv]
+                gid = xb * NV + cb
+                for g, n, nd, nst, mean, med, tstat in agg_level(gid, 4 * NV, tb, sb, exc[okv], T, S):
+                    rows.append((family, code, cn, h, "vol", g // NV, None,
+                                 VOL_CLASSES[g % NV], "", n, nd, nst, mean, med, tstat))
+                gid = (xb * NC + xcy) * NV + cb
+                for g, n, nd, nst, mean, med, tstat in agg_level(
+                        gid, 4 * NC * NV, tb, sb, exc[okv], T, S):
+                    b = g // (NC * NV)
+                    rem = g % (NC * NV)
+                    cy = rem // NV
+                    vc = rem % NV
+                    rows.append((family, code, cn, h, "vol_cycle", b, cycle_nos[cy],
+                                 VOL_CLASSES[vc], "", n, nd, nst, mean, med, tstat))
         del mask
         if n_patterns % 15 == 0:
             print(f"  已处理 {n_patterns} 个组合，事件 {len(rows):,} 行，{time.time()-t0:.0f}s", flush=True)
@@ -450,6 +473,7 @@ def main() -> None:
         "board_counts": {BOARD_NAMES[b]: int((bid == b).sum()) for b in range(4)},
         "pool_sizes": pool_sizes,
         "cycles": spans, "states": active_states, "chip_bands": CHIP_BANDS,
+        "vol_classes": VOL_CLASSES,
         "n_patterns": n_patterns, "n_rows": len(rows),
         "elapsed_s": round(time.time() - t0, 1),
         "placebo_20d": placebo_20d,

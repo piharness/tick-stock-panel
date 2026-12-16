@@ -20,6 +20,7 @@ import {
   stockPoolOf,
   stockRows,
   toneOf,
+  volumeLabel,
   type K3StockPool,
   type K3StockRow,
 } from './model'
@@ -95,6 +96,7 @@ function SortTh({
 
 function contextBar(row: K3StockRow, asOf: string, horizon: number) {
   const chips = [`${asOf} 收盘`, `H${horizon}`]
+  if (row.volClass) chips.push(`量能 ${volumeLabel(row.volClass)}`)
   for (const meta of USAGE_POOL) {
     const items = stockPoolOf(row, meta.key)
     if (items.length === 0) continue
@@ -119,6 +121,11 @@ export function StockTargetsView({
   const [preview, setPreview] = useState<{ symbol: string; name?: string } | null>(null)
 
   const rows = useMemo(() => stockRows(snapshot, board, horizon), [snapshot, board, horizon])
+  const volDefs = useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const v of snapshot.volume_classes ?? []) out[v.key] = v.definition
+    return out
+  }, [snapshot.volume_classes])
   const buyRows = useMemo(() => rows.filter(r => r.buy.length > 0), [rows])
   const turnRows = useMemo(() => rows.filter(r => r.turn.length > 0), [rows])
   const avoidRows = useMemo(() => rows.filter(r => r.avoid.length > 0), [rows])
@@ -134,7 +141,7 @@ export function StockTargetsView({
     const matched = q
       ? poolRows.filter(r => {
           const pats = [...r.buy, ...r.turn, ...r.avoid].map(p => `${p.cn} ${p.code}`).join(' ')
-          return `${r.symbol} ${r.name} ${pats}`.toLowerCase().includes(q)
+          return `${r.symbol} ${r.name} ${pats} ${volumeLabel(r.volClass)}`.toLowerCase().includes(q)
         })
       : poolRows
     const countOf = (r: K3StockRow) => pool === 'all'
@@ -231,11 +238,12 @@ export function StockTargetsView({
           <p className="p-4 text-[11px] leading-5 text-muted">{emptyText}</p>
         ) : (
           <div className="max-h-[560px] overflow-auto">
-            <table className="w-full min-w-[940px] border-collapse text-[11px]">
+            <table className="w-full min-w-[1020px] border-collapse text-[11px]">
               <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur">
                 <tr className="text-[10px] tracking-[0.06em] text-muted">
                   <th className="px-2 py-2 text-left font-medium">股票标的</th>
                   <th className="px-2 py-2 text-left font-medium">信号组合（买点 / 转折 / 回避）</th>
+                  <th className="px-2 py-2 text-left font-medium">量能形态</th>
                   <th className="px-2 py-2 text-right font-medium">收盘价</th>
                   <SortTh k="change" label="涨跌幅" sort={sort} onSort={onSort} />
                   <SortTh k="amount" label="成交额" sort={sort} onSort={onSort} />
@@ -270,6 +278,12 @@ export function StockTargetsView({
                         <div className="font-mono text-[10px] text-muted">{row.symbol}</div>
                       </td>
                       <td className="max-w-[360px] px-2 py-1.5"><SignalCell row={row} /></td>
+                      <td
+                        className="whitespace-nowrap px-2 py-1.5 text-[11px] text-secondary"
+                        title={row.volClass ? (volDefs[row.volClass] ?? volumeLabel(row.volClass)) : '缺少 3 根成交额中的任一根'}
+                      >
+                        {volumeLabel(row.volClass)}
+                      </td>
                       <td className="px-2 py-1.5 text-right font-mono tabular-nums text-secondary">
                         {row.close == null ? '—' : row.close.toFixed(2)}
                       </td>
@@ -302,6 +316,9 @@ export function StockTargetsView({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2 text-[10px] leading-4 text-muted">
           <span>同一标的可命中多个组合/多类信号，已合并为一行；「{poolHint}」筛选与搜索只影响展示，不改变分层。</span>
           <span>报价为 {snapshot.as_of} 收盘：市价用 raw_close 展示，涨跌幅用复权 change_pct。</span>
+          <span>
+            量能形态 = 三根成交额逐根比例（相邻放/缩阈值 ±{((snapshot.volume_step ?? 0.1) * 100).toFixed(0)}%），同一股票当日所有信号共用；只展示、不改变分层。
+          </span>
         </div>
       </Panel>
 
@@ -310,6 +327,7 @@ export function StockTargetsView({
         {' '}<span className="text-foreground">转折观察</span>：历史显著负（t≤−2）但近 3 月转正且无正向背景——只作逆势异动观察，不并入正向建筑块；
         {' '}<span className="text-foreground">风险回避</span>：近 3 月为负且后半段≤0 并有历史显著负或近期强负，或历史显著负且近 3 月无正向证据。
         门槛只做证据筛选，不是收益承诺；最新交易日信号未计次日开盘涨停与成本。同一标的可能同时命中正向与回避信号，「多空并存」只提示冲突，不构成买卖建议。
+        「量能形态」是 3 根成交额的比例关系（五档），用于观察量价配合，**不进入** `_classify` 分层。
       </Callout>
 
       <StockPreviewDialog

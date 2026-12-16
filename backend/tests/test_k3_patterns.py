@@ -59,6 +59,20 @@ def _synthetic_pattern(mode: str):
     return {code for _, code, _, mask in kp.iter_patterns(feat) if mask[-1, 0]}
 
 
+def test_volume_class_synthetic():
+    # 列依次：放量递增 / 缩量递减 / 先放后缩 / 先缩后放 / 平量 / 缺失
+    amt = np.array([
+        [1, 3, 1, 3, 1, np.nan],
+        [2, 2, 2, 1, 1, 1],
+        [3, 1, 1, 3, 1, 1],
+    ], dtype=np.float32)
+    out = kp.volume_class(amt)
+    assert out[0].tolist() == [-1] * 6 and out[1].tolist() == [-1] * 6
+    assert out[2].tolist() == [0, 1, 2, 3, 4, -1]
+    assert kp.VOLUME_CLASSES == ("up", "down", "peak", "trough", "flat")
+    assert kp.VOLUME_CN["up"] == "放量递增"
+
+
 def test_classic_synthetic_triggers():
     assert "red_three_soldiers" in _synthetic_pattern("red")
     assert "three_black_crows" in _synthetic_pattern("crow")
@@ -373,6 +387,10 @@ def test_build_snapshot_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert q["name"] and q["board"] in (0, 1, 2, 3)
     assert q["close"] is not None and q["change_pct"] is not None
     assert q["amount_yi"] is not None and q["turnover_rate"] == 1.0
+    # 夹具成交额恒定 → 三根平量；量能形态定义随快照下发
+    assert q["volume_class"] == "flat"
+    assert [v["key"] for v in snap["volume_classes"]] == ["up", "down", "peak", "trough", "flat"]
+    assert snap["volume_step"] == 0.10
 
     # 重叠基线（as_of >= 窗口起点）必须被拒绝，不把近期事件当历史
     (tmp_path / "baseline.json").write_text(_base_doc(dates[-1].isoformat()), encoding="utf-8")
@@ -400,6 +418,10 @@ def test_build_snapshot_chip_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             "mid": [0.0045, 416, 4626, 1.36, 5, 7],
         },
         "state_chips": {"top_forming": {"mid": [0.0108, 192, 2694, 2.04]}},
+        "vols": {
+            "up": [-0.01, 300, 5000, -2.0, 0, 7],
+            "flat": [0.001, 500, 1000, 1.0, 4, 7],
+        },
     }
     cutoff = dates[-6].isoformat()
     (tmp_path / "baseline.json").write_text(json.dumps({
@@ -418,6 +440,8 @@ def test_build_snapshot_chip_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert base["chip_pos_cycles"] == 5 and base["chip_n_cycles"] == 7
     assert base["state_chip"] == [0.0108, 192, 2694, 2.04]
     assert base["chips"]["ice"][4] == 0 and "hot" not in base["chips"]
+    assert base["vols"]["up"] == [-0.01, 300, 5000, -2.0, 0, 7]
+    assert base["vols"]["flat"][4] == 4 and "down" not in base["vols"]
 
 
 def test_data_stamp_tracks_window_data_and_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

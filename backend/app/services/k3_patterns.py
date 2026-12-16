@@ -18,6 +18,53 @@ import numpy as np
 CAT_NAMES = ("大阳", "小阳", "十字", "小阴", "大阴")
 DIR_NAMES = ("阳", "阴")
 
+#: 3 根 K 线成交量比例关系（用成交额近似成交量；同一股票内部比较，与单位无关）。
+#: 相邻两根成交额变化超过 ±VOLUME_STEP 视为放量/缩量，否则归入「平量/温和」。
+VOLUME_CLASSES = ("up", "down", "peak", "trough", "flat")
+VOLUME_CN = {"up": "放量递增", "down": "缩量递减", "peak": "先放后缩",
+             "trough": "先缩后放", "flat": "平量/温和"}
+VOLUME_STEP = 0.10
+VOLUME_DEFS = {
+    "up": "三根成交额逐根放大（v2≥1.1×v1 且 v3≥1.1×v2）",
+    "down": "三根成交额逐根缩小（v2≤0.9×v1 且 v3≤0.9×v2）",
+    "peak": "先放后缩（v2≥1.1×v1 且 v3≤0.9×v2）",
+    "trough": "先缩后放（v2≤0.9×v1 且 v3≥1.1×v2）",
+    "flat": "其余：相邻两根成交额变化都在 ±10% 以内或方向不满足以上四类",
+}
+
+
+def volume_class(amt: np.ndarray, step: float = VOLUME_STEP) -> np.ndarray:
+    """3 根成交额的比例关系分类（与 iter_patterns 的 mask 同样按 t 日对齐）。
+
+    返回 int8 [T,S]：0 up / 1 down / 2 peak / 3 trough / 4 flat；不足 3 根或缺失/非正为 -1。
+    只用信号日 t 及之前两根的成交额，无前视；比的是同一股票三根之间的比例，不跨股票比绝对量。
+    """
+    n_t, n_s = amt.shape
+    out = np.full((n_t, n_s), -1, dtype=np.int8)
+    if n_t < 3:
+        return out
+    v1 = amt[:-2].astype(np.float32, copy=False)
+    v2 = amt[1:-1].astype(np.float32, copy=False)
+    v3 = amt[2:].astype(np.float32, copy=False)
+    ok = np.isfinite(v1) & np.isfinite(v2) & np.isfinite(v3) & (v1 > 0) & (v2 > 0) & (v3 > 0)
+    with np.errstate(invalid="ignore"):
+        up_hi = 1.0 + step
+        dn_lo = 1.0 - step
+        up = ok & (v2 >= v1 * up_hi) & (v3 >= v2 * up_hi)
+        down = ok & (v2 <= v1 * dn_lo) & (v3 <= v2 * dn_lo)
+        peak = ok & (v2 >= v1 * up_hi) & (v3 <= v2 * dn_lo)
+        trough = ok & (v2 <= v1 * dn_lo) & (v3 >= v2 * up_hi)
+    flat = ok & ~(up | down | peak | trough)
+    cls = np.full(v1.shape, 4, dtype=np.int8)
+    cls[up] = 0
+    cls[down] = 1
+    cls[peak] = 2
+    cls[trough] = 3
+    cls[~ok] = -1
+    cls[flat] = 4
+    out[2:] = cls
+    return out
+
 CLASSIC_DEFS: dict[str, str] = {
     "red_three_soldiers": "3 根阳线且各自收盘>前收；三根实体≥0.5×scale；上影≤全幅 1/3；后两根开盘在前一根实体内",
     "three_black_crows": "3 根阴线且各自收盘<前收；三根实体绝对值≥0.5×scale；下影≤全幅 1/3；后两根开盘在前一根实体内",

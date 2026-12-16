@@ -16,10 +16,13 @@ from app.services.k3_patterns import (
     CAT_NAMES,
     CLASSIC_DEFS,
     DIR_NAMES,
+    VOLUME_CLASSES,
+    VOLUME_CN,
     build_features,
     iter_patterns,
     pattern_definition,
+    volume_class,
 )
 
-__all__ = ["CAT_NAMES", "CLASSIC_DEFS", "DIR_NAMES", "build_features",
-           "iter_patterns", "pattern_definition"]
+__all__ = ["CAT_NAMES", "CLASSIC_DEFS", "DIR_NAMES", "VOLUME_CLASSES", "VOLUME_CN",
+           "build_features", "iter_patterns", "pattern_definition", "volume_class"]

@@ -99,6 +99,14 @@ function snapshot(): K3Snapshot {
       { key: 'mid', label: '中性', lo: 0.4, hi: 0.6 }, { key: 'warm', label: '活跃', lo: 0.6, hi: 0.8 },
       { key: 'hot', label: '过热', lo: 0.8, hi: 1.01 },
     ],
+    volume_classes: [
+      { key: 'up', label: '放量递增', definition: '三根成交额逐根放大' },
+      { key: 'down', label: '缩量递减', definition: '三根成交额逐根缩小' },
+      { key: 'peak', label: '先放后缩', definition: '先放后缩' },
+      { key: 'trough', label: '先缩后放', definition: '先缩后放' },
+      { key: 'flat', label: '平量/温和', definition: '其余' },
+    ],
+    volume_step: 0.1,
     complete_cycles: [6, 7, 8, 9, 10, 11, 12], partial_cycles: [5],
     cost_rt: 0.0015, baseline_as_of: '2026-09-30', baseline_cutoff: '2026-09-30', baseline_aligned: true,
     patterns: [
@@ -117,6 +125,13 @@ function snapshot(): K3Snapshot {
           chip_mean: 0.0045, chip_days: 416, chip_n: 4626, chip_t: 1.36,
           chip_pos_cycles: 5, chip_n_cycles: 7,
           state_chip: [0.0108, 192, 2694, 2.04],
+          vols: {
+            up: [-0.0104, 3261, 13987, -10.53, 0, 8],
+            down: [-0.0027, 794, 1142, -1.42, 2, 8],
+            peak: [0.0041, 162, 1200, 1.04, 4, 8],
+            trough: [0.0012, 1967, 2500, 0.45, 5, 8],
+            flat: [0.0023, 416, 4626, 1.36, 5, 7],
+          },
         },
       }),
       pattern('morning_star_gap', '早晨之星(跳空)', 'classic', {
@@ -163,10 +178,10 @@ function snapshot(): K3Snapshot {
       big_avoid: { '0': { count: 1, examples: [{ symbol: '000002.SZ', name: '主板对照' }], symbols: ['000002.SZ'] } },
     },
     latest_quotes: {
-      '000001.SZ': { name: '主板样例', board: 0, close: 12.34, change_pct: 0.032, amount_yi: 12.5, turnover_rate: 3.21 },
-      '000002.SZ': { name: '主板对照', board: 0, close: 8.8, change_pct: -0.015, amount_yi: 5.2, turnover_rate: 1.8 },
-      '000003.SZ': { name: '招商样例', board: 0, close: 20.1, change_pct: 0.01, amount_yi: 9.9, turnover_rate: 2.2 },
-      '600000.SH': { name: '浦发样例', board: 0, close: 9.9, change_pct: -0.005, amount_yi: 7.7, turnover_rate: 0.9 },
+      '000001.SZ': { name: '主板样例', board: 0, close: 12.34, change_pct: 0.032, amount_yi: 12.5, turnover_rate: 3.21, volume_class: 'flat' },
+      '000002.SZ': { name: '主板对照', board: 0, close: 8.8, change_pct: -0.015, amount_yi: 5.2, turnover_rate: 1.8, volume_class: 'up' },
+      '000003.SZ': { name: '招商样例', board: 0, close: 20.1, change_pct: 0.01, amount_yi: 9.9, turnover_rate: 2.2, volume_class: 'peak' },
+      '600000.SH': { name: '浦发样例', board: 0, close: 9.9, change_pct: -0.005, amount_yi: 7.7, turnover_rate: 0.9, volume_class: 'trough' },
     },
     meta: { window_days: 40, baseline_version: 1, elapsed_s: 1.1, built_at: '2026-11-27 16:00:00' },
   }
@@ -224,6 +239,17 @@ it('默认打开近3月小样本趋势，并展示周度详情', async () => {
   expect(host.textContent).toContain('筹码中性 +0.45%')
 })
 
+it('趋势详情面板展示量能形态条件均值（3 根成交额比例）', async () => {
+  await render()
+  const tr = Array.from(host.querySelectorAll('tr')).find(row => row.textContent?.includes('小阳-大阴-小阴'))
+  expect(tr).toBeTruthy()
+  act(() => { (tr as HTMLElement).click() })
+  expect(host.textContent).toContain('量能形态条件均值')
+  expect(host.textContent).toContain('放量递增')
+  expect(host.textContent).toContain('先放后缩')
+  expect(host.textContent).toContain('不进入分层')
+})
+
 it('切到筹码阶段：复用筹码读数 + 当前档条件均值表 + 校准证据', async () => {
   await render()
   clickText('筹码阶段')
@@ -242,6 +268,9 @@ it('切到买点与风控：股票标的中心；点击标的打开详情且不�
   expect(host.textContent).toContain('主板样例')
   expect(host.textContent).toContain('招商样例')
   expect(host.textContent).toContain('买点观察')
+  expect(host.textContent).toContain('量能形态')
+  expect(host.textContent).toContain('先放后缩')
+  expect(host.textContent).toContain('平量/温和')
   // 买点池默认展示 3 只（600000 / 000001 / 000003）；多空并存标 000001
   const rows = Array.from(host.querySelectorAll('tbody tr'))
   expect(rows.length).toBe(3)
