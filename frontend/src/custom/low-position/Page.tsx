@@ -104,6 +104,59 @@ function stateBadge(state: string | null | undefined, label?: string | null) {
   )
 }
 
+function scoreText(v: number | null | undefined, digits = 2): string {
+  return v == null ? '—' : v.toFixed(digits)
+}
+
+function ValueQualityCell({ c }: { c: LowPositionCandidate }) {
+  const v = c.value
+  if (!v) return <TableCell muted>—</TableCell>
+  return (
+    <TableCell>
+      <div className="flex flex-wrap items-center gap-1">
+        {v.core && (
+          <Badge tone="accent" variant="dot" title="行业核心：行业内市值前20% + 营收前40% + TTM盈利 + ROE不低于行业中位">
+            核心
+          </Badge>
+        )}
+        {v.good_company && (
+          <Badge tone="accent" variant="dot" title="好公司：质量分位于当日全市场前30%">
+            好公司
+          </Badge>
+        )}
+        {!v.core && !v.good_company && <span className="text-meta text-muted">—</span>}
+      </div>
+      <div className="mt-0.5 text-label text-muted">
+        质量分 <span className="font-mono tabular-nums">{scoreText(v.quality_score)}</span> · ROE{' '}
+        <span className="font-mono tabular-nums">{v.roe == null ? '—' : fmtPct(v.roe)}</span>
+      </div>
+    </TableCell>
+  )
+}
+
+function ValuePriceCell({ c }: { c: LowPositionCandidate }) {
+  const v = c.value
+  if (!v) return <TableCell muted>—</TableCell>
+  return (
+    <TableCell>
+      <div className="flex flex-wrap items-center gap-1">
+        {v.good_price ? (
+          <Badge tone="accent" variant="dot" title="好价格：估值分位于当日全市场前30%（PE_TTM>0 且盈利）">
+            好价格
+          </Badge>
+        ) : (
+          <span className="text-meta text-muted">—</span>
+        )}
+      </div>
+      <div className="mt-0.5 text-label text-muted">
+        估值分 <span className="font-mono tabular-nums">{scoreText(v.value_score)}</span> · PE{' '}
+        <span className="font-mono tabular-nums">{scoreText(v.pe_ttm, 1)}</span> · PB{' '}
+        <span className="font-mono tabular-nums">{scoreText(v.pb, 2)}</span>
+      </div>
+    </TableCell>
+  )
+}
+
 function MarketClock({ data }: { data: LowPositionData }) {
   const ss = data.market.stock_state
   const ev = ss?.event ?? null
@@ -271,6 +324,8 @@ function CandidateRow({
         </button>
       </TableCell>
       <TableCell muted>{c.industry}</TableCell>
+      <ValueQualityCell c={c} />
+      <ValuePriceCell c={c} />
       <TableCell>
         <div className="flex flex-wrap items-center gap-1.5">
           {stateBadge(c.state, c.state_label)}
@@ -486,6 +541,24 @@ function CandidatePool({
         )}
       </p>
 
+      {data.value_screen?.available && data.value_screen.counts ? (
+        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-muted">
+          <span className="text-warning">质量/估值体检（描述性，不参与默认候选/排序）</span>
+          <span>
+            全池 {data.value_screen.counts.n_candidates} 只：核心{' '}
+            <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.core}</span> ·
+            好公司 <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_company}</span> ·
+            好价格 <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_price}</span> ·
+            好公司但不好价格{' '}
+            <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_company_not_price}</span>
+          </span>
+        </p>
+      ) : (
+        <p className="text-meta text-muted">
+          质量/估值体检暂不可用（财务/行情数据缺失）；不影响上方候选与默认排序。
+        </p>
+      )}
+
       {filtered.length === 0 ? (
         <Callout tone="warn" title="当前筛选下没有候选">
           放宽回撤/成交额/行业筛选，或切到别的阶段；不要把「没有结果」当成「没有机会」。
@@ -497,6 +570,8 @@ function CandidatePool({
               <tr>
                 <TableHeaderCell>名称 / 代码</TableHeaderCell>
                 <TableHeaderCell>行业</TableHeaderCell>
+                <TableHeaderCell>质量 / 行业核心</TableHeaderCell>
+                <TableHeaderCell>好价格（估值）</TableHeaderCell>
                 <TableHeaderCell>五态分段 · 距下一状态</TableHeaderCell>
                 <TableHeaderCell align="right">状态年龄</TableHeaderCell>
                 <TableHeaderCell align="right">距250日高</TableHeaderCell>
@@ -512,6 +587,13 @@ function CandidatePool({
               ))}
             </tbody>
           </Table>
+          <Footnote>
+            体检口径：好公司 = 质量分（ROE、毛利率、经营现金流÷净利润、营收同比、低杠杆，行业内分位等权）
+            当日全市场前 30%；好价格 = 估值分（PE_TTM、PB、FCF 收益率，行业内便宜度）当日全市场前 30%；
+            核心 = 行业内市值前 20% 且营收前 40%，TTM 盈利且 ROE 不低于行业中位。财务按法定披露截止日合成
+            TTM。体检列是当前截面描述，不参与默认筛选/排序；2023-10→2026-12 与 2015-2023.09 两轮预注册
+            检验均未通过，不是买卖判定。
+          </Footnote>
           {filtered.length > shown.length && (
             <div className="flex items-center justify-center">
               <Button size="sm" variant="outline" onClick={() => setVisible(v => v + PAGE_STEP)}>

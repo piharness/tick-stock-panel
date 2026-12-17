@@ -1,6 +1,6 @@
 """低位潜伏 —— 用个股五态机找「低位 + 接近状态切换」的观察池。
 
-页面 `/low-position` 的唯一数据源。它回答三件事：
+页面 `/low-position` 的唯一数据源。它回答四件事：
 
 1. **市场五态时钟**：指数五态（生命周期页同一套 `Lifecycle`） + 全市场个股五态分布 +
    出清进度谱 + 底部事件判定（H2 20 日翻回率）。指数是权重层的投影，个股宽度才是
@@ -14,6 +14,8 @@
 3. **历史基线**：`data/low_position/baseline.json`（`scripts/low_position_baseline.py`
    生成）按分段回放 5/20/60 日收益中位、胜率、全样本对照、回撤分桶与年度稳定性。
    缺失时页面显示「未验证」，不补零。
+4. **质量/估值体检**（`low_position_value.py`）：当前截面的行业核心/好公司/好价格
+   标签与质量分、估值分、ROE、PE_TTM、PB；只作描述性列，**不参与候选/排序**。
 
 纪律：
 - 五态机口径与 `analysis/build_stock_state_history.py` 一致（复权价、θ=25%、
@@ -36,7 +38,7 @@ from typing import Any
 
 import polars as pl
 
-from app.services import lifecycle_board, market_lifecycle, stock_state
+from app.services import lifecycle_board, low_position_value, market_lifecycle, stock_state
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +364,20 @@ def _stamp(data_dir: Path) -> str:
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
     except OSError:
         parts.append("-")
+    # 质量/估值体检读财务、股本、行业与历史 ST；任一更新都要让缓存失效。
+    for rel in (
+        "financials/income/part.parquet",
+        "financials/balance_sheet/part.parquet",
+        "financials/cash_flow/part.parquet",
+        "financials/shares/part.parquet",
+        "ext_data/ext_hy_ths/part.parquet",
+        "_st_hist/st_days.parquet",
+    ):
+        try:
+            st = (data_dir / rel).stat()
+            parts.append(f"{st.st_mtime_ns}|{st.st_size}")
+        except OSError:
+            parts.append("-")
     return "|".join(parts)
 
 
@@ -416,6 +432,11 @@ def _empty_payload(reason: str, as_of: str | None = None) -> dict:
         "industries": [],
         "baseline": None,
         "conditional": None,
+        "value_screen": {
+            "available": False, "as_of": as_of, "quality_cut": None, "value_cut": None,
+            "counts": None, "definitions": low_position_value.DEFINITIONS,
+            "caveat": "当前无候选，体检列不可用；不参与默认候选与排序。",
+        },
         "caveats": [reason],
     }
 
@@ -442,6 +463,7 @@ def _build(data_dir: Path) -> dict:
         if c not in prog.columns:
             prog = prog.with_columns(pl.lit(None).alias(c))
     n_progress_all = int(prog.height)
+    prog_all = prog
     prog = prog.with_columns(pl.col("symbol").cast(pl.Utf8).str.to_uppercase().alias("symbol"))
     prog = prog.filter(pl.col("state").is_in(["downtrend", "bottom_forming"]))
     st_mask = [_is_st(v) for v in prog["name"].to_list()]
@@ -573,6 +595,24 @@ def _build(data_dir: Path) -> dict:
         c["symbol"],
     ))
 
+    try:
+        value_fields, value_screen = low_position_value.candidate_values(
+            data_dir, prog_all, [c["symbol"] for c in candidates]
+        )
+    except Exception:
+        logger.warning("low_position: 质量/估值体检失败，候选字段留空", exc_info=True)
+        value_fields, value_screen = {}, {
+            "available": False, "as_of": as_of, "quality_cut": None, "value_cut": None,
+            "counts": None, "definitions": low_position_value.DEFINITIONS,
+            "caveat": "质量/估值体检计算失败，候选字段留空；不参与默认候选与排序。",
+        }
+    if value_screen.get("available"):
+        for c in candidates:
+            c["value"] = value_fields.get(c["symbol"])
+    else:
+        for c in candidates:
+            c["value"] = None
+
     snapshot_full = stock_state.snapshot(data_dir)
     snapshot = snapshot_full
     if snapshot is not None:
@@ -596,6 +636,7 @@ def _build(data_dir: Path) -> dict:
         "状态进度是盘后重放产出（as_of=" + as_of + "）；盘中不更新。",
         "ST / 退市整理已剔除；候选不构成买入清单，gap_pp 是状态出口距离，不是收益预测。",
         "底部形成态只有跌破前低才退回下行：进入后可以回落甚至接近前低而不退出，bf_early 含这类失败反弹。",
+        "「行业核心 / 好公司 / 好价格」是当前截面的描述性体检列，不参与默认候选与排序；2023-10→2026-12 与 2015-2023.09 两轮预注册检验均未通过，不是买卖判定。",
     ]
     if snapshot_full is not None and snapshot_full.get("as_of") not in (None, as_of):
         caveats.append(
@@ -634,5 +675,6 @@ def _build(data_dir: Path) -> dict:
         "industries": industries_out,
         "baseline": load_baseline(data_dir),
         "conditional": load_conditional(data_dir),
+        "value_screen": value_screen,
         "caveats": caveats,
     }

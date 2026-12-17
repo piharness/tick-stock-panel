@@ -8,6 +8,8 @@
 - 前端：`frontend/src/custom/low-position/extension.tsx` + `Page.tsx`（route `/low-position`，侧栏「低位潜伏」）
 - 后端：`backend/app/custom/low_position/`（`GET /api/low-position`，gzip + ETag/304）
 - 计算：`backend/app/services/low_position.py`
+- 质量/估值体检（共享口径）：`backend/app/services/low_position_value.py`（页面与预注册脚本共用
+  TTM、行业内分位、核心/好公司/好价格定义）
 - 历史基线：`backend/scripts/low_position_baseline.py` → `data/low_position/baseline.json`
 - 条件基线与预注册检验：`backend/scripts/low_position_conditional.py` → `data/low_position/conditional.json`；
   预注册规则见 `docs/low-position-prereg-20261217.md`
@@ -17,6 +19,9 @@
   `data/low_position/quality_value.json`；预注册见
   `docs/low-position-quality-value-prereg-20261217.md`；结论摘要见
   `docs/low-position-value-review-20261217.md`
+- core_V × bf_ready 长历史独立预注册检验：`backend/scripts/low_position_long_history.py` →
+  `data/low_position/core_v_long.json`；预注册见
+  `docs/low-position-corev-bfready-prereg-20261217.md`
 - 测试：`backend/tests/test_low_position.py`、`frontend/src/custom/low-position/Page.test.tsx`
 - 五态机口径来源：`analysis/build_stock_state_history.py`（个股）、`app/services/market_lifecycle.py`（指数）、
   `app/services/stock_state.py`（分段 `_seg_key` / `SEGMENTS`）
@@ -318,20 +323,65 @@
   本轮从 2021-01 加载并要求样本日 ≥500 日历史；另用 `adj_factor` 复权开盘计算执行收益，
   旧脚本用未复权开盘。这两项会改变历史数字，比较时需注意。
 
+## core_V × bf_ready 长历史独立预注册检验（外部验证 5）
+
+预注册：`docs/low-position-corev-bfready-prereg-20261217.md`；脚本：
+`python -m scripts.low_position_long_history`（从 `backend/` 目录）→
+`data/low_position/core_v_long.json`。这一轮针对上一轮事后发现的两个假设
+（`core_V`、`bf_ready`），在**更早的独立样本**上重新检验：
+
+- 样本：2015-01-05 → 2023-09-29（判定）；2023-10-09 → 2026-12-17 只作复现对照，
+  不参与判定。行情 2013-01 预热、财务 2011 年起、样本日需 ≥500 日历史；共 582 个
+  样本日、2,314,305 行（含全市场基准行）。
+- 主指标改为 **均值净超额**（等权股票-日），基准为同日同行业×市值三分位档；成本
+  0.20%（敏感 0.30%）；块自助块长 12 个样本日（60 交易日）。
+- 数据限制事前写明：`kline_daily` 主表只含当前存续股票（严重幸存者偏差；307 只退市
+  gap 股仅 23 只有利润表），行业用当前分类，历史 ST 覆盖不全。
+
+| 假设（2015-2023.09 判定期，60 日均值净超额） | n / 信号日 | 均值 | 中位 | 胜率 | 块自助 95% CI | 判定 |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| **H1 `bf_ready:core_V`** | 838 / 253 | **-1.36%** | -1.96% | 41.5% | [-3.53%, +0.91%] | 未通过 |
+| H2 `pooled_low:core_V` | 12,171 / 411 | -0.54% | -1.12% | 45.5% | [-1.65%, +0.67%] | 未通过 |
+| H3 `bf_ready:QV` | 691 / 247 | -1.26% | -3.22% | 38.8% | [-3.57%, +2.52%] | 未通过 |
+| 对照 `bf_ready:base` | 9,550 / 408 | -1.73% | -3.68% | 37.9% | — | — |
+| 对照 `pooled_low:base` | 98,115 / 420 | -1.19% | -2.56% | 40.5% | — | — |
+
+- 三个假设**全部未通过**：成本 0.20%/0.30% 下均值净超额均 ≤0；三个子时期
+  （2015–2017、2018–2020、2021–2023H1）**没有一年为正**；H1 自助 CI 下界 -3.53%，
+  远低于 0。`core_V` 相对 base 仍更好（H1 子时期 2/3、H2 3/3 优于 base），但只是
+  「少输」，不是正 alpha。
+- 复现期（2023-10→2026-12）仍为正：`bf_ready:core_V` 均值 **+4.59%**（n=455，
+  106 信号日）、`pooled_low:core_V` +1.19%（n=6,964）。**同一个组合在 2015–2023 是
+  负的、在 2023–2026 是正的**：上一轮的正读数高度依赖最近这段行情，不是稳定规律。
+- 同期其它臂：`bf_ready:V` mean -0.71%、`pooled_low:V` -0.20%，仍为负；说明长历史里
+  「好价格」单独也不足以抵消低位池的负超额。
+- **结论：H1/H2/H3 全部未通过；不接默认，也不接可选筛选。** 页面只保留上一轮的
+  描述性体检列（并标注两轮预注册均未通过）。下一步若要继续，必须换独立数据源/加入
+  退市股与历史行业、或换假设（质量/估值定义、持有期、执行），不能在 2023–2026 上
+  继续调参。
+
 ## 候选池交互
 
 - 默认阶段 `左侧临界`；`Segmented` 可切 `底部早段` / `确认前夜`（各自带总数）。
 - 默认：**排除今日涨停**、**回撤 ≥10%**；可切换回撤 25%/40%/全部、成交额下限（5000 万/1 亿/3 亿）、行业、
   排序（距触发最近 / 回撤最深 / 20 日最强 / 成交额最大 / 状态年龄最短）、名称/代码/行业搜索。
 - 表格只渲染前 60 行，可「再显示 60 只」；点名称打开个股详情。
+- **质量/估值体检列**（2026-12-17 新增，**不影响默认候选/排序/筛选**）：
+  - 候选表新增「质量 / 行业核心」与「好价格（估值）」两列：核心/好公司/好价格徽标 +
+    质量分、ROE、估值分、PE_TTM、PB；`candidate.value` 由
+    `app/services/low_position_value.py` 计算，口径与预注册脚本共用。
+  - 候选区上方显示全池计数（核心/好公司/好价格/好公司但不好价格），下方 Footnote 给出
+    口径与「预注册检验未通过、不是买卖判定」提示；`value_screen.available=false` 时显示
+    「体检数据暂不可用」，不影响候选。
+  - 体检字段只在构建候选后附加，**不参与** `stage` 过滤、默认回撤/成交额过滤与排序。
 - 行业分布表：同花顺一级行业聚合（总数、三阶段计数、中位回撤/20日/成交额），点行业名写入候选池筛选。
 - 空态/错误态/loading/数据日未对齐（五态日 ≠ 指标日）均有明确文案；基线缺失显示「尚未回放基线」不补零。
 
 ## 缓存与兼容
 
 - 服务按输入指纹缓存（`stock_state_*` 四个 parquet、最新 enriched 分区名、baseline/conditional mtime、
-  lifecycle_board mtime；60s TTL）；任何一项变化自动重建。接口响应 gzip + ETag/304，盘中一个交易日内
-  不会反复全量传输。
+  lifecycle_board mtime、财务三表/股本/行业映射/历史 ST 的 mtime；60s TTL）；任何一项变化自动重建。
+  接口响应 gzip + ETag/304，盘中一个交易日内不会反复全量传输。
 - 新增 API 通过后端扩展自动挂载，前端通过 `custom/*/extension.tsx` 自动注册；不改 `main.py` / `router.tsx` /
   `Layout.tsx`。`QK.lowPosition` + `api.lowPosition()` 是唯一前端契约。
 - 历史配置/旧页面零改动；新装用户扩展页默认隐藏、可在「设置 → 菜单设置」开启。
@@ -352,6 +402,9 @@
   全市场），30.8% TTM 亏损；449 只好公司中 60.1% 不在好价格。QV 把当前池收窄到 179 只；
   历史 2025 年净超额仍为负，4 个预注册候选全部未通过，未接入默认。价值（V）是同池排序的
   主要增量，质量（Q）不稳定；`bf_ready` 的 `core_V` 只有事后探索性正读数，样本小。
+- **core_V × bf_ready 长历史独立检验也失败**：2015–2023.09 判定期 H1/H2/H3 均值净超额
+  全部为负、三个子时期无一为正；2023–2026 复现期仍为正（bf_ready:core_V +4.59%），
+  说明是时期依赖而非稳定规律。长历史还受幸存者偏差高估影响；仍不接默认/可选筛选。
 - **下一步只有三类**：(a) 更长历史/更多波或日频事件研究 + 块自助/重叠校正；(b) 加入行业/市值/风格中性化
   与历史 ST/成分，检验是否只是风格暴露；(c) 若仍要接策略，先预注册新阈值与执行成本，再做样本外。
 - **若继续做「死亡」**：用点对点质量/困境因子（ROE、现金流、杠杆、盈余质量）与生存模型/违约风险率，

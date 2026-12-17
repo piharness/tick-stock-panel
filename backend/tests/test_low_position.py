@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from app.custom.low_position.routes import build_router
 from app.services import low_position as lp
+from app.services import low_position_value as lpv
 from scripts import low_position_baseline as baseline
 from scripts import low_position_conditional as conditional
 from scripts import low_position_resolution as resolution
@@ -295,6 +296,10 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     assert ind["半导体"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 0}
     assert ind["银行"]["total"] == 2
 
+    # 质量/估值体检没有财务数据时：整体不可用，候选 value 为空；不影响候选/排序
+    assert p["value_screen"]["available"] is False
+    assert all(c["value"] is None for c in p["candidates"])
+
     # 市场块
     assert p["market"]["indexes"][0]["state"] == "bottom_forming"
     assert p["market"]["stock_state"]["event"]["verdict"] == "成立"
@@ -352,6 +357,74 @@ def test_batch_for_since_windows():
     assert conditional._batch_for_since(date(2026, 1, 9), waves) == ("late", "2026-01-05")
     assert conditional._batch_for_since(date(2026, 1, 25), waves) == ("late", "2026-01-05")
     assert conditional._batch_for_since(date(2026, 1, 26), waves) == ("other", None)
+
+
+def test_quality_value_ttm_uses_legal_deadline(tmp_path):
+    """季报累计值合成 TTM，known_date 用法定期限而非错位的 announce_date。"""
+    fin = tmp_path / "financials"
+    for name in ("income", "balance_sheet", "cash_flow"):
+        (fin / name).mkdir(parents=True, exist_ok=True)
+    periods = ["2025-09-30", "2025-12-31", "2026-09-30"]
+    pl.DataFrame({
+        "symbol": ["000001.SZ"] * 3,
+        "period_end": periods,
+        "announce_date": ["2030-01-01"] * 3,  # 故意错位，必须不被使用
+        "revenue": [300.0, 400.0, 330.0],
+        "operating_cost": [200.0, 260.0, 210.0],
+        "net_income_attributable": [30.0, 40.0, 36.0],
+    }).write_parquet(fin / "income" / "part.parquet")
+    pl.DataFrame({
+        "symbol": ["000001.SZ"] * 3,
+        "period_end": periods,
+        "announce_date": ["2030-01-01"] * 3,
+        "total_assets": [1000.0] * 3,
+        "total_liabilities": [400.0] * 3,
+        "total_equity": [600.0] * 3,
+    }).write_parquet(fin / "balance_sheet" / "part.parquet")
+    pl.DataFrame({
+        "symbol": ["000001.SZ"] * 3,
+        "period_end": periods,
+        "announce_date": ["2030-01-01"] * 3,
+        "net_operating_cash_flow": [25.0, 40.0, 30.0],
+        "capex": [5.0, 10.0, 8.0],
+    }).write_parquet(fin / "cash_flow" / "part.parquet")
+    fund, annual = lpv.load_statements(tmp_path)
+    row = fund.filter(pl.col("known_date") == date(2026, 10, 31)).row(0, named=True)
+    # 2026Q3 TTM = 2026Q3(330/36/30/8) + 2025A(400/40/40/10) - 2025Q3(300/30/25/5)
+    assert row["ttm_rev"] == pytest.approx(430.0)
+    assert row["ttm_ni"] == pytest.approx(46.0)
+    assert row["ttm_ocf"] == pytest.approx(45.0)
+    assert row["ttm_capex"] == pytest.approx(13.0)
+    assert annual.filter(pl.col("known_date") == date(2026, 4, 30))["annual_ni"][0] == pytest.approx(40.0)
+
+
+def test_quality_value_feature_direction():
+    """质量/核心必须给高 ROE、高毛利、高增长、低杠杆的票打高分（防止分位方向写反）。"""
+    n = 12
+    rows = {
+        "symbol": [f"{i:06d}.SZ" for i in range(n)],
+        "date": [date(2026, 12, 17)] * n,
+        "industry": ["半导体"] * n,
+        "raw_close": [10.0] * n,
+        "total_shares": [1e9 + i * 0.2e9 for i in range(n)],
+        "ttm_rev": [10e9 + i * 0.5e9 for i in range(n)],
+        "ttm_opcost": [8e9 + i * 0.2e9 for i in range(n)],
+        "ttm_ni": [1e9 + i * 0.1e9 for i in range(n)],
+        "ttm_ocf": [1e9 + i * 0.2e9 for i in range(n)],
+        "ttm_capex": [0.1e9] * n,
+        "total_assets": [10e9] * n,
+        "total_liabilities": [6e9 - i * 0.2e9 for i in range(n)],
+        "total_equity": [5e9 + i * 0.2e9 for i in range(n)],
+        "annual_ni": [1.0e9] * n,
+        "known_date": [date(2026, 10, 31)] * n,
+        "rev_yoy": [0.02 + i * 0.01 for i in range(n)],
+    }
+    df = lpv.add_features(pl.DataFrame(rows))
+    best = df.filter(pl.col("symbol") == "000011.SZ").row(0, named=True)
+    worst = df.filter(pl.col("symbol") == "000000.SZ").row(0, named=True)
+    assert best["quality_score"] > worst["quality_score"]
+    assert best["good_company"] is True and best["core"] is True
+    assert worst["good_company"] is False and worst["core"] is False
 
 
 def test_resolution_board_redline():

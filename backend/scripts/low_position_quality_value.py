@@ -27,8 +27,18 @@ if str(_REPO_ROOT) not in sys.path:
 from analysis.build_stock_state_history import MIN_DAYS, THRESHOLD  # noqa: E402
 from app.services.market_lifecycle import Lifecycle  # noqa: E402
 from app.services.stock_state import _seg_key  # noqa: E402
+from app.services.low_position_value import (  # noqa: E402
+    add_features,
+    attach_reference,
+    build_snapshot,
+    load_industry_map,
+    load_names,
+    load_shares,
+    load_signal_meta,
+    load_st_days,
+    load_statements,
+)
 from scripts.low_position_baseline import SAMPLE_EVERY, _gap  # noqa: E402
-from scripts.low_position_conditional import _is_st, _name_map  # noqa: E402
 
 DEFAULT_DATA_DIR = _REPO_ROOT / "data"
 STAGES = ("dt_ready", "bf_early", "bf_ready")
@@ -56,11 +66,11 @@ BOOTSTRAP_ARMS = (
 # ── 数据加载 ─────────────────────────────────────────────────────────────
 
 
-def _load_prices(data_dir: Path) -> pl.DataFrame:
-    """2021-01 起的复权开/收盘（adj_factor 累计）+ 250 日回撤，供预热、状态与执行收益。"""
+def _load_prices(data_dir: Path, history_start: str = HISTORY_START) -> pl.DataFrame:
+    """复权开/收盘（adj_factor 累计）+ 250 日回撤，供预热、状态与执行收益。"""
     dirs = sorted(
         d for d in (data_dir / "kline_daily").glob("date=*")
-        if d.name.split("=", 1)[1] >= HISTORY_START
+        if d.name.split("=", 1)[1] >= history_start
     )
     if not dirs:
         raise SystemExit("kline_daily 没有可用的历史分区")
@@ -109,367 +119,23 @@ def _load_prices(data_dir: Path) -> pl.DataFrame:
     return k.select(["symbol", "date", "adj_open", "adj_close", "amount", "dd250"])
 
 
-def _load_statements(data_dir: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """季报累计值 → TTM；法定披露截止日 known_date；返回 (fund, annual)。"""
-    inc = pl.read_parquet(
-        data_dir / "financials" / "income" / "part.parquet",
-        columns=["symbol", "period_end", "revenue", "operating_cost", "net_income_attributable"],
-    )
-    bal = pl.read_parquet(
-        data_dir / "financials" / "balance_sheet" / "part.parquet",
-        columns=["symbol", "period_end", "total_assets", "total_liabilities", "total_equity"],
-    )
-    cf = pl.read_parquet(
-        data_dir / "financials" / "cash_flow" / "part.parquet",
-        columns=["symbol", "period_end", "net_operating_cash_flow", "capex"],
-    )
-
-    def norm(df: pl.DataFrame) -> pl.DataFrame:
-        return (
-            df.with_columns([
-                pl.col("period_end").str.to_date(),
-                pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-            ])
-            .filter(pl.col("period_end") >= pl.date(2021, 1, 1))
-            .with_columns([
-                pl.col("period_end").dt.year().alias("year"),
-                pl.col("period_end").dt.month().alias("month"),
-            ])
-            .filter(pl.col("month").is_in([3, 6, 9, 12]))
-            .sort(["symbol", "period_end"])
-            .unique(subset=["symbol", "period_end"], keep="last")
-        )
-
-    inc, bal, cf = norm(inc), norm(bal), norm(cf)
-    keys = pl.concat([
-        inc.select(["symbol", "period_end", "year", "month"]),
-        cf.select(["symbol", "period_end", "year", "month"]),
-        bal.select(["symbol", "period_end", "year", "month"]),
-    ]).unique().sort(["symbol", "period_end"])
-    df = (
-        keys.join(inc, on=["symbol", "period_end", "year", "month"], how="left")
-        .join(cf, on=["symbol", "period_end", "year", "month"], how="left")
-        .join(bal, on=["symbol", "period_end", "year", "month"], how="left")
-        .sort(["symbol", "year", "month"])
-    )
-
-    ann = df.filter(pl.col("month") == 12).select([
-        "symbol", "year",
-        pl.col("revenue").alias("a_rev"),
-        pl.col("operating_cost").alias("a_opcost"),
-        pl.col("net_income_attributable").alias("a_ni"),
-        pl.col("net_operating_cash_flow").alias("a_ocf"),
-        pl.col("capex").alias("a_capex"),
-    ])
-    prevq = df.select([
-        "symbol", "year", "month",
-        pl.col("revenue").alias("p_rev"),
-        pl.col("operating_cost").alias("p_opcost"),
-        pl.col("net_income_attributable").alias("p_ni"),
-        pl.col("net_operating_cash_flow").alias("p_ocf"),
-        pl.col("capex").alias("p_capex"),
-    ]).with_columns((pl.col("year") + 1).alias("year"))
-    df = (
-        df.join(ann.with_columns((pl.col("year") + 1).alias("year")), on=["symbol", "year"], how="left")
-        .join(prevq, on=["symbol", "year", "month"], how="left")
-    )
-
-    def ttm(val: str, annual: str, prev: str) -> pl.Expr:
-        return (
-            pl.when(pl.col("month") == 12).then(pl.col(val))
-            .otherwise(pl.col(val) + pl.col(annual) - pl.col(prev))
-        )
-
-    df = df.with_columns([
-        ttm("revenue", "a_rev", "p_rev").alias("ttm_rev"),
-        ttm("operating_cost", "a_opcost", "p_opcost").alias("ttm_opcost"),
-        ttm("net_income_attributable", "a_ni", "p_ni").alias("ttm_ni"),
-        ttm("net_operating_cash_flow", "a_ocf", "p_ocf").alias("ttm_ocf"),
-        ttm("capex", "a_capex", "p_capex").alias("ttm_capex"),
-    ])
-    prev_ttm = df.select([
-        "symbol", "year", "month",
-        pl.col("ttm_rev").alias("prev_ttm_rev"),
-    ]).with_columns((pl.col("year") + 1).alias("year"))
-    df = df.join(prev_ttm, on=["symbol", "year", "month"], how="left")
-    df = df.with_columns(
-        pl.when(pl.col("month") == 3).then(pl.date(pl.col("year"), 4, 30))
-        .when(pl.col("month") == 6).then(pl.date(pl.col("year"), 8, 31))
-        .when(pl.col("month") == 9).then(pl.date(pl.col("year"), 10, 31))
-        .otherwise(pl.date(pl.col("year") + 1, 4, 30)).alias("known_date")
-    ).with_columns([
-        pl.when(pl.col("total_equity") > 0)
-        .then(pl.col("ttm_ni") / pl.col("total_equity")).otherwise(None).alias("roe"),
-        pl.when((pl.col("ttm_rev") > 0) & pl.col("ttm_opcost").is_not_null())
-        .then((pl.col("ttm_rev") - pl.col("ttm_opcost")) / pl.col("ttm_rev")).otherwise(None).alias("gm"),
-        pl.when(pl.col("ttm_ni") > 0)
-        .then(pl.col("ttm_ocf") / pl.col("ttm_ni")).otherwise(None).alias("ocf_ni"),
-        pl.when(pl.col("total_assets") > 0)
-        .then(pl.col("total_liabilities") / pl.col("total_assets")).otherwise(None).alias("debt"),
-        pl.when(pl.col("prev_ttm_rev") > 0)
-        .then(pl.col("ttm_rev") / pl.col("prev_ttm_rev") - 1.0).otherwise(None).alias("rev_yoy"),
-    ])
-    fund = (
-        df.sort(["symbol", "known_date", "period_end"])
-        .unique(subset=["symbol", "known_date"], keep="last")
-        .select([
-            "symbol", "known_date", "ttm_rev", "ttm_opcost", "ttm_ni", "ttm_ocf",
-            "ttm_capex", "total_assets", "total_liabilities", "total_equity",
-            "roe", "gm", "ocf_ni", "debt", "rev_yoy",
-        ])
-        .sort(["symbol", "known_date"])
-    )
-    annual = (
-        df.filter(pl.col("month") == 12)
-        .select([
-            "symbol", "known_date",
-            pl.col("ttm_ni").alias("annual_ni"),
-        ])
-        .unique(subset=["symbol", "known_date"], keep="last")
-        .sort(["symbol", "known_date"])
-    )
-    return fund, annual
-
-
-def _load_shares(data_dir: Path) -> pl.DataFrame:
-    s = pl.read_parquet(
-        data_dir / "financials" / "shares" / "part.parquet",
-        columns=["symbol", "period_end", "total_shares"],
-    )
-    s = (
-        s.with_columns([
-            pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-            pl.col("period_end").cast(pl.Date),
-        ])
-        .filter((pl.col("total_shares") > 0) & pl.col("period_end").is_not_null())
-        .sort(["symbol", "period_end"])
-        .unique(subset=["symbol", "period_end"], keep="last")
-        .sort(["symbol", "period_end"])
-    )
-    return s
-
-
-def _load_industry_map(data_dir: Path) -> dict[str, str]:
-    out: dict[str, str] = {}
-    try:
-        hy = pl.read_parquet(data_dir / "ext_data" / "ext_hy_ths" / "part.parquet")
-        for sym, ind in zip(hy["symbol"].to_list(), hy["所属同花顺行业"].to_list(), strict=False):
-            if sym and ind:
-                out[str(sym).upper()] = str(ind).split("-", 1)[0]
-    except (OSError, pl.exceptions.PolarsError, KeyError):
-        pass
-    try:
-        prog = pl.read_parquet(
-            data_dir / "stock_state_progress.parquet", columns=["symbol", "ind"]
-        )
-        for sym, ind in zip(prog["symbol"].to_list(), prog["ind"].to_list(), strict=False):
-            if sym and ind:
-                out.setdefault(str(sym).upper(), str(ind))
-    except (OSError, pl.exceptions.PolarsError, KeyError):
-        pass
-    return out
-
-
-def _load_signal_meta(data_dir: Path, dates: list[date]) -> pl.DataFrame:
-    files = [
-        str(data_dir / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet")
-        for d in dates
-    ]
-    files = [f for f in files if Path(f).is_file()]
-    if not files:
-        return pl.DataFrame()
-    df = pl.scan_parquet(files).select([
-        "symbol", "date", "raw_close", "amount", "consecutive_limit_ups",
-    ]).collect()
-    return (
-        df.with_columns([
-            pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-            pl.col("date").cast(pl.Date),
-            pl.col("consecutive_limit_ups").fill_null(0).cast(pl.Int64).alias("boards"),
-        ])
-        .select(["symbol", "date", "raw_close", "amount", "boards"])
-        .unique(subset=["symbol", "date"], keep="first")
-    )
-
-
-def _load_st_days(data_dir: Path) -> pl.DataFrame:
-    p = data_dir / "_st_hist" / "st_days.parquet"
-    try:
-        st = pl.read_parquet(p)
-    except (OSError, pl.exceptions.PolarsError):
-        return pl.DataFrame(schema={"symbol": pl.String, "date": pl.Date})
-    if st.is_empty() or not {"symbol", "date"}.issubset(st.columns):
-        return pl.DataFrame(schema={"symbol": pl.String, "date": pl.Date})
-    return (
-        st.select([
-            pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-            pl.col("date").cast(pl.Date),
-        ])
-        .unique()
-    )
-
-
-def _attach_reference(
-    panel: pl.DataFrame,
-    fund: pl.DataFrame,
-    annual: pl.DataFrame,
-    shares: pl.DataFrame,
-    names: dict[str, str],
-    st_days: pl.DataFrame,
-) -> pl.DataFrame:
-    panel = panel.sort(["symbol", "date"])
-    if not fund.is_empty():
-        panel = panel.join_asof(
-            fund.sort(["symbol", "known_date"]),
-            left_on="date", right_on="known_date", by="symbol", strategy="backward",
-        )
-    if not annual.is_empty():
-        panel = panel.sort(["symbol", "date"]).join_asof(
-            annual.sort(["symbol", "known_date"]).rename({"known_date": "annual_known_date"}),
-            left_on="date", right_on="annual_known_date", by="symbol", strategy="backward",
-        )
-    if not shares.is_empty():
-        panel = panel.sort(["symbol", "date"]).join_asof(
-            shares, left_on="date", right_on="period_end", by="symbol", strategy="backward",
-        )
-    names_df = pl.DataFrame({
-        "symbol": list(names.keys()),
-        "current_name": list(names.values()),
-    })
-    if names_df.height:
-        panel = panel.join(names_df.unique("symbol"), on="symbol", how="left")
-    if not st_days.is_empty():
-        panel = panel.join(
-            st_days.with_columns(pl.lit(True).alias("_hist_st")),
-            on=["symbol", "date"], how="left",
-        )
-    if "_hist_st" not in panel.columns:
-        panel = panel.with_columns(pl.lit(False).alias("_hist_st"))
-    if "current_name" not in panel.columns:
-        panel = panel.with_columns(pl.lit(None, dtype=pl.String).alias("current_name"))
-    name_u = pl.col("current_name").fill_null("").str.to_uppercase()
-    panel = panel.with_columns([
-        pl.col("_hist_st").fill_null(False),
-        (
-            name_u.str.starts_with("ST")
-            | name_u.str.starts_with("*ST")
-            | name_u.str.contains("退")
-        ).alias("_name_st"),
-    ]).with_columns((pl.col("_hist_st") | pl.col("_name_st")).alias("is_st"))
-    return panel
-
-
-# ── 质量 / 估值特征 ─────────────────────────────────────────────────────
-
-
-def _add_features(df: pl.DataFrame) -> pl.DataFrame:
-    df = df.with_columns([
-        pl.when((pl.col("raw_close") > 0) & (pl.col("total_shares") > 0))
-        .then(pl.col("raw_close") * pl.col("total_shares")).otherwise(None).alias("mcap"),
-        pl.when(pl.col("total_equity") > 0)
-        .then(pl.col("ttm_ni") / pl.col("total_equity")).otherwise(None).alias("roe"),
-        pl.when((pl.col("ttm_rev") > 0) & pl.col("ttm_opcost").is_not_null())
-        .then((pl.col("ttm_rev") - pl.col("ttm_opcost")) / pl.col("ttm_rev")).otherwise(None).alias("gm"),
-        pl.when(pl.col("ttm_ni") > 0)
-        .then(pl.col("ttm_ocf") / pl.col("ttm_ni")).otherwise(None).alias("ocf_ni"),
-        pl.when(pl.col("total_assets") > 0)
-        .then(pl.col("total_liabilities") / pl.col("total_assets")).otherwise(None).alias("debt"),
-    ]).with_columns([
-        pl.when((pl.col("mcap") > 0) & (pl.col("ttm_ni") > 0))
-        .then(pl.col("mcap") / pl.col("ttm_ni")).otherwise(None).alias("pe_ttm"),
-        pl.when((pl.col("mcap") > 0) & (pl.col("total_equity") > 0))
-        .then(pl.col("mcap") / pl.col("total_equity")).otherwise(None).alias("pb"),
-        pl.when((pl.col("mcap") > 0) & pl.col("ttm_ocf").is_not_null() & pl.col("ttm_capex").is_not_null())
-        .then((pl.col("ttm_ocf") - pl.col("ttm_capex")) / pl.col("mcap")).otherwise(None).alias("fcf_yield"),
-        pl.when(pl.col("known_date").is_not_null())
-        .then((pl.col("date") - pl.col("known_date")).dt.total_days()).otherwise(None).alias("fund_age_days"),
-    ])
-
-    def pct_rank(col: str, valid_expr: pl.Expr | None = None) -> pl.Expr:
-        v = pl.col(col)
-        mask = v.is_not_null()
-        if valid_expr is not None:
-            mask = mask & valid_expr
-        val = pl.when(mask).then(v)
-        ind_n = mask.sum().over(["date", "industry"])
-        rank = val.rank("average", descending=False).over(["date", "industry"])
-        return pl.when(
-            (ind_n >= MIN_INDUSTRY) & mask & rank.is_not_null() & (ind_n > 1)
-        ).then((rank - 1) / (ind_n - 1)).otherwise(None)
-
-    df = df.with_columns([
-        pct_rank("mcap", pl.col("mcap") > 0).alias("mcap_pct"),
-        pct_rank("ttm_rev", pl.col("ttm_rev") > 0).alias("rev_pct"),
-        pct_rank("roe").alias("roe_pct"),
-        pct_rank("gm").alias("gm_pct"),
-        pct_rank("ocf_ni").alias("ocf_ni_pct"),
-        pct_rank("rev_yoy").alias("rev_yoy_pct"),
-        pct_rank("debt").alias("debt_pct"),
-        pct_rank("pe_ttm", pl.col("pe_ttm") > 0).alias("pe_pct"),
-        pct_rank("pb", pl.col("pb") > 0).alias("pb_pct"),
-        pct_rank("fcf_yield").alias("fcf_pct"),
-    ]).with_columns([
-        (1.0 - pl.col("debt_pct")).alias("low_debt_pct"),
-        (1.0 - pl.col("pe_pct")).alias("cheap_pe"),
-        (1.0 - pl.col("pb_pct")).alias("cheap_pb"),
-    ])
-
-    q_cols = ["roe_pct", "gm_pct", "ocf_ni_pct", "rev_yoy_pct", "low_debt_pct"]
-    q_n = pl.sum_horizontal([pl.when(pl.col(c).is_not_null()).then(1).otherwise(0) for c in q_cols])
-    q_mean = pl.mean_horizontal([pl.col(c) for c in q_cols])
-    v_cols = ["cheap_pe", "cheap_pb", "fcf_pct"]
-    v_n = pl.sum_horizontal([pl.when(pl.col(c).is_not_null()).then(1).otherwise(0) for c in v_cols])
-    v_mean = pl.mean_horizontal([pl.col(c) for c in v_cols])
-    df = df.with_columns([
-        q_n.alias("quality_n"),
-        v_n.alias("value_n"),
-        pl.when(
-            (q_n >= 4) & (pl.col("ttm_ni") > 0) & (pl.col("ttm_ocf") > 0)
-            & (pl.col("total_equity") > 0) & (pl.col("fund_age_days") <= MIN_FUND_AGE)
-        ).then(q_mean).otherwise(None).alias("quality_score"),
-        pl.when(
-            (v_n >= 2) & (pl.col("pe_ttm") > 0) & (pl.col("ttm_ni") > 0)
-            & (pl.col("fund_age_days") <= MIN_FUND_AGE)
-        ).then(v_mean).otherwise(None).alias("value_score"),
-    ])
-    qcut = (
-        df.filter(pl.col("quality_score").is_not_null())
-        .group_by("date").agg(pl.col("quality_score").quantile(QUALITY_CUT).alias("_qcut"))
-    )
-    vcut = (
-        df.filter(pl.col("value_score").is_not_null())
-        .group_by("date").agg(pl.col("value_score").quantile(VALUE_CUT).alias("_vcut"))
-    )
-    df = df.join(qcut, on="date", how="left").join(vcut, on="date", how="left")
-    df = df.with_columns([
-        pl.when(
-            (pl.col("quality_score") >= pl.col("_qcut"))
-            & (pl.col("ttm_ni") > 0) & (pl.col("ttm_ocf") > 0)
-            & (pl.col("total_equity") > 0) & (pl.col("annual_ni") > 0)
-            & (pl.col("fund_age_days") <= MIN_FUND_AGE)
-        ).then(True).otherwise(False).alias("good_company"),
-        pl.when(
-            (pl.col("value_score") >= pl.col("_vcut"))
-            & (pl.col("pe_ttm") > 0) & (pl.col("ttm_ni") > 0)
-            & (pl.col("fund_age_days") <= MIN_FUND_AGE)
-        ).then(True).otherwise(False).alias("good_price"),
-        pl.when(
-            (pl.col("mcap_pct") >= 0.8) & (pl.col("rev_pct") >= 0.6)
-            & (pl.col("ttm_ni") > 0) & (pl.col("roe_pct") >= 0.5)
-        ).then(True).otherwise(False).alias("core"),
-    ]).with_columns(
-        (pl.col("good_company") & pl.col("good_price")).alias("qv")
-    )
-    return df.drop(["_qcut", "_vcut"])
-
-
 # ── 历史面板与执行收益 ───────────────────────────────────────────────────
 
 
-def _build_history(data_dir: Path, sample_every: int) -> pl.DataFrame:
-    k = _load_prices(data_dir)
+def _build_history(
+    data_dir: Path,
+    sample_every: int,
+    history_start: str = HISTORY_START,
+    window_start: date = WINDOW_START,
+    window_end: date | None = None,
+    min_year: int = 2021,
+) -> pl.DataFrame:
+    k = _load_prices(data_dir, history_start)
     all_dates: list[date] = sorted(k["date"].unique().to_list())
-    window_dates = [d for d in all_dates if d >= WINDOW_START]
+    window_dates = [
+        d for d in all_dates
+        if d >= window_start and (window_end is None or d <= window_end)
+    ]
     sample_dates = window_dates[::sample_every]
     sample_set = set(sample_dates)
 
@@ -521,15 +187,15 @@ def _build_history(data_dir: Path, sample_every: int) -> pl.DataFrame:
         .join(state_df, on=["symbol", "date"], how="left")
     )
 
-    meta = _load_signal_meta(data_dir, sample_dates)
-    names = _name_map(data_dir)
-    fund, annual = _load_statements(data_dir)
-    shares = _load_shares(data_dir)
-    st_days = _load_st_days(data_dir)
-    panel = _attach_reference(panel, fund, annual, shares, names, st_days)
+    meta = load_signal_meta(data_dir, sample_dates)
+    names = load_names(data_dir)
+    fund, annual = load_statements(data_dir, min_year=min_year)
+    shares = load_shares(data_dir)
+    st_days = load_st_days(data_dir)
+    panel = attach_reference(panel, fund, annual, shares, names, st_days)
 
     # 行业映射（当前一级；缺失回退由 _load_industry_map 处理）
-    ind_map = _load_industry_map(data_dir)
+    ind_map = load_industry_map(data_dir)
     ind_df = pl.DataFrame({"symbol": list(ind_map.keys()), "industry_map": list(ind_map.values())})
     if ind_df.height:
         panel = panel.join(ind_df.unique("symbol"), on="symbol", how="left")
@@ -547,7 +213,7 @@ def _build_history(data_dir: Path, sample_every: int) -> pl.DataFrame:
             pl.lit(None, dtype=pl.Float64).alias("amount"),
             pl.lit(None, dtype=pl.Int64).alias("boards"),
         ])
-    panel = _add_features(panel)
+    panel = add_features(panel)
 
     # 执行收益与基准
     date_idx = {d: i for i, d in enumerate(all_dates)}
@@ -724,185 +390,6 @@ def _block_bootstrap(
 # ── 当前截面 ────────────────────────────────────────────────────────────
 
 
-def _latest_dd250(data_dir: Path, as_of: date) -> pl.DataFrame:
-    root = data_dir / "kline_daily_enriched"
-    dirs = sorted(
-        d for d in root.glob("date=*")
-        if d.name.split("=", 1)[1] <= as_of.isoformat()
-        and (d / "part.parquet").is_file()
-    )[-250:]
-    if not dirs:
-        return pl.DataFrame(schema={"symbol": pl.String, "dd250": pl.Float64})
-    files = [str(d / "part.parquet") for d in dirs]
-    k = (
-        pl.scan_parquet(files).select(["symbol", "date", "raw_close"]).collect()
-        .with_columns([
-            pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-            pl.col("date").cast(pl.Date),
-        ])
-        .unique(subset=["symbol", "date"], keep="first")
-        .sort(["symbol", "date"])
-    )
-    return (
-        k.with_columns(
-            pl.col("raw_close").rolling_max(250, min_samples=60).over("symbol").alias("_hi")
-        )
-        .with_columns((pl.col("raw_close") / pl.col("_hi") - 1.0).alias("dd250"))
-        .group_by("symbol").last()
-        .select(["symbol", "dd250"])
-    )
-
-
-def _build_snapshot(data_dir: Path) -> dict:
-    prog = pl.read_parquet(data_dir / "stock_state_progress.parquet")
-    as_of = date.fromisoformat(str(prog["as_of"][0]))
-    names = _name_map(data_dir)
-    ind_map = _load_industry_map(data_dir)
-    meta = _load_signal_meta(data_dir, [as_of])
-    fund, annual = _load_statements(data_dir)
-    shares = _load_shares(data_dir)
-    st_days = _load_st_days(data_dir)
-
-    panel = prog.select(["symbol", "name", "state", "gap_pp", "ind"]).with_columns([
-        pl.col("symbol").cast(pl.Utf8).str.to_uppercase(),
-        pl.lit(as_of).cast(pl.Date).alias("date"),
-    ])
-    panel = _attach_reference(panel, fund, annual, shares, names, st_days)
-    if "name" in panel.columns and "current_name" in panel.columns:
-        panel = panel.with_columns(
-            pl.coalesce([pl.col("current_name"), pl.col("name")]).alias("current_name")
-        )
-    if not meta.is_empty():
-        panel = panel.join(meta.select(["symbol", "date", "raw_close", "amount", "boards"]), on=["symbol", "date"], how="left")
-    else:
-        panel = panel.with_columns([
-            pl.lit(None, dtype=pl.Float64).alias("raw_close"),
-            pl.lit(None, dtype=pl.Float64).alias("amount"),
-            pl.lit(None, dtype=pl.Int64).alias("boards"),
-        ])
-    ind_df = pl.DataFrame({"symbol": list(ind_map.keys()), "industry_map": list(ind_map.values())})
-    panel = panel.join(ind_df.unique("symbol"), on="symbol", how="left") if ind_df.height else panel.with_columns(pl.lit(None, dtype=pl.String).alias("industry_map"))
-    panel = panel.with_columns(
-        pl.coalesce([pl.col("industry_map"), pl.col("ind")]).alias("industry")
-    )
-    panel = _add_features(panel)
-    dd = _latest_dd250(data_dir, as_of)
-    panel = panel.join(dd, on="symbol", how="left")
-    # stage 需要 state + gap；逐行算（5300 行，开销很小）
-    stages = []
-    for st, gap in panel.select(["state", "gap_pp"]).iter_rows():
-        if st in ("downtrend", "bottom_forming") and gap is not None:
-            seg = _seg_key(st, float(gap))
-            stages.append(seg if seg in STAGES else None)
-        else:
-            stages.append(None)
-    panel = panel.with_columns(pl.Series("stage", stages, dtype=pl.String))
-
-    pool = panel.filter(pl.col("stage").is_in(list(STAGES))).filter(~pl.col("is_st"))
-    allm = panel.filter(~pl.col("is_st"))
-
-    def desc(d: pl.DataFrame) -> dict:
-        n = d.height
-        def share(col: str) -> float | None:
-            if n == 0:
-                return None
-            return round(float(d[col].fill_null(False).mean()), 4)
-        return {
-            "n": n,
-            "core_pct": share("core"),
-            "good_company_pct": share("good_company"),
-            "good_price_pct": share("good_price"),
-            "qv_pct": share("qv"),
-            "core_value_pct": round(float((d["core"].fill_null(False) & d["good_price"].fill_null(False)).mean()), 4) if n else None,
-            "median_mcap": _num(d["mcap"].median()),
-            "median_roe": _num(d["roe"].median()),
-            "median_pe": _num(d["pe_ttm"].median()),
-            "median_pb": _num(d["pb"].median()),
-            "median_quality": _num(d["quality_score"].median()),
-            "median_value": _num(d["value_score"].median()),
-            "loss_share": round(float((d["ttm_ni"] <= 0).fill_null(False).mean()), 4) if n else None,
-            "pe_missing_share": round(float(d["pe_ttm"].is_null().mean()), 4) if n else None,
-        }
-
-    def corr(d: pl.DataFrame, a: str, b: str) -> float | None:
-        sub = d.select([a, b]).drop_nulls()
-        if sub.height < 10:
-            return None
-        return _num(sub.select(pl.corr(a, b, method="pearson")).item())
-
-    def examples(d: pl.DataFrame, expr: pl.Expr | None, sort_col: str, limit: int) -> list[dict]:
-        x = d.filter(expr) if expr is not None else d
-        x = x.sort(sort_col, descending=True).head(limit)
-        cols = [
-            "symbol", "current_name", "industry", "stage", "mcap", "roe", "pe_ttm",
-            "pb", "fcf_yield", "quality_score", "value_score", "good_company",
-            "good_price", "core", "qv",
-        ]
-        out = []
-        for r in x.select([c for c in cols if c in x.columns]).iter_rows(named=True):
-            out.append({k: _round(v) for k, v in r.items()})
-        return out
-
-    out = {
-        "as_of": as_of.isoformat(),
-        "n_all": int(allm.height),
-        "n_low": int(pool.height),
-        "low": desc(pool),
-        "all": desc(allm),
-        "low_vs_all": {},
-        "stages": {s: desc(pool.filter(pl.col("stage") == s)) for s in STAGES},
-        "correlations": {
-            "low_dd250_value": corr(pool, "dd250", "value_score"),
-            "low_dd250_pe_pct": corr(pool, "dd250", "pe_pct"),
-            "all_dd250_value": corr(allm, "dd250", "value_score"),
-            "low_quality_value": corr(pool, "quality_score", "value_score"),
-        },
-        "examples": {
-            "largest_low": examples(pool, None, "mcap", 10),
-            "good_company_not_price": examples(
-                pool, pl.col("good_company") & ~pl.col("good_price"), "mcap", 10
-            ),
-            "qv_low": examples(pool, pl.col("qv"), "mcap", 15),
-            "core_low": examples(pool, pl.col("core"), "mcap", 10),
-        },
-        "counts": {
-            "core_low": int(pool.filter(pl.col("core")).height),
-            "good_company_low": int(pool.filter(pl.col("good_company")).height),
-            "good_price_low": int(pool.filter(pl.col("good_price")).height),
-            "qv_low": int(pool.filter(pl.col("qv")).height),
-            "good_company_not_price_low": int(
-                pool.filter(pl.col("good_company") & ~pl.col("good_price")).height
-            ),
-        },
-    }
-    for k in ("core_pct", "good_company_pct", "good_price_pct", "qv_pct", "median_pe", "median_pb"):
-        a, b = out["low"].get(k), out["all"].get(k)
-        out["low_vs_all"][k] = {
-            "low": a,
-            "all": b,
-            "delta": round(a - b, 4) if (a is not None and b is not None) else None,
-        }
-    return out
-
-
-def _num(v) -> float | None:
-    if v is None:
-        return None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return round(f, 6) if math.isfinite(f) else None
-
-
-def _round(v):
-    if isinstance(v, np.generic):
-        v = v.item()
-    if isinstance(v, float):
-        return round(v, 6)
-    return v
-
-
 # ── 主流程 ──────────────────────────────────────────────────────────────
 
 
@@ -968,7 +455,7 @@ def run(data_dir: Path, sample_every: int = SAMPLE_EVERY) -> dict:
     panel = _build_history(data_dir, sample_every)
     out["window"]["n_rows"] = int(panel.height)
     out["window"]["n_dates"] = int(panel["date"].n_unique())
-    out["snapshot"] = _build_snapshot(data_dir)
+    out["snapshot"] = build_snapshot(data_dir)
 
     for h in HORIZONS:
         frames = _arm_frames(panel, h)

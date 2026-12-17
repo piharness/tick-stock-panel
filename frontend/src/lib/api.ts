@@ -5515,6 +5515,43 @@ export interface LowPositionStageMeta {
   note: string
 }
 
+/** 当前截面的描述性体检（不参与默认候选/排序）。 */
+export interface LowPositionValue {
+  core: boolean
+  good_company: boolean
+  good_price: boolean
+  qv: boolean
+  quality_score: number | null
+  value_score: number | null
+  roe: number | null
+  pe_ttm: number | null
+  pb: number | null
+  fcf_yield: number | null
+  mcap_pct: number | null
+  rev_pct: number | null
+  /** 当日全市场质量分 70% 分位阈值 */
+  quality_cut: number | null
+  /** 当日全市场估值分 70% 分位阈值 */
+  value_cut: number | null
+}
+
+export interface LowPositionValueScreen {
+  available: boolean
+  as_of: string | null
+  quality_cut: number | null
+  value_cut: number | null
+  counts: {
+    n_candidates: number
+    core: number
+    good_company: number
+    good_price: number
+    qv: number
+    good_company_not_price: number
+  } | null
+  definitions: Record<string, string>
+  caveat: string
+}
+
 export interface LowPositionCandidate {
   symbol: string
   name: string
@@ -5552,6 +5589,8 @@ export interface LowPositionCandidate {
   market_cap: number | null
   float_market_cap: number | null
   metrics_date: string | null
+  /** 质量/估值体检；数据缺失时为 null，不参与默认筛选/排序 */
+  value: LowPositionValue | null
 }
 
 export interface LowPositionIndustry {
@@ -5751,6 +5790,8 @@ export interface LowPositionData {
   industries: LowPositionIndustry[]
   baseline: LowPositionBaseline | null
   conditional: LowPositionConditional | null
+  /** 质量/估值体检的当前截面汇总；缺数据时 available=false */
+  value_screen: LowPositionValueScreen
   caveats: string[]
 }
 

@@ -36,7 +36,7 @@ function cand(p: Partial<LowPositionCandidate> & Pick<LowPositionCandidate, 'sym
     to_low_pct: -0.13, since: '2026-12-08', age_days: 6, chg_since: 0.03, chg_high: 0.05, chg_low: -0.02,
     dd250: -0.30, dd_bucket: '-40<dd<=-25', ret5: 0.01, ret20: 0.05, price: 10, change_pct: 0.02,
     amount: 2e8, turnover_rate: 3.0, boards: 0, limit_up: false, market_cap: 8e9,
-    float_market_cap: 5e9, metrics_date: '2026-12-16',
+    float_market_cap: 5e9, metrics_date: '2026-12-16', value: null,
     ...p,
   }
 }
@@ -141,7 +141,10 @@ const fixture: LowPositionData = {
   candidates: [
     cand({ symbol: '000003.SZ', name: '临界股份', stage: 'dt_ready', state: 'downtrend', state_label: '下行',
       stage_label: '左侧临界', gap_pp: 2, trigger_pct: 0.02, next_label: '转入底部形成',
-      to_low_pct: -0.074, age_days: 7, dd250: -0.30, ret20: 0.05, industry: '半导体' }),
+      to_low_pct: -0.074, age_days: 7, dd250: -0.30, ret20: 0.05, industry: '半导体',
+      value: { core: true, good_company: true, good_price: true, qv: true, quality_score: 0.72,
+        value_score: 0.70, roe: 0.13, pe_ttm: 12.5, pb: 1.3, fcf_yield: 0.05, mcap_pct: 0.9,
+        rev_pct: 0.8, quality_cut: 0.64, value_cut: 0.63 } }),
     cand({ symbol: '000001.SZ', name: '涨停甲', stage: 'bf_early', limit_up: true, boards: 1,
       dd250: -0.50, industry: '半导体' }),
     cand({ symbol: '000007.SZ', name: '浅回撤庚', stage: 'bf_early', dd250: -0.05, industry: '银行' }),
@@ -159,6 +162,12 @@ const fixture: LowPositionData = {
   ],
   baseline,
   conditional: null,
+  value_screen: {
+    available: true, as_of: '2026-12-16', quality_cut: 0.64, value_cut: 0.63,
+    counts: { n_candidates: 5, core: 1, good_company: 2, good_price: 1, qv: 1, good_company_not_price: 1 },
+    definitions: {},
+    caveat: '体检列是描述性标签，不参与默认候选/排序。',
+  },
   caveats: ['候选不构成买入清单。'],
 }
 
@@ -231,6 +240,13 @@ it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   expect(text).toContain('2.00pp')
   expect(text).toContain('再涨 +2.00%')
   expect(text).toContain('前低参考')
+  // 质量/估值体检列（描述性，不改变默认候选/排序）
+  expect(text).toContain('质量/估值体检')
+  expect(text).toContain('不参与默认候选/排序')
+  expect(text).toContain('质量分 0.72')
+  expect(text).toContain('好公司')
+  expect(text).toContain('好价格')
+  expect(text).toContain('PE 12.5')
   // 历史基线
   expect(text).toContain('历史基线')
   expect(text).not.toContain('尚未回放基线')
