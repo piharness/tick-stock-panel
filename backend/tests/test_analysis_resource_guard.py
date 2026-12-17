@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from pathlib import Path
 
 from app.services import maintenance
@@ -38,3 +40,23 @@ def test_launch_command_without_limit_is_plain_python():
     script = Path("analysis/demo.py")
     cmd = maintenance._analysis_launch_command(script, None, memory_limit_bytes=None)
     assert cmd == [sys.executable, str(script)]
+
+
+def test_peak_rss_sampler_reads_vmhwm(tmp_path):
+    status = tmp_path / "status"
+    status.write_text("Name:\tpython\nVmHWM:\t  204800 kB\n", encoding="utf-8")
+    out: dict[str, int] = {"peak_rss_kb": 0}
+    stop = threading.Event()
+    t = threading.Thread(
+        target=maintenance._sample_child_peak_rss,
+        args=(1, stop, out),
+        kwargs={"interval_s": 0.01, "status_path": status},
+        daemon=True,
+    )
+    t.start()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and not out["peak_rss_kb"]:
+        time.sleep(0.01)
+    stop.set()
+    t.join(timeout=2)
+    assert out["peak_rss_kb"] == 204800

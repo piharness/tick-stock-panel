@@ -180,3 +180,8 @@
    `stage=skipped` +「等待上游: …」并释放写域/执行槽，异常继续上抛给 Reconciler
    的 `_produce_worker` 记 waiting、回滚 attempts；新增
    `test_reconciler_deferred_propagation.py`。相关 93 条测试通过。
+10. **分析子进程峰值内存观测**：`run_analysis_script` 在 POSIX 下启动采样线程，
+   每 0.25s 读 `/proc/<pid>/status` 的 `VmHWM`，任务结束记录
+   `peak_rss_kb` 并打日志 `analysis script <name> peak_rss=… MB (exit …)`；
+   读取失败/非 Linux 保持 None，不影响任务结果。新增采样器单测（18 条相关
+   测试通过）。

@@ -519,6 +519,34 @@ def _analysis_launch_command(
     return [sys.executable, "-c", driver, *argv]
 
 
+def _sample_child_peak_rss(
+    pid: int, stop: threading.Event, out: dict[str, Any], *, interval_s: float = 0.25,
+    status_path: Path | None = None,
+) -> None:
+    """采样子进程 /proc/<pid>/status 的 VmHWM（峰值 RSS）；仅 Linux 有效。
+
+    只用于观测：读不到（进程已退出/非 Linux）就保持 0，不影响任务结果。采样
+    线程 daemon，调用方在子进程结束后 set stop 并短暂 join。
+    """
+    status = status_path or Path(f"/proc/{pid}/status")
+    while not stop.wait(interval_s):
+        try:
+            text = status.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return
+        for line in text.splitlines():
+            if line.startswith("VmHWM:"):
+                parts = line.split()
+                if len(parts) >= 2:
+                    try:
+                        kb = int(parts[1])
+                    except ValueError:
+                        break
+                    if kb > int(out.get("peak_rss_kb") or 0):
+                        out["peak_rss_kb"] = kb
+                break
+
+
 def run_analysis_script(
     script: Path,
     *,
@@ -547,6 +575,17 @@ def run_analysis_script(
     if job_id:
         with _ANALYSIS_LOCK:
             _ANALYSIS_CHILDREN[job_id] = proc
+    peak: dict[str, Any] = {"peak_rss_kb": 0}
+    stop_sampler = threading.Event()
+    sampler: threading.Thread | None = None
+    if os.name == "posix":
+        sampler = threading.Thread(
+            target=_sample_child_peak_rss,
+            args=(proc.pid, stop_sampler, peak),
+            daemon=True,
+            name=f"analysis-rss-{proc.pid}",
+        )
+        sampler.start()
     pct = base
     tail: list[str] = []
     try:
@@ -565,9 +604,16 @@ def run_analysis_script(
         proc.kill()
         raise
     finally:
+        stop_sampler.set()
+        if sampler is not None:
+            sampler.join(timeout=1.0)
         if job_id:
             with _ANALYSIS_LOCK:
                 _ANALYSIS_CHILDREN.pop(job_id, None)
+    peak_kb = int(peak.get("peak_rss_kb") or 0)
+    if peak_kb:
+        logger.info("analysis script %s peak_rss=%.0f MB (exit %s)",
+                    script.name, peak_kb / 1024, code)
     if code != 0:
         detail = tail[-1] if tail else "无输出"
         if code < 0:
@@ -587,7 +633,7 @@ def run_analysis_script(
                 f"{script.name} 被信号 {sig} 终止（exit {code}{hint}）：{detail}"
             )
         raise RuntimeError(f"{script.name} 失败（exit {code}）：{detail}")
-    return {"exit": code, "tail": tail[-5:]}
+    return {"exit": code, "tail": tail[-5:], "peak_rss_kb": peak_kb or None}
 
 
 def _materialize_derived(repo) -> None:
