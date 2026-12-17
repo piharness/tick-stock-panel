@@ -112,7 +112,7 @@
 ## 缓存与兼容
 
 - 服务按输入指纹缓存（`stock_state_*` 四个 parquet、最新 enriched 分区名、baseline mtime；60s TTL）；
-  任何一项变化自动重建。接口响应 gzip（约 250KB）+ ETag/304，盘中一个交易日内不会反复全量传输。
+  任何一项变化自动重建。接口响应 gzip（原始约 1.88MB → 约 335KB）+ ETag/304，盘中一个交易日内不会反复全量传输。
 - 新增 API 通过后端扩展自动挂载，前端通过 `custom/*/extension.tsx` 自动注册；不改 `main.py` / `router.tsx` /
   `Layout.tsx`。`QK.lowPosition` + `api.lowPosition()` 是唯一前端契约。
 - 历史配置/旧页面零改动；新装用户扩展页默认隐藏、可在「设置 → 菜单设置」开启。
