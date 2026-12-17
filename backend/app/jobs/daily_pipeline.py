@@ -2404,6 +2404,48 @@ def pipeline_schedule() -> dict:
     }
 
 
+def automation_switches() -> dict:
+    """自动化面板的 effective config（纯读偏好/环境，不触发任何任务）。
+
+    时刻表之外，用户还常问「为什么某个自动化没跑」：
+      - 复盘/挖掘/守护默认关闭是设计关闭，不是失败；
+      - 实时行情关闭会让 QuoteService 与 DepthService 盘中轮询不启动；
+      - 财务自动同步由 `financial_scheduler.start(auto_schedule=False)` 固定关闭；
+      - analysis 子进程内存上限由环境变量控制。
+    把这些有效值集中到一个读模型，页面/运维不必再猜默认值。
+    """
+    from app.services import maintenance
+    from app.services import preferences
+
+    try:
+        limit_bytes = maintenance._analysis_child_memory_limit_bytes()
+    except Exception:  # noqa: BLE001 — 观测接口不能因单个开关读失败而整体 500
+        limit_bytes = None
+    try:
+        return {
+            "pipeline_schedule": preferences.get_pipeline_schedule(),
+            "instruments_schedule": preferences.get_instruments_schedule(),
+            "depth_finalize_time": preferences.get_depth_finalize_time(),
+            "etf_5min_fill_time": preferences.get_etf_5min_fill_time(),
+            "review_schedule": preferences.get_review_schedule(),
+            "mining_schedule": preferences.get_mining_schedule(),
+            "alpha_search_schedule": preferences.get_alpha_search_schedule(),
+            "guardian_schedule": preferences.get_guardian_schedule(),
+            "realtime_quotes_enabled": preferences.get_realtime_quotes_enabled(),
+            "minute_refresh_enabled": preferences.get_minute_refresh_enabled(),
+            "minute_sync_enabled": preferences.get_minute_sync_enabled(),
+            "limit_ladder_monitor_enabled": preferences.get_limit_ladder_monitor_enabled(),
+            "financial_auto_sync": False,
+            "analysis_memory_limit_gib": (
+                round(limit_bytes / 1024 ** 3, 2) if limit_bytes else None
+            ),
+            "financial_note": "financial_scheduler.start(auto_schedule=False)：默认仅手动同步",
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("automation_switches: 读取生效配置失败: %s", exc)
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def _pipeline_task(repo, capset):
     """盘后管道的执行体（定时与补跑共用同一个函数对象）。"""
     def _run(on_progress=None):

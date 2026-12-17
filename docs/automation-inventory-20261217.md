@@ -162,3 +162,9 @@
    信号名与 -9 OOM 提示，资源超限不再伪装成脚本逻辑错误。新增
    `test_analysis_resource_guard.py`。
    - 本批 37 条相关测试通过（资源护栏、任务资源归属、管道自愈、管道信封、自动化契约）。
+7. **自动化面板 effective config**：新增 `daily_pipeline.automation_switches()`，
+   `/api/pipeline/today` 顶层增加 `switches`：管道/维表/盘口/ETF 5min 时刻、
+   复盘/挖掘/Alpha/守护配置、realtime/minute_refresh/minute_sync/limit_ladder 开关、
+   `financial_auto_sync=False`（带说明）、`analysis_memory_limit_gib`。
+   读失败降级为 `{"error": ...}`，不拖垮今日读模型；新增
+   `test_automation_switches.py`（38 条相关测试通过）。

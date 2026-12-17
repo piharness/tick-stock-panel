@@ -59,7 +59,7 @@ def get_today(request: Request) -> dict:
     from app.market_time import cn_now
 
     rec = getattr(request.app.state, "reconciler", None)
-    return build_today_view_with_snapshot(
+    view = build_today_view_with_snapshot(
         data_dir=request.app.state.repo.store.data_dir,
         schedule=daily_pipeline.pipeline_schedule(),
         # 注册表定「今天该有哪几件产出物」，最近一轮巡检定「各自到哪一步」
@@ -74,6 +74,10 @@ def get_today(request: Request) -> dict:
         # 「巡检未启动」，而不是静默少 9 行。
         reconciler_ready=bool(getattr(rec, "items", ())),
     )
+    # 自动化面板的 effective config（为什么某任务没跑/默认关闭/内存上限多少）
+    # 与 rows 同源返回；前端/运维不必各自再猜 preferences 默认值。
+    view["switches"] = daily_pipeline.automation_switches()
+    return view
 
 
 async def trigger_pipeline_job(repo, capset, quote_service=None) -> dict:
