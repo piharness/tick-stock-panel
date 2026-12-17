@@ -195,6 +195,8 @@ export const QK = {
   // 短线雷达（博弈角色主场分类 + 资金位次标签）—— 日级离线计算, 不进 SSE 刷新
   shortlineRadar:       (asOf?: string) => ['shortline-radar', asOf ?? 'latest'] as const,
   shortlineField:       (asOf?: string) => ['shortline-field', asOf ?? 'latest'] as const,
+  // 主线龙头图谱（日级 + 盘中刷新；数据日变化才换键，不进 SSE 失效表）
+  leaderChain:          (asOf?: string) => ['leader-chain', asOf ?? 'latest'] as const,
   playbook:             (asOf?: string) => ['playbook', asOf ?? 'latest'] as const,
   bj30:                 (asOf?: string) => ['bj30', asOf ?? 'latest'] as const,
 

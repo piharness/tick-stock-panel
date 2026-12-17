@@ -5346,6 +5346,152 @@ export interface EtfSignalsSnapshot {
   }
 }
 
+// ===== 主线龙头图谱 =====
+// 与后端 app/services/leader_chain.py 的 payload 一一对应。
+// 成分=同花顺概念/行业当前快照；角色=节点内 核心龙头/中军/先锋（互斥）；
+// 热度是跨主线排序分，不是概率；validation 是历史回放产物（null=未验证）。
+
+export interface LeaderChainStock {
+  role: 'leader' | 'core' | 'pioneer'
+  role_label: string
+  symbol: string
+  name: string | null
+  /** 不复权原始价 raw_close（缺失时回退前复权 close） */
+  price: number | null
+  /** 小数口径：0.0366 = +3.66% */
+  change_pct: number | null
+  amount: number | null
+  /** 百分数口径：5 = 5% */
+  turnover_rate: number | null
+  ret5: number | null
+  ret20: number | null
+  market_cap: number | null
+  boards: number
+  score: number
+  parts: Record<string, number>
+}
+
+export interface LeaderChainStats {
+  member_count: number
+  up_count: number
+  down_count: number
+  up_ratio: number | null
+  avg_pct: number | null
+  median_pct: number | null
+  limit_up_count: number
+  max_boards: number
+  total_amount: number | null
+  ret5: number | null
+  ret20: number | null
+}
+
+export interface LeaderChainNode extends LeaderChainStats {
+  id: string
+  label: string
+  /** 从上一节点到本节点的传导逻辑；首节点为链条入口逻辑 */
+  logic: string | null
+  membership_count: number
+  leaders: LeaderChainStock[]
+}
+
+export interface LeaderChainChain {
+  id: string
+  title: string
+  nodes: LeaderChainNode[]
+}
+
+export interface LeaderChainLine {
+  id: string
+  name: string
+  category: string
+  thesis: string
+  heat_rank: number
+  heat_score: number
+  heat_parts: Record<string, number>
+  stats: LeaderChainStats
+  chains: LeaderChainChain[]
+}
+
+export interface LeaderChainHot {
+  kind: string
+  name: string
+  heat_score: number
+  heat_parts: Record<string, number>
+  stats: LeaderChainStats
+  leaders: LeaderChainStock[]
+}
+
+export interface LeaderChainValidationRole {
+  samples: number
+  role_mean: number | null
+  node_ew_mean: number | null
+  market_ew_mean: number | null
+  excess_vs_node: number | null
+  win_rate_vs_node: number | null
+  t_stat_vs_node: number | null
+  excess_vs_market: number | null
+  win_rate_vs_market: number | null
+}
+
+export interface LeaderChainValidation {
+  generated_at: string
+  as_of: string
+  window: {
+    signals: number
+    start: string
+    end: string
+    forward_to: string
+    skipped_days: number
+    node_samples: number
+  }
+  horizons: Record<'1' | '5' | '20', Record<'leader' | 'core' | 'pioneer', LeaderChainValidationRole>>
+  taxonomy_revision?: string | null
+  membership_note?: string | null
+  caveat?: string | null
+}
+
+export interface LeaderChainData {
+  as_of: string | null
+  prev_as_of: string | null
+  state: 'ok' | 'no_data'
+  reason?: string | null
+  membership_as_of?: string | null
+  method: {
+    taxonomy_version?: number
+    taxonomy_revision?: string | null
+    leader_weights: Record<string, number>
+    heat_weights: Record<string, number>
+    leader_candidate_share: number
+    leader_candidate_min: number
+    leader_candidate_cap: number
+    ret5_days: number
+    ret20_days: number
+    role_labels: Record<string, string>
+    min_hot_concept_members: number
+    hot_concept_limit: number
+    price_basis: string
+    membership_note?: string | null
+    leader_score_note?: string
+    heat_note?: string
+  }
+  summary: {
+    lines: number
+    nodes: number
+    mapped_symbols: number
+    market: {
+      member_count: number
+      avg_pct: number | null
+      median_pct: number | null
+      up_ratio: number | null
+      limit_up_count: number
+      total_amount: number | null
+    } | null
+  }
+  lines: LeaderChainLine[]
+  unmapped_hot: LeaderChainHot[]
+  validation: LeaderChainValidation | null
+}
+
 export const api = {
   // ===== 决策账本 =====
   decisionOverview: (asOf?: string) =>
@@ -7321,6 +7467,10 @@ export const api = {
   // 短线雷达：当日题材战场 + 战场内角色 + 游资席位（页面唯一数据源）
   shortlineField: (asOf?: string) =>
     request<ShortlineFieldData>(`/api/shortline-radar/battlefield${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
+
+  // 主线龙头图谱：热点行业 → 产业链节点 → 核心龙头 + 逻辑链（页面唯一数据源）
+  leaderChain: (asOf?: string) =>
+    request<LeaderChainData>(`/api/leader-chain${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
 
   // 套路裁决：三个当前流行套路的每日滚动读数（页面唯一数据源）
   playbook: (asOf?: string) =>

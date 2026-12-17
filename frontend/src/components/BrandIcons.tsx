@@ -276,6 +276,17 @@ export const IconShortline = make(
   <path d="M13.6 2.5L5.5 13.4H10.6L9.4 21.5L18.5 10.6H13.4L13.6 2.5Z" />,
 )
 
+/** 主线龙头 — 三节点链（上游 → 中游 → 下游，节点之间用直线相连） */
+export const IconChain = make(
+  <>
+    <rect x="2.5" y="9" width="5" height="5" />
+    <rect x="9.5" y="9" width="5" height="5" fill="currentColor" stroke="none" />
+    <rect x="16.5" y="9" width="5" height="5" />
+    <line x1="7.5" y1="11.5" x2="9.5" y2="11.5" />
+    <line x1="14.5" y1="11.5" x2="16.5" y2="11.5" />
+  </>,
+)
+
 /** 套路裁决 — 天平（一左一右的盘 + 中柱：称「还剩多少 edge」） */
 export const IconPlaybook = make(
   <>
