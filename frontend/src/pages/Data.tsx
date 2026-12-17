@@ -1088,6 +1088,7 @@ export function Data() {
                 rows={today.data?.rows ?? []}
                 tickAt={today.data?.reconciler_tick_at}
                 reconcilerReady={today.data?.reconciler_ready !== false}
+                switches={today.data?.switches}
                 onSelect={handleJobClick}
               />
             )}

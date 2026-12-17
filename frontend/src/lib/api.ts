@@ -8559,6 +8559,21 @@ export interface TodayRow {
   retry_in_s?: number | null
 }
 
+export interface TodaySwitches {
+  realtime_quotes_enabled?: boolean
+  minute_refresh_enabled?: boolean
+  minute_sync_enabled?: boolean
+  limit_ladder_monitor_enabled?: boolean
+  financial_auto_sync?: boolean
+  analysis_memory_limit_gib?: number | null
+  review_schedule?: { enabled?: boolean }
+  mining_schedule?: { mining_schedule_enabled?: boolean }
+  alpha_search_schedule?: { enabled?: boolean }
+  guardian_schedule?: { enabled?: boolean }
+  error?: string
+  [key: string]: unknown
+}
+
 export interface TodayView {
   day: string
   /** null = 交易日历不可用（按「判断不了」处理，不报「无记录」）。 */
@@ -8569,6 +8584,10 @@ export interface TodayView {
   reconciler_ready?: boolean
   reconciler_tick_at?: string | null
   rows: TodayRow[]
+  /** 各状态行数（服务端汇总，与 rows 同源）。 */
+  state_counts?: Record<string, number>
+  /** 自动化面板的 effective config（为什么某任务没跑）。 */
+  switches?: TodaySwitches
 }
 
 /** GET /api/pipeline/schedule —— 今日自动化时刻表（纯读）。 */

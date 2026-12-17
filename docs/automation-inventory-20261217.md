@@ -185,3 +185,9 @@
    `peak_rss_kb` 并打日志 `analysis script <name> peak_rss=… MB (exit …)`；
    读取失败/非 Linux 保持 None，不影响任务结果。新增采样器单测（18 条相关
    测试通过）。
+11. **自动化面板前端展示（2026-12-17）**：`Data.tsx` 将 `/api/pipeline/today`
+   的 `switches` 传给 `TodayOpsTimeline`；组件新增「生效开关」摘要行（实时行情/
+   盘中分钟/复盘/挖掘/守护/Alpha/财务自动同步/分析内存上限，全部显示开/关，
+   读取失败或无 switches 时不显示），并更新 `TodayView` / `TodaySwitches` 类型
+   与 `state_counts` 字段。新增前端用例；`TodayOpsTimeline.test.tsx` 25 passed，
+   `pnpm build` 通过。

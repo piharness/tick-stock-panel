@@ -4,7 +4,7 @@ import {
   Loader2, MinusCircle, RotateCw, XCircle,
 } from 'lucide-react'
 import { formatDuration, cnDateString, cnHHMM, cnTimeParts } from '@/lib/format'
-import type { TodayRow, TodayRowState } from '@/lib/api'
+import type { TodayRow, TodayRowState, TodaySwitches } from '@/lib/api'
 
 /**
  * 今日自动化执行总览 —— **只渲染后端合成的读模型**（`/api/pipeline/today`）。
@@ -90,6 +90,29 @@ type Counts = Record<TodayRowState, number>
 /** 未知状态归到「待条件」。计数、筛选、渲染共用这一套映射，否则点进去数量对不上。 */
 const stateOf = (row: TodayRow): TodayRowState =>
   (row.state in META ? row.state : 'waiting')
+
+const onOff = (value: unknown): string =>
+  value === true ? '开' : value === false ? '关' : '—'
+
+/** 后端 `/api/pipeline/today` 的 switches 摘要：让“没跑”能说出是关闭还是失败。 */
+function configSummary(switches?: TodaySwitches): string | null {
+  if (!switches || switches.error) return null
+  const parts = [
+    `实时行情 ${onOff(switches.realtime_quotes_enabled)}`,
+    `盘中分钟 ${onOff(switches.minute_refresh_enabled)}`,
+    `复盘 ${onOff(switches.review_schedule?.enabled)}`,
+    `挖掘 ${onOff(switches.mining_schedule?.mining_schedule_enabled)}`,
+    `守护 ${onOff(switches.guardian_schedule?.enabled)}`,
+    `Alpha ${onOff(switches.alpha_search_schedule?.enabled)}`,
+    `财务自动同步 ${onOff(switches.financial_auto_sync)}`,
+  ]
+  if (typeof switches.analysis_memory_limit_gib === 'number') {
+    parts.push(`分析内存上限 ${switches.analysis_memory_limit_gib} GiB`)
+  } else if (switches.analysis_memory_limit_gib === null) {
+    parts.push('分析内存上限未限制')
+  }
+  return `生效开关：${parts.join(' · ')}`
+}
 
 function countStates(rows: TodayRow[]): Counts {
   const c: Counts = {
@@ -315,13 +338,15 @@ function GroupHeader({ title, note, warn = false }: {
   )
 }
 
-export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelect }: {
+export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, switches, onSelect }: {
   /** 后端合成的今日清单：时刻表 + 判据驱动 + 手动，已按组排好。 */
   rows: TodayRow[]
   /** 最近一轮判据巡检的时刻（ISO），只做说明。 */
   tickAt?: string | null
   /** false = 调度器没起来，判据驱动整组无法判断（不是「今天没有」）。 */
   reconcilerReady?: boolean
+  /** 后端返回的 effective config；无/读取失败时不显示。 */
+  switches?: TodaySwitches
   onSelect: (id: string) => void
 }) {
   const counts = useMemo(() => countStates(rows), [rows])
@@ -356,6 +381,7 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
       : tickAt ? `巡检于 ${hm(tickAt)}` : '等待首轮巡检'
   // 刚启动的那一分钟：判据行全是「等待首轮巡检」，逐行重复只会把首屏刷满。
   const firstTick = !tickAt && reconcilerReady
+  const configNote = configSummary(switches)
 
   return (
     <div className="rounded-card border border-border overflow-hidden">
@@ -394,6 +420,12 @@ export function TodayOpsTimeline({ rows, tickAt, reconcilerReady = true, onSelec
           })}
         </div>
       </div>
+
+      {configNote && (
+        <div className="border-b border-border bg-elevated/30 px-5 py-2 text-meta text-muted">
+          {configNote}
+        </div>
+      )}
 
       {activeFilter && (
         <div

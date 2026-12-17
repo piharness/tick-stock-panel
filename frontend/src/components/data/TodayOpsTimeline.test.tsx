@@ -8,7 +8,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TodayOpsTimeline } from './TodayOpsTimeline'
-import type { TodayRow } from '@/lib/api'
+import type { TodayRow, TodaySwitches } from '@/lib/api'
 
 function row(partial: Partial<TodayRow>): TodayRow {
   return {
@@ -45,12 +45,39 @@ afterEach(async () => {
   host.remove()
 })
 
-async function render(rows: TodayRow[], tickAt: string | null = new Date().toISOString()) {
+async function render(
+  rows: TodayRow[],
+  tickAt: string | null = new Date().toISOString(),
+  switches?: TodaySwitches,
+) {
   await act(async () => {
-    root.render(<TodayOpsTimeline rows={rows} tickAt={tickAt} onSelect={() => {}} />)
+    root.render(
+      <TodayOpsTimeline rows={rows} tickAt={tickAt} switches={switches} onSelect={() => {}} />,
+    )
   })
   return host.textContent ?? ''
 }
+
+it('生效开关：把后端 effective config 拼成可读摘要', async () => {
+  const text = await render([row({})], new Date().toISOString(), {
+    realtime_quotes_enabled: false,
+    minute_refresh_enabled: false,
+    minute_sync_enabled: true,
+    limit_ladder_monitor_enabled: true,
+    financial_auto_sync: false,
+    analysis_memory_limit_gib: 8,
+    review_schedule: { enabled: false },
+    mining_schedule: { mining_schedule_enabled: false },
+    alpha_search_schedule: { enabled: true },
+    guardian_schedule: { enabled: false },
+  })
+  expect(text).toContain('生效开关')
+  expect(text).toContain('实时行情 关')
+  expect(text).toContain('盘中分钟 关')
+  expect(text).toContain('Alpha 开')
+  expect(text).toContain('财务自动同步 关')
+  expect(text).toContain('分析内存上限 8 GiB')
+})
 
 it('承接上一交易日的成品 → hero 说破，不让人以为今天的活干完了', async () => {
   const text = await render([
