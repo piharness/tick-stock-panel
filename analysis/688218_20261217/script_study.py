@@ -141,6 +141,21 @@ def summarize(ev: pl.DataFrame) -> dict:
     out["p_3consecutive_down"] = round(float((ev["down_days"] == 3).mean()), 3)
     out["p_any_day_drop_5"] = round(float(((ev["r1"] <= -0.05) | (ev["r2"] <= -0.05) | (ev["r3"] <= -0.05)).mean()), 3)
     out["p_any_day_drop_7"] = round(float(((ev["r1"] <= -0.07) | (ev["r2"] <= -0.07) | (ev["r3"] <= -0.07)).mean()), 3)
+    # Next-day specific probabilities (r1 = next close vs event close; low1/high1/open1 vs event close)
+    out["p_r1_lt_0"] = round(float((ev["r1"] < 0).mean()), 3)
+    for th in [-0.02, -0.03, -0.05, -0.07]:
+        out[f"p_r1_le_{th:.0%}"] = round(float((ev["r1"] <= th).mean()), 3)
+    for th in [0.02, 0.03, 0.05]:
+        out[f"p_r1_ge_{th:.0%}"] = round(float((ev["r1"] >= th).mean()), 3)
+    for th in [-0.01, -0.02, -0.04, -0.05, -0.06, -0.08]:
+        out[f"p_low1_le_{th:.0%}"] = round(float((ev["low1"] <= th).mean()), 3)
+    for th in [0.01, 0.02, 0.04, 0.05, 0.06]:
+        out[f"p_high1_ge_{th:.0%}"] = round(float((ev["high1"] >= th).mean()), 3)
+    out["p_open1_lt_0"] = round(float((ev["open1"] < 0).mean()), 3)
+    for th in [-0.01, -0.02]:
+        out[f"p_open1_le_{th:.0%}"] = round(float((ev["open1"] <= th).mean()), 3)
+    for th in [0.01, 0.02]:
+        out[f"p_open1_ge_{th:.0%}"] = round(float((ev["open1"] >= th).mean()), 3)
     out["p_min3_le_-8"] = round(float((ev["min3"] <= -0.08).mean()), 3)
     out["p_min3_le_-10"] = round(float((ev["min3"] <= -0.10).mean()), 3)
     out["p_max3_ge_5"] = round(float((ev["max3"] >= 0.05).mean()), 3)
@@ -223,13 +238,13 @@ def main() -> None:
     out["industry_B"] = summarize(ind_wide)
 
     # concrete examples: latest 12 industry B events, then latest 12 all-market C events
-    cols = ["date", "symbol", "prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "vr20", "high_vs_ma120", "rsi14", "r1", "r2", "r3", "cum3", "min3", "max3", "path_class"]
+    cols = ["date", "symbol", "prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "vr20", "high_vs_ma120", "rsi14", "open1", "high1", "low1", "r1", "r2", "r3", "cum3", "min3", "max3", "path_class"]
     def to_rows(ev: pl.DataFrame, limit: int = 12) -> list[dict]:
         rows = ev.sort("date", descending=True).head(limit).select(cols + ["excess3"]).to_dicts()
         for r in rows:
             r["date"] = str(r["date"])
             r["name"] = code_to_name.get(r["symbol"].split(".")[0], "")
-            for c in ["prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "high_vs_ma120", "r1", "r2", "r3", "cum3", "min3", "max3", "excess3"]:
+            for c in ["prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "high_vs_ma120", "open1", "high1", "low1", "r1", "r2", "r3", "cum3", "min3", "max3", "excess3"]:
                 if isinstance(r[c], float):
                     r[c] = round(r[c] * 100, 2)
             r["vr20"] = round(r["vr20"], 2)
@@ -251,7 +266,7 @@ def main() -> None:
     for r in sim:
         r["date"] = str(r["date"])
         r["name"] = code_to_name.get(r["symbol"].split(".")[0], "")
-        for c in ["prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "high_vs_ma120", "r1", "r2", "r3", "cum3", "min3", "max3", "excess3"]:
+        for c in ["prior5", "prior10", "prior20", "prior60", "prior120", "ret", "closepos", "high_vs_ma120", "open1", "high1", "low1", "r1", "r2", "r3", "cum3", "min3", "max3", "excess3"]:
             if isinstance(r[c], float):
                 r[c] = round(r[c] * 100, 2)
         r["vr20"] = round(r["vr20"], 2)
