@@ -21,7 +21,7 @@ import polars as pl
 import pytest
 
 from app.jobs import daily_pipeline as dp
-from app.jobs.reconciler import BACKOFF_STEPS_S, Item, Reconciler
+from app.jobs.reconciler import BACKOFF_STEPS_S, Item, ItemDeferred, Reconciler
 
 
 class _Clock:
@@ -167,6 +167,48 @@ def test_parallel_failure_records_backoff_from_completion(tmp_path):
     assert row["action"] == "failed" and "账本残缺" in row["last_error"]
     assert rec.tick()[0]["action"] == "backoff"
     assert boom["n"] == 1
+
+
+def test_deferred_is_waiting_not_failure(tmp_path):
+    """上游未就绪：记 waiting、不计 attempts、不退避；下一轮仍可再试。"""
+    def _produce():
+        raise ItemDeferred("等待上游 enriched")
+
+    item, _ = _item(id="wait", produce=_produce)
+    path = tmp_path / "s.json"
+    rec = Reconciler([item], state_path=path)
+
+    out = rec.tick()
+    assert out[0]["action"] == "waiting"
+    assert out[0]["attempts"] == 0
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    # waiting 没有需要持久化的退避/失败历史：条目可以缺席，语义上就是 attempts=0
+    assert saved.get("items", {}).get("wait", {}).get("attempts", 0) == 0
+    assert saved.get("items", {}).get("wait", {}).get("last_error", "") == ""
+
+    # 没有失败退避：下一轮还是 waiting，而不是 backoff
+    assert rec.tick()[0]["action"] == "waiting"
+
+
+def test_parallel_deferred_records_waiting(tmp_path):
+    """并行路径同样不把上游等待写成 failed。"""
+    import time
+
+    def _produce():
+        raise ItemDeferred("ETF 5min 源尚未更新")
+
+    item, _ = _item(id="waitp", produce=_produce)
+    rec = Reconciler([item], parallel=True, state_path=tmp_path / "s.json")
+    out = rec.tick()
+    assert out[0]["action"] in ("started", "waiting")
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and rec._inflight:
+        time.sleep(0.005)
+    row = {r["id"]: r for r in rec.last_rows}["waitp"]
+    assert row["action"] == "waiting"
+    assert "ETF 5min" in row["reason"]
+    assert row["attempts"] == 0
+    assert rec.tick()[0]["action"] in ("started", "waiting")
 
 
 def test_post_produce_verify_invalidates_probe_cache(monkeypatch):

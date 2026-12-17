@@ -286,23 +286,199 @@ def test_last_session在enriched缺失时退回kline_daily(tmp_path):
 def test_last_session没有任何分区返回None(tmp_path):
     assert mod._last_session(tmp_path) is None
 
-# ── 最近交易日 ──────────────────────────────────────────────────────────
-# 这条不该走 `bars.sessions()`：容器内实测 26.25 秒（5,312 个分区，9p 挂载，
-# 每个目录一次 stat），放在 POST /run 的请求路径上会直接超时。
 
-def test_last_session优先用日分区表(tmp_path):
-    for d in ("2026-11-17", "2026-11-18"):
-        (tmp_path / "kline_daily_enriched" / f"date={d}").mkdir(parents=True)
-    # kline_daily 是月分区表：目录名 date=2026-11 不是日期，不能被当成交易日
-    (tmp_path / "kline_daily" / "date=2026-11").mkdir(parents=True)
-    (tmp_path / "kline_daily" / "date=2026-10-30").mkdir(parents=True)
-    assert mod._last_session(tmp_path) == date(2026, 11, 18)
+# ── 失败分类与有限重试（P0，2026-12-17） ─────────────────────────────
 
+def _cfg(monkeypatch):
+    from app.services import preferences
 
-def test_last_session在enriched缺失时退回kline_daily(tmp_path):
-    (tmp_path / "kline_daily" / "date=2026-10-30").mkdir(parents=True)
-    assert mod._last_session(tmp_path) == date(2026, 10, 30)
+    monkeypatch.setattr(preferences, "get_alpha_search_schedule", lambda: {
+        "enabled": True, "alpha_search_day": 1,
+        "alpha_search_profile": "balanced", "alpha_search_max_formulas": 6,
+    })
 
 
-def test_last_session没有任何分区返回None(tmp_path):
-    assert mod._last_session(tmp_path) is None
+def test_失败分类_配置错误永久_运行时错误可重试():
+    assert mod.failure_retryable(ValueError("bad config")) is False
+    assert mod.failure_retryable(TypeError("bad type")) is False
+    assert mod.failure_retryable(RuntimeError("alpha search batch failed: 无数据")) is True
+    assert mod.failure_retryable(TimeoutError("timeout")) is True
+
+
+def test_可重试失败冷却后复用同一claim并累加attempts(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    state = {"claims": {"alpha-2026-11": {
+        "status": "failed",
+        "error": "RuntimeError: alpha search batch failed: 无数据, 请检查日期范围或先运行盘后管道",
+        "retryable": True,
+        "attempts": 1,
+        "started_at": "2026-11-18T17:00:00+08:00",
+        "finished_at": "2026-11-18T17:00:10+08:00",
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda d: state)
+    monkeypatch.setattr(mod, "write_state", lambda d, s: state.update(s))
+
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 18, 18, 0))
+    assert out["status"] == "started"
+    assert out["claim"] == "alpha-2026-11"
+    assert len(fired) == 1
+    claim = state["claims"]["alpha-2026-11"]
+    assert claim["status"] == "running"
+    assert claim["attempts"] == 2
+    assert claim["first_started_at"] == "2026-11-18T17:00:00+08:00"
+
+
+def test_可重试失败冷却中不点火(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    state = {"claims": {"alpha-2026-11": {
+        "status": "failed",
+        "error": "RuntimeError: alpha search batch failed: 无数据",
+        "retryable": True,
+        "attempts": 1,
+        "started_at": "2026-11-18T18:00:00+08:00",
+        "finished_at": "2026-11-18T18:00:10+08:00",
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda d: state)
+    monkeypatch.setattr(mod, "write_state", lambda d, s: state.update(s))
+
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 18, 18, 0))
+    assert out["status"] == "retry_wait"
+    assert out["retry_in_s"] > 0
+    assert fired == []
+
+
+def test_可重试失败达到上限后不再点火(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    state = {"claims": {"alpha-2026-11": {
+        "status": "failed", "error": "无数据", "retryable": True,
+        "attempts": mod.ALPHA_MAX_ATTEMPTS,
+        "finished_at": "2026-11-01T18:00:10+08:00",
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda d: state)
+    monkeypatch.setattr(mod, "write_state", lambda d, s: state.update(s))
+
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 18, 18, 0))
+    assert out["status"] == "already_claimed"
+    assert out["retry_state"] == "failed_exhausted"
+    assert fired == []
+
+
+def test_永久失败不重试(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    state = {"claims": {"alpha-2026-11": {
+        "status": "failed", "error": "ValueError: bad", "retryable": False,
+        "attempts": 1, "finished_at": "2026-11-01T18:00:10+08:00",
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda d: state)
+    monkeypatch.setattr(mod, "write_state", lambda d, s: state.update(s))
+
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 18, 18, 0))
+    assert out["status"] == "already_claimed"
+    assert out["retry_state"] == "failed_permanent"
+    assert fired == []
+
+
+def test_运行中claim超过合理寿命后允许重新点火(data_dir, fired, monkeypatch):
+    """进程在搜索中被重启：claim 永远停在 running，超时后按可重试失败恢复。"""
+    _cfg(monkeypatch)
+    state = {"claims": {"alpha-2026-11": {
+        "status": "running", "attempts": 1,
+        "started_at": "2026-11-18T16:00:00+08:00",
+        "as_of": "2026-11-18",
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda d: state)
+    monkeypatch.setattr(mod, "write_state", lambda d, s: state.update(s))
+
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 18, 18, 0))
+    assert out["status"] == "started"
+    assert state["claims"]["alpha-2026-11"]["attempts"] == 2
+    assert len(fired) == 1
+
+
+def test_自动触发取最新交易日而不用周末当as_of(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    part = data_dir / "kline_daily_enriched" / "date=2026-11-14" / "part.parquet"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x")
+    out = mod.run_scheduled_alpha_search(READY, now=datetime(2026, 11, 15, 18, 0))
+    assert out["status"] == "started"
+    assert fired and fired[0][1] == date(2026, 11, 14)
+
+
+def test_目标日enriched未落盘时不写claim(data_dir, fired, monkeypatch):
+    _cfg(monkeypatch)
+    part = data_dir / "kline_daily_enriched" / "date=2026-11-14" / "part.parquet"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x")
+    out = mod.run_scheduled_alpha_search(
+        READY, now=datetime(2026, 11, 18, 18, 0), as_of=date(2026, 11, 18),
+    )
+    assert out["status"] == "not_ready"
+    assert "enriched" in out["error"]
+    assert fired == []
+    assert mod.read_state(data_dir).get("claims") == {}
+
+
+# ── Lab 判据不把 waiting/failed 伪装成绿 ─────────────────────────────
+
+def _lab_prefs(monkeypatch):
+    from app.services import preferences
+
+    monkeypatch.setattr(preferences, "get_guardian_schedule", lambda: {"enabled": False})
+    monkeypatch.setattr(preferences, "get_mining_schedule", lambda: {
+        "mining_schedule_enabled": False, "mining_schedule_weekday": 4,
+    })
+    monkeypatch.setattr(preferences, "get_alpha_search_schedule", lambda: {
+        "enabled": True, "alpha_search_day": 1,
+        "alpha_search_profile": "balanced", "alpha_search_max_formulas": 6,
+    })
+
+
+def test_lab把重试冷却期标为waiting(tmp_path, monkeypatch):
+    from app.services import lab_schedule
+
+    _lab_prefs(monkeypatch)
+    mod.write_state(tmp_path, {"claims": {"alpha-2026-12": {
+        "status": "failed", "error": "无数据", "retryable": True, "attempts": 1,
+        "finished_at": "2026-12-17T10:00:10+08:00",
+    }}})
+    plan = lab_schedule.expected_claims(
+        tmp_path, date(2026, 12, 17), now=datetime(2026, 12, 17, 10, 20),
+    )
+    assert "alpha" in plan["expected"]
+    assert plan["waiting"] == ["alpha"]
+    assert plan["missing"] == []
+    assert plan["failed"] == []
+
+
+def test_lab把重试耗尽标为failed而不是missing(tmp_path, monkeypatch):
+    from app.services import lab_schedule
+
+    _lab_prefs(monkeypatch)
+    mod.write_state(tmp_path, {"claims": {"alpha-2026-12": {
+        "status": "failed", "error": "无数据", "retryable": True,
+        "attempts": mod.ALPHA_MAX_ATTEMPTS,
+        "finished_at": "2026-12-01T18:54:45+08:00",
+    }}})
+    plan = lab_schedule.expected_claims(
+        tmp_path, date(2026, 12, 17), now=datetime(2026, 12, 17, 10, 20),
+    )
+    assert plan["failed"] == ["alpha"]
+    assert plan["missing"] == []
+    assert plan["waiting"] == []
+
+
+def test_lab在冷却结束后把重试标为missing(tmp_path, monkeypatch):
+    from app.services import lab_schedule
+
+    _lab_prefs(monkeypatch)
+    mod.write_state(tmp_path, {"claims": {"alpha-2026-12": {
+        "status": "failed", "error": "无数据", "retryable": True, "attempts": 1,
+        "finished_at": "2026-12-01T18:54:45+08:00",
+    }}})
+    plan = lab_schedule.expected_claims(
+        tmp_path, date(2026, 12, 17), now=datetime(2026, 12, 17, 10, 20),
+    )
+    assert plan["missing"] == ["alpha"]
+    assert plan["waiting"] == []
+    assert plan["failed"] == []

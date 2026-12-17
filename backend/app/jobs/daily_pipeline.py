@@ -2699,8 +2699,6 @@ def _etf_watch_reconciler_item(repo):
         return {
             "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),
             "idx_part": _stat_stamp(base / "kline_index_enriched" / f"date={exp}" / "part.parquet"),
-            "backfill_etf": _stat_stamp(base / "backfill_20261117" / "etf_daily_full.parquet"),
-            "backfill_idx": _stat_stamp(base / "backfill_20261117" / "index_daily_full.parquet"),
             "instruments_etf": _stat_stamp(base / "instruments_etf" / "instruments_etf.parquet"),
         }
 
@@ -2770,7 +2768,7 @@ def _etf_intraday_reconciler_item(repo):
             "etf_5min": _stat_stamp(base / "etf_5min_sina" / "etf_5min.parquet"),
             "instruments_etf": _stat_stamp(base / "instruments_etf" / "instruments_etf.parquet"),
             "etf_part": _stat_stamp(base / "kline_etf_daily" / f"date={exp}" / "part.parquet"),
-            "index_full": _stat_stamp(base / "backfill_20261117" / "index_daily_full.parquet"),
+            "index_full": _stat_stamp(base / "index_history" / "index_daily_full.parquet"),
         }
 
     def _due() -> tuple[bool, str]:
@@ -3222,7 +3220,7 @@ def _etf_5min_fill_reconciler_item(repo):
     cron 失败/错过才轮到这里兜底 —— 与「pipeline 15:35 主跑 + market_data 自愈」
     同一分工。15:40 之前这里不 due，避免抢在 cron 前面白跑一遍。
     """
-    from app.jobs.reconciler import Item
+    from app.jobs.reconciler import Item, ItemDeferred
 
     data_dir = repo.store.data_dir
     parquet = Path(data_dir) / "etf_5min_sina" / "etf_5min.parquet"
@@ -3251,7 +3249,12 @@ def _etf_5min_fill_reconciler_item(repo):
         def _job(on_progress=None):
             out = _run_etf_5min_fill(repo, on_progress)
             if not _verify():
-                raise RuntimeError("ETF 5min 样本未回补到最近交易日")
+                # 新浪 5min 还没更新到最近交易日：等待源，不算失败。
+                exp, _phase = _expected_session_and_phase(data_dir)
+                latest = _etf_5min_parquet_max_date(parquet)
+                raise ItemDeferred(
+                    f"ETF 5min 源尚未更新到 {exp or '预期交易日'}（当前 {latest or '缺失'}）"
+                )
             return out
 
         return _run_tracked(_job, "etf_5min", kind="etf_5min", source="etf_5min")
@@ -3897,6 +3900,13 @@ def _lab_reconciler_item(repo):
             return False, "Lab claim 状态判不了（不判绿、也不无谓重跑）"
         if not plan["expected"]:
             return False, "今日无 Lab 任务（周度/月度窗口未到，或三条链均未开启）"
+        if plan["failed"]:
+            return False, (
+                "Lab 链已终止失败（需人工处理）: "
+                + "、".join(plan["failed"])
+            )
+        if plan["waiting"]:
+            return False, "Lab 链等待重试: " + "、".join(plan["waiting"])
         if not plan["missing"]:
             return False, "今日 Lab 任务已处理完"
         ready, reason = _market_ready(data_dir)
@@ -3909,15 +3919,27 @@ def _lab_reconciler_item(repo):
         # 「今天没有该有的」不是「已完成」：交给 `due()` 说清是哪一期没到。
         if not plan["expected"] or plan["indecisive"]:
             return False
-        return not plan["missing"]
+        # waiting/failed 都是「未完成」，不能因为 claim 文件存在就判绿。
+        return not (
+            plan["missing"] or plan["waiting"] or plan["failed"]
+        )
 
     def _produce() -> bool:
+        from app.jobs.reconciler import ItemDeferred
+
         out = _run_lab_cycle(repo)
-        # 数据还没好 / app.state 未就绪 → 本轮不算产出，交给 reconciler 退避重试。
-        return not (
-            isinstance(out, dict)
-            and out.get("status") in ("data_not_ready", "no_app_state", "status_unavailable")
-        )
+        # 数据还没好 / app.state 未就绪属于等待上游，不是失败；抛 ItemDeferred 让
+        # reconciler 记 waiting、不消耗退避次数。
+        if isinstance(out, dict) and out.get("status") in (
+            "data_not_ready", "no_app_state", "status_unavailable",
+        ):
+            raise ItemDeferred(
+                f"Lab 链暂不能产出（{out.get('status')}）：{out.get('detail', '')}".strip()
+            )
+        plan = _plan()
+        if plan["indecisive"]:
+            return False
+        return not (plan["missing"] or plan["waiting"] or plan["failed"])
 
     return Item(
         id="lab", label="Lab 链",

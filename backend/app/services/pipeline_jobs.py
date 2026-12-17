@@ -95,6 +95,7 @@ _WRITE_DOMAINS: dict[str, str] = {
     "etf_intraday": ETF_DOMAIN,
     "etf_5min": ETF_DOMAIN,
     "etf_grid_dip": ETF_DOMAIN,
+    "etf_portfolio_run": ETF_DOMAIN,
     "etf_prereg_forward": ETF_DOMAIN,
     "etf_signals_forward": ETF_DOMAIN,
     "etf_watch_settle_fills": ETF_DOMAIN,

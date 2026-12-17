@@ -111,3 +111,31 @@
 1. **立刻（P0）**：先修 Alpha 月度 claim 的失败语义与前置检查；把等待上游/源发布与失败分开；给 manifest/写域/阶段/覆盖契约加不变量测试，防止下一个 12-17 式死锁。
 2. **短期（P1）**：声明式 manifest/DAG；cron 只做最早 kick；已发布分区写一次；官方晚发资产用发布探测/事件驱动 tail；清理 scratch 依赖；分析子进程资源上限。
 3. **中期（P2）**：统一自动化面板（effective config、last success、blocked reason、duration、peak memory）；万级分区存储/视图刷新治理；只有在多用户/跨机/高可用需求出现时再引入外部编排器（Temporal/Airflow/Dagster），当前规模不需要为此重写。
+
+## F. 收敛进展（2026-12-17 P0 第一批）
+
+1. **写域遗漏修复 + 不变量测试**：审计又发现 `etf_portfolio_run`（账户执行与投影的 `_run_tracked` kind）
+   不在 `_WRITE_DOMAINS`，会回退默认 MARKET 域；已登记为 ETF 域。新增
+   `backend/tests/test_automation_contracts.py`，静态扫描 `daily_pipeline.py` 所有
+   `kind="..."` 必须显式登记写域，防止下一个 12-17 式死锁。
+2. **Alpha 月度有限重试**：`alpha_schedule` 增加 `failure_retryable` 分类
+   （ValueError/TypeError/KeyError/AssertionError 永久；其他运行时错误默认可重试）、
+   `ALPHA_MAX_ATTEMPTS=3`、`ALPHA_RETRY_COOLDOWN_S=1800`、`claim_retry_state`。
+   失败 claim 不再等于整月处理完成：冷却后复用同一 claim 重试并累加 attempts，
+   达到上限进入 `failed_exhausted`，永久错误进入 `failed_permanent`；自动触发
+   目标日改为取本地最新 enriched 交易日（避免每月 1 日落在周末），且目标日
+   enriched 未落盘时不写 claim。Lab 判据新增 `waiting` / `failed` 两态：
+   waiting 和 failed 都不判绿、不重复点火，failed 需人工处理。
+3. **Reconciler 等待 vs 失败**：新增 `ItemDeferred`，上游/数据源未就绪时由
+   produce 抛出：记录 `waiting` + 原因、回滚本轮 attempts、不进入 5/10/30 失败退避、
+   不写 failed；`etf_5min` 源未更新与 `lab` 上游未就绪已迁移到该语义。并行与同步
+   路径均已支持并补回归测试。
+4. **P1 批次（同批落地）**：
+   - 清理生产输入对 scratch 的依赖：`etf_watch` inputs 去掉未使用的 backfill 指纹，
+     `etf_intraday` inputs 改指稳定路径 `data/index_history/index_daily_full.parquet`；
+     长历史已从 `backfill_20261117` 复制到 `data/index_history/`，`etf_intraday._trend_cycle`
+     优先读稳定路径、仅在旧环境回退；新增契约测试禁止 `daily_pipeline` 再引用
+     `backfill_20261117`。
+   - `run_analysis_script` 对负退出码给出信号名与 -9 的 OOM 提示，不再让「资源超限」
+     伪装成脚本逻辑错误。
+   - 同一批 207 条改动相关测试通过（含 alpha/lab、reconciler、写域、ETF 同步、行业生命周期、阶段表等）。

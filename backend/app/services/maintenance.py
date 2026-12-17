@@ -523,7 +523,24 @@ def run_analysis_script(
             with _ANALYSIS_LOCK:
                 _ANALYSIS_CHILDREN.pop(job_id, None)
     if code != 0:
-        raise RuntimeError(f"{script.name} 失败（exit {code}）：{tail[-1] if tail else '无输出'}")
+        detail = tail[-1] if tail else "无输出"
+        if code < 0:
+            # 子进程被信号终止：容器里最常见的是 -9（SIGKILL）来自 cgroup OOM，
+            # 以前只写"失败（exit -9）"，看起来像脚本逻辑错误，实际是资源边界。
+            import signal
+
+            try:
+                sig = signal.Signals(-code).name
+            except ValueError:
+                sig = f"SIG{-code}"
+            hint = (
+                "；-9 通常是 OOM/内存超限或外部 kill，检查分析脚本内存与容器余量"
+                if code == -9 else ""
+            )
+            raise RuntimeError(
+                f"{script.name} 被信号 {sig} 终止（exit {code}{hint}）：{detail}"
+            )
+        raise RuntimeError(f"{script.name} 失败（exit {code}）：{detail}")
     return {"exit": code, "tail": tail[-5:]}
 
 

@@ -71,6 +71,19 @@ TICK_SECONDS = 60
 BACKOFF_STEPS_S: tuple[int, ...] = (300, 600, 1800)
 
 
+class ItemDeferred(Exception):
+    """上游/数据源尚未就绪，本轮暂不能产出 —— 不是失败，不消耗 attempts。
+
+    适用：due() 时判据刚好放行、但真正执行时源还没发布/上游文件刚被替换。
+    抛出后 reconciler 记录 `waiting` 与原因、回滚本轮 attempts 并按下一轮
+    巡检继续观察；不会进入 5/10/30 分钟失败退避，也不会写红色 failed。
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 def _fingerprint(value: object) -> str:
     """比较只认规范化后的 JSON 文本：键序与数值表示都要先归一。"""
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
@@ -464,12 +477,27 @@ class Reconciler:
 
     def _produce_worker(self, item: Item) -> None:
         error: object | None = None
+        deferred: ItemDeferred | None = None
         try:
             ok = item.produce()
             if not ok:
                 error = "produce 返回失败"
+        except ItemDeferred as e:
+            deferred = e
         except Exception as e:  # noqa: BLE001 — 失败要退避，不能让线程异常静默丢失
             error = e
+        if deferred is not None:
+            with self._lock:
+                state = self._state(item.id)
+                self._after_deferred(item, state, deferred)
+                self._replace_last_row(item, {
+                    "id": item.id, "action": "waiting",
+                    "reason": str(deferred), "attempts": state.attempts,
+                })
+                self._inflight.pop(item.id, None)
+                if item.busy is not None:
+                    self._inflight_groups.discard(item.busy)
+            return
         if error is None:
             self._invalidate_probe_cache()
             try:
@@ -585,6 +613,10 @@ class Reconciler:
         logger.info("reconciler: %s 缺失，开始产出", item.id)
         try:
             ok = item.produce()
+        except ItemDeferred as e:
+            self._after_deferred(item, state, e)
+            return {"id": item.id, "action": "waiting",
+                    "reason": str(e), "attempts": state.attempts}
         except Exception as e:  # noqa: BLE001 — 产出失败要退避，不能让异常打断巡检
             return self._after_failure(item, state, e)
 
@@ -619,6 +651,22 @@ class Reconciler:
         self._save_states()
         logger.info("reconciler: %s 本轮产出完成", item.id)
         return {"id": item.id, "action": "produced"}
+
+    def _after_deferred(self, item: Item, state: _State, deferred: ItemDeferred) -> dict:
+        """等待上游：回滚本轮尝试、清掉失败退避，不计 failed。
+
+        若此前已有真实失败累计的 attempts，则只回滚本轮新增的那一次（保留此前
+        的退避等级），避免等待态把之前的失败历史一并洗白。
+        """
+        state.attempts = max(0, state.attempts - 1)
+        if state.attempts == 0:
+            state.last_attempt_at = 0.0
+            state.last_error = ""
+        self._save_states()
+        logger.info("reconciler: %s 暂缓（等待上游，不计失败）: %s",
+                    item.id, deferred)
+        return {"id": item.id, "action": "waiting",
+                "reason": str(deferred), "attempts": state.attempts}
 
     def _after_failure(self, item: Item, state: _State, error: object) -> dict:
         step = BACKOFF_STEPS_S[min(state.attempts, len(BACKOFF_STEPS_S)) - 1]

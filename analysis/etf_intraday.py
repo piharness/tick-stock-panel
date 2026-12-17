@@ -316,7 +316,12 @@ def attach_targets(layer: dict, pool: list[dict], *,
 
 def _trend_cycle() -> dict[str, dict]:
     """每个行业指数最近 10 年的对数趋势年化 + 围绕趋势的残差标准差。"""
-    d = (pl.read_parquet(DATA / "backfill_20261117" / "index_daily_full.parquet")
+    long_hist = DATA / "index_history" / "index_daily_full.parquet"
+    if not long_hist.exists():
+        # 兼容旧环境：stable 长历史尚未迁移时退回 backfill scratch；生产任务
+        #（含 inputs 指纹）只认 stable 路径，不再把临时目录当长期数据源。
+        long_hist = DATA / "backfill_20261117" / "index_daily_full.parquet"
+    d = (pl.read_parquet(long_hist)
          .filter(pl.col("close") > 0).sort(["symbol", "date"]))
     have = set(d["symbol"].unique().to_list())
     out = {}

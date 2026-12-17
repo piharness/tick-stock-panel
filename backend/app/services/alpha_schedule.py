@@ -52,6 +52,131 @@ _STATE_LOCK = threading.Lock()
 _RUN_LOCK = threading.Lock()
 _ACTIVE: dict[str, Any] = {"run_id": None, "started_at": None, "thread": None}
 
+#: 自动月度搜索失败后的重试策略。月度只点一次火的原设计会把一次瞬时失败（例如
+#: 2026-12-01 18:54「无数据，请先运行盘后管道」）放大成整月没有产出；现在允许
+#: 有上限的重试，并保持人工/永久失败语义不变。
+ALPHA_MAX_ATTEMPTS = 3
+#: running claim 的最长合理寿命。进程在搜索中被重启时 claim 会永远停在 running；
+#: 超过该阈值后按可重试失败处理，下一次巡检重新点火（正常搜索 10–30 分钟）。
+ALPHA_RUN_STALE_S = 3600.0
+#: 同一 claim 两次尝试之间的最短间隔（秒）。等待期由 `lab_schedule.expected_claims`
+#: 标成 waiting（不绿、不重复触发），到点后才重新变成 missing。
+ALPHA_RETRY_COOLDOWN_S = 1800.0
+_RETRYABLE_ERROR_MARKERS = (
+    "无数据",
+    "请检查日期范围",
+    "先运行盘后管道",
+    "No data",
+    "no data",
+    "timeout",
+    "Timeout",
+    "timed out",
+    "Connection",
+    "connection",
+    "连接",
+    "429",
+    "503",
+)
+
+
+def failure_retryable(exc: BaseException) -> bool:
+    """失败是否值得重试。
+
+    - 配置/类型/断言类错误是确定性 bug 或参数错误，重试只会重复失败（永久失败）；
+    - 其余运行时错误（数据未落盘、网络超时、外部批量回测返回无数据）默认允许
+      有限重试。采用「默认可重试、最多 3 次」，避免未知瞬时错误再吃掉整月产出；
+      达到上限后状态固定为 failed_exhausted，不会无限重试。
+    """
+    if isinstance(exc, (ValueError, TypeError, KeyError, AssertionError)):
+        return False
+    return True
+
+
+def _record_retryable(record: dict[str, Any]) -> bool:
+    """判断一条失败记录是否可重试（兼容没有 retryable 字段的历史记录）。"""
+    value = record.get("retryable")
+    if isinstance(value, bool):
+        return value
+    text = str(record.get("error") or "")
+    return any(marker in text for marker in _RETRYABLE_ERROR_MARKERS)
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed
+
+
+def claim_retry_state(
+    record: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+    max_attempts: int = ALPHA_MAX_ATTEMPTS,
+    cooldown_s: float = ALPHA_RETRY_COOLDOWN_S,
+    run_stale_s: float = ALPHA_RUN_STALE_S,
+) -> dict[str, Any]:
+    """把一条 claim 记录映射成调度可判断的状态。
+
+    返回 `state`：
+      - `missing` / `retry_due`：尚无处理记录或上次失败可重试且冷却已过 → missing
+      - `retry_wait`：可重试但仍在冷却期内 → waiting（不绿，也不触发）
+      - `failed_permanent` / `failed_exhausted`：失败已终止 → failed（不绿，不触发）
+      - `done` / `running` / 其他：已处理 → handled
+
+    `handled` 仅表示「今天不需要再点火」，不等同于产物已成功；调用方可以根据
+    `state` 单独区分 waiting/failed，避免把失败伪装成绿。
+    """
+    if not record:
+        return {"state": "missing", "handled": False, "retryable": True,
+                "attempts": 0, "retry_in_s": None, "error": ""}
+    status = str(record.get("status") or "unknown")
+    attempts = record.get("attempts")
+    try:
+        attempts = max(1, int(attempts)) if attempts is not None else 1
+    except (TypeError, ValueError):
+        attempts = 1
+    error = str(record.get("error") or "")
+    current = now or datetime.now().astimezone()
+    if current.tzinfo is None:
+        current = current.astimezone()
+    if status == "running":
+        started = _parse_iso_datetime(record.get("started_at"))
+        if started is not None and (current - started).total_seconds() > run_stale_s:
+            return {"state": "retry_due", "handled": False, "retryable": True,
+                    "attempts": attempts, "retry_in_s": None,
+                    "error": "上次运行中断（running claim 已超时）"}
+    if status != "failed":
+        return {"state": status, "handled": True, "retryable": False,
+                "attempts": attempts, "retry_in_s": None, "error": error}
+
+    retryable = _record_retryable(record)
+    if not retryable:
+        return {"state": "failed_permanent", "handled": True, "retryable": False,
+                "attempts": attempts, "retry_in_s": None, "error": error}
+    if attempts >= max_attempts:
+        return {"state": "failed_exhausted", "handled": True, "retryable": True,
+                "attempts": attempts, "retry_in_s": None, "error": error}
+
+    finished = _parse_iso_datetime(record.get("finished_at") or record.get("started_at"))
+    current = now or datetime.now().astimezone()
+    if current.tzinfo is None:
+        current = current.astimezone()
+    retry_in_s = None
+    if finished is not None:
+        remaining = cooldown_s - (current - finished).total_seconds()
+        if remaining > 0:
+            retry_in_s = round(remaining, 1)
+            return {"state": "retry_wait", "handled": True, "retryable": True,
+                    "attempts": attempts, "retry_in_s": retry_in_s, "error": error}
+    return {"state": "retry_due", "handled": False, "retryable": True,
+            "attempts": attempts, "retry_in_s": None, "error": error}
+
 
 def rolling_config(
     as_of: date,
@@ -105,7 +230,11 @@ def write_state(data_dir: Path | str, state: dict[str, Any]) -> None:
 
 
 def schedule_claim(day: date) -> str:
-    """月度 claim：同一个月只跑一次，跑失败也不自动重试（重试要有理由）。"""
+    """月度 claim 键：同一个月共用一个 claim。
+
+    失败后的重试复用同一 claim（attempts/retryable 记录在 claim 内），因此
+    「一个月一次」的试验预算不变，但瞬时失败不再让整月产出永久缺失。
+    """
     return f"alpha-{day.year}-{day.month:02d}"
 
 
@@ -152,8 +281,23 @@ def run_scheduled_alpha_search(
 
     data_dir = Path(settings.data_dir)
     claim = schedule_claim(day)
-    target = as_of or day
-    return _start_claim(app_state, data_dir, claim, target)
+    # as_of 必须是交易日：目标日（每月 1 日）可能是周末/节假日；旧实现直接拿
+    # `day` 当 as_of，确认期终点落在非交易日。优先取本地最新 enriched 交易日。
+    target = as_of or _last_session(data_dir) or day
+    if (
+        (data_dir / "kline_daily_enriched").is_dir()
+        and not (
+            data_dir / "kline_daily_enriched"
+            / f"date={target.isoformat()}"
+            / "part.parquet"
+        ).exists()
+    ):
+        return {
+            "status": "not_ready",
+            "claim": claim,
+            "error": f"目标交易日 {target.isoformat()} 的 enriched 尚未落盘：不写 claim，避免吃掉本月名额",
+        }
+    return _start_claim(app_state, data_dir, claim, target, now=now)
 
 
 def run_alpha_search_now(
@@ -216,7 +360,10 @@ def _last_session(data_dir: Path) -> date | None:
     return None
 
 
-def _start_claim(app_state: Any, data_dir: Path, claim: str, target: date) -> dict[str, Any]:
+def _start_claim(
+    app_state: Any, data_dir: Path, claim: str, target: date,
+    *, now: datetime | None = None,
+) -> dict[str, Any]:
     """起一个后台 claim。已在跑或本周已 claim 过就拒绝，不排队、不覆盖。
 
     **`repo` 缺失必须在写 claim 之前就拒绝**。原先只在后台线程里检查，后果是：
@@ -229,26 +376,48 @@ def _start_claim(app_state: Any, data_dir: Path, claim: str, target: date) -> di
         return {"status": "not_ready", "claim": claim,
                 "error": "app.state.repo 未初始化：不写 claim，否则本月名额会被一次装配失败吃掉"}
 
+    retry_attempts: int | None = None
+    first_started_at: str | None = None
     with _STATE_LOCK:
         state = read_state(data_dir)
         claims = state.setdefault("claims", {})
         existing = claims.get(claim)
         if existing is not None:
-            return {"status": "already_claimed", "claim": claim,
-                    "state": existing.get("status")}
+            decision = claim_retry_state(existing, now=now)
+            if not decision["retryable"] or decision["state"] in (
+                "failed_permanent", "failed_exhausted",
+            ):
+                return {"status": "already_claimed", "claim": claim,
+                        "state": existing.get("status"),
+                        "retry_state": decision["state"]}
+            if decision["state"] == "retry_wait":
+                return {"status": "retry_wait", "claim": claim,
+                        "retry_in_s": decision["retry_in_s"],
+                        "state": existing.get("status")}
+            if decision["state"] == "retry_due":
+                retry_attempts = decision["attempts"] + 1
+                first_started_at = existing.get("first_started_at") or existing.get("started_at")
+            elif decision["state"] not in ("missing",):
+                # 非 failed 的既有记录（running/done/unknown）一律不覆盖
+                return {"status": "already_claimed", "claim": claim,
+                        "state": existing.get("status"),
+                        "retry_state": decision["state"]}
 
     with _RUN_LOCK:
         if _ACTIVE.get("run_id") is not None:
             return {"status": "already_running", "claim": _ACTIVE["run_id"],
                     "started_at": _ACTIVE.get("started_at")}
 
+    now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
     with _STATE_LOCK:
         state = read_state(data_dir)
         claims = state.setdefault("claims", {})
         claims[claim] = {
             "status": "running",
-            "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "started_at": now_iso,
             "as_of": target.isoformat(),
+            "attempts": retry_attempts if retry_attempts is not None else 1,
+            "first_started_at": first_started_at or now_iso,
         }
         write_state(data_dir, state)
 
@@ -302,13 +471,16 @@ def _run_claim(app_state: Any, claim: str, as_of: date) -> None:
             "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "run_id": report.get("run_id"),
             "counts": counts,
+            "retryable": False,
         }
     except Exception as exc:  # noqa: BLE001 — 失败要留下可见的原因
-        logger.exception("scheduled alpha search failed")
+        retryable = failure_retryable(exc)
+        logger.exception("scheduled alpha search failed (retryable=%s)", retryable)
         payload = {
             "status": "failed",
             "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "error": f"{type(exc).__name__}: {exc}",
+            "retryable": retryable,
         }
     finally:
         with _RUN_LOCK:
