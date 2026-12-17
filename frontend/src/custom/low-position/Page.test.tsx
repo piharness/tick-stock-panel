@@ -18,6 +18,7 @@ import {
   api,
   type LowPositionBaseline,
   type LowPositionCandidate,
+  type LowPositionConditional,
   type LowPositionData,
   type LowPositionStat,
 } from '@/lib/api'
@@ -134,7 +135,7 @@ const fixture: LowPositionData = {
         after10_max_dn: 76, verdict: '成立' },
       events: [],
       event_h2: { wave: '2026-11-27', verdict: '成立', early_n: 2454, revert_rate: 0.038,
-        kind: 'low_revert', bf_drop10: 0 },
+        kind: 'low_revert', bf_drop10: 0, window_end: '2026-12-17', complete: false },
     },
   },
   candidates: [
@@ -157,6 +158,7 @@ const fixture: LowPositionData = {
       med_gap_pp: 3.5, med_dd250: -0.2, med_ret20: 0.05, med_amount: 2e8 },
   ],
   baseline,
+  conditional: null,
   caveats: ['候选不构成买入清单。'],
 }
 
@@ -220,8 +222,9 @@ it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   expect(text).toContain('50.5%')
   expect(text).toContain('最近底部放量事件')
   expect(text).toContain('成立')
-  expect(text).toContain('H2 早批 20 日翻回率')
+  expect(text).toContain('H2 早批 20 个自然日翻回率')
   expect(text).toContain('3.8%')
+  expect(text).toContain('窗口未满')
   // 默认阶段 = 左侧临界
   expect(text).toContain('临界股份')
   expect(text).toContain('距转入底部形成')
@@ -274,6 +277,73 @@ it('gap 为负时显示「已越过确认线」，不显示负的再涨幅度', 
   expect(text).toContain('2.00pp')
   expect(text).toContain('待次日确认')
   expect(text).not.toContain('再涨 -2.00%')
+})
+
+it('条件基线与预注册检验：未通过时不接策略/监控，H2 翻档可切换', async () => {
+  const cond = {
+    generated_at: '2026-12-17T12:00:00',
+    window: {
+      start: '2023-10-09', end: '2026-12-16', sample_every: 5, theta: 0.25,
+      h2_horizon_calendar_days: 20, h2_active_age_td: 30, base_cost: 0.002,
+      costs: [0.001, 0.002, 0.003], symbols_st_skipped: 198, elapsed_s: 20.7,
+    },
+    definitions: {},
+    conditional: {
+      dt_ready: {
+        index_sse: {
+          top_forming: {
+            '20': { fwd: stat(0.0344, 0.63, 4819), excess: stat(0.02, 0.55, 4819), n_dates: 120, n_waves: 0 },
+          },
+        },
+        h2: {
+          low_revert: {
+            '20': { fwd: stat(0.0115, 0.537, 3024), excess: stat(0.005, 0.5, 3024), n_dates: 120, n_waves: 9 },
+          },
+        },
+      },
+    },
+    combos: {
+      dt_liq: {
+        description: '左侧临界 + 成交额≥1亿 + 非涨停',
+        periods: {
+          '2026': {
+            n: 3703, n_dates: 124,
+            gross: stat(-0.0073, 0.469, 3703) as never,
+            costs: { '0.002': { gross_median: -0.0073, net_median: -0.0093, net_win: 0.4688,
+              net_excess_median: -0.0242, net_excess_win: 0.4121 } },
+          },
+        },
+      },
+    },
+    walk_forward: [
+      { name: '2025', selected: 'bf_early_early', description: '底部早段 + 早批',
+        test: { n: 5079, n_dates: 144, gross_median: 0.0306, gross_mean: 0.03, gross_win: 0.63,
+          excess_median: -0.0237, excess_win: 0.367, net_median: 0.0286, net_win: 0.6332,
+          net_excess_median: -0.0257, net_excess_win: 0.367 },
+        test_cost_030: { n: 5079, n_dates: 144, gross_median: 0.0306, gross_mean: 0.03, gross_win: 0.63,
+          excess_median: -0.0237, excess_win: 0.367, net_median: 0.0276, net_win: 0.6283,
+          net_excess_median: -0.0267, net_excess_win: 0.3637 },
+        passed: false, reasons: ['base cost 净超额中位 ≤0', 'cost 0.30% 净超额中位 ≤0'] },
+    ],
+    decision: { passed: false, rule: '两折均需 n≥200 且净超额中位>0', conclusion: '未通过：不接策略/监控，只保留观察池与条件基线' },
+    caveat: '描述性证据，非显著性结论。',
+  } as unknown as LowPositionConditional
+  vi.spyOn(api, 'lowPosition').mockResolvedValue({ ...fixture, conditional: cond })
+  const el = await render()
+  let text = el.textContent ?? ''
+  expect(text).toContain('条件基线与预注册检验')
+  expect(text).toContain('预注册检验：未通过')
+  expect(text).toContain('不接策略/监控')
+  expect(text).toContain('顶部形成')
+  await click(button(el, 'H2 翻档'))
+  text = el.textContent ?? ''
+  expect(text).toContain('低翻回（≤15%）')
+})
+
+it('条件基线缺失显示未验证，不补零', async () => {
+  const el = await render()
+  expect(el.textContent).toContain('尚未回放条件基线与预注册检验')
+  expect(el.textContent).toContain('conditional.json')
 })
 
 it('基线缺失显示未验证，不补零', async () => {

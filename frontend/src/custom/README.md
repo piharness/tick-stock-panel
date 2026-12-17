@@ -28,7 +28,7 @@ frontend/src/custom/<namespace>/Page.tsx
 | `signals` | 信号库 |
 | `review` | 复盘 |
 | `leader-chain` | 主线龙头图谱（热点行业 → 产业链节点 → 核心龙头） |
-| `low-position` | 低位潜伏（个股五态机 · 低位分段 · 历史基线） |
+| `low-position` | 低位潜伏（个股五态机 · 低位分段 · 历史/条件基线 · 预注册检验） |
 | `assistant` | AI 对话助手（扩展机制参考实现） |
 
 **新装用户默认隐藏这些页面**，在 设置 → 菜单设置 一键开启；老用户升级自动保持原有菜单位置与排序。

@@ -5593,6 +5593,9 @@ export interface LowPositionH2 {
   revert_rate: number
   kind: string
   bf_drop10: number | null
+  /** H2 用 20 个自然日窗：波首+20 自然日；as_of 未到即 complete=false */
+  window_end?: string
+  complete?: boolean
 }
 
 export interface LowPositionLadderItem {
@@ -5639,6 +5642,88 @@ export interface LowPositionBaseline {
   caveat: string
 }
 
+// ── 条件基线 + 预注册筛选（docs/low-position-prereg-20261217.md） ──
+export interface LowPositionConditionalHorizon {
+  fwd: LowPositionStat
+  excess: LowPositionStat
+  n_dates: number
+  n_waves: number
+}
+
+export interface LowPositionConditionalCell {
+  '5'?: LowPositionConditionalHorizon
+  '20'?: LowPositionConditionalHorizon
+  '60'?: LowPositionConditionalHorizon
+}
+
+export interface LowPositionComboFlatStat {
+  n: number
+  n_dates: number
+  gross_median: number
+  gross_mean: number
+  gross_win: number
+  excess_median: number
+  excess_win: number
+  net_median: number
+  net_win: number
+  net_excess_median: number
+  net_excess_win: number
+}
+
+export interface LowPositionComboCost {
+  gross_median: number
+  net_median: number
+  net_win: number
+  net_excess_median: number
+  net_excess_win: number
+}
+
+export interface LowPositionComboPeriod {
+  n: number
+  n_dates: number
+  gross: LowPositionComboFlatStat
+  costs: Record<string, LowPositionComboCost>
+}
+
+export interface LowPositionCombo {
+  description: string
+  periods: Record<string, LowPositionComboPeriod | null>
+}
+
+export interface LowPositionWalkForwardFold {
+  name: string
+  selected: string | null
+  description?: string
+  train?: LowPositionComboFlatStat | null
+  test?: LowPositionComboFlatStat | null
+  test_cost_030?: LowPositionComboFlatStat | null
+  passed: boolean
+  reasons?: string[]
+  reason?: string
+}
+
+export interface LowPositionConditional {
+  generated_at: string
+  window: {
+    start: string
+    end: string
+    sample_every: number
+    theta: number
+    h2_horizon_calendar_days: number
+    h2_active_age_td: number
+    base_cost: number
+    costs: number[]
+    symbols_st_skipped: number
+    elapsed_s: number
+  }
+  definitions: Record<string, unknown>
+  conditional: Record<string, Record<string, Record<string, LowPositionConditionalCell>>>
+  combos: Record<string, LowPositionCombo>
+  walk_forward: LowPositionWalkForwardFold[]
+  decision: { passed: boolean; rule: string; conclusion: string }
+  caveat: string
+}
+
 export interface LowPositionData {
   state: 'ok' | 'no_data'
   reason: string | null
@@ -5665,6 +5750,7 @@ export interface LowPositionData {
   candidates: LowPositionCandidate[]
   industries: LowPositionIndustry[]
   baseline: LowPositionBaseline | null
+  conditional: LowPositionConditional | null
   caveats: string[]
 }
 

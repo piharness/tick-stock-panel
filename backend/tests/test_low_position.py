@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from app.custom.low_position.routes import build_router
 from app.services import low_position as lp
 from scripts import low_position_baseline as baseline
+from scripts import low_position_conditional as conditional
 
 
 @pytest.fixture(autouse=True)
@@ -329,6 +330,36 @@ def test_build_missing_baseline_returns_null(tmp_path, monkeypatch):
     (tmp_path / "low_position" / "baseline.json").unlink()
     p = lp.build_low_position(SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)))
     assert p["baseline"] is None
+
+
+def test_build_missing_conditional_returns_null(tmp_path, monkeypatch):
+    _build_fixture(tmp_path, monkeypatch)
+    p = lp.build_low_position(SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)))
+    assert p["conditional"] is None
+    (tmp_path / "low_position" / "conditional.json").write_text(
+        '{"decision": {"passed": false, "conclusion": "未通过"}}', encoding="utf-8"
+    )
+    lp.invalidate_cache()
+    p2 = lp.build_low_position(SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)))
+    assert p2["conditional"]["decision"]["passed"] is False
+
+
+def test_batch_for_since_windows():
+    waves = [{"first_date": date(2026, 1, 5), "first_iso": "2026-01-05"}]
+    assert conditional._batch_for_since(date(2026, 1, 3), waves) == ("early", "2026-01-05")
+    assert conditional._batch_for_since(date(2026, 1, 8), waves) == ("early", "2026-01-05")
+    assert conditional._batch_for_since(date(2026, 1, 9), waves) == ("late", "2026-01-05")
+    assert conditional._batch_for_since(date(2026, 1, 25), waves) == ("late", "2026-01-05")
+    assert conditional._batch_for_since(date(2026, 1, 26), waves) == ("other", None)
+
+
+def test_annotate_h2_marks_incomplete_window():
+    h2 = {"wave": "2026-11-27", "kind": "low_revert", "revert_rate": 0.038}
+    out = lp._annotate_h2(h2, "2026-12-16")
+    assert out is not None and out["window_end"] == "2026-12-17" and out["complete"] is False
+    out2 = lp._annotate_h2(h2, "2026-12-17")
+    assert out2 is not None and out2["complete"] is True
+    assert lp._annotate_h2(None, "2026-12-16") is None
 
 
 # ===== 路由：gzip / ETag / 304 =====

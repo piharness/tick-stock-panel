@@ -5,7 +5,8 @@
  * - 上方：五个指数五态 + 全市场个股五态分布 + 出清进度谱 + 底部事件/H2 判定；
  * - 中间：三段潜伏候选（左侧临界 / 底部早段 / 确认前夜），每行给出 gap_pp（再涨
  *   几个百分点触发下一状态）、状态年龄、前低参考、250 日回撤、5/20 日收益、成交额等；
- * - 下方：历史基线（分段 × 5/20/60 日、回撤分桶、年度稳定性）与口径。
+ * - 下方：历史基线（分段 × 5/20/60 日、回撤分桶、年度稳定性）、条件基线
+ *   （同段 × 指数五态 / H2 翻档 / 早批-落后批）、预注册组合的 walk-forward 与成本检验，以及口径。
  *
  * 页面不输出买卖判定：阶段、gap、基线都只是事实；候选是观察名单，不是买入清单。
  * 前端不做跨行聚合（阶段/行业/年度统计都在后端或基线产物里算完）。
@@ -35,6 +36,9 @@ import {
   api,
   type LowPositionBaseline,
   type LowPositionCandidate,
+  type LowPositionComboPeriod,
+  type LowPositionConditional,
+  type LowPositionConditionalCell,
   type LowPositionData,
   type LowPositionStat,
 } from '@/lib/api'
@@ -223,13 +227,16 @@ function MarketClock({ data }: { data: LowPositionData }) {
             {h2 && (
               <>
                 <span className="text-secondary">
-                  H2 早批 20 日翻回率{' '}
+                  H2 早批 20 个自然日翻回率{' '}
                   <span className="font-mono tabular-nums text-foreground">
                     {fmtPctPoint(h2.revert_rate * 100, 1)}
                   </span>
                   {' '}（早批 {h2.early_n} 只）
                 </span>
                 <Badge tone={h2Tone}>{h2Text}</Badge>
+                {h2.complete === false && (
+                  <Badge tone="warn" title={`窗口到 ${h2.window_end ?? '—'} 才满`}>窗口未满</Badge>
+                )}
               </>
             )}
           </div>
@@ -744,8 +751,9 @@ function BaselinePanel({
       </div>
 
       <Callout tone="warn" title="读法与边界">
-        {baseline.caveat} 分段/年度/回撤分桶都是历史描述；某段中位数为正不等于未来为正——2026 年样本里
-        低位分段并不稳定（见分年度表）。这一页是观察名单与状态机读数，不是买入清单。
+        {baseline.caveat} 本基线为全样本（含 ST）；下方条件基线与预注册组合按当前简称剔除 ST/退市
+        （历史 ST 状态不可得），分母会略小。分段/年度/回撤分桶都是历史描述；某段中位数为正不等于未来为正——
+        2026 年样本里低位分段并不稳定（见分年度表）。这一页是观察名单与状态机读数，不是买入清单。
       </Callout>
     </div>
   )
@@ -789,6 +797,238 @@ function MethodNotes({ data }: { data: LowPositionData }) {
         <div className="mt-1">边界：{data.caveats.join(' ')}</div>
       )}
     </Footnote>
+  )
+}
+
+const COND_DIMS = [
+  { key: 'index_sse', label: '指数·上证' },
+  { key: 'index_csi500', label: '指数·中证500' },
+  { key: 'h2', label: 'H2 翻档' },
+  { key: 'batch', label: '早批/落后批' },
+] as const
+type CondDim = (typeof COND_DIMS)[number]['key']
+
+const COND_ORDER: Record<CondDim, string[]> = {
+  index_sse: [...STATE_ORDER],
+  index_csi500: [...STATE_ORDER],
+  h2: ['low_revert', 'mid', 'high_revert', 'stale', 'none'],
+  batch: ['early', 'late', 'other'],
+}
+
+const COND_LABEL: Record<string, string> = {
+  low_revert: '低翻回（≤15%）',
+  mid: '中间（15%~57%）',
+  high_revert: '高翻回（≥57%）',
+  stale: '过期（完成 >30 交易日）',
+  none: '无已完成波',
+  early: '早批',
+  late: '落后批',
+  other: '其他',
+}
+
+const COMBO_LABEL: Record<string, string> = {
+  dt_liq: '左侧临界·流动',
+  dt_idx: '左侧临界·指数',
+  bf_early_liq: '底部早段·流动',
+  bf_early_h2: '底部早段·H2低翻',
+  bf_early_early: '底部早段·早批',
+  bf_early_late: '底部早段·落后批',
+  bf_ready_idx: '确认前夜·指数',
+}
+
+function condLabel(dim: CondDim, val: string): string {
+  if (dim === 'index_sse' || dim === 'index_csi500') return STATE_CN[val] ?? val
+  return COND_LABEL[val] ?? val
+}
+
+function ConditionalPanel({
+  conditional,
+  stage,
+}: {
+  conditional: LowPositionConditional
+  stage: string
+}) {
+  const [dim, setDim] = useState<CondDim>('index_sse')
+  const table = conditional.conditional?.[stage]?.[dim] ?? {}
+  const order = COND_ORDER[dim]
+  const keys = [...order, ...Object.keys(table).filter(k => !order.includes(k))]
+  const rows = keys
+    .map(key => ({ key, cell: table[key] as LowPositionConditionalCell | undefined }))
+    .filter(r => r.cell?.['20']?.fwd)
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          size="sm"
+          items={COND_DIMS.map(d => ({ key: d.key, label: d.label }))}
+          value={dim}
+          onChange={k => setDim(k as CondDim)}
+        />
+        <span className="text-label text-muted">20 日 · 收盘→收盘 · 每 5 交易日抽样</span>
+      </div>
+      {rows.length === 0 ? (
+        <Callout tone="warn" title="该条件下没有样本">
+          {dim === 'batch' && stage === 'dt_ready'
+            ? '左侧临界属于下行态，没有底部形成的批次。'
+            : '这个分段/维度在当前产物里没有 20 日样本。'}
+        </Callout>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <TableHeaderCell>条件</TableHeaderCell>
+              <TableHeaderCell align="right">20 日中位</TableHeaderCell>
+              <TableHeaderCell align="right">20 日胜率</TableHeaderCell>
+              <TableHeaderCell align="right">样本（股票-日）</TableHeaderCell>
+              <TableHeaderCell align="right">信号日</TableHeaderCell>
+              <TableHeaderCell align="right">波数</TableHeaderCell>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ key, cell }) => {
+              const h = cell?.['20']
+              if (!h) return null
+              return (
+                <TableRow key={key}>
+                  <TableCell>{condLabel(dim, key)}</TableCell>
+                  <TableCell align="right" numeric><Pct value={h.fwd.median} /></TableCell>
+                  <TableCell align="right" numeric>{fmtPctPoint(h.fwd.win * 100, 1)}</TableCell>
+                  <TableCell align="right" numeric>{h.fwd.n.toLocaleString()}</TableCell>
+                  <TableCell align="right" numeric>{h.n_dates}</TableCell>
+                  <TableCell align="right" numeric>{h.n_waves > 0 ? h.n_waves : '—'}</TableCell>
+                </TableRow>
+              )
+            })}
+          </tbody>
+        </Table>
+      )}
+      <Footnote>
+        条件基线：同段 × 指数五态 / H2 翻档 / 早批-落后批，20 日收盘→收盘（与上方基线同口径）。
+        H2 翻档取「最近一个已完成 20 个自然日窗的底部事件波」：低翻回 ≤15%、高翻回 ≥57%、中间 15%~57%；
+        完成超过 30 个交易日记「过期」，从未完成记「无」；页头 H2 可能是未完成波。早批/落后批只用于底部形成两段：
+        早批 = 波首 −2~+3 自然日转入，落后批 = +3~+20 自然日，其余记「其他」；同一波会先计入标签桶、30 交易日后计入「过期」。
+        主口径为上证，中证500 为对照。每 5 交易日抽样、样本高度重叠；这是描述性条件基线，不是显著性结论。
+      </Footnote>
+    </div>
+  )
+}
+
+function PreregPanel({ conditional }: { conditional: LowPositionConditional }) {
+  const dec = conditional.decision
+  const folds = conditional.walk_forward ?? []
+  const combos = Object.entries(conditional.combos ?? {})
+  const periods = ['2024', '2025', '2026', 'all'] as const
+
+  return (
+    <div className="space-y-4">
+      <Callout
+        tone={dec.passed ? 'accent' : 'danger'}
+        title={dec.passed ? '预注册检验：通过' : '预注册检验：未通过'}
+      >
+        <div className="font-medium">{dec.conclusion}</div>
+        <div className="mt-1 text-label text-secondary">判据：{dec.rule}</div>
+      </Callout>
+
+      <div className="overflow-x-auto">
+        <Table>
+          <thead>
+            <tr>
+              <TableHeaderCell>测试折</TableHeaderCell>
+              <TableHeaderCell>训练选中</TableHeaderCell>
+              <TableHeaderCell align="right">测试样本（股票-日 / 信号日）</TableHeaderCell>
+              <TableHeaderCell align="right">净超额中位（0.20%）</TableHeaderCell>
+              <TableHeaderCell align="right">净收益胜率</TableHeaderCell>
+              <TableHeaderCell align="right">成本 0.30% 净超额</TableHeaderCell>
+              <TableHeaderCell>结果</TableHeaderCell>
+            </tr>
+          </thead>
+          <tbody>
+            {folds.map(f => (
+              <TableRow key={f.name}>
+                <TableCell><span className="font-mono tabular-nums">{f.name}</span> 年</TableCell>
+                <TableCell>
+                  {f.selected ? (
+                    <span title={f.description}>
+                      <span className="font-mono text-label">{f.selected}</span>
+                      <div className="text-label text-muted">{COMBO_LABEL[f.selected] ?? f.description ?? ''}</div>
+                    </span>
+                  ) : '—'}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {f.test ? `${f.test.n.toLocaleString()} / ${f.test.n_dates}` : '—'}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {f.test ? <Pct value={f.test.net_excess_median} /> : '—'}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {f.test ? fmtPctPoint(f.test.net_win * 100, 1) : '—'}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {f.test_cost_030 ? <Pct value={f.test_cost_030.net_excess_median} /> : '—'}
+                </TableCell>
+                <TableCell>
+                  <span className={f.passed ? 'text-accent' : 'text-danger'}>{f.passed ? '通过' : '未通过'}</span>
+                  {(f.reasons ?? []).length > 0 && (
+                    <div className="text-label text-muted">{f.reasons!.join('；')}</div>
+                  )}
+                  {f.reason && <div className="text-label text-muted">{f.reason}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+
+      <div className="overflow-x-auto">
+        <Table>
+          <thead>
+            <tr>
+              <TableHeaderCell>预注册组合</TableHeaderCell>
+              {periods.map(p => (
+                <TableHeaderCell key={p} align="right">{p === 'all' ? '全窗口' : `${p} 年`}</TableHeaderCell>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {combos.map(([key, c]) => (
+              <TableRow key={key}>
+                <TableCell>
+                  <span className="font-mono text-label">{key}</span>
+                  <div className="text-label text-muted">{COMBO_LABEL[key] ?? c.description}</div>
+                </TableCell>
+                {periods.map(p => {
+                  const x: LowPositionComboPeriod | null = c.periods?.[p] ?? null
+                  const base = x?.costs?.['0.002'] ?? null
+                  return (
+                    <TableCell key={p} align="right" numeric>
+                      {x && base ? (
+                        <div>
+                          <Pct value={base.net_excess_median} />
+                          <div className="text-label font-normal text-muted">
+                            胜 {fmtPctPoint(base.net_win * 100, 1)} · n={x.n.toLocaleString()}
+                          </div>
+                        </div>
+                      ) : '—'}
+                    </TableCell>
+                  )
+                })}
+              </TableRow>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+
+      <Footnote>
+        预注册：docs/low-position-prereg-20261217.md（组合、成本、切分与判据先写定，跑完不回改）。
+        基础条件 = 信号日成交额 ≥1 亿 + 当日非涨停 + 当前简称 ST/退市剔除；
+        可执行收益 = t+1 开盘买 → t+1+20 开盘卖；市场 = 同日同法全样本等权。
+        成本基准 0.20%（佣金 0.05% + 卖出印花税 0.05% + 滑点 0.10%），敏感 0.10% / 0.30%。
+        walk-forward：测试 2025、2026 两折，训练期选 base 0.20% 净超额中位最高的组合（n≥200、信号日≥10），
+        测试期不回头改规则。2024–2026 所有组合-年度的毛超额中位均为负——扣成本前已跑输等权市场，成本不是决定因素。
+        两折均未通过，因此不接策略/监控；产物中另含全窗口、分年度与成本敏感性明细。
+      </Footnote>
+    </div>
   )
 }
 
@@ -879,11 +1119,13 @@ export function LowPosition() {
                 value: data.market.stock_state?.event_h2
                   ? fmtPctPoint(data.market.stock_state.event_h2.revert_rate * 100, 1)
                   : '—',
-                tone: data.market.stock_state?.event_h2?.kind === 'low_revert'
-                  ? 'accent'
-                  : data.market.stock_state?.event_h2?.kind === 'high_revert' ? 'danger' : 'warn',
+                tone: data.market.stock_state?.event_h2?.complete === false
+                  ? 'warn'
+                  : data.market.stock_state?.event_h2?.kind === 'low_revert'
+                    ? 'accent'
+                    : data.market.stock_state?.event_h2?.kind === 'high_revert' ? 'danger' : 'warn',
                 sub: data.market.stock_state?.event_h2
-                  ? `早批 ${data.market.stock_state.event_h2.early_n} 只 · 20 日窗`
+                  ? `早批 ${data.market.stock_state.event_h2.early_n} 只 · 20 个自然日窗${data.market.stock_state.event_h2.complete === false ? `（窗口未满，至 ${data.market.stock_state.event_h2.window_end ?? '—'}）` : ''}`
                   : '无 H2 记录',
               },
             ]}
@@ -916,6 +1158,28 @@ export function LowPosition() {
                 stage={stage}
                 currentN={data.market.stock_state?.n ?? null}
               />
+            </div>
+          </section>
+
+          <section>
+            <SectionHeading
+              title="条件基线与预注册检验"
+              lead="同段 × 指数五态 / H2 翻档 / 早批-落后批的条件基线，以及预注册组合的 walk-forward 与成本检验。"
+              right={<span className="font-mono tabular-nums">可执行 · 含成本</span>}
+            />
+            <div className="mt-3">
+              {data.conditional ? (
+                <div className="space-y-6">
+                  <ConditionalPanel conditional={data.conditional} stage={stage} />
+                  <PreregPanel conditional={data.conditional} />
+                </div>
+              ) : (
+                <Callout tone="warn" title="尚未回放条件基线与预注册检验">
+                  还没有 <span className="font-mono">data/low_position/conditional.json</span>。在 backend 目录运行
+                  <span className="font-mono"> .venv/Scripts/python.exe -m scripts.low_position_conditional </span>
+                  生成后刷新本页。缺失显示为「未验证」，不补零。
+                </Callout>
+              )}
             </div>
           </section>
 

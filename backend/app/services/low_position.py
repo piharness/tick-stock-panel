@@ -30,7 +30,7 @@ import logging
 import math
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -311,6 +311,19 @@ def load_baseline(data_dir: Path) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def load_conditional(data_dir: Path) -> dict | None:
+    """条件基线 + 预注册检验产物；缺失显示「未验证」，不补零。"""
+    p = data_dir / "low_position" / "conditional.json"
+    if not p.is_file():
+        return None
+    try:
+        payload = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("low_position: 读取 conditional 失败 %s: %s", p, exc)
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def _stamp(data_dir: Path) -> str:
     parts: list[str] = []
     for name in (
@@ -338,6 +351,11 @@ def _stamp(data_dir: Path) -> str:
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
     except OSError:
         parts.append("-")
+    try:
+        st = (data_dir / "low_position" / "conditional.json").stat()
+        parts.append(f"{st.st_mtime_ns}|{st.st_size}")
+    except OSError:
+        parts.append("-")
     # 指数五态走 lifecycle_board 缓存；它更新时也要让本页缓存失效。
     try:
         st = (data_dir / "user_data" / "lifecycle_board.json").stat()
@@ -362,6 +380,22 @@ def build_low_position(repo) -> dict:
     return payload
 
 
+def _annotate_h2(h2: dict | None, as_of: str) -> dict | None:
+    """H2 用 20 个自然日窗；波首+20 自然日还没到 = 窗口未满，不能当已完成读数展示。"""
+    if not isinstance(h2, dict):
+        return h2
+    out = dict(h2)
+    wave = out.get("wave")
+    if wave:
+        try:
+            end = date.fromisoformat(str(wave)) + timedelta(days=20)
+            out["window_end"] = end.isoformat()
+            out["complete"] = date.fromisoformat(as_of) >= end
+        except ValueError:
+            pass
+    return out
+
+
 def _empty_payload(reason: str, as_of: str | None = None) -> dict:
     return {
         "state": "no_data",
@@ -381,6 +415,7 @@ def _empty_payload(reason: str, as_of: str | None = None) -> dict:
         "candidates": [],
         "industries": [],
         "baseline": None,
+        "conditional": None,
         "caveats": [reason],
     }
 
@@ -549,7 +584,7 @@ def _build(data_dir: Path) -> dict:
             "prog_asof": snapshot.get("prog_asof"),
             "event": snapshot.get("event"),
             "events": snapshot.get("events"),
-            "event_h2": snapshot.get("event_h2"),
+            "event_h2": _annotate_h2(snapshot.get("event_h2"), as_of),
         }
     market = {
         "indexes": _market_indexes(data_dir),
@@ -565,6 +600,11 @@ def _build(data_dir: Path) -> dict:
     if snapshot_full is not None and snapshot_full.get("as_of") not in (None, as_of):
         caveats.append(
             f"个股五态快照日（{snapshot_full.get('as_of')}）与进度日（{as_of}）不一致：分布/事件按快照日，候选按进度日。"
+        )
+    h2_now = snapshot.get("event_h2") if snapshot is not None else None
+    if isinstance(h2_now, dict) and h2_now.get("complete") is False:
+        caveats.append(
+            f"页头 H2 取自波首 {h2_now.get('wave')}，20 个自然日窗到 {h2_now.get('window_end')} 才满；当前读数窗口未满，条件基线只使用已完成窗。"
         )
     if not aligned:
         caveats.append(
@@ -593,5 +633,6 @@ def _build(data_dir: Path) -> dict:
         "candidates": candidates,
         "industries": industries_out,
         "baseline": load_baseline(data_dir),
+        "conditional": load_conditional(data_dir),
         "caveats": caveats,
     }
