@@ -480,3 +480,20 @@ def test_started_criterion_row_is_running():
     }])
     row = _by_id(view)["market_data"]
     assert row["state"] == "running"
+
+
+def test_deferred_waiting_row_passes_reason_and_counts():
+    """ItemDeferred 的等待不是失败，原因必须透传到行；state_counts 与 rows 同源。"""
+    rows = [
+        {"id": "etf_5min", "label": "ETF 5min 样本", "action": "waiting",
+         "reason": "ETF 5min 源尚未更新到 2026-12-17"},
+        {"id": "daily_slate", "label": "每日名单", "action": "ready"},
+    ]
+    view = _view(reconciler_rows=rows)
+    row = _by_id(view)["etf_5min"]
+    assert row["state"] == "waiting"
+    assert "源尚未更新" in row["reason"]
+    assert row["error"] is None
+    assert view["state_counts"]["waiting"] >= 1
+    assert view["state_counts"]["done"] >= 1
+    assert sum(view["state_counts"].values()) == len(view["rows"])

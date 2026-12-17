@@ -232,6 +232,10 @@ def build_today_view(
         elif action == "failed":
             state, error = "failed", item.get("error") or item.get("last_error")
             reason = error
+        elif action == "waiting":
+            # ItemDeferred：等待上游/数据源，不是失败；原因必须透传到页面。
+            state = "waiting"
+            reason = item.get("reason") or "等待上游/数据源就绪"
         elif action == "due_error":
             state, error = "failed", item.get("reason")
             reason = item.get("reason")
@@ -305,6 +309,10 @@ def build_today_view(
             job=job,
         ))
 
+    state_counts: dict[str, int] = {}
+    for row in rows:
+        state = str(row.get("state") or "waiting")
+        state_counts[state] = state_counts.get(state, 0) + 1
     return {
         "day": day.isoformat(),
         "trading_day": trading_day,
@@ -315,6 +323,8 @@ def build_today_view(
             _iso(datetime.fromtimestamp(reconciler_tick_at, CN_TZ)) if reconciler_tick_at else None
         ),
         "rows": rows,
+        # 自动化面板的速览：各状态行数，与服务端 rows 同源，不在前端二次汇总。
+        "state_counts": state_counts,
     }
 
 

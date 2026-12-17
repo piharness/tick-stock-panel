@@ -168,3 +168,8 @@
    `financial_auto_sync=False`（带说明）、`analysis_memory_limit_gib`。
    读失败降级为 `{"error": ...}`，不拖垮今日读模型；新增
    `test_automation_switches.py`（38 条相关测试通过）。
+8. **自动化读模型状态速览（2026-12-17 P2 小步）**：`today_view` 显式处理
+   reconciler 的 `waiting`（ItemDeferred）动作并透传原因（不再落到默认分支）；
+   `build_today_view` 增加 `state_counts`（各状态行数与 `rows` 同源），供面板
+   直接显示等待/失败/重试汇总而不在前端二次汇总。新增等待原因与状态计数
+   回归用例；相关 35 条测试通过。
