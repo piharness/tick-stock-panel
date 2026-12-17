@@ -295,6 +295,7 @@ def _sync_index_etf_daily(
     override_start_date: date | None = None,
     index_stale_day: date | None = None,
     etf_stale_day: date | None = None,
+    probe_publish: bool = False,
     emit: ProgressCb = _noop,
 ) -> dict:
     """指数 / ETF 日K同步（主流程与盘后定向补齐共用这**一份**实现）。
@@ -311,6 +312,7 @@ def _sync_index_etf_daily(
         "etf_count": 0,
         "etf_adj_symbols": 0,
         "skipped": False,
+        "deferred_parts": [],
         "errors": [],
     }
     if not (pull_index or pull_etf):
@@ -319,6 +321,37 @@ def _sync_index_etf_daily(
     if not _daily_source_allowed(capset):
         out["skipped"] = True
         return out
+
+    # 官方 ETF/指数源通常 16:2x–16:5x 才发布；15:35 主管道先探测一次，源还没发
+    # 就把该资产留给 market_data 的 market_tail，而不是先拿旧日期数据白跑一遍
+    # （2026-12-17：15:56 指数/ETF 各拉回上一交易日，快照/指纹全被扰动）。
+    # 探测判不了（None）仍按原契约尝试；只有明确 latest < today 才跳过。
+    if probe_publish:
+        from app.services import market_publish
+
+        deferred: list[str] = []
+        for part, label, wanted in (
+            ("index", "指数", pull_index),
+            ("etf", "ETF", pull_etf),
+        ):
+            if not wanted:
+                continue
+            try:
+                latest = market_publish.latest_published(part, capset, refresh=True)
+            except Exception:  # noqa: BLE001 — 探测失败不阻断管道，按旧路径尝试
+                latest = None
+            if latest is not None and latest < today.isoformat():
+                deferred.append(part)
+                emit("sync_index", 88,
+                     f"{label}日K尚未发布到 {today}（源最新 {latest}），交给 market_data 尾部自愈")
+                if part == "index":
+                    pull_index = False
+                else:
+                    pull_etf = False
+        out["deferred_parts"] = deferred
+        if not (pull_index or pull_etf):
+            out["skipped"] = True
+            return out
 
     types: list[str] = []
     if pull_index:
@@ -866,6 +899,7 @@ def run_now(
         override_start_date=override_start_date,
         index_stale_day=index_stale_day,
         etf_stale_day=etf_stale_day,
+        probe_publish=True,
         emit=emit,
     )
     written_index_daily = index_etf["written_index_daily"]

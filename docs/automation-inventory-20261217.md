@@ -148,3 +148,17 @@
   confirmed_themes 10，claim 状态转 `done`（retryable=false），Lab 判据转绿。
 - `etf_watch` 因 inputs 去掉 `backfill_etf/backfill_idx` 触发一次输入变化自愈重跑，
   20:49:39 成功；随后 `etf_intraday` 按依赖正常重跑。
+
+### F.2 第二批 P1（2026-12-17 晚）
+5. **官方晚发与主管道拆分**：`_sync_index_etf_daily(..., probe_publish=True)` 仅在
+   主管道调用时探测 ETF/指数源发布日；明确 `latest < today` 时不再拉取旧日期，
+   记入 `deferred_parts` 并跳过该资产，交给 `market_data` 的 `market_tail`
+   （源发布后由 `market_publish.wait_reason` 放行）。探测判不了（None）仍按原契约
+   尝试。`run_market_tail_guarded` 不传 `probe_publish`，避免尾部自愈被同一探测
+   绕回；新增 `test_pipeline_skips_late_parts_when_source_not_published`。
+6. **分析子进程内存护栏**：`run_analysis_script` 在 POSIX 下用 `python -c` 引导器
+   先设 `RLIMIT_AS` 再 `os.execv`（避免多线程进程中 `preexec_fn` 死锁）；默认
+   8 GiB，可用 `TICK_ANALYSIS_MEMORY_LIMIT_GIB` 覆盖/置 0 关闭；配合上一批的
+   信号名与 -9 OOM 提示，资源超限不再伪装成脚本逻辑错误。新增
+   `test_analysis_resource_guard.py`。
+   - 本批 37 条相关测试通过（资源护栏、任务资源归属、管道自愈、管道信封、自动化契约）。

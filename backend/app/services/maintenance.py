@@ -476,6 +476,49 @@ def kill_analysis_child(job_id: str) -> bool:
     return True
 
 
+def _analysis_child_memory_limit_bytes() -> int | None:
+    """analysis 子进程的 RLIMIT_AS 上限（GiB → bytes）；<=0 表示不限制。
+
+    2026-12-17 etf_intraday 的 stock cross-check 在容器 12GB cgroup 下被 OOM
+    杀掉（exit -9）；子进程没有独立上限时，它会把整个容器拖到 OOM，而且报错
+    看不出是资源问题。默认 8 GiB，可用环境变量覆盖：
+      - `TICK_ANALYSIS_MEMORY_LIMIT_GIB=0` 关闭；
+      - 其他正数按 GiB 生效（仅在 POSIX 上设置 RLIMIT_AS）。
+    """
+    raw = os.environ.get("TICK_ANALYSIS_MEMORY_LIMIT_GIB", "8").strip()
+    try:
+        gib = float(raw)
+    except ValueError:
+        gib = 8.0
+    if gib <= 0:
+        return None
+    return int(gib * 1024 ** 3)
+
+
+def _analysis_launch_command(
+    script: Path,
+    args: list[str] | None,
+    *,
+    memory_limit_bytes: int | None,
+) -> list[str]:
+    """构造 analysis 子进程命令。
+
+    不直接用 subprocess 的 preexec_fn：主进程是多线程的，fork 后 preexec
+    回调有死锁风险。这里用 `python -c` 引导器设置 RLIMIT_AS 后再 `os.execv`
+    成原脚本，进程树仍只有一个子进程，取消时 `proc.kill()` 语义不变。
+    """
+    argv = [str(script), *(args or [])]
+    if not memory_limit_bytes:
+        return [sys.executable, *argv]
+    limit = int(memory_limit_bytes)
+    driver = (
+        "import os, resource, sys\n"
+        f"resource.setrlimit(resource.RLIMIT_AS, ({limit}, {limit}))\n"
+        "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
+    )
+    return [sys.executable, "-c", driver, *argv]
+
+
 def run_analysis_script(
     script: Path,
     *,
@@ -492,8 +535,11 @@ def run_analysis_script(
     if not script.exists():
         raise RuntimeError(f"{script} 不存在：镜像没有内置 analysis/")
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    memory_limit = (
+        _analysis_child_memory_limit_bytes() if os.name == "posix" else None
+    )
     proc = subprocess.Popen(
-        [sys.executable, str(script), *(args or [])],
+        _analysis_launch_command(script, args, memory_limit_bytes=memory_limit),
         cwd=str(root()), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", env=env, bufsize=1,
     )

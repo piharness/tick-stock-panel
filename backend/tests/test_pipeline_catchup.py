@@ -362,3 +362,36 @@ def test_market_data_waits_until_both_etf_and_index_are_published(tmp_path, monk
     )
     item2 = daily_pipeline._market_data_reconciler_item(_repo(tmp_path), capset=None)
     assert item2.due()[0] is True
+
+
+def test_pipeline_skips_late_parts_when_source_not_published(tmp_path, monkeypatch):
+    """15:35 主管道遇到源未发布的 ETF/指数：不拉旧日期，留给 market_data 尾部。"""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from app.services import index_sync, market_publish
+
+    calls: list[str] = []
+
+    def _probe(part, capset=None, *, refresh=False):
+        calls.append(part)
+        return "2026-12-16"
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("源未发布时不应拉取指数/ETF 日K")
+
+    monkeypatch.setattr(market_publish, "latest_published", _probe)
+    monkeypatch.setattr(index_sync, "sync_and_persist_index_daily", _boom)
+    monkeypatch.setattr(index_sync, "sync_and_persist_etf_daily", _boom)
+    caps = SimpleNamespace(has=lambda _cap: True)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    out = daily_pipeline._sync_index_etf_daily(
+        repo, caps, date(2026, 12, 17),
+        pull_index=True, pull_etf=True, probe_publish=True,
+        emit=lambda *a, **k: None,
+    )
+
+    assert out["skipped"] is True
+    assert out["deferred_parts"] == ["index", "etf"]
+    assert calls == ["index", "etf"]
