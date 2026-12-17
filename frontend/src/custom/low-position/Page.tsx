@@ -133,7 +133,7 @@ function MarketClock({ data }: { data: LowPositionData }) {
                 <span className="truncate text-body font-medium text-foreground">{ix.name}</span>
                 {stateBadge(ix.state, ix.state_label)}
               </div>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-label text-muted">
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-label text-muted" title={`数据日 ${ix.as_of ?? '—'}`}>
                 <span className="font-mono tabular-nums">{ix.symbol}</span>
                 {ix.since && <span>自 {ix.since}</span>}
                 {ix.age_days != null && <span>{ix.age_days} 日</span>}
@@ -180,7 +180,9 @@ function MarketClock({ data }: { data: LowPositionData }) {
 
           {ladder.length > 0 && (
             <div className="mt-3 border-t border-border/60 pt-2">
-              <div className="text-label font-medium tracking-[0.08em] text-muted">出清进度谱 · 距下一次状态转换还差几个百分点</div>
+              <div className="text-label font-medium tracking-[0.08em] text-muted">
+                出清进度谱 · 距下一次状态转换还差几个百分点（全部股票，含 ST；候选区已剔除 ST/退市，数量以候选区为准）
+              </div>
               <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4 lg:grid-cols-7">
                 {ladder.map(seg => {
                   const isStage = stageKeys.has(seg.key)
@@ -196,7 +198,7 @@ function MarketClock({ data }: { data: LowPositionData }) {
                       </div>
                       <div className="mt-0.5 font-mono text-label tabular-nums text-muted">
                         {(seg.share == null ? '—' : `${(seg.share * 100).toFixed(1)}%`)}
-                        {isStage && <span className="ml-1 text-accent">· 潜伏候选</span>}
+                        {isStage && <span className="ml-1 text-accent">· 候选分段</span>}
                       </div>
                     </div>
                   )
@@ -266,12 +268,24 @@ function CandidateRow({
         <div className="flex flex-wrap items-center gap-1.5">
           {stateBadge(c.state, c.state_label)}
           <span className="text-meta text-secondary">
-            距{c.next_label}{' '}
-            <span className="font-mono tabular-nums text-foreground">
-              {c.gap_pp == null ? '—' : `${c.gap_pp.toFixed(2)}pp`}
-            </span>
-            {c.trigger_pct != null && (
-              <span className="text-muted">（再涨 {fmtPct(c.trigger_pct)}）</span>
+            {c.gap_pp != null && c.gap_pp <= 0 ? (
+              <>
+                已越过{c.next_label}{' '}
+                <span className="font-mono tabular-nums text-foreground">
+                  {Math.abs(c.gap_pp).toFixed(2)}pp
+                </span>
+                （待次日确认）
+              </>
+            ) : (
+              <>
+                距{c.next_label}{' '}
+                <span className="font-mono tabular-nums text-foreground">
+                  {c.gap_pp == null ? '—' : `${c.gap_pp.toFixed(2)}pp`}
+                </span>
+                {c.trigger_pct != null && (
+                  <span className="text-muted">（再涨 {fmtPct(c.trigger_pct)}）</span>
+                )}
+              </>
             )}
           </span>
         </div>
@@ -590,7 +604,15 @@ const DRAWDOWN_LABELS: Record<string, string> = {
   'dd>-10': '回撤 <10%',
 }
 
-function BaselinePanel({ baseline, stage }: { baseline: LowPositionBaseline | null; stage: string }) {
+function BaselinePanel({
+  baseline,
+  stage,
+  currentN,
+}: {
+  baseline: LowPositionBaseline | null
+  stage: string
+  currentN?: number | null
+}) {
   if (!baseline) {
     return (
       <Callout tone="warn" title="尚未回放基线">
@@ -618,7 +640,8 @@ function BaselinePanel({ baseline, stage }: { baseline: LowPositionBaseline | nu
         每 {win.sample_every} 个交易日抽样一天，股票池 = 历史 ≥{win.min_days} 日且当日有数据的股票；
         五态机固定 θ={fmtPctPoint(win.theta * 100, 0)}、band={fmtPctPoint(win.band * 100, 0)}；
         窗口 <span className="font-mono tabular-nums">{win.start} → {win.end}</span>，
-        股票 {win.symbols_done} 只（跳过 {win.symbols_skipped} 只）。
+        历史窗口内出现过的股票 {win.symbols_done} 只（跳过 {win.symbols_skipped} 只；当前五态快照 {currentN ?? '—'} 只，
+        差额来自当日无行情/未通过门槛）。表中「胜率」= 区间收益 &gt; 0 的占比。
       </p>
 
       <Table>
@@ -747,11 +770,14 @@ function MethodNotes({ data }: { data: LowPositionData }) {
         前低参考：由 gap 反推自低点反弹幅度 bounce（底部形成 = 25 − gap；下行 = 10 − gap），
         低点价 ≈ 现价 ÷ (1 + bounce)，前低参考 = 低点价 ÷ 现价 − 1。它是状态机的低点近似，
         不是交易价位；跌破前低 → 底部形成退回下行（假设作废）/ 下行段刷新低点。
+        注意：底部形成只有在跌破前低时才退出，进入后可以回落到低点附近（bounce 接近 0）仍保持该状态——
+        所以「底部早段」不是「自低点反弹 10%~20%」，而是「距确认仍 &gt;5pp」，包含这类失败反弹。
       </div>
       <div className="mt-1">
         指标：距250日高 用前复权收盘（enriched close）对过去 250 个交易日滚动最高；5/20日 是
         前复权收盘比值，按实际交易日；成交额/换手/涨跌幅/连板取最新 enriched 分区（指标日
-        {data.metrics_as_of ?? '—'}）；市值 = 不复权价 × 维表股本。ST / 退市整理剔除，
+        {data.metrics_as_of ?? '—'}）；市值 = 不复权价 × 维表股本。ST / 退市整理剔除
+        （低位两态中共剔除 {data.summary.st_excluded} 只，候选池 {data.summary.n_candidates} 只），
         北交所保留并标注板块。
       </div>
       <div className="mt-1">
@@ -879,11 +905,17 @@ export function LowPosition() {
           <section>
             <SectionHeading
               title="历史基线 · 五态分段回放"
-              lead="不是页面自评：用 2023-10 以来 5315 只股票的逐日五态重放，抽样统计每个分段之后 5/20/60 个交易日的中位收益、胜率与样本，并给出回撤分桶与分年度稳定性。"
+              lead={data.baseline
+                ? `不是页面自评：用 ${data.baseline.window.start} 以来 ${data.baseline.window.symbols_done} 只股票的逐日五态重放，抽样统计每个分段之后 5/20/60 个交易日的中位收益、胜率与样本，并给出回撤分桶与分年度稳定性。`
+                : '不是页面自评：五态分段回放基线（尚未生成）。'}
               right={<span className="font-mono tabular-nums">未扣成本 · 描述性</span>}
             />
             <div className="mt-3">
-              <BaselinePanel baseline={data.baseline} stage={stage} />
+              <BaselinePanel
+                baseline={data.baseline}
+                stage={stage}
+                currentN={data.market.stock_state?.n ?? null}
+              />
             </div>
           </section>
 

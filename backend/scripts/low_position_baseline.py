@@ -79,17 +79,30 @@ def _stat(vals: list[float]) -> dict | None:
     }
 
 
-def _gap(state: str, now: float, low: float, high: float, band: float, theta: float) -> float | None:
-    """与 `analysis/build_stock_state_history.py` 的进度公式一致（单位：百分点）。"""
+def _gap(
+    state: str,
+    now: float,
+    low: float,
+    high: float,
+    band_up: float,
+    theta_up: float,
+    band_dn: float,
+    theta_dn: float,
+) -> float | None:
+    """与 `analysis/build_stock_state_history.py` 的进度公式一致（单位：百分点）。
+
+    顶侧（top_forming / uptrend）用 θ_dn / band_dn，底侧（downtrend / bottom_forming）
+    用 θ_up / band_up——与 `market_lifecycle._state()` 的朝向一致，不能混用同一组阈值。
+    """
     try:
         if state == "downtrend":
-            return (band - (now / low - 1)) * 100
+            return (band_up - (now / low - 1)) * 100
         if state == "bottom_forming":
-            return (theta - (now / low - 1)) * 100
+            return (theta_up - (now / low - 1)) * 100
         if state == "top_forming":
-            return (theta + (now / high - 1)) * 100
+            return (theta_dn + (now / high - 1)) * 100
         if state == "uptrend":
-            return (band - abs(now / high - 1)) * 100
+            return (band_dn - abs(now / high - 1)) * 100
     except ZeroDivisionError:
         return None
     return None
@@ -156,6 +169,7 @@ def run_baseline(data_dir: Path, sample_every: int = SAMPLE_EVERY) -> dict:
         pts = lc.points
         dates = sub["date"].to_list()
         closes = sub["adj_close"].to_list()
+        close_by_date = dict(zip(dates, closes, strict=False))
         hi250 = (
             pl.Series(closes)
             .rolling_max(250, min_samples=60)
@@ -172,7 +186,10 @@ def run_baseline(data_dir: Path, sample_every: int = SAMPLE_EVERY) -> dict:
             now = float(closes[i])
             if not now or now <= 0:
                 continue
-            gap = _gap(st, now, p.low_px, p.high_px, lc.band_up, lc.theta_up)
+            gap = _gap(
+                st, now, p.low_px, p.high_px,
+                lc.band_up, lc.theta_up, lc.band_dn, lc.theta_dn,
+            )
             seg = _seg_key(st, gap)
             di = date_idx[dates[i]]
             dd_val = None
@@ -182,16 +199,18 @@ def run_baseline(data_dir: Path, sample_every: int = SAMPLE_EVERY) -> dict:
             bucket = _dd_bucket(dd_val)
             year = dates[i].year
             for h in HORIZONS:
-                j = i + h
-                if j >= sub.height:
+                # 按交易日历日期对齐（不是按该股自身行号）：停牌缺行时行号前移会
+                # 把「未来 h 个交易日」拉长成更长的日历区间，和等权基准不同期。
+                target_i = di + h
+                if target_i >= n_all:
                     continue
-                c1 = float(closes[j])
+                c1 = close_by_date.get(all_dates[target_i])
                 if not c1 or c1 <= 0:
                     continue
                 mf = mkt_fwd(di, h)
                 if mf is None:
                     continue
-                fwd = c1 / now - 1.0
+                fwd = float(c1) / now - 1.0
                 exc = fwd - mf
                 agg[seg][h]["fwd"].append(fwd)
                 agg[seg][h]["exc"].append(exc)

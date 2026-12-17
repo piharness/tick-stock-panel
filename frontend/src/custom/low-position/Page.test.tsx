@@ -99,8 +99,8 @@ const fixture: LowPositionData = {
     n_progress: 5306, n_st_excluded: 134,
   },
   summary: {
-    n_progress: 5306, n_candidates: 4, st_excluded: 134,
-    stage_counts: { dt_ready: 1, bf_early: 2, bf_ready: 1 },
+    n_progress: 5306, n_candidates: 5, st_excluded: 134,
+    stage_counts: { dt_ready: 1, bf_early: 2, bf_ready: 2 },
   },
   stage_meta: [
     { key: 'dt_ready', label: '左侧临界', source_label: '下行 · 距转入 ≤3pp', next_state: 'bottom_forming',
@@ -146,6 +146,8 @@ const fixture: LowPositionData = {
     cand({ symbol: '000007.SZ', name: '浅回撤庚', stage: 'bf_early', dd250: -0.05, industry: '银行' }),
     cand({ symbol: '000008.SZ', name: '早段己', stage: 'bf_early', dd250: -0.20, industry: '银行' }),
     cand({ symbol: '000002.SZ', name: '前夜乙', stage: 'bf_ready', gap_pp: 3, trigger_pct: 0.03,
+      dd250: -0.20, industry: '银行' }),
+    cand({ symbol: '000009.SZ', name: '越线壬', stage: 'bf_ready', gap_pp: -2, trigger_pct: 0,
       dd250: -0.20, industry: '银行' }),
   ],
   industries: [
@@ -261,6 +263,17 @@ it('行业表可点：点行业名把该行业写入候选池筛选', async () =
   const text = el.textContent ?? ''
   expect(text).toContain('早段己')
   expect(text).not.toContain('临界股份')
+})
+
+it('gap 为负时显示「已越过确认线」，不显示负的再涨幅度', async () => {
+  const el = await render()
+  await click(button(el, '确认前夜'))
+  const text = el.textContent ?? ''
+  expect(text).toContain('越线壬')
+  expect(text).toContain('已越过上行确认')
+  expect(text).toContain('2.00pp')
+  expect(text).toContain('待次日确认')
+  expect(text).not.toContain('再涨 -2.00%')
 })
 
 it('基线缺失显示未验证，不补零', async () => {

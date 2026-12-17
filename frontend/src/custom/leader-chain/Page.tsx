@@ -386,8 +386,8 @@ export function LeaderChain() {
           />
 
           <Callout tone="neutral" title="怎么读">
-            序号 01、02… 是主线热度排序（跨主线分位加权），不是收益预测。每张卡先读标题行的
-            <span className="font-medium text-foreground"> 逻辑链条 </span>
+            序号 01、02… 是主线热度排序（跨主线分位加权），不是收益预测。每张卡先读节点上的
+            <span className="font-medium text-foreground"> 逻辑链 </span>
             （上游→下游），再看每个节点上的角色：核心龙头 = 大且强的综合第一，中军 = 资金主战场，
             先锋 = 情绪弹性。点任意股票打开个股详情。三者的回放对照在最下方「回放验证」。
           </Callout>
@@ -395,7 +395,7 @@ export function LeaderChain() {
           <section>
             <SectionHeading
               title="主线热度榜"
-              lead="每条主线是一组产业链链，节点按人工逻辑顺序直排（不是按当日强弱排序）；节点行开头的「起 / ↓ 逻辑」说明它与上一节点的传导关系。"
+              lead="每条主线是一组产业链，节点按人工逻辑顺序直排（不是按当日强弱排序）；节点行开头的「起 / ↓ 逻辑」说明它与上一节点的传导关系。"
               right={<span className="font-mono tabular-nums">共 {data.lines.length} 条</span>}
             />
             <div className="mt-3 space-y-3">

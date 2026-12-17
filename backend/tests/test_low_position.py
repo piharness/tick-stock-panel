@@ -71,6 +71,7 @@ def _write_progress(root, days: list[date]) -> str:
         ("000005.SZ", "top_forming", 12.0, "戊", "银行", -3),
         ("000006.SZ", "bottom_forming", 12.0, "ST测试", "半导体", -2),
         ("000007.SZ", "bottom_forming", 20.0, "庚", "半导体", -6),
+        ("000008.SZ", "bottom_forming", -2.0, "辛", "银行", -1),
     ]
     out = []
     for sym, state, gap, name, ind, si in rows:
@@ -166,8 +167,19 @@ def test_baseline_helpers():
     assert s["median"] == pytest.approx(0.05)
     assert s["win"] == pytest.approx(2 / 3, abs=1e-3)
     # gap 公式与 builder 一致：bottom_forming gap = theta - bounce
-    assert baseline._gap("bottom_forming", 11.0, 10.0, 20.0, 0.10, 0.25) == pytest.approx(15.0)
-    assert baseline._gap("downtrend", 10.5, 10.0, 20.0, 0.10, 0.25) == pytest.approx(5.0)
+    assert baseline._gap(
+        "bottom_forming", 11.0, 10.0, 20.0, 0.10, 0.25, 0.08, 0.20
+    ) == pytest.approx(15.0)
+    assert baseline._gap(
+        "downtrend", 10.5, 10.0, 20.0, 0.10, 0.25, 0.08, 0.20
+    ) == pytest.approx(5.0)
+    # 顶侧必须用 θ_dn / band_dn（不对称阈值时不能拿底侧参数算）
+    assert baseline._gap(
+        "top_forming", 90.0, 10.0, 100.0, 0.10, 0.25, 0.08, 0.20
+    ) == pytest.approx(10.0)
+    assert baseline._gap(
+        "uptrend", 95.0, 10.0, 100.0, 0.10, 0.25, 0.08, 0.20
+    ) == pytest.approx(3.0)
 
 
 # ===== trailing 指标 =====
@@ -212,6 +224,7 @@ def _build_fixture(tmp_path, monkeypatch):
         "000005.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 1.0},
         "000006.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 1.0},
         "000007.SZ": {"step": 0.003, "amount": 4.0e8, "turnover": 5.0, "shares": 3.0e9},
+        "000008.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 1.0, "shares": 1.0e9},
     }
     _write_enriched(tmp_path, days, specs)
     as_of = _write_progress(tmp_path, days)
@@ -237,12 +250,12 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     p = lp.build_low_position(repo)
     assert p["state"] == "ok"
     assert p["as_of"] == as_of and p["metrics_as_of"] == as_of and p["data"]["aligned"] is True
-    # progress 7 只 → 低位两态 5 只（去掉 top_forming）→ 去掉 ST → 候选 4 只
-    assert p["summary"]["n_progress"] == 7
+    # progress 8 只 → 低位两态 6 只（去掉 top_forming）→ 去掉 ST → 候选 5 只
+    assert p["summary"]["n_progress"] == 8
     assert p["summary"]["st_excluded"] == 1
-    assert p["summary"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 1}
+    assert p["summary"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 2}
     syms = {c["symbol"] for c in p["candidates"]}
-    assert syms == {"000001.SZ", "000002.SZ", "000003.SZ", "000007.SZ"}
+    assert syms == {"000001.SZ", "000002.SZ", "000003.SZ", "000007.SZ", "000008.SZ"}
 
     by_sym = {c["symbol"]: c for c in p["candidates"]}
     c = by_sym["000003.SZ"]  # downtrend gap 2 → dt_ready
@@ -263,14 +276,22 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     b = by_sym["000002.SZ"]  # gap 3 → bf_ready
     assert b["stage"] == "bf_ready" and b["trigger_pct"] == pytest.approx(0.03)
 
-    # 候选按 gap 升序（默认顺序）
-    assert [x["symbol"] for x in p["candidates"]] == ["000003.SZ", "000002.SZ", "000001.SZ", "000007.SZ"]
+    # gap 为负：进入当日已越过 +25% 确认线 → 触发涨幅不显示负数；反弹由 bounce = 0.25 - (-0.02) 反推
+    x = by_sym["000008.SZ"]
+    assert x["stage"] == "bf_ready" and x["gap_pp"] == -2.0
+    assert x["trigger_pct"] == 0.0
+    assert x["to_low_pct"] == pytest.approx(-(0.27 / 1.27), abs=1e-4)
+
+    # 候选按 gap 升序（默认顺序）：负 gap 在前
+    assert [x["symbol"] for x in p["candidates"]] == [
+        "000008.SZ", "000003.SZ", "000002.SZ", "000001.SZ", "000007.SZ",
+    ]
 
     # 行业聚合
     ind = {i["industry"]: i for i in p["industries"]}
     assert ind["半导体"]["total"] == 3
     assert ind["半导体"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 0}
-    assert ind["银行"]["total"] == 1
+    assert ind["银行"]["total"] == 2
 
     # 市场块
     assert p["market"]["indexes"][0]["state"] == "bottom_forming"

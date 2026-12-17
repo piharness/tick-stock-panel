@@ -54,8 +54,8 @@ STAGE_META: dict[str, dict[str, str]] = {
         "source_label": _STAGE_LABELS.get("dt_ready", "下行 · 距转入 ≤3pp"),
         "next_state": "bottom_forming",
         "next_label": "转入底部形成",
-        "rule": "下行态，距「转入底部形成」（自低点 +10% 反弹带）≤3pp",
-        "note": "最早、也最不确认：可能只是下跌中继的反弹；历史上 20 日胜率相对高，但 60 日不占优（见基线）。",
+        "rule": "下行态，自低点反弹约 7%~10%，距「转入底部形成」（+10% 反弹带）≤3pp",
+        "note": "最早、也最不确认：可能只是下跌中继的反弹；全窗口 20/60 日中位为正，但 2026 年 20 日中位转负（见分年度基线）。",
     },
     "bf_early": {
         "key": "bf_early",
@@ -63,8 +63,8 @@ STAGE_META: dict[str, dict[str, str]] = {
         "source_label": _STAGE_LABELS.get("bf_early", "底部形成 · 早段"),
         "next_state": "uptrend",
         "next_label": "上行确认",
-        "rule": "底部形成态，距 +25% 上行确认 >5pp（自低点反弹 10%~20%）",
-        "note": "右侧早期、样本最多；20 日中位接近全样本，不是「买在底部就一定涨」。",
+        "rule": "底部形成态（进入门槛为自低点反弹 ≥10%），距 +25% 上行确认 >5pp",
+        "note": "样本最多；含进入后回落到低点附近、但尚未跌破前低的失败反弹（反弹幅度约 0%~20%），20 日中位接近全样本。",
     },
     "bf_ready": {
         "key": "bf_ready",
@@ -72,8 +72,8 @@ STAGE_META: dict[str, dict[str, str]] = {
         "source_label": _STAGE_LABELS.get("bf_ready", "底部形成 · 距上行确认 ≤5pp"),
         "next_state": "uptrend",
         "next_label": "上行确认",
-        "rule": "底部形成态，距 +25% 上行确认 ≤5pp（自低点反弹 20%~25%）",
-        "note": "确认度最高、位置也最高；价格已离低点 20% 以上，追的是确认而不是低。",
+        "rule": "底部形成态，距 +25% 上行确认 ≤5pp（自低点反弹 ≥20%）",
+        "note": "确认度最高、位置也最高；进入当日可能已越过 +25% 线（gap ≤0，次日确认）。",
     },
 }
 
@@ -268,15 +268,19 @@ def _instruments(data_dir: Path) -> pl.DataFrame:
 
 
 def _market_indexes(data_dir: Path) -> list[dict]:
-    """五个指数的五态（生命周期页同一块 board；缺 board 时回退现场算上证）。"""
+    """五个指数的五态（生命周期页同一块 board；缺 board 时逐个回退现场算）。"""
     out: list[dict] = []
     for sym in lifecycle_board.BOARD_SYMBOLS:
         peer = lifecycle_board.board_peer(sym)
         payload = lifecycle_board.lookup(data_dir, sym, peer, STOCK_STATE_THETA)
-        if payload is None and sym == "000001.SH":
-            payload = market_lifecycle.build(
-                data_dir, symbol=sym, peer=peer, threshold=STOCK_STATE_THETA
-            )
+        if payload is None:
+            try:
+                payload = market_lifecycle.build(
+                    data_dir, symbol=sym, peer=peer, threshold=STOCK_STATE_THETA
+                )
+            except Exception:
+                logger.warning("low_position: 指数 %s 五态回退计算失败", sym, exc_info=True)
+                payload = None
         if not payload or not payload.get("available"):
             continue
         st = payload.get("state") or {}
@@ -324,13 +328,19 @@ def _stamp(data_dir: Path) -> str:
     try:
         latest = max(
             p.name for p in (data_dir / "kline_daily_enriched").iterdir()
-            if p.is_dir() and p.name.startswith("date=")
+            if p.is_dir() and p.name.startswith("date=") and (p / "part.parquet").is_file()
         )
     except (OSError, StopIteration, ValueError):
         latest = "-"
     parts.append(latest)
     try:
         st = (data_dir / "low_position" / "baseline.json").stat()
+        parts.append(f"{st.st_mtime_ns}|{st.st_size}")
+    except OSError:
+        parts.append("-")
+    # 指数五态走 lifecycle_board 缓存；它更新时也要让本页缓存失效。
+    try:
+        st = (data_dir / "user_data" / "lifecycle_board.json").stat()
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
     except OSError:
         parts.append("-")
@@ -358,7 +368,10 @@ def _empty_payload(reason: str, as_of: str | None = None) -> dict:
         "reason": reason,
         "as_of": as_of,
         "metrics_as_of": None,
-        "data": {"progress_as_of": as_of, "metrics_as_of": None, "aligned": False},
+        "data": {
+            "progress_as_of": as_of, "metrics_as_of": None, "aligned": False,
+            "n_progress": 0, "n_st_excluded": 0,
+        },
         "summary": {
             "n_progress": 0, "n_candidates": 0, "st_excluded": 0,
             "stage_counts": {s: 0 for s in STAGES},
@@ -435,7 +448,9 @@ def _build(data_dir: Path) -> dict:
         # 用 gap 反推前低/触发：bottom_forming: bounce = θ - gap；downtrend: bounce = band - gap。
         theta_or_band = STOCK_STATE_THETA if r["state"] == "bottom_forming" else STOCK_STATE_BAND
         bounce = (theta_or_band - gap / 100.0) if gap is not None else None
-        to_low_pct = (-bounce / (1.0 + bounce)) if (bounce is not None and bounce > -1.0) else None
+        # 状态机只在「跌破前低」时退出底部形成，所以反弹可以回落到 0% 附近；
+        # 负 bounce 只可能是数据异常，不反推一个正的前低参考。
+        to_low_pct = (-bounce / (1.0 + bounce)) if (bounce is not None and bounce >= 0) else None
         next_label = STAGE_META.get(str(r["_stage"]), {}).get("next_label")
         raw_close = _num(m.get("price"))
         total_shares = _num(m.get("total_shares"))
@@ -455,7 +470,8 @@ def _build(data_dir: Path) -> dict:
             "stage": r["_stage"],
             "stage_label": STAGE_META[str(r["_stage"])]["label"],
             "gap_pp": round(gap, 2) if gap is not None else None,
-            "trigger_pct": round(gap / 100.0, 4) if gap is not None else None,
+            # gap < 0 表示进入当日已越过确认线（次日确认）；触发所需涨幅记 0，不显示负的「再涨」。
+            "trigger_pct": round(max(gap, 0.0) / 100.0, 4) if gap is not None else None,
             "next_label": next_label,
             "to_low_pct": round(to_low_pct, 4) if to_low_pct is not None else None,
             "since": since,
@@ -522,7 +538,8 @@ def _build(data_dir: Path) -> dict:
         c["symbol"],
     ))
 
-    snapshot = stock_state.snapshot(data_dir)
+    snapshot_full = stock_state.snapshot(data_dir)
+    snapshot = snapshot_full
     if snapshot is not None:
         snapshot = {
             "as_of": snapshot.get("as_of"),
@@ -542,8 +559,13 @@ def _build(data_dir: Path) -> dict:
     caveats = [
         f"五态机按复权价与固定 θ={STOCK_STATE_THETA:.0%}、band={STOCK_STATE_BAND:.0%} 运行（与 /lifecycle 个股明细同源）；阈值改变会改变分段。",
         "状态进度是盘后重放产出（as_of=" + as_of + "）；盘中不更新。",
-        "ST / 退市整理已剔除；候选不构成买入清单，`gap_pp` 是状态出口距离，不是收益预测。",
+        "ST / 退市整理已剔除；候选不构成买入清单，gap_pp 是状态出口距离，不是收益预测。",
+        "底部形成态只有跌破前低才退回下行：进入后可以回落甚至接近前低而不退出，bf_early 含这类失败反弹。",
     ]
+    if snapshot_full is not None and snapshot_full.get("as_of") not in (None, as_of):
+        caveats.append(
+            f"个股五态快照日（{snapshot_full.get('as_of')}）与进度日（{as_of}）不一致：分布/事件按快照日，候选按进度日。"
+        )
     if not aligned:
         caveats.append(
             f"指标日（{metrics_as_of or '—'}）与五态进度日（{as_of}）不一致：行情分区还没跟上或缺失，估值/收益类读数请勿跨日使用。"
