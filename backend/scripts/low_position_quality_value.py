@@ -25,9 +25,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from analysis.build_stock_state_history import MIN_DAYS, THRESHOLD  # noqa: E402
-from app.services.market_lifecycle import Lifecycle  # noqa: E402
-from app.services.stock_state import _seg_key  # noqa: E402
+
 from app.services.low_position_value import (  # noqa: E402
+    MIN_INDUSTRY,
+    QUALITY_CUT,
+    VALUE_CUT,
     add_features,
     attach_reference,
     build_snapshot,
@@ -38,6 +40,8 @@ from app.services.low_position_value import (  # noqa: E402
     load_st_days,
     load_statements,
 )
+from app.services.market_lifecycle import Lifecycle  # noqa: E402
+from app.services.stock_state import _seg_key  # noqa: E402
 from scripts.low_position_baseline import SAMPLE_EVERY, _gap  # noqa: E402
 
 DEFAULT_DATA_DIR = _REPO_ROOT / "data"
@@ -48,13 +52,10 @@ HORIZONS = (20, 60, 120)
 PRIMARY_H = 60
 BASE_COST = 0.0020
 COSTS = (0.0010, 0.0020, 0.0030)
-MIN_INDUSTRY = 10
-QUALITY_CUT = 0.70
-VALUE_CUT = 0.70
+
 BOOT_BLOCK = 12  # 12 个样本日 = 60 个交易日
 BOOT_REPS = 1000
 BOOT_SEED = 20261217
-MIN_FUND_AGE = 540
 BOOTSTRAP_ARMS = (
     ("pooled_low", "QV"),
     ("bf_early", "QV"),
@@ -453,6 +454,8 @@ def run(data_dir: Path, sample_every: int = SAMPLE_EVERY) -> dict:
     }
 
     panel = _build_history(data_dir, sample_every)
+    out["window"]["start"] = str(panel["date"].min())
+    out["window"]["end"] = str(panel["date"].max())
     out["window"]["n_rows"] = int(panel.height)
     out["window"]["n_dates"] = int(panel["date"].n_unique())
     out["snapshot"] = build_snapshot(data_dir)

@@ -45,7 +45,7 @@ CANDIDATES = (
 SUBPERIODS = {
     "2015_2017": (date(2015, 1, 1), date(2017, 12, 31)),
     "2018_2020": (date(2018, 1, 1), date(2020, 12, 31)),
-    "2021_2023H1": (date(2021, 1, 1), PRE_END),
+    "2021_2023Q3": (date(2021, 1, 1), PRE_END),
 }
 
 
@@ -81,7 +81,7 @@ def _decide(pre_arms: dict[str, dict[str, pl.DataFrame]], group: str, arm: str) 
         reasons.append(f"块自助 95% CI 下界 {boot['ci95_low'] if boot else 'NA'}≤0")
     sub_ok = 0
     sub_better = 0
-    for name, (s, e) in SUBPERIODS.items():
+    for _name, (s, e) in SUBPERIODS.items():
         sx = _period_stats(_sub(pre_arms[group][arm], s, e), PRIMARY_H)
         sb = _period_stats(_sub(pre_arms[group]["base"], s, e), PRIMARY_H)
         if sx is not None and sx["net_excess_is_mean"] > 0:

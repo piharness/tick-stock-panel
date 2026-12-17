@@ -518,8 +518,9 @@ def snapshot_panel(
     panel = add_features(panel)
     stages = []
     for st, gap in panel.select(["state", "gap_pp"]).iter_rows():
-        if st in ("downtrend", "bottom_forming") and gap is not None:
-            seg = _seg_key(st, float(gap))
+        if st in ("downtrend", "bottom_forming"):
+            # 与 low_position._stage_of 一致：gap 缺失时 _seg_key 仍给出默认段
+            seg = _seg_key(st, float(gap) if gap is not None else None)
             stages.append(seg if seg in STAGES else None)
         else:
             stages.append(None)

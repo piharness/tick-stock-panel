@@ -162,3 +162,7 @@
 - `data/low_position/quality_value.json`（脚本 `backend/scripts/low_position_quality_value.py`）。
 - 结果与结论写入 `docs/low-position-lifecycle.md`。
 - 页面本轮不改；除非 4.4 判据全部通过。
+- **后续注（2026-12-17 晚，审计补充）**：用户随后要求把质量/核心/好价格作为**描述性
+  体检列**展示，明确不影响默认候选/排序/筛选；页面已加列，但未接入默认或可选筛选，仍
+  符合「判据未通过不接策略」的约定。长历史 core_V × bf_ready 独立检验（见
+  `docs/low-position-corev-bfready-prereg-20261217.md`）也未通过。

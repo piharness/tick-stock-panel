@@ -41,6 +41,7 @@ import {
   type LowPositionConditionalCell,
   type LowPositionData,
   type LowPositionStat,
+  type LowPositionValue,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtBigNum, fmtPct, fmtPctPoint, priceColorClass } from '@/lib/format'
@@ -436,6 +437,20 @@ function CandidatePool({
     return copy
   }, [stageAll, excludeLimitUp, industry, drawdown, minAmount, query, sortKey])
 
+  const valueCounts = useMemo(() => {
+    const rows = filtered
+      .map(c => c.value)
+      .filter((v): v is LowPositionValue => v != null)
+    return {
+      total: filtered.length,
+      withData: rows.length,
+      core: rows.filter(v => v.core).length,
+      good_company: rows.filter(v => v.good_company).length,
+      good_price: rows.filter(v => v.good_price).length,
+      good_company_not_price: rows.filter(v => v.good_company && !v.good_price).length,
+    }
+  }, [filtered])
+
   const base20 = data.baseline?.segments?.[stage]?.['20']?.fwd ?? null
   const yearMap = data.baseline?.segments_by_year?.[stage]
   const yearKeys = yearMap ? Object.keys(yearMap).sort() : []
@@ -541,16 +556,16 @@ function CandidatePool({
         )}
       </p>
 
-      {data.value_screen?.available && data.value_screen.counts ? (
+      {data.value_screen?.available ? (
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-muted">
           <span className="text-warning">质量/估值体检（描述性，不参与默认候选/排序）</span>
           <span>
-            全池 {data.value_screen.counts.n_candidates} 只：核心{' '}
-            <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.core}</span> ·
-            好公司 <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_company}</span> ·
-            好价格 <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_price}</span> ·
+            当前筛选 {valueCounts.total} 只（有体检数据 {valueCounts.withData}）：核心{' '}
+            <span className="font-mono tabular-nums text-secondary">{valueCounts.core}</span> ·
+            好公司 <span className="font-mono tabular-nums text-secondary">{valueCounts.good_company}</span> ·
+            好价格 <span className="font-mono tabular-nums text-secondary">{valueCounts.good_price}</span> ·
             好公司但不好价格{' '}
-            <span className="font-mono tabular-nums text-secondary">{data.value_screen.counts.good_company_not_price}</span>
+            <span className="font-mono tabular-nums text-secondary">{valueCounts.good_company_not_price}</span>
           </span>
         </p>
       ) : (
