@@ -21,6 +21,7 @@ from app.custom.low_position.routes import build_router
 from app.services import low_position as lp
 from scripts import low_position_baseline as baseline
 from scripts import low_position_conditional as conditional
+from scripts import low_position_resolution as resolution
 
 
 @pytest.fixture(autouse=True)
@@ -351,6 +352,14 @@ def test_batch_for_since_windows():
     assert conditional._batch_for_since(date(2026, 1, 9), waves) == ("late", "2026-01-05")
     assert conditional._batch_for_since(date(2026, 1, 25), waves) == ("late", "2026-01-05")
     assert conditional._batch_for_since(date(2026, 1, 26), waves) == ("other", None)
+
+
+def test_resolution_board_redline():
+    assert resolution._board_redline("600000.SH") == 3e8
+    assert resolution._board_redline("000001.SZ") == 3e8
+    assert resolution._board_redline("300001.SZ") == 1e8
+    assert resolution._board_redline("688001.SH") == 1e8
+    assert resolution._board_redline("920001.BJ") == 1e8
 
 
 def test_annotate_h2_marks_incomplete_window():
