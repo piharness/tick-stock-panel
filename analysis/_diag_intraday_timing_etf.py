@@ -202,7 +202,10 @@ def load_stock() -> tuple[pl.DataFrame, pl.DataFrame, dict]:
         p = DATA / "kline_5min" / f"date={d}" / "part.parquet"
         if not p.exists():
             continue
-        m = (pl.read_parquet(p)
+        # 只投影分析真正用到的 8 列：原始 5min 分区约 25 列，全量读入再 concat
+        # 在 2026-12-17（补齐 2024-09-02 起样本后）曾把容器 12GB 内存打到 OOM。
+        m = (pl.read_parquet(p, columns=[
+                "symbol", "datetime", "open", "high", "low", "close", "volume", "amount"])
              .filter(pl.col("volume") > 0, pl.col("close") > 0)
              .with_columns(pl.lit(d).str.to_date().alias("date")))
         if m.height == 0:
@@ -215,7 +218,10 @@ def load_stock() -> tuple[pl.DataFrame, pl.DataFrame, dict]:
         u, b = unit_bar(m, 100.0)   # 个股 volume 单位为手
         u = drop_limit_days(u.filter(pl.col("nbar") >= MIN_BARS))
         units.append(u)
-        barss.append(b.join(u.select(["symbol", "date"]), on=["symbol", "date"], how="semi"))
+        bars_day = b.join(u.select(["symbol", "date"]), on=["symbol", "date"], how="semi")
+        # analyse() 对 bars 只用到这 7 列；投影后累积内存从 ~20 列降到 7 列。
+        barss.append(bars_day.select(
+            ["symbol", "date", "close", "c", "hm", "dev_vwap_bp", "dev_low_bp"]))
     unit = pl.concat(units, how="diagonal_relaxed")
     bars = pl.concat(barss, how="diagonal_relaxed")
     meta = dict(n_days=unit["date"].n_unique(), n_unit=unit.height, n_bars=bars.height,

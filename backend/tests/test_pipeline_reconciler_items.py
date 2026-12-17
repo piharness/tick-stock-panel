@@ -591,6 +591,30 @@ def test_depth_finalize_due_waits_for_enriched_of_expected_session(monkeypatch, 
     assert item.due() == (True, "")
 
 
+def test_depth_finalize_due_refuses_pre_close_previous_day_partition(monkeypatch, tmp_path):
+    """15:02 cron 在 15:10 定稿线前，expected_session 还是昨天 → 不能写盘。
+
+    2026-12-17 实测：15:02 把 12-17 的收盘快照写进 date=2026-12-16（并覆写 touch）。
+    """
+    from datetime import datetime
+
+    from app.services import maintenance
+
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-16", "pre_close"))
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 17, 15, 2))
+    monkeypatch.setattr(maintenance, "fresh_market_parts",
+                        lambda _d: {"enriched": "2026-12-16"})
+    ok, why = dp._depth_finalize_ready(tmp_path)
+    assert ok is False and "收盘" in why
+
+    # 15:10 后的缓存陈旧（phase 说 closed 但 expected_session 仍是昨天）也不能放行
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-16", "closed"))
+    monkeypatch.setattr(dp, "cn_now", lambda: datetime(2026, 12, 17, 15, 40))
+    ok, why = dp._depth_finalize_ready(tmp_path)
+    assert ok is False and "不是今天" in why
+
+
 def test_minute_completeness_due_waits_for_daily_of_expected_session(monkeypatch, tmp_path):
     """日K还没落盘就开跑分钟补拉只会失败并烧掉退避档位。"""
     from datetime import datetime

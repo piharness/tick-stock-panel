@@ -3387,6 +3387,17 @@ def _etf_grid_dip_reconciler_item(repo):
             return False, "休市"
         if (now.hour, now.minute) < _ETF_GRID_DIP_BACKSTOP_HM:
             return False, "未到兜底时刻 16:05（ETF 5min 16:00 之后）"
+        # 上游三条缺一不可：行情（含 ETF daily/enriched）已齐、ETF 5min 到 exp、
+        # 当日 ETF enriched 分区在。缺任何一条时跑它只会用昨天的状态配今天的价
+        # 然后失败，还会在行情域里挡住 market_data 把 ETF 补齐（2026-12-17 死锁）。
+        ready, reason = _market_ready(data_dir)
+        if not ready:
+            return False, reason
+        asof_5m = _etf_5min_parquet_max_date(parquet)
+        if not asof_5m or asof_5m < exp:
+            return False, f"等待 ETF 5min 样本到 {exp}（当前 {asof_5m or '缺失'}）"
+        if not (base / "kline_etf_enriched" / f"date={exp}" / "part.parquet").exists():
+            return False, f"等待 ETF enriched 到 {exp}"
         return True, ""
 
     def _verify() -> bool:
@@ -3597,9 +3608,18 @@ def _depth_finalize_ready(data_dir: Path) -> tuple[bool, str]:
     """
     from app.services import maintenance
 
-    exp, _phase = _expected_session_and_phase(data_dir)
+    exp, phase = _expected_session_and_phase(data_dir)
     if exp is None:
         return False, "交易日历不可用"
+    # 15:02 的 cron 在 15:10 收盘定稿线之前：此时 expected_session 还是上一交易日，
+    # 只看 exp 会放行，并把今天收盘后的快照写进「昨天」的分区（2026-12-17 实测
+    # 覆写了 date=2026-12-16 的 depth5 + depth5_touch）。必须等 phase=closed 且
+    # expected_session 就是今天，才允许定版。
+    if phase != "closed":
+        return False, f"未到收盘定稿（phase={phase}）"
+    today = cn_now().date().isoformat()
+    if exp != today:
+        return False, f"预期交易日 {exp} 不是今天 {today}，拒绝把今日快照写进旧分区"
     asof = maintenance.fresh_market_parts(data_dir).get("enriched")
     if not asof or asof < exp:
         return False, f"等待 enriched 落盘到 {exp}（当前 {asof or '缺失'}）"

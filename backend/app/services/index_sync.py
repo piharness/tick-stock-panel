@@ -550,6 +550,12 @@ def sync_and_persist_etf_daily(
         hist = local if not local.is_empty() else raw
         # ETF 使用复权和通用技术指标; 不传 instruments, 避免套用 A股涨跌停/连板逻辑。
         enriched = compute_enriched(hist, factors=batch_factors, instruments=None)
+        if batch_factors.is_empty():
+            # 无 ETF 复权因子（当前生产配置）⇒ 历史前复权价不可能因本次增量改变，
+            # 只写本次 raw 触达的日期。否则 19 个 chunk 各重写全历史 5,300 个分区
+            # （2026-12-17 实测让 ETF 日K 阶段从 ~2 分钟胀到 ~33 分钟）。
+            touched = raw["date"].unique().to_list()
+            enriched = enriched.filter(pl.col("date").is_in(touched))
         repo.append_etf_enriched(enriched)
         del enriched, local, hist
         return raw.height

@@ -169,6 +169,48 @@ hive 核对（pyarrow 元数据）：
 （其中 1 条即上述 stage registry 已修；其余为既有的数据/Windows 环境/seal 类失败，未动到
 本轮改动路径）。改动相关 172 用例全绿。
 
+## 4.3 2026-12-17 自动任务失败复盘
+
+### 现场
+- 16:05 起 `etf_grid_dip` 反复失败「网格读数未与最近交易日对齐」；`market_data` 的
+  `market_tail` 连续 6 次被跳过：`本写域已有任务在运行 (job_id=<etf_grid_dip>)`。
+- 起点不是数据源故障：15:35 管道跑完后当日 `kline_index_*` / `kline_etf_*` 的
+  `date=2026-12-17` 尚未发布（免费源 16:2x–16:5x 才发），管道只写到 12-16。
+
+### 根因（三个叠加）
+1. **写域漏登记**：`pipeline_jobs._WRITE_DOMAINS` 未登记 `etf_grid_dip`（以及
+   `stock_state` / `dragon_tiger*`），`domain_of_kind` 回退到默认 `MARKET_DOMAIN`。
+   `etf_grid_dip` 与唯一能补 ETF/index 的 `market_tail` 同域互斥：网格先建任务，后者
+   被 `create()` 拒绝，反复退避重试 → 死锁；网格自身也没有等 `kline_etf_enriched=exp`。
+2. **ETF 日K增量每次重写全历史**：`sync_and_persist_etf_daily._persist_etf_frame`
+   把 `_load_local_etf_daily` 的完整历史（回补后 5,304 个分区）全部交给
+   `append_etf_enriched`；无 ETF 复权因子时历史价不可能改变，19 个 chunk × 5,304 分区
+   ≈ 10 万次原子写，12-17 ETF 日K阶段实测约 33 分钟（此前约 2–5 分钟）。已改为无因子
+   时只写 `raw` 触达的日期；有因子时保留全历史前复权重算语义。
+3. **15:02 盘口定稿门控只看 expected_session**：15:10 前 expected_session 仍是上一交易日，
+   `_depth_finalize_ready` 放行 → 把 12-17 收盘后的快照写进 `date=2026-12-16` 并覆写
+   `depth5_touch/date=2026-12-16`。已改为必须 `phase == "closed"` 且
+   `expected_session == 今天` 才允许定版。
+
+### 修复与验证
+- `etf_grid_dip._due` 增加 `_market_ready` + `etf_5min` 到 exp + `kline_etf_enriched`
+  分区存在三道门；`_WRITE_DOMAINS` 登记 `etf_grid_dip→etf`、`stock_state→stock_state`、
+  `dragon_tiger/seats→external`。新增
+  `test_light_derived_and_external_jobs_do_not_block_market`。
+- 19:12 重跑 `market_tail`：指数 6 chunk 约 1 分钟、ETF 19 chunk 从约 33 分钟降到约 7 分钟；
+  19:44:26 `market_data` 成功，19:45:02 `etf_grid_dip` 成功（lifecycle 补齐 1,306 行/最新
+  12-17）；随后 `etf_watch` / `etf_signals_forward` / `etf_prereg_forward` 成功。
+- 19:47 `etf_intraday` 在 stock cross-check 被容器 12GB cgroup OOM kill（memory.events
+  `oom_kill=1`，exit -9）：补齐 2024-09-02 起股票 5min 样本后，`load_stock` 把每天原始
+  ~25 列全量读入并累积，峰值越界。已改为 parquet 列投影（8 列）并在 `unit_bar` 后只保留
+  analyse 所用 7 列；19:54:54 重跑、19:56:20 成功（86 秒，观察峰值内存约 2.07 GiB）。
+- `depth5_touch/date=2026-12-17` 缺：`realtime_quotes_enabled=false` 使盘中轮询不启动，
+  没有盘中轨迹可落盘（17:04 定版在盘后，按设计不写 touch）；已登记覆盖账本
+  `reason_code=intraday_polling_disabled`。开启实时行情后的新交易日才会恢复记录。
+- 19:57 复核：`data_coverage` → ok=18 / gap=0 / unknown=0 / partial=0 / unrec=185（新增
+  12-17 depth5_touch 一条）；reconciler 全部 `attempts=0` 且无 `last_error`；`etf_watch_settle`
+  19:57:10 成功。相关 75 条测试通过。
+
 ## 5. 已知边界（没有被伪装成解决）
 
 - `kline_minute` 运行时判据（`minute_gaps`）单只容差仍是 ≥216/240 根=0.9：半日停牌/集合竞价

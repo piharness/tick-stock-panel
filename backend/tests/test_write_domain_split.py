@@ -30,9 +30,11 @@ from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.pipeline_jobs import (
     DECISION_DOMAIN,
     ETF_DOMAIN,
+    EXTERNAL_DOMAIN,
     GLOBAL_DOMAIN,
     LIMIT_UP_POOL_DOMAIN,
     MARKET_DOMAIN,
+    STOCK_STATE_DOMAIN,
     JobStore,
     domain_of_kind,
 )
@@ -85,6 +87,22 @@ def test_limit_up_pool_is_its_own_light_domain():
     assert domain_of_kind("limit_up_pool") == LIMIT_UP_POOL_DOMAIN
     assert LIMIT_UP_POOL_DOMAIN not in pipeline_jobs._HEAVY_DOMAINS
     assert LIMIT_UP_POOL_DOMAIN not in pipeline_jobs.DATA_DOMAINS
+
+
+def test_light_derived_and_external_jobs_do_not_block_market():
+    """ETF 日内网格 / 个股五态 / 龙虎榜都不写行情 parquet，不能占 market 域。
+
+    2026-12-17 死锁：etf_grid_dip 未登记写域 → 落 DEFAULT=market，与 market_data
+    的 market_tail 互斥；网格卡在「等待 ETF enriched」反复失败，同时把唯一能补
+    ETF enriched 的 market_tail 挡在 create() 外。
+    """
+    assert domain_of_kind("etf_grid_dip") == ETF_DOMAIN
+    assert domain_of_kind("stock_state") == STOCK_STATE_DOMAIN != MARKET_DOMAIN
+    assert domain_of_kind("dragon_tiger") == EXTERNAL_DOMAIN != MARKET_DOMAIN
+    assert domain_of_kind("dragon_tiger_seats") == EXTERNAL_DOMAIN
+    for dom in (ETF_DOMAIN, STOCK_STATE_DOMAIN, EXTERNAL_DOMAIN):
+        assert dom not in pipeline_jobs._HEAVY_DOMAINS
+        assert dom not in pipeline_jobs.DATA_DOMAINS
 
 
 def test_unknown_kind_falls_back_to_market():

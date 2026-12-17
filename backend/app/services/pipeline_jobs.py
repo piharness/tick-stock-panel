@@ -73,6 +73,10 @@ LIMIT_UP_POOL_DOMAIN = "limit_up_pool"
 #: 读 index_history / enriched，不写任何行情 parquet ⇒ 独立轻量域。
 #: 不能落到 market：那会让它排在 33–73 分钟的行情管道后面，而它只花 2 秒。
 LIFECYCLE_BOARD_DOMAIN = "lifecycle_board"
+#: 个股五态分布只写 `data/stock_state_*` 派生文件，不写行情 parquet / 名单。
+STOCK_STATE_DOMAIN = "stock_state"
+#: 外部披露缓存（龙虎榜 / 席位），只写 `data/dragon_tiger*`，与行情写集不相交。
+EXTERNAL_DOMAIN = "external"
 
 _WRITE_DOMAINS: dict[str, str] = {
     "pipeline": MARKET_DOMAIN,
@@ -90,12 +94,16 @@ _WRITE_DOMAINS: dict[str, str] = {
     "etf_watch": ETF_DOMAIN,
     "etf_intraday": ETF_DOMAIN,
     "etf_5min": ETF_DOMAIN,
+    "etf_grid_dip": ETF_DOMAIN,
     "etf_prereg_forward": ETF_DOMAIN,
     "etf_signals_forward": ETF_DOMAIN,
     "etf_watch_settle_fills": ETF_DOMAIN,
     "etf_watch_settle": ETF_DOMAIN,
     "limit_up_pool": LIMIT_UP_POOL_DOMAIN,
     "lifecycle_board": LIFECYCLE_BOARD_DOMAIN,
+    "stock_state": STOCK_STATE_DOMAIN,
+    "dragon_tiger": EXTERNAL_DOMAIN,
+    "dragon_tiger_seats": EXTERNAL_DOMAIN,
 }
 _DEFAULT_DOMAIN = MARKET_DOMAIN
 
