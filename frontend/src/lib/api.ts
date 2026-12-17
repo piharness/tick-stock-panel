@@ -5492,6 +5492,182 @@ export interface LeaderChainData {
   validation: LeaderChainValidation | null
 }
 
+// ===== 低位潜伏（个股五态机） =====
+// 与后端 app/services/low_position.py 的 payload 一一对应。
+// 五态机 θ=25% / band=10%，与 /lifecycle 个股明细同源；候选只是观察池，不是买入清单。
+
+export interface LowPositionStat {
+  n: number
+  median: number
+  mean: number
+  win: number
+  p25?: number
+  p75?: number
+}
+
+export interface LowPositionStageMeta {
+  key: string
+  label: string
+  source_label: string
+  next_state: string
+  next_label: string
+  rule: string
+  note: string
+}
+
+export interface LowPositionCandidate {
+  symbol: string
+  name: string
+  industry: string
+  board: string
+  state: string
+  state_label: string
+  stage: string
+  stage_label: string
+  /** 距下一状态出口还差几个百分点（正数）；不是收益预测 */
+  gap_pp: number | null
+  /** gap_pp 换成「再涨百分之几」；正数 */
+  trigger_pct: number | null
+  next_label: string
+  /** 前低/低点参考：从现价跌百分之几到低点（负数） */
+  to_low_pct: number | null
+  since: string | null
+  age_days: number | null
+  chg_since: number | null
+  chg_high: number | null
+  chg_low: number | null
+  /** 距 250 日最高复权收盘的回撤（小数，负数） */
+  dd250: number | null
+  dd_bucket: string | null
+  ret5: number | null
+  ret20: number | null
+  price: number | null
+  /** 小数：0.0366 = +3.66% */
+  change_pct: number | null
+  amount: number | null
+  /** 百分数：5 = 5% */
+  turnover_rate: number | null
+  boards: number
+  limit_up: boolean
+  market_cap: number | null
+  float_market_cap: number | null
+  metrics_date: string | null
+}
+
+export interface LowPositionIndustry {
+  industry: string
+  total: number
+  stage_counts: Record<string, number>
+  med_gap_pp: number | null
+  med_dd250: number | null
+  med_ret20: number | null
+  med_amount: number | null
+}
+
+export interface LowPositionIndex {
+  symbol: string
+  name: string
+  as_of: string | null
+  state: string | null
+  state_label: string | null
+  since: string | null
+  age_days: number | null
+  stale: boolean
+  cycle_no: number | null
+}
+
+export interface LowPositionEvent {
+  date: string
+  first_date: string
+  peak: number
+  n_days: number
+  window_days: number
+  after10_max_dn: number | null
+  verdict: string
+}
+
+export interface LowPositionH2 {
+  wave: string
+  verdict: string
+  early_n: number
+  revert_rate: number
+  kind: string
+  bf_drop10: number | null
+}
+
+export interface LowPositionLadderItem {
+  key: string
+  label: string
+  n: number
+  share: number | null
+}
+
+export interface LowPositionStockState {
+  as_of: string | null
+  n: number
+  shares: Record<string, number>
+  ladder: LowPositionLadderItem[]
+  prog_asof: string | null
+  event: LowPositionEvent | null
+  events: LowPositionEvent[]
+  event_h2: LowPositionH2 | null
+}
+
+export interface LowPositionBaselineSlice {
+  fwd: LowPositionStat | null
+  excess: LowPositionStat | null
+}
+
+export interface LowPositionBaseline {
+  generated_at: string
+  window: {
+    start: string | null
+    end: string | null
+    sample_every: number
+    theta: number
+    band: number
+    min_days: number
+    horizons: number[]
+    symbols_done: number
+    symbols_skipped: number
+    elapsed_s: number
+  }
+  baseline: Record<string, LowPositionBaselineSlice>
+  segments: Record<string, Record<string, LowPositionBaselineSlice>>
+  segments_by_drawdown: Record<string, Record<string, Record<string, LowPositionStat | null>>>
+  segments_by_year: Record<string, Record<string, Record<string, LowPositionStat | null>>>
+  caveat: string
+}
+
+export interface LowPositionData {
+  state: 'ok' | 'no_data'
+  reason: string | null
+  as_of: string | null
+  metrics_as_of: string | null
+  data: {
+    progress_as_of: string | null
+    metrics_as_of: string | null
+    aligned: boolean
+    n_progress: number
+    n_st_excluded: number
+  }
+  summary: {
+    n_progress: number
+    n_candidates: number
+    st_excluded: number
+    stage_counts: Record<string, number>
+  }
+  stage_meta: LowPositionStageMeta[]
+  market: {
+    indexes: LowPositionIndex[]
+    stock_state: LowPositionStockState | null
+  }
+  candidates: LowPositionCandidate[]
+  industries: LowPositionIndustry[]
+  baseline: LowPositionBaseline | null
+  caveats: string[]
+}
+
 export const api = {
   // ===== 决策账本 =====
   decisionOverview: (asOf?: string) =>
@@ -7471,6 +7647,9 @@ export const api = {
   // 主线龙头图谱：热点行业 → 产业链节点 → 核心龙头 + 逻辑链（页面唯一数据源）
   leaderChain: (asOf?: string) =>
     request<LeaderChainData>(`/api/leader-chain${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`),
+
+  // 低位潜伏：个股五态机低位分段 + 历史基线（页面唯一数据源）
+  lowPosition: () => request<LowPositionData>('/api/low-position'),
 
   // 套路裁决：三个当前流行套路的每日滚动读数（页面唯一数据源）
   playbook: (asOf?: string) =>

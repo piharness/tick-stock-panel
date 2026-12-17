@@ -287,6 +287,15 @@ export const IconChain = make(
   </>,
 )
 
+/** 低位潜伏 — 底部基线上的低位方块 + 向上折线（还在低位，但已转向） */
+export const IconAmbus = make(
+  <>
+    <path d="M3 19H21" />
+    <rect x="5" y="13.5" width="4" height="4" />
+    <path d="M13 15L15.5 12L17.5 13.5L20 9.5" />
+  </>,
+)
+
 /** 套路裁决 — 天平（一左一右的盘 + 中柱：称「还剩多少 edge」） */
 export const IconPlaybook = make(
   <>

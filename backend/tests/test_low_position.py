@@ -1,0 +1,336 @@
+"""低位潜伏 service / 回放基线 / API 契约测试。
+
+覆盖：
+* 分段规则（dt_ready / bf_early / bf_ready 之外不进候选）、ST 剔除、板块标签；
+* 250 日 trailing 指标（5/20 日收益、250 日高回撤、最新成交额/换手、指标日）；
+* 合成进度 + 行情上的端到端计算：候选字段、gap→触发/前低反推、状态年龄、行业聚合、
+  基线产物读取、数据日不对齐标记、缓存失效、no_data；
+* 扩展路由的 gzip / ETag / 304。
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import polars as pl
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.custom.low_position.routes import build_router
+from app.services import low_position as lp
+from scripts import low_position_baseline as baseline
+
+
+@pytest.fixture(autouse=True)
+def _clean_cache():
+    lp.invalidate_cache()
+    yield
+    lp.invalidate_cache()
+
+
+def _weekdays(n: int, start: date = date(2026, 9, 1)) -> list[date]:
+    out: list[date] = []
+    d = start
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def _write_enriched(root, days: list[date], specs: dict[str, dict]) -> None:
+    for i, d in enumerate(days):
+        rows = []
+        for sym, spec in specs.items():
+            # 复权 close 按 spec['step'] 增长；raw_close 单独给（测不复权显示价）
+            close = 10.0 * (1.0 + spec["step"]) ** i
+            rows.append({
+                "symbol": sym,
+                "date": d,
+                "close": close,
+                "raw_close": round(close * spec.get("raw_mul", 1.0), 2),
+                "amount": spec["amount"],
+                "turnover_rate": spec["turnover"],
+                "change_pct": close / (10.0 * (1.0 + spec["step"]) ** (i - 1)) - 1.0 if i else 0.0,
+                "consecutive_limit_ups": 1 if (spec.get("limit_up") and i == len(days) - 1) else 0,
+            })
+        part = root / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet"
+        part.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame(rows).write_parquet(part)
+
+
+def _write_progress(root, days: list[date]) -> str:
+    as_of = days[-1].isoformat()
+    rows = [
+        # symbol, state, gap_pp, name, ind, since_idx
+        ("000001.SZ", "bottom_forming", 10.0, "甲", "半导体", -10),
+        ("000002.SZ", "bottom_forming", 3.0, "乙", "银行", -5),
+        ("000003.SZ", "downtrend", 2.0, "丙", "半导体", -8),
+        ("000004.SZ", "downtrend", 8.0, "丁", "银行", -4),
+        ("000005.SZ", "top_forming", 12.0, "戊", "银行", -3),
+        ("000006.SZ", "bottom_forming", 12.0, "ST测试", "半导体", -2),
+        ("000007.SZ", "bottom_forming", 20.0, "庚", "半导体", -6),
+    ]
+    out = []
+    for sym, state, gap, name, ind, si in rows:
+        out.append({
+            "symbol": sym, "state": state, "gap_pp": gap, "since": days[si].isoformat(),
+            "close": 10.0, "chg_1d": 0.01, "chg_since": 0.03, "chg_high": 0.05, "chg_low": -0.02,
+            "as_of": as_of, "name": name, "ind": ind,
+        })
+    pl.DataFrame(out).write_parquet(root / "stock_state_progress.parquet")
+    pl.DataFrame({"date": [d.isoformat() for d in days]}).write_parquet(
+        root / "stock_state_history.parquet"
+    )
+    return as_of
+
+
+def _write_instruments(root, specs: dict[str, dict]) -> None:
+    p = root / "instruments" / "instruments.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame([
+        {"symbol": sym, "name": sym, "total_shares": spec.get("shares", 1.0e9),
+         "float_shares": spec.get("float_shares", 5.0e8)}
+        for sym, spec in specs.items()
+    ]).write_parquet(p)
+
+
+def _patch_market(monkeypatch):
+    monkeypatch.setattr(lp.lifecycle_board, "lookup", lambda *a, **k: None)
+
+    def fake_build(data_dir, symbol="000001.SH", peer=None, threshold=0.25, **_k):
+        return {
+            "available": True, "name": "测试指数", "symbol": symbol, "as_of": "2026-12-16",
+            "state": {"state": "bottom_forming", "state_label": "底部形成", "since": "2026-11-30",
+                      "age_days": 12, "stale": False},
+            "position": {"cycle_no": 1},
+        }
+
+    monkeypatch.setattr(lp.market_lifecycle, "build", fake_build)
+    monkeypatch.setattr(lp.stock_state, "snapshot", lambda data_dir: {
+        "as_of": "2026-12-16", "n": 5000, "shares": {"bottom_forming": 0.5}, "ladder": [],
+        "prog_asof": "2026-12-16", "event": {"verdict": "成立", "first_date": "2026-11-27", "date": "2026-11-30",
+                                             "peak": 100, "n_days": 1, "window_days": 10, "after10_max_dn": 10},
+        "events": [], "event_h2": {"wave": "2026-11-27", "verdict": "成立", "early_n": 100,
+                                  "revert_rate": 0.03, "kind": "low_revert", "bf_drop10": 0.0},
+        "series": [], "event_series": [],
+    })
+
+
+# ===== 纯函数 =====
+
+
+def test_stage_meta_and_constants():
+    assert lp.STAGES == ("dt_ready", "bf_early", "bf_ready")
+    assert abs(lp.STOCK_STATE_THETA - 0.25) < 1e-12
+    assert abs(lp.STOCK_STATE_BAND - 0.10) < 1e-12
+    for key in lp.STAGES:
+        meta = lp.STAGE_META[key]
+        assert meta["key"] == key and meta["label"] and meta["rule"] and meta["next_label"]
+
+
+def test_stage_of_only_returns_three_candidate_stages():
+    assert lp._stage_of("bottom_forming", 6.0) == "bf_early"
+    assert lp._stage_of("bottom_forming", 5.0) == "bf_ready"
+    assert lp._stage_of("bottom_forming", None) == "bf_early"
+    assert lp._stage_of("downtrend", 3.0) == "dt_ready"
+    assert lp._stage_of("downtrend", 3.01) is None  # dt_far 不进潜伏候选
+    assert lp._stage_of("uptrend", 1.0) is None
+    assert lp._stage_of("top_forming", 1.0) is None
+
+
+def test_st_filter_and_board_labels():
+    assert lp._is_st("ST华扬") and lp._is_st("*ST测试") and lp._is_st("退市整理")
+    assert not lp._is_st("正常股份")
+    assert lp._board("600000.SH") == "主板"
+    assert lp._board("300001.SZ") == "创业板"
+    assert lp._board("688001.SH") == "科创板"
+    assert lp._board("920001.BJ") == "北交所"
+
+
+def test_drawdown_bucket_boundaries():
+    assert lp._dd_bucket(-0.50) == "dd<=-40"
+    assert lp._dd_bucket(-0.40) == "dd<=-40"
+    assert lp._dd_bucket(-0.30) == "-40<dd<=-25"
+    assert lp._dd_bucket(-0.10) == "-25<dd<=-10"
+    assert lp._dd_bucket(-0.05) == "dd>-10"
+    assert lp._dd_bucket(None) is None
+
+
+def test_baseline_helpers():
+    assert baseline._dd_bucket(-0.41) == "dd<=-40"
+    assert baseline._stat([]) is None
+    s = baseline._stat([0.1, -0.1, 0.05])
+    assert s is not None and s["n"] == 3
+    assert s["median"] == pytest.approx(0.05)
+    assert s["win"] == pytest.approx(2 / 3, abs=1e-3)
+    # gap 公式与 builder 一致：bottom_forming gap = theta - bounce
+    assert baseline._gap("bottom_forming", 11.0, 10.0, 20.0, 0.10, 0.25) == pytest.approx(15.0)
+    assert baseline._gap("downtrend", 10.5, 10.0, 20.0, 0.10, 0.25) == pytest.approx(5.0)
+
+
+# ===== trailing 指标 =====
+
+
+def test_trailing_metrics_ret20_dd250_and_latest_fields(tmp_path):
+    days = _weekdays(70)
+    specs = {
+        "000001.SZ": {"step": 0.002, "amount": 1.0e8, "turnover": 2.0, "raw_mul": 2.0, "limit_up": True},
+        "000002.SZ": {"step": -0.001, "amount": 5.0e7, "turnover": 1.0},
+    }
+    _write_enriched(tmp_path, days, specs)
+    df, as_of = lp.trailing_metrics(tmp_path, days[-1].isoformat(), ["000001.SZ"])
+    assert as_of == days[-1].isoformat()
+    assert df.height == 1 and df["symbol"][0] == "000001.SZ"
+    row = df.row(0, named=True)
+    assert row["ret5"] == pytest.approx(row["close"] / (10.0 * 1.002 ** 64) - 1.0)
+    assert row["ret20"] == pytest.approx(row["close"] / (10.0 * 1.002 ** 49) - 1.0)
+    # 70 天 <250：滚动最高取窗口内最大值（min_samples=60），这里就是最后一天
+    assert row["dd250"] == pytest.approx(0.0, abs=1e-9)
+    assert row["price"] == pytest.approx(row["close"] * 2.0, abs=0.01)  # 不复权显示价
+    assert row["boards"] == 1
+    assert row["amount"] == pytest.approx(1.0e8)
+    assert row["turnover_rate"] == pytest.approx(2.0)
+
+
+def test_trailing_metrics_missing_dir_returns_empty(tmp_path):
+    df, as_of = lp.trailing_metrics(tmp_path, "2026-12-16", None)
+    assert df.is_empty() and as_of is None
+
+
+# ===== 端到端（合成进度 + 行情） =====
+
+
+def _build_fixture(tmp_path, monkeypatch):
+    days = _weekdays(70)
+    specs = {
+        "000001.SZ": {"step": 0.004, "amount": 2.0e8, "turnover": 3.0, "shares": 2.0e9, "limit_up": True},
+        "000002.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 2.0, "shares": 1.0e9},
+        "000003.SZ": {"step": 0.002, "amount": 3.0e8, "turnover": 4.0, "shares": 1.5e9},
+        "000004.SZ": {"step": 0.0, "amount": 1.0e8, "turnover": 1.0},
+        "000005.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 1.0},
+        "000006.SZ": {"step": 0.001, "amount": 1.0e8, "turnover": 1.0},
+        "000007.SZ": {"step": 0.003, "amount": 4.0e8, "turnover": 5.0, "shares": 3.0e9},
+    }
+    _write_enriched(tmp_path, days, specs)
+    as_of = _write_progress(tmp_path, days)
+    _write_instruments(tmp_path, specs)
+    _patch_market(monkeypatch)
+    baseline_payload = {
+        "generated_at": "x", "window": {"start": "2023-10-09", "end": as_of, "sample_every": 5,
+                                       "theta": 0.25, "band": 0.1, "min_days": 500, "horizons": [5, 20, 60],
+                                       "symbols_done": 1, "symbols_skipped": 0, "elapsed_s": 0.1},
+        "baseline": {}, "segments": {}, "segments_by_drawdown": {}, "segments_by_year": {}, "caveat": "测试",
+    }
+    (tmp_path / "low_position").mkdir(parents=True, exist_ok=True)
+    import json
+    (tmp_path / "low_position" / "baseline.json").write_text(
+        json.dumps(baseline_payload), encoding="utf-8"
+    )
+    return days, as_of
+
+
+def test_build_low_position_end_to_end(tmp_path, monkeypatch):
+    days, as_of = _build_fixture(tmp_path, monkeypatch)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    p = lp.build_low_position(repo)
+    assert p["state"] == "ok"
+    assert p["as_of"] == as_of and p["metrics_as_of"] == as_of and p["data"]["aligned"] is True
+    # progress 7 只 → 低位两态 5 只（去掉 top_forming）→ 去掉 ST → 候选 4 只
+    assert p["summary"]["n_progress"] == 7
+    assert p["summary"]["st_excluded"] == 1
+    assert p["summary"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 1}
+    syms = {c["symbol"] for c in p["candidates"]}
+    assert syms == {"000001.SZ", "000002.SZ", "000003.SZ", "000007.SZ"}
+
+    by_sym = {c["symbol"]: c for c in p["candidates"]}
+    c = by_sym["000003.SZ"]  # downtrend gap 2 → dt_ready
+    assert c["stage"] == "dt_ready" and c["state"] == "downtrend"
+    assert c["gap_pp"] == 2.0 and c["trigger_pct"] == pytest.approx(0.02)
+    assert c["next_label"] == "转入底部形成"
+    assert c["to_low_pct"] == pytest.approx(-(0.08 / 1.08), abs=1e-4)
+    assert c["since"] == days[-8].isoformat() and c["age_days"] == 7
+    assert c["price"] == pytest.approx(10.0 * 1.002 ** 69, abs=1.0)
+    assert c["market_cap"] == pytest.approx(c["price"] * 1.5e9)
+    assert c["industry"] == "半导体" and c["board"] == "主板"
+
+    a = by_sym["000001.SZ"]  # bottom_forming gap 10 → bf_early；今日涨停
+    assert a["stage"] == "bf_early" and a["limit_up"] is True and a["boards"] == 1
+    assert a["trigger_pct"] == pytest.approx(0.10)
+    assert a["to_low_pct"] == pytest.approx(-(0.15 / 1.15), abs=1e-4)
+
+    b = by_sym["000002.SZ"]  # gap 3 → bf_ready
+    assert b["stage"] == "bf_ready" and b["trigger_pct"] == pytest.approx(0.03)
+
+    # 候选按 gap 升序（默认顺序）
+    assert [x["symbol"] for x in p["candidates"]] == ["000003.SZ", "000002.SZ", "000001.SZ", "000007.SZ"]
+
+    # 行业聚合
+    ind = {i["industry"]: i for i in p["industries"]}
+    assert ind["半导体"]["total"] == 3
+    assert ind["半导体"]["stage_counts"] == {"dt_ready": 1, "bf_early": 2, "bf_ready": 0}
+    assert ind["银行"]["total"] == 1
+
+    # 市场块
+    assert p["market"]["indexes"][0]["state"] == "bottom_forming"
+    assert p["market"]["stock_state"]["event"]["verdict"] == "成立"
+    assert p["baseline"]["window"]["end"] == as_of
+    # 缓存：同输入返回同一对象；清缓存后重建
+    assert lp.build_low_position(repo) is p
+    lp.invalidate_cache()
+    assert lp.build_low_position(repo) is not p
+
+
+def test_build_no_progress_returns_no_data(tmp_path):
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    p = lp.build_low_position(repo)
+    assert p["state"] == "no_data"
+    assert "stock_state_progress.parquet" in p["reason"]
+    assert p["candidates"] == []
+    assert p["summary"]["n_candidates"] == 0
+
+
+def test_build_unaligned_metrics_marks_aligned_false(tmp_path, monkeypatch):
+    days, _ = _build_fixture(tmp_path, monkeypatch)
+    # 删掉进度日那一天及之后的所有行情分区 → 指标日退到前一天
+    for d in days[-2:]:
+        (tmp_path / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet").unlink()
+    p = lp.build_low_position(SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)))
+    assert p["state"] == "ok"
+    assert p["data"]["aligned"] is False
+    assert p["metrics_as_of"] == days[-3].isoformat()
+    assert any("不一致" in x for x in p["caveats"])
+
+
+def test_build_missing_baseline_returns_null(tmp_path, monkeypatch):
+    _build_fixture(tmp_path, monkeypatch)
+    (tmp_path / "low_position" / "baseline.json").unlink()
+    p = lp.build_low_position(SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)))
+    assert p["baseline"] is None
+
+
+# ===== 路由：gzip / ETag / 304 =====
+
+
+def test_route_serializes_with_gzip_etag_and_304(monkeypatch):
+    payload = {"state": "ok", "candidates": [{"symbol": "000001.SZ", "note": "中文测试"}]}
+    monkeypatch.setattr(lp, "build_low_position", lambda repo: payload)
+    app = FastAPI()
+    app.include_router(build_router())
+    app.state.repo = object()
+    client = TestClient(app)
+
+    res = client.get("/api/low-position", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.json() == payload
+    assert res.headers.get("content-encoding") == "gzip"
+    etag = res.headers.get("etag")
+    assert etag and res.headers.get("vary") == "Accept-Encoding"
+
+    res2 = client.get("/api/low-position", headers={"If-None-Match": etag})
+    assert res2.status_code == 304
+    assert res2.content == b""
+
+    res3 = client.get("/api/low-position")
+    assert res3.status_code == 200 and res3.json() == payload
