@@ -1574,6 +1574,7 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline", source: str | No
     `job_label` —— 阶梯任务路径里 job_label 恰是 APScheduler job_id，无需再传；
     reconciler/手动路径传各自的 item id / "manual"。
     """
+    from app.jobs.reconciler import ItemDeferred
     from app.services.pipeline_jobs import (
         JobCancelledError,
         job_store,
@@ -1624,6 +1625,14 @@ def _run_tracked(fn, job_label: str, *, kind: str = "pipeline", source: str | No
     except JobCancelledError:
         # 已由 terminate() 标记失败(卡死/手动取消), 拉取线程在分块回调处自行退出
         logger.warning("scheduled %s cancelled: job_id=%s", job_label, job_id)
+    except ItemDeferred as e:
+        # 等待上游/源未就绪不是失败：任务记录落成 skipped（释放写域/执行槽），
+        # 异常继续向上抛给 Reconciler 的 `_produce_worker`，由它记 waiting 并回滚
+        # attempts。吞掉它会让上层只看到「produce 返回失败」。
+        logger.info("scheduled %s deferred (not a failure): job_id=%s: %s",
+                    job_label, job_id, e)
+        job_store.fail(job_id, f"等待上游: {e}", stage="skipped")
+        raise
     except Exception as e:  # noqa: BLE001
         logger.exception("scheduled %s failed: job_id=%s", job_label, job_id)
         # 带上异常文本：run_all 的「未补齐（ETF 2026-11-23）」这类结论就写在里面，

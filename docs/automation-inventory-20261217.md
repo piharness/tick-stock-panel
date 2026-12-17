@@ -173,3 +173,10 @@
    `build_today_view` 增加 `state_counts`（各状态行数与 `rows` 同源），供面板
    直接显示等待/失败/重试汇总而不在前端二次汇总。新增等待原因与状态计数
    回归用例；相关 35 条测试通过。
+9. **复核修复：`ItemDeferred` 被 `_run_tracked` 吞掉**：`etf_5min` 的等待异常抛在
+   `_run_tracked` 的 `fn` 里，而 `_run_tracked` 原先的 `except Exception` 先把它
+   记成 `failed` 并返回 False → 上层 Reconciler 只看到「produce 返回失败」，等待态
+   实际没有生效。现在 `_run_tracked` 显式捕获 `ItemDeferred`：任务记录写
+   `stage=skipped` +「等待上游: …」并释放写域/执行槽，异常继续上抛给 Reconciler
+   的 `_produce_worker` 记 waiting、回滚 attempts；新增
+   `test_reconciler_deferred_propagation.py`。相关 93 条测试通过。
