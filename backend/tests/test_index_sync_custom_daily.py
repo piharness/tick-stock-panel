@@ -54,6 +54,7 @@ class _FakeRepo:
         self.etf_rows: list[pl.DataFrame] = []
         self.etf_enriched: list[pl.DataFrame] = []
         self.refreshed = 0
+        self.refresh_only: list[tuple[str, ...] | None] = []
 
     @property
     def store(self):
@@ -77,8 +78,9 @@ class _FakeRepo:
     def append_etf_enriched(self, df):
         self.etf_enriched.append(df)
 
-    def refresh_index_views(self):
+    def refresh_index_views(self, only=None):
         self.refreshed += 1
+        self.refresh_only.append(tuple(only) if only is not None else None)
 
 
 @pytest.fixture
@@ -134,6 +136,7 @@ def test_custom_provider_takes_over_index_daily(harness):
     assert repo.index_rows and repo.index_rows[0].height == 2
     assert repo.index_enriched and repo.index_enriched[0].height == 2
     assert repo.refreshed == 1
+    assert repo.refresh_only[-1] == ("kline_index_daily", "kline_index_enriched")
     assert harness.tickflow_calls == []  # 不再走 TickFlow
 
 

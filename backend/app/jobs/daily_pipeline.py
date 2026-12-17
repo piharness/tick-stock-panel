@@ -450,7 +450,6 @@ def _sync_index_etf_daily(
             _invalidate("etf_instruments")
             _invalidate("etf_daily")
 
-        repo.refresh_index_views()
         emit(
             "sync_index",
             89,

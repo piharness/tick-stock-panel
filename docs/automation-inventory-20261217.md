@@ -191,3 +191,9 @@
    读取失败或无 switches 时不显示），并更新 `TodayView` / `TodaySwitches` 类型
    与 `state_counts` 字段。新增前端用例；`TodayOpsTimeline.test.tsx` 25 passed，
    `pnpm build` 通过。
+12. **万级分区视图刷新收敛（2026-12-17）**：`KlineRepository.refresh_index_views`
+   新增 `only` 参数，指数/ETF 同步按实际写集只刷新相关视图（指数日K→指数两表、
+   ETF→ETF 两表、维表同步→对应维表）；`_sync_index_etf_daily` 收尾去掉与内部
+   重复的全量刷新。此前一次 ETF/指数同步会把 8,832/5,304 分区的 4 张大视图反复
+   重建多遍（容器内分钟级），现在只在写集内各刷一次。新增自定义源 index 同步的
+   定向刷新断言；相关 32 条测试通过。

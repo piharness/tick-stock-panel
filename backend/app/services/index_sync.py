@@ -191,7 +191,7 @@ def sync_index_instruments(
     if total == 0:
         logger.warning("指数/ETF 标的列表为空(pull_index=%s, pull_etf=%s)", pull_index, pull_etf)
         return 0
-    repo.refresh_index_views()
+    refresh_views_for(repo, "instruments_index", "instruments_etf")
     logger.info("指数/ETF 标的同步完成: %d 只", total)
     return total
 
@@ -202,8 +202,19 @@ def sync_etf_instruments(repo: KlineRepository) -> int:
     if etf_df.is_empty():
         return 0
     repo.save_etf_instruments(etf_df)
-    repo.refresh_index_views()
+    refresh_views_for(repo, "instruments_etf")
     return etf_df.height
+
+
+def refresh_views_for(repo, *names: str) -> None:
+    """按写集刷新指数/ETF 视图；兼容不认识 `only` 参数的测试/旧 repo 桩。"""
+    if not names:
+        repo.refresh_index_views()
+        return
+    try:
+        repo.refresh_index_views(only=tuple(names))
+    except TypeError:
+        repo.refresh_index_views()
 
 
 def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time, on_chunk_done):
@@ -261,7 +272,11 @@ def _sync_custom_daily(
         del raw
         gc.collect()
     if total_rows > 0:
-        repo.refresh_index_views()
+        refresh_views_for(
+            repo,
+            "kline_index_daily" if asset_type == "index" else "kline_etf_daily",
+            "kline_index_enriched" if asset_type == "index" else "kline_etf_enriched",
+        )
         return total_rows
     logger.warning(
         "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 本轮回退 TickFlow",
@@ -354,7 +369,7 @@ def sync_and_persist_index_daily(
             on_chunk_done(done, len(chunks))
         del raw
         gc.collect()
-    repo.refresh_index_views()
+    refresh_views_for(repo, "kline_index_daily", "kline_index_enriched")
     if failed:
         # 不抛异常: 部分成功仍是净收益, 且下一次体检会据此报 sparse 并触发
         # 范围回补 (见 data_integrity 覆盖度判据)。这里只保证"不被静默吞掉"。
@@ -596,5 +611,5 @@ def sync_and_persist_etf_daily(
             on_chunk_done(done, len(chunks))
         del raw
         gc.collect()
-    repo.refresh_index_views()
+    refresh_views_for(repo, "kline_etf_daily", "kline_etf_enriched")
     return total_rows

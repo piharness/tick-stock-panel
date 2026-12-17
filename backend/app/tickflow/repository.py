@@ -3282,17 +3282,27 @@ class KlineRepository:
         self._name_map_cache = None
         self._refresh_etf_instruments()
 
-    def refresh_index_views(self) -> None:
-        """刷新指数相关 DuckDB 视图。"""
+    def refresh_index_views(self, only: tuple[str, ...] | set[str] | None = None) -> None:
+        """刷新指数相关 DuckDB 视图；`only` 限定本次真正改动的表。
+
+        万级分区后一次全量刷新要重建 8,832 / 5,304 分区的 4 张日K视图（容器内
+        分钟级）；ETF 日K同步一次、指数日K同步一次、调用方收尾再全量刷一遍，
+        等于同一批大表被反复重建。调用方按写集传 only，减少重复视图挂载。
+        `only=None` 保持旧语义（全部 6 张）。
+        """
         d = self.store.data_dir.as_posix()
-        for name, path in {
+        views = {
             "kline_index_daily": f"{d}/kline_index_daily/**/*.parquet",
             "kline_index_enriched": f"{d}/kline_index_enriched/**/*.parquet",
             "kline_etf_daily": f"{d}/kline_etf_daily/**/*.parquet",
             "kline_etf_enriched": f"{d}/kline_etf_enriched/**/*.parquet",
             "instruments_index": f"{d}/instruments_index/**/*.parquet",
             "instruments_etf": f"{d}/instruments_etf/**/*.parquet",
-        }.items():
+        }
+        if only is not None:
+            wanted = set(only)
+            views = {name: path for name, path in views.items() if name in wanted}
+        for name, path in views.items():
             self.refresh_view(name, path)
 
     def rebuild_views(self) -> None:
