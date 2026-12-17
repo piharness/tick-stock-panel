@@ -139,3 +139,12 @@
    - `run_analysis_script` 对负退出码给出信号名与 -9 的 OOM 提示，不再让「资源超限」
      伪装成脚本逻辑错误。
    - 同一批 207 条改动相关测试通过（含 alpha/lab、reconciler、写域、ETF 同步、行业生命周期、阶段表等）。
+
+### 生产验证（2026-12-17 20:38–20:50）
+- 重建后 Lab 判据识别 `alpha-2026-12` 为可重试失败（历史记录无 retryable 字段，
+  由错误文本「无数据」推断可重试、attempts 默认 1），20:38:36 自动复用同一 claim
+  发起 attempt 2，`as_of` 取本地最新交易日 2026-12-17；20:43:40 成功：
+  generated 360 / evaluated 360 / confirmed 13 / provisional 3 / rejected 344 /
+  confirmed_themes 10，claim 状态转 `done`（retryable=false），Lab 判据转绿。
+- `etf_watch` 因 inputs 去掉 `backfill_etf/backfill_idx` 触发一次输入变化自愈重跑，
+  20:49:39 成功；随后 `etf_intraday` 按依赖正常重跑。
