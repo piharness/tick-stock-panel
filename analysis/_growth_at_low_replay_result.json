@@ -1,0 +1,365 @@
+{
+ "generated_at": "2026-12-18 12:29:23",
+ "window": {
+  "eval_start": "2023-10-09",
+  "eval_end": "2026-09-15",
+  "sample_every": 5,
+  "horizon": 60,
+  "theta": 0.25,
+  "band": 0.1,
+  "min_days": 500,
+  "symbols_replayed": 5315,
+  "n_dates": 144,
+  "elapsed_s": 22.4
+ },
+ "gates": "见脚本 docstring；pct3y 分组单独比较",
+ "variants": {
+  "base_pool": {
+   "overall": {
+    "n": 63147,
+    "n_dates": 141,
+    "fwd_median": -0.0274,
+    "fwd_mean": 0.0184,
+    "fwd_win": 0.442,
+    "exc_median": -0.0597,
+    "exc_mean": -0.0173,
+    "exc_win": 0.347,
+    "net_exc_median": -0.0617,
+    "net_exc_mean": -0.0193
+   },
+   "by_year": {
+    "2023": {
+     "n": 294,
+     "n_dates": 9,
+     "fwd_median": -0.2128,
+     "fwd_mean": -0.1817,
+     "fwd_win": 0.156,
+     "exc_median": -0.0718,
+     "exc_mean": -0.0298,
+     "exc_win": 0.333,
+     "net_exc_median": -0.0738,
+     "net_exc_mean": -0.0318
+    },
+    "2024": {
+     "n": 12076,
+     "n_dates": 49,
+     "fwd_median": 0.0422,
+     "fwd_mean": 0.1034,
+     "fwd_win": 0.569,
+     "exc_median": -0.0626,
+     "exc_mean": -0.0223,
+     "exc_win": 0.354,
+     "net_exc_median": -0.0646,
+     "net_exc_mean": -0.0243
+    },
+    "2025": {
+     "n": 24605,
+     "n_dates": 48,
+     "fwd_median": 0.0367,
+     "fwd_mean": 0.0822,
+     "fwd_win": 0.599,
+     "exc_median": -0.0703,
+     "exc_mean": -0.02,
+     "exc_win": 0.316,
+     "net_exc_median": -0.0723,
+     "net_exc_mean": -0.022
+    },
+    "2026": {
+     "n": 26172,
+     "n_dates": 35,
+     "fwd_median": -0.1154,
+     "fwd_mean": -0.0784,
+     "fwd_win": 0.239,
+     "exc_median": -0.0473,
+     "exc_mean": -0.0122,
+     "exc_win": 0.372,
+     "net_exc_median": -0.0493,
+     "net_exc_mean": -0.0142
+    }
+   }
+  },
+  "growth_fund": {
+   "overall": {
+    "n": 1646,
+    "n_dates": 137,
+    "fwd_median": -0.0145,
+    "fwd_mean": 0.0319,
+    "fwd_win": 0.474,
+    "exc_median": -0.0662,
+    "exc_mean": -0.0317,
+    "exc_win": 0.347,
+    "net_exc_median": -0.0682,
+    "net_exc_mean": -0.0337
+   },
+   "by_year": {
+    "2023": {
+     "n": 8,
+     "n_dates": 6,
+     "fwd_median": -0.1143,
+     "fwd_mean": -0.0397,
+     "fwd_win": 0.25,
+     "exc_median": 0.0702,
+     "exc_mean": 0.1028,
+     "exc_win": 0.625,
+     "net_exc_median": 0.0682,
+     "net_exc_mean": 0.1008
+    },
+    "2024": {
+     "n": 460,
+     "n_dates": 48,
+     "fwd_median": 0.0401,
+     "fwd_mean": 0.0686,
+     "fwd_win": 0.585,
+     "exc_median": -0.0995,
+     "exc_mean": -0.0953,
+     "exc_win": 0.27,
+     "net_exc_median": -0.1015,
+     "net_exc_mean": -0.0973
+    },
+    "2025": {
+     "n": 612,
+     "n_dates": 48,
+     "fwd_median": 0.0641,
+     "fwd_mean": 0.1167,
+     "fwd_win": 0.629,
+     "exc_median": -0.0516,
+     "exc_mean": 0.0077,
+     "exc_win": 0.391,
+     "net_exc_median": -0.0536,
+     "net_exc_mean": 0.0057
+    },
+    "2026": {
+     "n": 566,
+     "n_dates": 35,
+     "fwd_median": -0.1239,
+     "fwd_mean": -0.0886,
+     "fwd_win": 0.221,
+     "exc_median": -0.0534,
+     "exc_mean": -0.0247,
+     "exc_win": 0.359,
+     "net_exc_median": -0.0554,
+     "net_exc_mean": -0.0267
+    }
+   }
+  },
+  "growth_fund_low30": {
+   "overall": {
+    "n": 297,
+    "n_dates": 86,
+    "fwd_median": 0.0187,
+    "fwd_mean": 0.0578,
+    "fwd_win": 0.519,
+    "exc_median": -0.0865,
+    "exc_mean": -0.0573,
+    "exc_win": 0.29,
+    "net_exc_median": -0.0885,
+    "net_exc_mean": -0.0593
+   },
+   "by_year": {
+    "2023": {
+     "n": 6,
+     "n_dates": 4,
+     "fwd_median": -0.1431,
+     "fwd_mean": -0.1308,
+     "fwd_win": 0.0,
+     "exc_median": -0.0105,
+     "exc_mean": 0.0207,
+     "exc_win": 0.5,
+     "net_exc_median": -0.0125,
+     "net_exc_mean": 0.0187
+    },
+    "2024": {
+     "n": 221,
+     "n_dates": 43,
+     "fwd_median": 0.0407,
+     "fwd_mean": 0.0546,
+     "fwd_win": 0.561,
+     "exc_median": -0.0932,
+     "exc_mean": -0.0835,
+     "exc_win": 0.244,
+     "net_exc_median": -0.0952,
+     "net_exc_mean": -0.0855
+    },
+    "2025": {
+     "n": 53,
+     "n_dates": 26,
+     "fwd_median": 0.0174,
+     "fwd_mean": 0.1372,
+     "fwd_win": 0.528,
+     "exc_median": -0.0878,
+     "exc_mean": 0.0192,
+     "exc_win": 0.377,
+     "net_exc_median": -0.0898,
+     "net_exc_mean": 0.0172
+    },
+    "2026": {
+     "n": 17,
+     "n_dates": 13,
+     "fwd_median": -0.0884,
+     "fwd_mean": -0.0817,
+     "fwd_win": 0.118,
+     "exc_median": 0.0001,
+     "exc_mean": 0.017,
+     "exc_win": 0.529,
+     "net_exc_median": -0.0019,
+     "net_exc_mean": 0.015
+    }
+   }
+  },
+  "growth_fund_low50": {
+   "overall": {
+    "n": 463,
+    "n_dates": 104,
+    "fwd_median": 0.0208,
+    "fwd_mean": 0.0585,
+    "fwd_win": 0.533,
+    "exc_median": -0.0781,
+    "exc_mean": -0.0469,
+    "exc_win": 0.313,
+    "net_exc_median": -0.0801,
+    "net_exc_mean": -0.0489
+   },
+   "by_year": {
+    "2023": {
+     "n": 6,
+     "n_dates": 4,
+     "fwd_median": -0.1431,
+     "fwd_mean": -0.1308,
+     "fwd_win": 0.0,
+     "exc_median": -0.0105,
+     "exc_mean": 0.0207,
+     "exc_win": 0.5,
+     "net_exc_median": -0.0125,
+     "net_exc_mean": 0.0187
+    },
+    "2024": {
+     "n": 296,
+     "n_dates": 44,
+     "fwd_median": 0.0563,
+     "fwd_mean": 0.0626,
+     "fwd_win": 0.598,
+     "exc_median": -0.0985,
+     "exc_mean": -0.0832,
+     "exc_win": 0.257,
+     "net_exc_median": -0.1005,
+     "net_exc_mean": -0.0852
+    },
+    "2025": {
+     "n": 102,
+     "n_dates": 37,
+     "fwd_median": 0.0862,
+     "fwd_mean": 0.1491,
+     "fwd_win": 0.627,
+     "exc_median": -0.0077,
+     "exc_mean": 0.0454,
+     "exc_win": 0.441,
+     "net_exc_median": -0.0097,
+     "net_exc_mean": 0.0434
+    },
+    "2026": {
+     "n": 59,
+     "n_dates": 19,
+     "fwd_median": -0.1076,
+     "fwd_mean": -0.0993,
+     "fwd_win": 0.102,
+     "exc_median": -0.0303,
+     "exc_mean": -0.0317,
+     "exc_win": 0.356,
+     "net_exc_median": -0.0323,
+     "net_exc_mean": -0.0337
+    }
+   }
+  },
+  "growth_fund_high": {
+   "overall": {
+    "n": 1142,
+    "n_dates": 124,
+    "fwd_median": -0.0245,
+    "fwd_mean": 0.0231,
+    "fwd_win": 0.454,
+    "exc_median": -0.058,
+    "exc_mean": -0.0224,
+    "exc_win": 0.365,
+    "net_exc_median": -0.06,
+    "net_exc_mean": -0.0244
+   },
+   "by_year": {
+    "2024": {
+     "n": 140,
+     "n_dates": 41,
+     "fwd_median": 0.0397,
+     "fwd_mean": 0.1037,
+     "fwd_win": 0.6,
+     "exc_median": -0.0848,
+     "exc_mean": -0.103,
+     "exc_win": 0.329,
+     "net_exc_median": -0.0868,
+     "net_exc_mean": -0.105
+    },
+    "2025": {
+     "n": 501,
+     "n_dates": 48,
+     "fwd_median": 0.0551,
+     "fwd_mean": 0.1106,
+     "fwd_win": 0.631,
+     "exc_median": -0.0571,
+     "exc_mean": 0.0006,
+     "exc_win": 0.379,
+     "net_exc_median": -0.0591,
+     "net_exc_mean": -0.0014
+    },
+    "2026": {
+     "n": 501,
+     "n_dates": 35,
+     "fwd_median": -0.1238,
+     "fwd_mean": -0.0868,
+     "fwd_win": 0.236,
+     "exc_median": -0.0543,
+     "exc_mean": -0.0229,
+     "exc_win": 0.361,
+     "net_exc_median": -0.0563,
+     "net_exc_mean": -0.0249
+    }
+   }
+  }
+ },
+ "matched_vs_base": {
+  "growth_fund": {
+   "n_dates": 137,
+   "mean_diff": 0.0098,
+   "median_diff": -0.0042,
+   "dates_better": 0.467
+  },
+  "growth_fund_low30": {
+   "n_dates": 86,
+   "mean_diff": 0.0194,
+   "median_diff": -0.0142,
+   "dates_better": 0.43
+  },
+  "growth_fund_low50": {
+   "n_dates": 104,
+   "mean_diff": 0.0421,
+   "median_diff": 0.002,
+   "dates_better": 0.51
+  },
+  "growth_fund_high": {
+   "n_dates": 124,
+   "mean_diff": 0.0013,
+   "median_diff": -0.0006,
+   "dates_better": 0.5
+  }
+ },
+ "matched_low30_vs_high": {
+  "n_dates": 77,
+  "mean_diff": 0.0064,
+  "median_diff": -0.0157,
+  "dates_better": 0.481
+ },
+ "caveats": [
+  "每 5 个交易日抽样，样本高度重叠；描述性统计，不是独立样本显著性检验。",
+  "五态窗口从 2023-10 起（与页面/既有基线一致），前段状态热身不足。",
+  "退市股缺失 + 历史 ST 只覆盖 334 只 ⇒ 幸存者偏差，正向结果会被高估。",
+  "2023-10→2026-09 只有一轮行情，不能当样本外长期结论。",
+  "未扣交易成本的主指标为毛超额；净超额按 0.20% 往返估计。"
+ ]
+}
