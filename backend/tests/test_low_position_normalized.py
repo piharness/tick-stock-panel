@@ -164,6 +164,17 @@ def test_update_watch_state_hysteresis():
     st4 = gn.update_watch_state(d4, {"members": [{"symbol": "B", "industry": "半导体", "entered_as_of": "2026-12-18"}]}, "2026-12-21", "h")
     assert [m["symbol"] for m in st4["members"]] == ["B"]
     assert st4["exit_rank"] == 6 and st4["watch_n"] == 3
+    # 行业重分类等边缘情况：存量成员出现同行业 → 只留排名靠前的，空位补新行业
+    d5 = _day([("A", "半导体", 1, 0.9), ("B", "半导体", 2, 0.8), ("C", "煤炭", 3, 0.7)])
+    st5 = gn.update_watch_state(
+        d5,
+        {"members": [
+            {"symbol": "B", "industry": "半导体", "entered_as_of": "2026-12-10"},
+            {"symbol": "A", "industry": "半导体", "entered_as_of": "2026-12-11"},
+        ]},
+        "2026-12-22", "h",
+    )
+    assert [m["symbol"] for m in st5["members"]] == ["A", "C"]
 
 
 def test_evaluate_track_entry_checks():

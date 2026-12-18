@@ -322,7 +322,15 @@ def main() -> None:
 
     t0 = time.time()
     snapshot, df = g.build_snapshot(data_dir)
-    snapshot["prereg"] = None if args.skip_replay else run_replay(data_dir)
+    if args.skip_replay:
+        # 调试开关：沿用旧产物里的预注册结果，不能用 None 冲掉已冻结的检验结论
+        try:
+            prev = json.loads((data_dir / "low_position" / "growth.json").read_text(encoding="utf-8"))
+            snapshot["prereg"] = prev.get("prereg") if prev.get("version") == snapshot.get("version") else None
+        except (OSError, ValueError):
+            snapshot["prereg"] = None
+    else:
+        snapshot["prereg"] = run_replay(data_dir)
     track = g.load_track(data_dir)
     # 跟踪收益要用建仓价与现价：从最早一条记录的年份开始载入复权价
     years = [str(snapshot["as_of"])[:4]] + [

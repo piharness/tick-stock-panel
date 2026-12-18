@@ -1,12 +1,14 @@
 #!/usr/bin/env python
-"""低位潜伏 · 「周期正常化」好公司好价格 观察清单（v2 预注册）+ 回放检验。
+"""低位潜伏 · 「周期正常化」好公司好价格 观察清单（v2.1：放宽 + 滞回 + 纸面跟踪）+ 回放检验。
 
-一次运行做两件事（幂等）：
-1. 当前截面：`app.services.low_position_normalized.build_snapshot` →
-   `data/low_position/normalized.json`（漏斗、闸门内名单、观察清单前三）；
-2. 预注册检验：按 `docs/low-position-normalized-prereg-20261218.md` 的口径做可执行回放
+一次运行做三件事（幂等）：
+1. 当前截面：`app.services.low_position_normalized.build_snapshot_full` →
+   `data/low_position/normalized.json`（漏斗、闸门内名单、滞回观察清单，状态沿用上一版 `watch_state`）；
+2. 预注册检验：按 `docs/low-position-normalized-prereg-v2.1-20261218.md` 的口径做可执行回放
    （t 收盘出信号 → t+1 开盘买 → t+1+60 交易日开盘卖，扣 0.20% / 0.30% 成本，
-   基准 = 同日同法全样本等权），两折（2025 / 2026）判据写入 `prereg`。
+   基准 = 同日同法全样本等权；榜单按滞回状态机生成），两折（2025 / 2026）判据写入 `prereg`；
+3. 纸面跟踪：把进入观察清单的新成员写入 `normalized_track.json`，重算持有交易日、复权收益与失效线
+   （跌破观察前低 / 退出正常化闸门 / 排名>6；股东户数>+30% 仅警告；满 60 交易日到期复核）。
 
 用法（仓库根目录）：
     backend/.venv/Scripts/python.exe backend/scripts/low_position_normalized.py --data-dir data
@@ -305,15 +307,21 @@ def main() -> None:
     target = folder / "normalized.json"
     # 读取上一版产物里的滞回状态（仅当版本一致：v2 没有滞回状态 → 空状态起步）
     prev_state = None
+    prev_payload: dict | None = None
     try:
         prev = json.loads(target.read_text(encoding="utf-8"))
         if isinstance(prev, dict) and prev.get("version") == gn.VERSION:
             prev_state = prev.get("watch_state")
+            prev_payload = prev
     except (OSError, ValueError):
         prev_state = None
 
     snapshot, frame, _gated = gn.build_snapshot_full(data_dir, prev_state)
-    snapshot["prereg"] = None if args.skip_replay else run_replay(data_dir)
+    if args.skip_replay:
+        # 调试开关：沿用旧产物里的预注册结果，不能用 None 冲掉已冻结的检验结论
+        snapshot["prereg"] = prev_payload.get("prereg") if prev_payload else None
+    else:
+        snapshot["prereg"] = run_replay(data_dir)
     track = gn.load_track(data_dir)
     years = [str(snapshot["as_of"])[:4]] + [
         str(e.get("added_as_of"))[:4] for e in track.get("entries") or [] if e.get("added_as_of")

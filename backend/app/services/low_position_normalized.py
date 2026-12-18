@@ -1,19 +1,22 @@
-"""低位潜伏 · 周期正常化「好公司好价格」观察清单（v2 预注册，2026-12-18）。
+"""低位潜伏 · 周期正常化「好公司好价格」观察清单（v2.1：放宽 + 滞回 + 纸面跟踪，2026-12-18）。
 
-v1 的教训：用 TTM PE 判便宜，会在周期股上选出「盈利顶部 + 低 PE」的假便宜。v2 把估值对象换成
-**10 年正常化盈利**，再叠加穿越周期的质量、长周期成长与筹码（股东户数）条件：
+v1（TTM PE）会在周期股上选出「盈利顶部 + 低 PE」的假便宜（如兆易创新 TTM PE 13.6、10 年正常化 PE 162 倍）；
+v2 把估值对象换成 **10 年正常化盈利**，v2.1 在此基础上**放宽样本量并加滞回**（v2 首跑两折均未通过）：
 
 - 正常化窗口：信号日 `t` 已知的最近最多 10 个年度报告（年报法定披露截止日次年 4-30），要求
   `n_years ≥ 7`（不足 7 年不入选）；亏损年份照算均值；
-- 硬门槛：`mean_ni>0 · pos_year_ratio≥0.7 · norm_roe≥10% · norm_ocf_ni≥0.7 · 负债率≤65% ·
-  norm_rev_cagr≥3% · TTM/最新单季不衰退 · 0<norm_pe≤20 · cycle_pos≤1.5 · pct3y≤0.5 ·
-  holder_yoy≤+30%`；
+- 硬门槛（v2.1）：`mean_ni>0 · pos_year_ratio≥0.7 · norm_roe≥10% · norm_ocf_ni≥0.7 · 负债率≤65% ·
+  norm_rev_cagr≥3% · TTM/最新单季不衰退 · 0<norm_pe≤25 · cycle_pos≤1.75 · pct3y≤0.60`；
+  股东户数同比移出硬门槛（只作排序因子 + 纸面跟踪警告，>+30% 仅警告，`holder_yoy_warn_max`）；
 - 排序：`composite = 0.35×价值 + 0.30×质量 + 0.20×成长 + 0.15×筹码/位置`（闸门内组内百分位）；
-- 观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的。
+- 滞回榜单（`update_watch_state`，快照与回放共用）：进榜 = 闸门内按 composite 取前 3 个行业互不重复；
+  出榜 = 闸门失败或排名 > `EXIT_RANK=6`；状态持久化在 `normalized.json` 的 `watch_state`；
+- 纸面跟踪（`normalized_track.json`）：每次进榜记一条；失效线 = 跌破观察前低 / 退出正常化闸门 /
+  排名 >6；筹码 >+30% 仅警告；满 60 交易日到期复核；失效不恢复。
 
-口径与 `docs/low-position-normalized-prereg-20261218.md` 一致；页面只读
-`data/low_position/normalized.json`（脚本 `backend/scripts/low_position_normalized.py` 产出）。
-本模块只产出观察清单与检验摘要，不输出买入判定。
+口径与 `docs/low-position-normalized-prereg-v2.1-20261218.md` 一致（v2 文档为历史）；
+页面只读 `data/low_position/normalized.json` + `normalized_track.json`
+（脚本 `backend/scripts/low_position_normalized.py` 产出）。本模块只产出观察清单与检验摘要，不输出买入判定。
 """
 from __future__ import annotations
 
@@ -59,7 +62,7 @@ GATES_META: tuple[dict[str, str], ...] = (
     {"key": "quality", "label": "穿越周期质量", "rule": "正常化 ROE≥10% · 正常化 OCF/NI≥0.7 · 负债率≤65%"},
     {"key": "growth", "label": "长周期成长", "rule": "10 年营收 CAGR≥3% · TTM 营收同比≥0 · 最新单季营收/净利同比≥0"},
     {"key": "value", "label": "正常化估值", "rule": "0 < 正常化 PE(市值/10年均净利) ≤25 · 周期位置(TTM/均净利) ≤1.75"},
-    {"key": "chips", "label": "位置与筹码", "rule": "pct3y≤60% · 股东户数同比≤+30% 仅作排序/警告，不再硬剔除"},
+    {"key": "chips", "label": "位置与筹码", "rule": "pct3y≤60% · 股东户数同比只作排序/警告（>+30% 标警告，不再硬剔除）"},
     {"key": "hysteresis", "label": "滞回榜单", "rule": "进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6"},
 )
 
@@ -392,6 +395,17 @@ def update_watch_state(
             "last_composite": _round(r.get("composite")),
             "last_as_of": as_of,
         })
+    # 行业互不重复同样约束存量成员（行业重分类等边缘情况）：同行业只留排名靠前的那只
+    kept.sort(key=lambda k: k.get("last_rank") if k.get("last_rank") is not None else 10**6)
+    dedup: list[dict] = []
+    seen_industries: set[str] = set()
+    for k in kept:
+        ind = str(k.get("industry") or "未分类")
+        if ind in seen_industries:
+            continue
+        seen_industries.add(ind)
+        dedup.append(k)
+    kept = dedup
     used_industries = {str(k.get("industry") or "未分类") for k in kept}
     used_symbols = {str(k.get("symbol")) for k in kept}
     for r in gated_ranked.sort("rank").iter_rows(named=True):

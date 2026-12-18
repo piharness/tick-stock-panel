@@ -2,10 +2,12 @@
  * 低位潜伏 `/low-position`。
  *
  * 页面核心问题：**怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？**
- * 首屏 = 成长质量 × 估值 × 位置 × 状态 观察流水线（后端 `low_position_growth.py` 产物）：
+ * 首屏 = 成长质量 × 估值 × 位置 × 状态 观察流水线（后端 `low_position_growth.py` 产物，v1）：
  * - 观察清单（闸门内按 composite 降序取前 3 个行业互不重复的标的；每只带四轴读数、失效线与跟踪状态）；
- * - 漏斗（2,678 → … → 26 → 3）与四道闸门口径；比亚迪模板对照（现在也不在清单里）；
+ * - 漏斗与四道闸门口径；比亚迪模板对照（现在也不在清单里）；
  * - 预注册检验（两折、可执行、含成本）与跟踪规则。
+ * 第二条线 = 周期正常化「好公司好价格」（`low_position_normalized.py`，v2.1：10 年正常化盈利、
+ * 放宽闸门、滞回榜单、纸面跟踪 normalized_track.json）——见「周期正常化清单（v2.1）」区。
  *
  * 其余全部是**参考**，默认折叠：全量潜伏候选池（三段 × 筛选/排序）、行业分布、市场五态时钟、
  * 历史基线、旧条件基线与预注册检验、口径。参考区仍保留原交互与「缺失不补零」的降级文案。
@@ -1363,7 +1365,7 @@ function GrowthHero({
     return (
       <section className="space-y-2.5">
         <SectionHeading
-          title="观察清单"
+          title="成长清单（v1）"
           hint="成长质量 × 估值 × 位置 × 状态"
           lead="先证明公司还在成长，再看估值、价格位置与五态状态。"
         />
@@ -1387,7 +1389,7 @@ function GrowthHero({
       <div className="grid grid-cols-2 gap-x-5 gap-y-3 lg:grid-cols-4">
         {[
           {
-            label: '观察清单',
+            label: '成长清单',
             value: `${watch.length} 只`,
             sub: `跟踪中 ${activeEntries} 条记录 · 行业去重后前 3`,
           },
@@ -1427,7 +1429,7 @@ function GrowthHero({
       )}
 
       <SectionHeading
-        title="今天的清单"
+        title="成长清单（v1）"
         hint={`${growth.watch_rule || '按 composite 降序取行业去重后的前 3'} · 口径 ${growth.config_hash}`}
         lead="闸门内按成长 35% / 质量 30% / 估值 20% / 位置 15% 排序；按顺序取前 3 个行业互不重复的标的进入清单。每只带失效线与跟踪状态——它不是买入判定。"
         right={<span className="font-mono tabular-nums">{watch.length} 只</span>}
@@ -1447,7 +1449,7 @@ function GrowthHero({
 
       <div className="rounded-card border border-border bg-surface/70 px-3 py-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="text-label font-medium tracking-[0.08em] text-muted">从低位池到观察清单</span>
+          <span className="text-label font-medium tracking-[0.08em] text-muted">从低位池到成长清单</span>
           <span className="font-mono text-label tabular-nums text-muted">as_of {growth.as_of ?? '—'}</span>
         </div>
         <div className="mt-1.5">
@@ -1804,7 +1806,7 @@ function NormalizedWatch({
             label: '预注册检验',
             value: pr ? (pr.passed ? '通过' : '未通过') : '未运行',
             tone: pr ? (pr.passed ? 'accent' : 'danger') : 'warn',
-            sub: pr ? (pr.passed ? '可进入纸上跟踪/策略候选' : '仅观察 · 不接策略/监控') : '重跑脚本',
+            sub: pr ? (pr.passed ? '可进入策略候选 · 纸面跟踪继续' : '仅观察 · 不接策略（纸面跟踪继续）') : '重跑脚本',
           },
           {
             label: '纸面跟踪',
@@ -2041,8 +2043,8 @@ export function LowPosition() {
       width="full"
       wrapSubtitle
       title="低位潜伏"
-      eyebrow="成长 × 低位 · 成长质量 × 估值 × 位置 × 状态"
-      subtitle="怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？先过成长质量，再看估值、位置与状态，最后用失效线跟踪。"
+      eyebrow="成长 × 低位 · 成长清单 v1 · 周期正常化清单 v2.1（滞回）"
+      subtitle="怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？主线先过成长质量，再看估值、位置与状态，最后用失效线跟踪；另一条线用 10 年正常化盈利避免周期顶的假便宜（v2.1：滞回榜单 + 纸面跟踪）。两条线都只是观察名单，不是买入判定。"
       meta={(
         <>
           <span className="font-mono tabular-nums">五态日 {data?.as_of ?? '—'}</span>
@@ -2053,7 +2055,13 @@ export function LowPosition() {
           {data?.growth?.available && (
             <>
               <span aria-hidden className="text-border">·</span>
-              <span className="font-mono tabular-nums">清单口径 {data.growth.config_hash}</span>
+              <span className="font-mono tabular-nums">成长口径 {data.growth.config_hash}</span>
+            </>
+          )}
+          {data?.normalized?.available && (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="font-mono tabular-nums">正常化口径 {data.normalized.config_hash}</span>
             </>
           )}
         </>
