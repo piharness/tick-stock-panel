@@ -177,6 +177,71 @@ const growth: LowPositionGrowth = {
   caveat: '观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的；不是买入判定。',
 }
 
+function normRow(p: Partial<LowPositionData['normalized']['screened'][number]> = {}) {
+  return {
+    rank: 1, symbol: '601666.SH', name: '煤业一号', industry: '煤炭开采加工', stage: 'bf_early',
+    state: 'bottom_forming', gap_pp: 12.0, price: 9.0, mcap: 2e10,
+    pe_ttm: 30.1, pb: 1.1, norm_pe: 9.1, norm_pb: 0.92, norm_roe: 0.101, norm_ocf_ni: 2.25,
+    norm_fcf_yield: 0.09, cycle_pos: 0.30, norm_rev_cagr: 0.033, pos_year_ratio: 0.8, n_years: 10,
+    rev_yoy: 0.15, q_rev_yoy: 0.10, q_ni_yoy: 0.30, ocf_ni: 2.1, debt: 0.40,
+    pct3y: 0.08, dd250: -0.25, holders: 51000, holder_yoy: -0.42, holder_qoq_pct: -0.009,
+    composite: 0.636, value_sub: 0.89, quality_sub: 0.42, growth_sub: 0.5, chips_sub: 0.67,
+    ...p,
+  }
+}
+
+const normalized: LowPositionData['normalized'] = {
+  available: true, reason: null, stale: false, as_of: '2026-12-16', generated_at: '2026-12-18',
+  version: 'norm-low-v1-20261218', config_hash: 'def456abc123',
+  prereg_doc: 'docs/low-position-normalized-prereg-20261218.md',
+  universe: { label: '低位池（三段、非 ST）', n: 5 },
+  funnel: [
+    { key: 'pool', label: '低位池', n: 5, note: '三段、非 ST' },
+    { key: 'tradeable', label: '可交易', n: 3, note: '非涨停 · 回撤≥10% · 成交额≥1亿' },
+    { key: 'history', label: '有 10 年账', n: 2, note: 'n_years≥7' },
+    { key: 'chips', label: '位置 + 筹码', n: 2, note: 'pct3y≤50% · 户数同比≤+30%' },
+  ],
+  screened_count: 2,
+  screened: [
+    normRow(),
+    normRow({ rank: 2, symbol: '600309.SH', name: '化工二号', industry: '化学制品', norm_pe: 16.1, cycle_pos: 1.42, composite: 0.428 }),
+  ],
+  watchlist: [
+    normRow(),
+    normRow({ rank: 2, symbol: '600309.SH', name: '化工二号', industry: '化学制品', norm_pe: 16.1, cycle_pos: 1.42, composite: 0.428 }),
+  ],
+  gates: [
+    { key: 'history', label: '历史与盈利', rule: '≥7 个有效年报 · 10 年均净利>0' },
+    { key: 'value', label: '正常化估值', rule: '0 < 正常化 PE ≤20 · 周期位置 ≤1.5' },
+  ],
+  weights: { value: 0.35, quality: 0.3, growth: 0.2, chips: 0.15 },
+  limits: {},
+  window: { years: 10, min_years: 7 },
+  watch_rule: '闸门内按 composite 降序，取前 3 个行业互不重复的标的',
+  prereg: {
+    passed: false,
+    conclusion: '未通过：不接策略/监控；观察清单只用于观察',
+    rule: '两折均须满足：n≥60、信号日≥20、0.20% 成本净超额中位>0、净超额胜率>50%、0.30% 成本净超额中位>0',
+    window: {
+      start: '2023-10-09', end: '2026-12-18', sample_every: 5, horizon: 60,
+      entry: 't+1 开盘买', exit: 't+1+60 交易日开盘卖', costs: [0.002, 0.003],
+      benchmark: '同日同法全样本等权（open→open）', symbols_replayed: 5315, n_evals: 144,
+      dates_with_passers: 48, passers_per_date_median: 1, passers_per_date_max: 7, elapsed_s: 33,
+    },
+    overall: { n: 76, n_dates: 48, net_excess_median: -0.0255, net_excess_win: 0.461 },
+    by_year: {},
+    folds: [
+      { name: '2025', n: 19, n_dates: 15, ret_median: 0.1912, net_excess_median: 0.0302,
+        net_excess_win: 0.526, net_excess_median_03: 0.0292, passed: false, reasons: ['n<60', '信号日<20'] },
+      { name: '2026', n: 45, n_dates: 26, ret_median: -0.0438, net_excess_median: -0.02,
+        net_excess_win: 0.467, net_excess_median_03: -0.021, passed: false,
+        reasons: ['n<60', '0.20% 成本净超额中位≤0', '0.30% 成本净超额中位≤0', '净超额胜率≤50%'] },
+    ],
+    signal_count: 76, signal_dates: 48, prereg_doc: 'docs/low-position-normalized-prereg-20261218.md',
+  },
+  caveat: 'v2 是事后规则：正常化 PE = 总市值 ÷ 10 年归母净利均值；预注册检验通过前只作观察。',
+}
+
 const fixture: LowPositionData = {
   state: 'ok',
   reason: null,
@@ -249,6 +314,7 @@ const fixture: LowPositionData = {
   baseline,
   conditional: null,
   growth,
+  normalized,
   value_screen: {
     available: true, as_of: '2026-12-16', quality_cut: 0.64, value_cut: 0.63,
     counts: { n_candidates: 5, core: 1, good_company: 2, good_price: 1, qv: 1, good_company_not_price: 1 },
@@ -356,6 +422,16 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('跟踪记录')
   expect(text).toContain('跟踪中 1 条记录')
   expect(text).toContain('失效线未触发（2 项检查）')
+  // 周期正常化（v2）：10 年正常化盈利 + 筹码；预注册未通过 → 仅观察
+  expect(text).toContain('周期正常化清单（v2）')
+  expect(text).toContain('煤业一号')
+  expect(text).toContain('化工二号')
+  expect(text).toContain('正常化估值')
+  expect(text).toContain('PE 9.1')
+  expect(text).toContain('周期位置 0.30×')
+  expect(text).toContain('v2 预注册检验：未通过')
+  expect(text).toContain('n<60')
+  expect(text).toContain('有 10 年账')
   // 参考区仍渲染（可搜），默认折叠；条件基线缺失 → 展开显示「未验证」
   expect(text).toContain('市场五态时钟')
   expect(text).toContain('上证指数')
@@ -389,19 +465,21 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('参考 · 历史基线（五态分段回放）')
   expect(text).not.toContain('尚未回放基线')
   expect(text).toContain('每 5 个交易日抽样一天')
-  // 参考区默认折叠：候选池/市场时钟/历史基线/口径折叠；条件基线缺失 → 展开显示「未验证」
+  // 折叠区：v2「怎么筛的」+ 参考区 4 个 + 条件基线缺失 → 展开显示「未验证」
   const details = Array.from(el.querySelectorAll('details'))
-  expect(details.length).toBe(5)
-  expect(details[0].open).toBe(false)
-  expect(details[1].open).toBe(false)
-  expect(details[2].open).toBe(false)
-  expect(details[3].open).toBe(true)
-  expect(details[4].open).toBe(false)
+  expect(details.length).toBe(6)
+  expect(details[0].open).toBe(false) // v2 怎么筛的
+  expect(details[1].open).toBe(false) // 全量潜伏候选池
+  expect(details[2].open).toBe(false) // 市场五态时钟
+  expect(details[3].open).toBe(false) // 历史基线
+  expect(details[4].open).toBe(true) // 条件基线（缺失 → 展开显示未验证）
+  expect(details[5].open).toBe(false) // 口径
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
-  expect(summaries[0]).toContain('三阶段 5 只')
-  expect(summaries[2]).toContain('20 日中位 +2.58%')
-  expect(summaries[2]).toContain('2026 年 -0.09% / 49.2%')
-  expect(summaries[3]).toContain('尚未回放')
+  expect(summaries[0]).toContain('怎么筛的（v2）')
+  expect(summaries[1]).toContain('三阶段 5 只')
+  expect(summaries[3]).toContain('20 日中位 +2.58%')
+  expect(summaries[3]).toContain('2026 年 -0.09% / 49.2%')
+  expect(summaries[4]).toContain('尚未回放')
   expect(text).toContain('不是买入判定')
 })
 
@@ -559,7 +637,7 @@ it('条件基线与预注册检验：未通过时不接策略/监控，H2 翻档
   expect(text).toContain('顶部形成')
   // 参考区默认折叠；摘要行常显旧预注册结论；口径也折叠
   const details = Array.from(el.querySelectorAll('details'))
-  expect(details.length).toBe(5)
+  expect(details.length).toBe(6)
   expect(details.every(d => !d.open)).toBe(true)
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
   expect(summaries.some(s => s.includes('旧预注册检验：未通过 · 不接策略/监控'))).toBe(true)

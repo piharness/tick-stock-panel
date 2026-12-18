@@ -46,6 +46,8 @@ import {
   type LowPositionGrowth,
   type LowPositionGrowthScreened,
   type LowPositionGrowthTrackEntry,
+  type LowPositionNormalized,
+  type LowPositionNormalizedRow,
   type LowPositionStat,
   type LowPositionValue,
 } from '@/lib/api'
@@ -1674,6 +1676,253 @@ function TrackingLog({
   )
 }
 
+/** 周期正常化（v2）观察卡：10 年正常化盈利 + 穿越周期质量 + 长周期成长 + 筹码。 */
+function NormalizedCard({
+  w,
+  onOpenStock,
+}: {
+  w: LowPositionNormalizedRow
+  onOpenStock: (symbol: string) => void
+}) {
+  const meanNi = w.mcap != null && w.norm_pe != null && w.norm_pe > 0 ? w.mcap / w.norm_pe : null
+  return (
+    <Card className="flex min-w-0 flex-col p-3">
+      <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenStock(w.symbol)}
+          className="min-w-0 text-left transition-colors hover:text-accent"
+          title={`${w.name} ${w.symbol} · 打开个股详情`}
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-title font-medium text-foreground">{w.name}</span>
+            <span className="font-mono text-label tabular-nums text-muted">{w.symbol}</span>
+          </div>
+          <div className="mt-0.5 text-label text-muted">
+            {w.industry} · {STAGE_LABEL[w.stage] ?? w.stage} · 市值 {fmtBigNum(w.mcap)} · 现价 {fixed(w.price, 2)}
+          </div>
+        </button>
+        <span
+          className="shrink-0 font-mono text-label tabular-nums text-muted"
+          title={`闸门内排序分 ${fixed(w.composite, 3)}（价值 35% / 质量 30% / 成长 20% / 筹码 15%，组内百分位）`}
+        >
+          #{w.rank}
+        </span>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
+        <Axis
+          label="正常化估值"
+          value={`PE ${fixed(w.norm_pe, 1)}`}
+          sub={`TTM PE ${fixed(w.pe_ttm, 1)} · 周期位置 ${fixed(w.cycle_pos, 2)}×`}
+        />
+        <Axis
+          label="正常化质量"
+          value={`ROE ${asPct(w.norm_roe)}`}
+          sub={`OCF/NI ${fixed(w.norm_ocf_ni, 2)} · 负债 ${asPct(w.debt, 0)}`}
+        />
+        <Axis
+          label="长周期成长"
+          value={`营收CAGR ${asPct(w.norm_rev_cagr, 1)}`}
+          sub={`TTM 营收 ${signed(w.rev_yoy)} · 单季营收 ${signed(w.q_rev_yoy)}`}
+        />
+        <Axis
+          label="位置与筹码"
+          value={`3年分位 ${asPct(w.pct3y, 0)}`}
+          sub={`250日回撤 ${asPct(w.dd250, 0)} · 户数同比 ${signed(w.holder_yoy)}`}
+        />
+      </div>
+      <div className="mt-3 space-y-1 border-t border-border/60 pt-2 text-label leading-[1.6] text-muted">
+        <div title="周期位置 = TTM 归母净利 ÷ 10 年均归母净利；>1.5 视为周期顶，不入选">
+          周期位置 <span className="font-mono tabular-nums text-secondary">{fixed(w.cycle_pos, 2)}×</span>（1 = 历史中枢）· 10
+          年均净利 <span className="font-mono tabular-nums text-secondary">{fmtBigNum(meanNi)}</span> · 盈利年占比{' '}
+          <span className="font-mono tabular-nums text-secondary">{asPct(w.pos_year_ratio, 0)}</span>（{w.n_years ?? '—'} 年）
+        </div>
+        <div>
+          股东户数 <span className="font-mono tabular-nums text-secondary">{w.holders != null ? w.holders.toLocaleString() : '—'}</span>
+          （同比 <span className="font-mono tabular-nums text-secondary">{signed(w.holder_yoy)}</span>）· 正常化 FCF 收益率{' '}
+          <span className="font-mono tabular-nums text-secondary">{asPct(w.norm_fcf_yield)}</span>
+        </div>
+        <div>10 年窗口（≥7 年）；只作观察，不预测。复核：下一年报/季报证伪正常化假设即移出。</div>
+      </div>
+    </Card>
+  )
+}
+
+/** 周期正常化（v2）观察清单：10 年正常化盈利判便宜，替代 TTM PE；剔除周期顶、散户化。 */
+function NormalizedWatch({
+  normalized,
+  onOpenStock,
+}: {
+  normalized: LowPositionNormalized
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!normalized.available) {
+    return (
+      <section id="normalized-watch" className="scroll-mt-24 space-y-2.5">
+        <SectionHeading
+          title="周期正常化清单（v2）"
+          hint="10 年正常化盈利 × 质量 × 长周期成长 × 筹码"
+          lead="用正常化盈利替代 TTM，避免周期顶的假便宜；剔除周期顶与散户化。"
+        />
+        <Callout tone="warn" title="周期正常化清单尚未生成">
+          还没有 <span className="font-mono">data/low_position/normalized.json</span>。在仓库根目录运行
+          <span className="font-mono"> backend/.venv/Scripts/python.exe backend/scripts/low_position_normalized.py </span>
+          （当前截面 + 预注册检验，约 35 秒），然后刷新本页。缺失显示为「未生成」，不补零。
+          {normalized.reason && <div className="mt-1 text-label text-muted">原因：{normalized.reason}</div>}
+        </Callout>
+      </section>
+    )
+  }
+  const pr = normalized.prereg
+  const watch = normalized.watchlist
+  return (
+    <section id="normalized-watch" className="scroll-mt-24 space-y-3">
+      <SectionHeading
+        title="周期正常化清单（v2）"
+        hint={`${normalized.watch_rule || '按 composite 降序取前 3 个行业互不重复的标的'} · 口径 ${normalized.config_hash}`}
+        lead="v1 的教训：TTM 低 PE 可能是周期顶的假便宜。v2 用最近 10 年正常化盈利算 PE，剔除周期顶（TTM 盈利 > 10 年均值 1.5 倍）与散户化（股东户数同比 > +30%）的标的；同样只是观察名单。"
+        right={<span className="font-mono tabular-nums">{normalized.screened_count} 过闸 / {watch.length} 只</span>}
+      />
+      {normalized.stale && (
+        <Callout tone="warn" title="正常化清单落后于五态日">
+          清单数据日 {normalized.as_of ?? '—'} ≠ 页面五态日。重跑
+          <span className="font-mono"> backend/scripts/low_position_normalized.py </span>后再看。
+        </Callout>
+      )}
+      <div className="grid grid-cols-2 gap-x-5 gap-y-3 lg:grid-cols-4">
+        {[
+          { label: '正常化清单', value: `${watch.length} 只`, sub: `闸门内 ${normalized.screened_count} 只 · 行业去重` },
+          { label: '正常化窗口', value: `${normalized.window.years} 年`, sub: `至少 ${normalized.window.min_years} 个有效年报` },
+          {
+            label: '预注册检验',
+            value: pr ? (pr.passed ? '通过' : '未通过') : '未运行',
+            tone: pr ? (pr.passed ? 'accent' : 'danger') : 'warn',
+            sub: pr ? (pr.passed ? '可进入纸上跟踪' : '仅观察 · 不接策略/监控') : '重跑脚本',
+          },
+          {
+            label: '清单数据日',
+            value: normalized.as_of ?? '—',
+            tone: normalized.stale ? 'warn' : 'neutral',
+            sub: `生成 ${normalized.generated_at ?? '—'}`,
+          },
+        ].map(it => (
+          <Stat
+            key={it.label}
+            label={it.label}
+            value={it.value}
+            sub={it.sub}
+            tone={it.tone === 'accent' ? 'accent' : it.tone === 'warn' ? 'warn' : it.tone === 'danger' ? 'danger' : 'neutral'}
+          />
+        ))}
+      </div>
+      {watch.length === 0 ? (
+        <Callout tone="warn" title="当前截面没有通过正常化闸门的标的">
+          不补零、不降阈值：等下一份年报/季报，或换一条规则（重走预注册）。
+        </Callout>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          {watch.map(w => (
+            <NormalizedCard key={w.symbol} w={w} onOpenStock={onOpenStock} />
+          ))}
+        </div>
+      )}
+      <div className="rounded-card border border-border bg-surface/70 px-3 py-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-label font-medium tracking-[0.08em] text-muted">从低位池到正常化清单</span>
+          <span className="font-mono text-label tabular-nums text-muted">as_of {normalized.as_of ?? '—'}</span>
+        </div>
+        <ol className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1" aria-label="周期正常化漏斗：低位池逐步收窄到观察清单">
+          {normalized.funnel.map((s, i) => (
+            <li key={s.key} className="flex items-center gap-1.5">
+              {i > 0 && <span aria-hidden className="text-muted">→</span>}
+              <span className="text-label text-muted">{s.label}</span>
+              <span className="font-mono text-label tabular-nums text-secondary">{s.n.toLocaleString()}</span>
+            </li>
+          ))}
+          <li className="flex items-center gap-1.5">
+            <span aria-hidden className="text-muted">→</span>
+            <span className="text-label text-muted">观察</span>
+            <span className="font-mono text-label tabular-nums text-secondary">{watch.length}</span>
+          </li>
+        </ol>
+      </div>
+      <details className="rounded-card border border-border bg-surface/70 px-3 py-2">
+        <summary className="cursor-pointer text-label text-muted">怎么筛的（v2）</summary>
+        <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-label leading-[1.6] md:grid-cols-2">
+          {normalized.gates.map(g => (
+            <div key={g.key}>
+              <span className="text-secondary">{g.label}</span>：<span className="text-muted">{g.rule}</span>
+            </div>
+          ))}
+        </div>
+        <Footnote>
+          排序：价值 {Math.round((normalized.weights.value ?? 0.35) * 100)}% / 质量{' '}
+          {Math.round((normalized.weights.quality ?? 0.3) * 100)}% / 成长{' '}
+          {Math.round((normalized.weights.growth ?? 0.2) * 100)}% / 筹码位置{' '}
+          {Math.round((normalized.weights.chips ?? 0.15) * 100)}%（组内百分位）；预注册文档{' '}
+          <span className="font-mono">{normalized.prereg_doc}</span>。{normalized.caveat}
+        </Footnote>
+      </details>
+      {pr ? (
+        <div className="space-y-2">
+          <Callout
+            tone={pr.passed ? 'accent' : 'danger'}
+            title={pr.passed ? 'v2 预注册检验：通过' : 'v2 预注册检验：未通过'}
+          >
+            <div className="font-medium">{pr.conclusion}</div>
+            <div className="mt-1 text-label text-secondary">判据：{pr.rule}</div>
+          </Callout>
+          <div className="overflow-x-auto">
+            <Table>
+              <thead>
+                <tr>
+                  <TableHeaderCell>测试折</TableHeaderCell>
+                  <TableHeaderCell align="right">信号（股票-日 / 日）</TableHeaderCell>
+                  <TableHeaderCell align="right">60 日收益中位</TableHeaderCell>
+                  <TableHeaderCell align="right">0.20% 成本净超额中位</TableHeaderCell>
+                  <TableHeaderCell align="right">净超额胜率</TableHeaderCell>
+                  <TableHeaderCell align="right">0.30% 成本净超额</TableHeaderCell>
+                  <TableHeaderCell>结果</TableHeaderCell>
+                </tr>
+              </thead>
+              <tbody>
+                {pr.folds.map(f => (
+                  <TableRow key={f.name}>
+                    <TableCell><span className="font-mono tabular-nums">{f.name}</span> 折</TableCell>
+                    <TableCell align="right" numeric>{f.n.toLocaleString()} / {f.n_dates}</TableCell>
+                    <TableCell align="right" numeric><Pct value={f.ret_median} /></TableCell>
+                    <TableCell align="right" numeric><Pct value={f.net_excess_median} /></TableCell>
+                    <TableCell align="right" numeric>{fmtPctPoint((f.net_excess_win ?? 0) * 100, 1)}</TableCell>
+                    <TableCell align="right" numeric><Pct value={f.net_excess_median_03} /></TableCell>
+                    <TableCell>
+                      <span className={f.passed ? 'text-accent' : 'text-danger'}>{f.passed ? '通过' : '未通过'}</span>
+                      {f.reasons.length > 0 && <div className="text-label text-muted">{f.reasons.join('；')}</div>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+          <Footnote>
+            窗口 <span className="font-mono tabular-nums">{pr.window.start ?? '—'} → {pr.window.end ?? '—'}</span>，每{' '}
+            {pr.window.sample_every} 个交易日抽样，共 {pr.window.n_evals} 个信号日
+            {pr.window.dates_with_passers != null && (
+              <>，其中 {pr.window.dates_with_passers} 个有通过闸门的标的（每日中位 {pr.window.passers_per_date_median ?? '—'}{' '}
+              只、最多 {pr.window.passers_per_date_max ?? '—'} 只）</>
+            )}；全窗口 n={pr.overall.n}、净超额中位 <Pct value={pr.overall.net_excess_median} />、胜率{' '}
+            {fmtPctPoint((pr.overall.net_excess_win ?? 0) * 100, 1)}。正常化规则与 v1 同法回放；未通过前不接策略/监控，也不进入
+            growth_track 正式跟踪。
+          </Footnote>
+        </div>
+      ) : (
+        <Callout tone="warn" title="v2 预注册检验尚未运行">
+          重跑 <span className="font-mono">backend/scripts/low_position_normalized.py</span>（约 35 秒）生成。
+        </Callout>
+      )}
+    </section>
+  )
+}
+
 export function LowPosition() {
   const [preview, setPreview] = useState<string | null>(null)
   const [stage, setStage] = useState('dt_ready')
@@ -1746,6 +1995,7 @@ export function LowPosition() {
 
           <GrowthHero growth={data.growth} onOpenStock={setPreview} />
           <GrowthMethod growth={data.growth} />
+          <NormalizedWatch normalized={data.normalized} onOpenStock={setPreview} />
 
           <SectionHeading
             title="预注册检验与跟踪"

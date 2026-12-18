@@ -42,6 +42,7 @@ import polars as pl
 from app.services import (
     lifecycle_board,
     low_position_growth,
+    low_position_normalized,
     low_position_value,
     market_lifecycle,
     stock_state,
@@ -404,7 +405,7 @@ def _stamp(data_dir: Path) -> str:
     except OSError:
         parts.append("-")
     # 成长低位清单与跟踪记录（scripts/low_position_growth.py 产出）
-    for name in ("growth.json", "growth_track.json"):
+    for name in ("growth.json", "growth_track.json", "normalized.json"):
         try:
             st = (data_dir / "low_position" / name).stat()
             parts.append(f"{st.st_mtime_ns}|{st.st_size}")
@@ -487,6 +488,7 @@ def _empty_payload(reason: str, as_of: str | None = None) -> dict:
         "baseline": None,
         "conditional": None,
         "growth": low_position_growth.empty_growth("无五态进度，成长低位清单不可用", as_of),
+        "normalized": low_position_normalized.empty_normalized("无五态进度，周期正常化清单不可用", as_of),
         "value_screen": {
             "available": False, "as_of": as_of, "quality_cut": None, "value_cut": None,
             "counts": None, "definitions": low_position_value.DEFINITIONS,
@@ -727,6 +729,7 @@ def _build(data_dir: Path) -> dict:
         "baseline": load_baseline(data_dir),
         "conditional": load_conditional(data_dir),
         "growth": low_position_growth.load_growth(data_dir, as_of),
+        "normalized": low_position_normalized.load_normalized(data_dir, as_of),
         "value_screen": value_screen,
         "caveats": caveats,
     }

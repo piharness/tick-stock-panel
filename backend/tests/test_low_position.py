@@ -309,6 +309,9 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     assert p["growth"]["available"] is False
     assert "growth.json" in (p["growth"]["reason"] or "")
     assert p["growth"]["watchlist"] == []
+    assert p["normalized"]["available"] is False
+    assert "normalized.json" in (p["normalized"]["reason"] or "")
+    assert p["normalized"]["watchlist"] == []
 
     # 市场块
     assert p["market"]["indexes"][0]["state"] == "bottom_forming"

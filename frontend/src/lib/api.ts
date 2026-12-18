@@ -5875,6 +5875,10 @@ export interface LowPositionGrowthPrereg {
     benchmark: string
     symbols_replayed: number
     n_evals: number
+    /** 有通过闸门标的的信号日数（v2 正常化规则会远小于 n_evals） */
+    dates_with_passers?: number
+    passers_per_date_median?: number
+    passers_per_date_max?: number
     elapsed_s: number
   }
   overall: LowPositionGrowthPreregStat
@@ -5932,6 +5936,70 @@ export interface LowPositionGrowth {
   caveat: string
 }
 
+export interface LowPositionNormalizedRow {
+  rank: number
+  symbol: string
+  name: string
+  industry: string
+  stage: string
+  state: string
+  gap_pp: number | null
+  price: number | null
+  mcap: number | null
+  pe_ttm: number | null
+  pb: number | null
+  /** 总市值 ÷ 最近最多 10 个年度归母净利均值 */
+  norm_pe: number | null
+  norm_pb: number | null
+  norm_roe: number | null
+  norm_ocf_ni: number | null
+  norm_fcf_yield: number | null
+  /** TTM 归母净利 ÷ 10 年均净利（>1 = 盈利高于历史中枢） */
+  cycle_pos: number | null
+  norm_rev_cagr: number | null
+  pos_year_ratio: number | null
+  n_years: number | null
+  rev_yoy: number | null
+  q_rev_yoy: number | null
+  q_ni_yoy: number | null
+  ocf_ni: number | null
+  debt: number | null
+  pct3y: number | null
+  dd250: number | null
+  holders: number | null
+  holder_yoy: number | null
+  holder_qoq_pct: number | null
+  composite: number
+  value_sub: number
+  quality_sub: number
+  growth_sub: number
+  chips_sub: number
+}
+
+/** 周期正常化（v2）观察清单：10 年正常化盈利 + 穿越周期质量 + 长周期成长 + 筹码 */
+export interface LowPositionNormalized {
+  available: boolean
+  reason: string | null
+  stale: boolean
+  as_of: string | null
+  generated_at: string | null
+  version: string
+  config_hash: string
+  prereg_doc: string
+  universe: { label: string; n: number } | null
+  funnel: LowPositionGrowthFunnelStep[]
+  screened_count: number
+  screened: LowPositionNormalizedRow[]
+  watchlist: LowPositionNormalizedRow[]
+  gates: LowPositionGrowthGate[]
+  weights: Record<string, number>
+  limits: Record<string, number>
+  window: { years: number; min_years: number }
+  watch_rule: string
+  prereg: LowPositionGrowthPrereg | null
+  caveat: string
+}
+
 export interface LowPositionData {
   state: 'ok' | 'no_data'
   reason: string | null
@@ -5961,6 +6029,8 @@ export interface LowPositionData {
   conditional: LowPositionConditional | null
   /** 成长质量 × 估值 × 位置 × 状态 观察流水线（首屏）；缺产物时 available=false */
   growth: LowPositionGrowth
+  /** 周期正常化（v2）：10 年正常化盈利 + 筹码；缺产物时 available=false */
+  normalized: LowPositionNormalized
   /** 质量/估值体检的当前截面汇总；缺数据时 available=false */
   value_screen: LowPositionValueScreen
   caveats: string[]
