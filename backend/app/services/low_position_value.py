@@ -624,7 +624,12 @@ def build_snapshot(data_dir: Path) -> dict:
 
 
 def candidate_values(data_dir: Path, progress: pl.DataFrame, pool_symbols: list[str]) -> tuple[dict[str, dict], dict]:
-    """页面用：返回候选 symbol→体检字段，以及当前候选池的汇总（不参与筛选/排序）。"""
+    """页面用：返回候选 symbol→体检字段，以及当前候选池的汇总（不参与筛选/排序）。
+
+    只下发页面实际展示的字段（核心/好公司/好价格 + 质量分/估值分/ROE/PE/PB）；
+    qv、fcf_yield、mcap_pct、rev_pct 与两个阈值留在 `snapshot_panel` / `value_screen`，
+    不随每只候选重复传输。
+    """
     try:
         panel, as_of = snapshot_panel(data_dir, progress=progress, with_dd250=False)
     except (OSError, ValueError, pl.exceptions.PolarsError):
@@ -645,17 +650,11 @@ def candidate_values(data_dir: Path, progress: pl.DataFrame, pool_symbols: list[
             "core": bool(r.get("core")),
             "good_company": bool(r.get("good_company")),
             "good_price": bool(r.get("good_price")),
-            "qv": bool(r.get("qv")),
             "quality_score": _num(r.get("quality_score")),
             "value_score": _num(r.get("value_score")),
             "roe": _num(r.get("roe")),
             "pe_ttm": _num(r.get("pe_ttm")),
             "pb": _num(r.get("pb")),
-            "fcf_yield": _num(r.get("fcf_yield")),
-            "mcap_pct": _num(r.get("mcap_pct")),
-            "rev_pct": _num(r.get("rev_pct")),
-            "quality_cut": _num(quality_cut),
-            "value_cut": _num(value_cut),
         }
     pool = panel.filter(pl.col("symbol").is_in(list(want)))
     counts = {

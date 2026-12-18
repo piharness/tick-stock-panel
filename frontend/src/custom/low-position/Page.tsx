@@ -1,19 +1,22 @@
 /**
  * 低位潜伏 `/low-position`。
  *
- * 用生命周期五态机找「低位 + 接近状态切换」的观察池：
- * - 上方：五个指数五态 + 全市场个股五态分布 + 出清进度谱 + 底部事件/H2 判定；
- * - 中间：三段潜伏候选（左侧临界 / 底部早段 / 确认前夜），每行给出 gap_pp（再涨
- *   几个百分点触发下一状态）、状态年龄、前低参考、250 日回撤、5/20 日收益、成交额等；
- * - 下方：历史基线（分段 × 5/20/60 日、回撤分桶、年度稳定性）、条件基线
- *   （同段 × 指数五态 / H2 翻档 / 早批-落后批）、预注册组合的 walk-forward 与成本检验，以及口径。
+ * 用生命周期五态机找「低位 + 接近状态切换」的观察池。页面顺序按提问顺序：
+ * - 首屏：三段潜伏候选（左侧临界 / 底部早段 / 确认前夜）+ 当前筛选的体检计数；
+ * - 其下：行业分布（点行业名写回候选筛选并滚回候选表）；
+ * - 背景：五个指数五态 + 全市场个股五态分布 + 出清进度谱 + 底部事件/H2 判定；
+ * - 参考区（默认折叠，摘要常显、内容仍在 DOM 里可搜）：历史基线（分段 × 5/20/60 日、
+ *   回撤分桶、年度稳定性）、条件基线（同段 × 指数五态 / H2 翻档 / 早批-落后批）+ 预注册
+ *   组合的 walk-forward 与成本检验、口径。
  *
+ * 候选每行给出 gap_pp（再涨几个百分点触发下一状态）、状态年龄、前低参考、250 日回撤、
+ * 5/20 日收益、成交额/换手、市值与连板；质量/估值体检合并为一列，只作描述、不参与默认筛选/排序。
  * 页面不输出买卖判定：阶段、gap、基线都只是事实；候选是观察名单，不是买入清单。
  * 前端不做跨行聚合（阶段/行业/年度统计都在后端或基线产物里算完）。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, RotateCcw } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -30,6 +33,7 @@ import {
   TableCell,
   TableHeaderCell,
   TableRow,
+  Toolbar,
 } from '@/components/ui'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import {
@@ -109,9 +113,11 @@ function scoreText(v: number | null | undefined, digits = 2): string {
   return v == null ? '—' : v.toFixed(digits)
 }
 
-function ValueQualityCell({ c }: { c: LowPositionCandidate }) {
+/** 体检列合并为「质量 / 估值」一列：徽标一行，质量与估值各一行，省出候选表宽度。 */
+function ValueCell({ c }: { c: LowPositionCandidate }) {
   const v = c.value
   if (!v) return <TableCell muted>—</TableCell>
+  const hasBadge = v.core || v.good_company || v.good_price
   return (
     <TableCell>
       <div className="flex flex-wrap items-center gap-1">
@@ -125,31 +131,18 @@ function ValueQualityCell({ c }: { c: LowPositionCandidate }) {
             好公司
           </Badge>
         )}
-        {!v.core && !v.good_company && <span className="text-meta text-muted">—</span>}
+        {v.good_price && (
+          <Badge tone="accent" variant="dot" title="好价格：估值分位于当日全市场前30%（PE_TTM>0 且盈利）">
+            好价格
+          </Badge>
+        )}
+        {!hasBadge && <span className="text-meta text-muted">—</span>}
       </div>
       <div className="mt-0.5 text-label text-muted">
         质量分 <span className="font-mono tabular-nums">{scoreText(v.quality_score)}</span> · ROE{' '}
         <span className="font-mono tabular-nums">{v.roe == null ? '—' : fmtPct(v.roe)}</span>
       </div>
-    </TableCell>
-  )
-}
-
-function ValuePriceCell({ c }: { c: LowPositionCandidate }) {
-  const v = c.value
-  if (!v) return <TableCell muted>—</TableCell>
-  return (
-    <TableCell>
-      <div className="flex flex-wrap items-center gap-1">
-        {v.good_price ? (
-          <Badge tone="accent" variant="dot" title="好价格：估值分位于当日全市场前30%（PE_TTM>0 且盈利）">
-            好价格
-          </Badge>
-        ) : (
-          <span className="text-meta text-muted">—</span>
-        )}
-      </div>
-      <div className="mt-0.5 text-label text-muted">
+      <div className="text-label text-muted">
         估值分 <span className="font-mono tabular-nums">{scoreText(v.value_score)}</span> · PE{' '}
         <span className="font-mono tabular-nums">{scoreText(v.pe_ttm, 1)}</span> · PB{' '}
         <span className="font-mono tabular-nums">{scoreText(v.pb, 2)}</span>
@@ -179,7 +172,7 @@ function MarketClock({ data }: { data: LowPositionData }) {
     <section className="space-y-3">
       <SectionHeading
         title="市场五态时钟"
-        lead="五个指数的五态来自生命周期页同一个 Lifecycle（θ=25%）；个股分布来自 5000+ 只股票各自跑五态机再聚合。指数是权重层的投影，个股宽度才是多数股票的位置——背离时本页以个股五态为主。"
+        lead="五个指数的五态来自 /lifecycle 同一个 Lifecycle（θ=25%）；个股分布是 5000+ 只各自跑五态机再聚合。指数是权重层的投影，个股宽度才是多数股票的位置——背离时以个股五态为主。"
         right={<span className="font-mono tabular-nums">数据日 {ss?.as_of ?? data.as_of ?? '—'}</span>}
       />
 
@@ -318,15 +311,16 @@ function CandidateRow({
           type="button"
           onClick={() => onOpenStock(c.symbol)}
           className="flex min-w-0 flex-col text-left transition-colors hover:text-accent"
-          title={`${c.name} ${c.symbol} · ${c.board}`}
+          title={`${c.name} ${c.symbol} · ${c.board}${c.market_cap != null ? ` · 市值 ${fmtBigNum(c.market_cap)}` : ''}`}
         >
           <span className="text-body font-medium text-foreground">{c.name || c.symbol}</span>
-          <span className="font-mono text-label tabular-nums text-muted">{c.symbol} · {c.board}</span>
+          <span className="font-mono text-label tabular-nums text-muted">
+            {c.symbol} · {c.board}
+            {c.market_cap != null && <> · 市值 {fmtBigNum(c.market_cap)}</>}
+          </span>
         </button>
       </TableCell>
       <TableCell muted>{c.industry}</TableCell>
-      <ValueQualityCell c={c} />
-      <ValuePriceCell c={c} />
       <TableCell>
         <div className="flex flex-wrap items-center gap-1.5">
           {stateBadge(c.state, c.state_label)}
@@ -356,6 +350,7 @@ function CandidateRow({
           前低参考 <Pct value={c.to_low_pct} colored={false} /> · 自转入 <Pct value={c.chg_since} colored={false} />
         </div>
       </TableCell>
+      <ValueCell c={c} />
       <TableCell align="right" numeric>
         {c.age_days == null ? '—' : `${c.age_days} 日`}
         <div className="text-label font-normal text-muted">{c.since ?? '—'}</div>
@@ -376,7 +371,11 @@ function CandidateRow({
       </TableCell>
       <TableCell align="right" numeric>
         <Pct value={c.change_pct} />
-        {c.limit_up && <Badge tone="warn" variant="dot" className="ml-1">涨停</Badge>}
+        {c.limit_up && (
+          <Badge tone="warn" variant="dot" className="ml-1">
+            {c.boards > 1 ? `${c.boards}连板` : '涨停'}
+          </Badge>
+        )}
       </TableCell>
     </TableRow>
   )
@@ -403,6 +402,17 @@ function CandidatePool({
   const [excludeLimitUp, setExcludeLimitUp] = useState(true)
   const [sortKey, setSortKey] = useState<SortKey>('gap')
   const [visible, setVisible] = useState(PAGE_STEP)
+
+  const dirty = query !== '' || industry !== '' || drawdown !== '10' || minAmount !== '0'
+    || !excludeLimitUp || sortKey !== 'gap'
+  const resetFilters = () => {
+    setQuery('')
+    setIndustry('')
+    setDrawdown('10')
+    setMinAmount('0')
+    setExcludeLimitUp(true)
+    setSortKey('gap')
+  }
 
   const meta = data.stage_meta.find(m => m.key === stage) ?? data.stage_meta[0]
   const stageAll = useMemo(
@@ -459,78 +469,87 @@ function CandidatePool({
   const shown = filtered.slice(0, visible)
 
   return (
-    <section className="space-y-2.5">
+    <section id="candidate-pool" className="scroll-mt-24 space-y-2.5">
       <SectionHeading
         title="潜伏候选"
         lead={meta ? `${meta.label}：${meta.rule}。${meta.note}` : '按五态分段筛选个股。'}
         right={<span className="font-mono tabular-nums">当前阶段 {stageAll.length} 只</span>}
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          size="sm"
-          items={data.stage_meta.map(m => ({
-            key: m.key,
-            label: m.label,
-            count: data.summary.stage_counts[m.key] ?? 0,
-          }))}
-          value={stage}
-          onChange={setStage}
-        />
-        <SearchField value={query} onChange={setQuery} placeholder="名称 / 代码 / 行业" width="w-48" />
-        <select
-          value={industry}
-          onChange={e => setIndustry(e.target.value)}
-          aria-label="按行业筛选"
-          className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
-        >
-          <option value="">全部行业</option>
-          {data.industries.map(i => (
-            <option key={i.industry} value={i.industry}>
-              {i.industry}（{i.total}）
-            </option>
-          ))}
-        </select>
-        <select
-          value={drawdown}
-          onChange={e => setDrawdown(e.target.value as DrawdownKey)}
-          aria-label="按 250 日回撤筛选"
-          className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
-        >
-          {DRAWDOWN_FILTERS.map(d => (
-            <option key={d.key} value={d.key}>{d.label}</option>
-          ))}
-        </select>
-        <select
-          value={minAmount}
-          onChange={e => setMinAmount(e.target.value as AmountKey)}
-          aria-label="按成交额筛选"
-          className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
-        >
-          {AMOUNT_FILTERS.map(a => (
-            <option key={a.key} value={a.key}>{a.label}</option>
-          ))}
-        </select>
-        <select
-          value={sortKey}
-          onChange={e => setSortKey(e.target.value as SortKey)}
-          aria-label="排序方式"
-          className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
-        >
-          {SORTS.map(s => (
-            <option key={s.key} value={s.key}>{s.label}</option>
-          ))}
-        </select>
-        <label className="inline-flex items-center gap-1.5 text-meta text-secondary">
-          <input
-            type="checkbox"
-            checked={excludeLimitUp}
-            onChange={e => setExcludeLimitUp(e.target.checked)}
-            className="h-3.5 w-3.5"
-          />
-          排除今日涨停
-        </label>
-      </div>
+      <Toolbar
+        left={(
+          <>
+            <Segmented
+              size="sm"
+              items={data.stage_meta.map(m => ({
+                key: m.key,
+                label: m.label,
+                count: data.summary.stage_counts[m.key] ?? 0,
+              }))}
+              value={stage}
+              onChange={setStage}
+            />
+            <SearchField value={query} onChange={setQuery} placeholder="名称 / 代码 / 行业" width="w-44" />
+            <select
+              value={industry}
+              onChange={e => setIndustry(e.target.value)}
+              aria-label="按行业筛选"
+              className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
+            >
+              <option value="">全部行业</option>
+              {data.industries.map(i => (
+                <option key={i.industry} value={i.industry}>
+                  {i.industry}（{i.total}）
+                </option>
+              ))}
+            </select>
+            <select
+              value={drawdown}
+              onChange={e => setDrawdown(e.target.value as DrawdownKey)}
+              aria-label="按 250 日回撤筛选"
+              className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
+            >
+              {DRAWDOWN_FILTERS.map(d => (
+                <option key={d.key} value={d.key}>{d.label}</option>
+              ))}
+            </select>
+            <select
+              value={minAmount}
+              onChange={e => setMinAmount(e.target.value as AmountKey)}
+              aria-label="按成交额筛选"
+              className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
+            >
+              {AMOUNT_FILTERS.map(a => (
+                <option key={a.key} value={a.key}>{a.label}</option>
+              ))}
+            </select>
+            <select
+              value={sortKey}
+              onChange={e => setSortKey(e.target.value as SortKey)}
+              aria-label="排序方式"
+              className="h-7 rounded-btn border border-border bg-surface px-2 text-meta text-foreground"
+            >
+              {SORTS.map(s => (
+                <option key={s.key} value={s.key}>{s.label}</option>
+              ))}
+            </select>
+            <label className="inline-flex items-center gap-1.5 text-meta text-secondary">
+              <input
+                type="checkbox"
+                checked={excludeLimitUp}
+                onChange={e => setExcludeLimitUp(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              排除今日涨停
+            </label>
+          </>
+        )}
+        right={dirty ? (
+          <Button size="sm" variant="outline" icon={RotateCcw} onClick={resetFilters} title="恢复默认：回撤 ≥10%、排除今日涨停、成交额不限、按距触发最近排序（阶段不变）">
+            重置筛选
+          </Button>
+        ) : undefined}
+      />
 
       <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-muted">
         <span>
@@ -585,9 +604,8 @@ function CandidatePool({
               <tr>
                 <TableHeaderCell>名称 / 代码</TableHeaderCell>
                 <TableHeaderCell>行业</TableHeaderCell>
-                <TableHeaderCell>质量 / 行业核心</TableHeaderCell>
-                <TableHeaderCell>好价格（估值）</TableHeaderCell>
                 <TableHeaderCell>五态分段 · 距下一状态</TableHeaderCell>
+                <TableHeaderCell>质量 / 估值体检</TableHeaderCell>
                 <TableHeaderCell align="right">状态年龄</TableHeaderCell>
                 <TableHeaderCell align="right">距250日高</TableHeaderCell>
                 <TableHeaderCell align="right">20日</TableHeaderCell>
@@ -606,8 +624,8 @@ function CandidatePool({
             体检口径：好公司 = 质量分（ROE、毛利率、经营现金流÷净利润、营收同比、低杠杆，行业内分位等权）
             当日全市场前 30%；好价格 = 估值分（PE_TTM、PB、FCF 收益率，行业内便宜度）当日全市场前 30%；
             核心 = 行业内市值前 20% 且营收前 40%，TTM 盈利且 ROE 不低于行业中位。财务按法定披露截止日合成
-            TTM。体检列是当前截面描述，不参与默认筛选/排序；2023-10→2026-12 与 2015-2023.09 两轮预注册
-            检验均未通过，不是买卖判定。
+            TTM。「质量 / 估值体检」列是当前截面描述，不参与默认筛选/排序；2023-10→2026-12 与
+            2015-2023.09 两轮预注册检验均未通过，不是买卖判定。
           </Footnote>
           {filtered.length > shown.length && (
             <div className="flex items-center justify-center">
@@ -624,21 +642,23 @@ function CandidatePool({
 
 function IndustryPanel({
   data,
+  active,
   onPick,
 }: {
   data: LowPositionData
+  /** 当前候选池生效的行业筛选（唯一状态在 LowPosition，本区只读）。 */
+  active: string
   onPick: (industry: string) => void
 }) {
-  // 行业筛选在 CandidatePool 内部；这里只做展示（点行业仅复制到剪贴板太隐晦，
-  // 因此不做点击动作，避免两个筛选状态互相同步出错）。
+  // 行业筛选在 CandidatePool 内部；这里只做展示与快捷入口。
   const top = data.industries.slice(0, 12)
   if (top.length === 0) return null
   return (
     <section className="space-y-2.5">
       <SectionHeading
         title="行业分布"
-        lead="候选（三个潜伏阶段）按同花顺一级行业聚合。中位回撤/中位 20 日/中位成交额帮助判断拥挤度——行业里同类票很多，说明这条线已经有很多人在等。"
-        right={<span className="font-mono tabular-nums">共 {data.industries.length} 个行业</span>}
+        lead="候选（三个潜伏阶段）按同花顺一级行业聚合，只列前 12 个行业；中位回撤/中位 20 日/中位成交额帮助判断拥挤度。点行业名会写入候选池筛选并滚回候选表。"
+        right={<span className="font-mono tabular-nums">共 {data.industries.length} 个行业 · 显示前 {top.length}</span>}
       />
       <Table>
         <thead>
@@ -654,30 +674,38 @@ function IndustryPanel({
           </tr>
         </thead>
         <tbody>
-          {top.map(ind => (
-            <TableRow key={ind.industry}>
-              <TableCell>
-                <button
-                  type="button"
-                  onClick={() => onPick(ind.industry)}
-                  className="text-body text-foreground transition-colors hover:text-accent"
-                  title="用该行业筛选候选池"
-                >
-                  {ind.industry}
-                </button>
-              </TableCell>
-              <TableCell align="right" numeric>{ind.total}</TableCell>
-              <TableCell align="right" numeric>{ind.stage_counts.dt_ready ?? 0}</TableCell>
-              <TableCell align="right" numeric>{ind.stage_counts.bf_early ?? 0}</TableCell>
-              <TableCell align="right" numeric>{ind.stage_counts.bf_ready ?? 0}</TableCell>
-              <TableCell align="right" numeric><Pct value={ind.med_dd250} colored={false} /></TableCell>
-              <TableCell align="right" numeric><Pct value={ind.med_ret20} /></TableCell>
-              <TableCell align="right" numeric>{fmtBigNum(ind.med_amount)}</TableCell>
-            </TableRow>
-          ))}
+          {top.map(ind => {
+            const on = ind.industry === active
+            return (
+              <TableRow key={ind.industry} className={on ? 'bg-elevated/40' : undefined}>
+                <TableCell>
+                  <button
+                    type="button"
+                    onClick={() => onPick(ind.industry)}
+                    aria-pressed={on}
+                    className={cn(
+                      'text-body transition-colors hover:text-accent',
+                      on ? 'font-medium text-accent' : 'text-foreground',
+                    )}
+                    title="用该行业筛选候选池"
+                  >
+                    {ind.industry}
+                  </button>
+                  {on && <span className="ml-2 text-label text-accent">筛选中</span>}
+                </TableCell>
+                <TableCell align="right" numeric>{ind.total}</TableCell>
+                <TableCell align="right" numeric>{ind.stage_counts.dt_ready ?? 0}</TableCell>
+                <TableCell align="right" numeric>{ind.stage_counts.bf_early ?? 0}</TableCell>
+                <TableCell align="right" numeric>{ind.stage_counts.bf_ready ?? 0}</TableCell>
+                <TableCell align="right" numeric><Pct value={ind.med_dd250} colored={false} /></TableCell>
+                <TableCell align="right" numeric><Pct value={ind.med_ret20} /></TableCell>
+                <TableCell align="right" numeric>{fmtBigNum(ind.med_amount)}</TableCell>
+              </TableRow>
+            )
+          })}
         </tbody>
       </Table>
-      <Footnote>点行业名只是把该行业填入候选池筛选；候选池的行业下拉是唯一筛选状态。</Footnote>
+      <Footnote>点行业名把该行业写入候选池筛选（并滚回候选表）；候选池的行业下拉是唯一筛选状态，重置筛选会一并清空。</Footnote>
     </section>
   )
 }
@@ -1129,6 +1157,20 @@ function PreregPanel({ conditional }: { conditional: LowPositionConditional }) {
   )
 }
 
+/** 折叠摘要行里的关键读数：当前阶段 20 日中位/胜率 + 最近年度，避免展开才看见。 */
+function baselineHint(baseline: LowPositionBaseline | null, stage: string): string {
+  if (!baseline) return '尚未回放'
+  const seg20 = baseline.segments?.[stage]?.['20']?.fwd ?? null
+  const yearMap = baseline.segments_by_year?.[stage]
+  const years = yearMap ? Object.keys(yearMap).sort() : []
+  const latestYear = years.length > 0 ? years[years.length - 1] : null
+  const latest = latestYear && yearMap ? (yearMap[latestYear]?.['20'] ?? null) : null
+  const parts: string[] = []
+  if (seg20) parts.push(`20 日中位 ${fmtPct(seg20.median)} · 胜率 ${fmtPctPoint(seg20.win * 100, 1)}`)
+  if (latest && latestYear) parts.push(`${latestYear} 年 ${fmtPct(latest.median)} / ${fmtPctPoint(latest.win * 100, 1)}`)
+  return parts.length > 0 ? parts.join(' · ') : '点开看明细'
+}
+
 export function LowPosition() {
   const [preview, setPreview] = useState<string | null>(null)
   const [stage, setStage] = useState('dt_ready')
@@ -1139,6 +1181,13 @@ export function LowPosition() {
     staleTime: 60_000,
   })
   const data = q.data
+
+  /** 行业表点选：写入候选池筛选，并滚回候选表（行业下拉是唯一筛选状态）。 */
+  const pickIndustry = (next: string) => {
+    setIndustry(next)
+    const el = document.getElementById('candidate-pool')
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   return (
     <PageFrame
@@ -1228,8 +1277,6 @@ export function LowPosition() {
             ]}
           />
 
-          <MarketClock data={data} />
-
           <CandidatePool
             data={data}
             stage={stage}
@@ -1239,16 +1286,20 @@ export function LowPosition() {
             onOpenStock={setPreview}
           />
 
-          <IndustryPanel data={data} onPick={setIndustry} />
+          <IndustryPanel data={data} active={industry} onPick={pickIndustry} />
 
-          <section>
-            <SectionHeading
-              title="历史基线 · 五态分段回放"
-              lead={data.baseline
-                ? `不是页面自评：用 ${data.baseline.window.start} 以来 ${data.baseline.window.symbols_done} 只股票的逐日五态重放，抽样统计每个分段之后 5/20/60 个交易日的中位收益、胜率与样本，并给出回撤分桶与分年度稳定性。`
-                : '不是页面自评：五态分段回放基线（尚未生成）。'}
-              right={<span className="font-mono tabular-nums">未扣成本 · 描述性</span>}
-            />
+          <MarketClock data={data} />
+
+          <SectionHeading
+            collapsible
+            defaultOpen={!data.baseline}
+            title="历史基线 · 五态分段回放"
+            hint={baselineHint(data.baseline, stage)}
+            lead={data.baseline
+              ? `不是页面自评：用 ${data.baseline.window.start} 以来 ${data.baseline.window.symbols_done} 只股票的逐日五态重放，抽样统计每个分段之后 5/20/60 个交易日的中位收益、胜率与样本，并给出回撤分桶与分年度稳定性。`
+              : '不是页面自评：五态分段回放基线（尚未生成）。'}
+            right={<span className="font-mono tabular-nums">未扣成本 · 描述性</span>}
+          >
             <div className="mt-3">
               <BaselinePanel
                 baseline={data.baseline}
@@ -1256,14 +1307,18 @@ export function LowPosition() {
                 currentN={data.market.stock_state?.n ?? null}
               />
             </div>
-          </section>
+          </SectionHeading>
 
-          <section>
-            <SectionHeading
-              title="条件基线与预注册检验"
-              lead="同段 × 指数五态 / H2 翻档 / 早批-落后批的条件基线，以及预注册组合的 walk-forward 与成本检验。"
-              right={<span className="font-mono tabular-nums">可执行 · 含成本</span>}
-            />
+          <SectionHeading
+            collapsible
+            defaultOpen={!data.conditional}
+            title="条件基线与预注册检验"
+            hint={data.conditional
+              ? (data.conditional.decision.passed ? '预注册检验：通过' : '预注册检验：未通过 · 不接策略/监控')
+              : '尚未回放'}
+            lead="同段 × 指数五态 / H2 翻档 / 早批-落后批的条件基线，以及预注册组合的 walk-forward 与成本检验。"
+            right={<span className="font-mono tabular-nums">可执行 · 含成本</span>}
+          >
             <div className="mt-3">
               {data.conditional ? (
                 <div className="space-y-6">
@@ -1278,14 +1333,17 @@ export function LowPosition() {
                 </Callout>
               )}
             </div>
-          </section>
+          </SectionHeading>
 
-          <section>
-            <SectionHeading title="口径" />
+          <SectionHeading
+            collapsible
+            title="口径"
+            hint="五态机 · 分段 · 指标 · 数据日"
+          >
             <div className="mt-3">
               <MethodNotes data={data} />
             </div>
-          </section>
+          </SectionHeading>
         </div>
       )}
 

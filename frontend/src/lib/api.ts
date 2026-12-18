@@ -5515,24 +5515,16 @@ export interface LowPositionStageMeta {
   note: string
 }
 
-/** 当前截面的描述性体检（不参与默认候选/排序）。 */
+/** 当前截面的描述性体检（不参与默认候选/排序）；只含页面展示字段。 */
 export interface LowPositionValue {
   core: boolean
   good_company: boolean
   good_price: boolean
-  qv: boolean
   quality_score: number | null
   value_score: number | null
   roe: number | null
   pe_ttm: number | null
   pb: number | null
-  fcf_yield: number | null
-  mcap_pct: number | null
-  rev_pct: number | null
-  /** 当日全市场质量分 70% 分位阈值 */
-  quality_cut: number | null
-  /** 当日全市场估值分 70% 分位阈值 */
-  value_cut: number | null
 }
 
 export interface LowPositionValueScreen {
@@ -5560,7 +5552,6 @@ export interface LowPositionCandidate {
   state: string
   state_label: string
   stage: string
-  stage_label: string
   /** 距下一状态出口还差几个百分点（正数）；不是收益预测 */
   gap_pp: number | null
   /** gap_pp 换成「再涨百分之几」；正数 */
@@ -5571,8 +5562,6 @@ export interface LowPositionCandidate {
   since: string | null
   age_days: number | null
   chg_since: number | null
-  chg_high: number | null
-  chg_low: number | null
   /** 距 250 日最高复权收盘的回撤（小数，负数） */
   dd250: number | null
   dd_bucket: string | null
@@ -5584,11 +5573,10 @@ export interface LowPositionCandidate {
   amount: number | null
   /** 百分数：5 = 5% */
   turnover_rate: number | null
+  /** 连板数（0 = 未涨停） */
   boards: number
   limit_up: boolean
   market_cap: number | null
-  float_market_cap: number | null
-  metrics_date: string | null
   /** 质量/估值体检；数据缺失时为 null，不参与默认筛选/排序 */
   value: LowPositionValue | null
 }

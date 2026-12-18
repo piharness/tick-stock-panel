@@ -270,6 +270,9 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     assert c["price"] == pytest.approx(10.0 * 1.002 ** 69, abs=1.0)
     assert c["market_cap"] == pytest.approx(c["price"] * 1.5e9)
     assert c["industry"] == "半导体" and c["board"] == "主板"
+    # API 只下发页面实际使用的字段：未展示的历史涨跌/浮市值/指标日不随候选传输
+    for gone in ("chg_high", "chg_low", "stage_label", "float_market_cap", "metrics_date"):
+        assert gone not in c
 
     a = by_sym["000001.SZ"]  # bottom_forming gap 10 → bf_early；今日涨停
     assert a["stage"] == "bf_early" and a["limit_up"] is True and a["boards"] == 1
@@ -329,6 +332,20 @@ def test_build_unaligned_metrics_marks_aligned_false(tmp_path, monkeypatch):
     assert p["data"]["aligned"] is False
     assert p["metrics_as_of"] == days[-3].isoformat()
     assert any("不一致" in x for x in p["caveats"])
+
+
+def test_enriched_partition_scan_ignores_empty_dirs(tmp_path):
+    """分区扫描只列目录名（不逐目录 stat 5000+ 个历史分区）；无 part.parquet 的目录不当作最新分区。"""
+    root = tmp_path / "kline_daily_enriched"
+    (root / "date=2026-12-17").mkdir(parents=True)  # 目录已建、part 未写完
+    (root / "date=2026-12-16").mkdir(parents=True)
+    (root / "date=2026-12-16" / "part.parquet").write_bytes(b"x")
+    assert lp._enriched_date_names(tmp_path) == ["date=2026-12-16", "date=2026-12-17"]
+    assert [d.isoformat() for d in lp._enriched_dates_upto(tmp_path, "2026-12-17")] == [
+        "2026-12-16", "2026-12-17",
+    ]
+    # _stamp 的 latest 仍是最后一个真实存在 part.parquet 的分区
+    assert lp._stamp(tmp_path).split("|")[4] == "date=2026-12-16"
 
 
 def test_build_missing_baseline_returns_null(tmp_path, monkeypatch):
@@ -396,6 +413,24 @@ def test_quality_value_ttm_uses_legal_deadline(tmp_path):
     assert row["ttm_ocf"] == pytest.approx(45.0)
     assert row["ttm_capex"] == pytest.approx(13.0)
     assert annual.filter(pl.col("known_date") == date(2026, 4, 30))["annual_ni"][0] == pytest.approx(40.0)
+
+
+def test_candidate_values_only_returns_displayed_fields(tmp_path, monkeypatch):
+    """候选 value 只下发页面展示字段，qv/分位/阈值不随每只候选重复传输。"""
+    panel = pl.DataFrame({
+        "symbol": ["000001.SZ"],
+        "core": [True], "good_company": [True], "good_price": [False], "qv": [False],
+        "quality_score": [0.72], "value_score": [0.31], "roe": [0.13],
+        "pe_ttm": [12.5], "pb": [1.3], "fcf_yield": [0.05],
+        "mcap_pct": [0.9], "rev_pct": [0.8],
+    })
+    monkeypatch.setattr(lpv, "snapshot_panel", lambda *a, **k: (panel, date(2026, 12, 17)))
+    fields, screen = lpv.candidate_values(tmp_path, pl.DataFrame(), ["000001.SZ"])
+    assert set(fields["000001.SZ"]) == {
+        "core", "good_company", "good_price", "quality_score", "value_score", "roe", "pe_ttm", "pb",
+    }
+    assert fields["000001.SZ"]["quality_score"] == pytest.approx(0.72)
+    assert screen["available"] is True and screen["counts"]["qv"] == 0
 
 
 def test_quality_value_feature_direction():

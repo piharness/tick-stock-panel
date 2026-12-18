@@ -4,9 +4,10 @@
  *
  * 守住的几条：
  * 1. 五态时钟（指数五态 + 个股分布 + 事件/H2）、三段候选、历史基线都在；
- * 2. 默认只留「回撤 ≥10%」且排除今日涨停的候选（用户能切回去）；
- * 3. 基线缺失显示「未验证」，不补零；基线只作描述，页面必须带读法提示；
- * 4. loading / no_data / error / 未对齐 四态都有明确文案。
+ * 2. 默认只留「回撤 ≥10%」且排除今日涨停的候选（用户能切回去），筛选可一键重置；
+ * 3. 历史基线/条件基线/口径默认折叠（摘要常显），缺数据时自动展开显示「未验证」；
+ * 4. 体检列合并为「质量 / 估值体检」，不参与默认筛选/排序；
+ * 5. loading / no_data / error / 未对齐 四态都有明确文案。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -32,11 +33,11 @@ function stat(median = 0.0258, win = 0.581, n = 15746): LowPositionStat {
 function cand(p: Partial<LowPositionCandidate> & Pick<LowPositionCandidate, 'symbol' | 'name' | 'stage'>): LowPositionCandidate {
   return {
     industry: '半导体', board: '主板', state: 'bottom_forming', state_label: '底部形成',
-    stage_label: '底部早段', gap_pp: 10, trigger_pct: 0.10, next_label: '上行确认',
-    to_low_pct: -0.13, since: '2026-12-08', age_days: 6, chg_since: 0.03, chg_high: 0.05, chg_low: -0.02,
+    gap_pp: 10, trigger_pct: 0.10, next_label: '上行确认',
+    to_low_pct: -0.13, since: '2026-12-08', age_days: 6, chg_since: 0.03,
     dd250: -0.30, dd_bucket: '-40<dd<=-25', ret5: 0.01, ret20: 0.05, price: 10, change_pct: 0.02,
     amount: 2e8, turnover_rate: 3.0, boards: 0, limit_up: false, market_cap: 8e9,
-    float_market_cap: 5e9, metrics_date: '2026-12-16', value: null,
+    value: null,
     ...p,
   }
 }
@@ -140,11 +141,10 @@ const fixture: LowPositionData = {
   },
   candidates: [
     cand({ symbol: '000003.SZ', name: '临界股份', stage: 'dt_ready', state: 'downtrend', state_label: '下行',
-      stage_label: '左侧临界', gap_pp: 2, trigger_pct: 0.02, next_label: '转入底部形成',
+      gap_pp: 2, trigger_pct: 0.02, next_label: '转入底部形成',
       to_low_pct: -0.074, age_days: 7, dd250: -0.30, ret20: 0.05, industry: '半导体',
-      value: { core: true, good_company: true, good_price: true, qv: true, quality_score: 0.72,
-        value_score: 0.70, roe: 0.13, pe_ttm: 12.5, pb: 1.3, fcf_yield: 0.05, mcap_pct: 0.9,
-        rev_pct: 0.8, quality_cut: 0.64, value_cut: 0.63 } }),
+      value: { core: true, good_company: true, good_price: true, quality_score: 0.72,
+        value_score: 0.70, roe: 0.13, pe_ttm: 12.5, pb: 1.3 } }),
     cand({ symbol: '000001.SZ', name: '涨停甲', stage: 'bf_early', limit_up: true, boards: 1,
       dd250: -0.50, industry: '半导体' }),
     cand({ symbol: '000007.SZ', name: '浅回撤庚', stage: 'bf_early', dd250: -0.05, industry: '银行' }),
@@ -219,6 +219,20 @@ function button(el: HTMLElement, text: string) {
   return Array.from(el.querySelectorAll('button')).find(b => (b.textContent ?? '').includes(text))
 }
 
+async function choose(el: HTMLSelectElement | null, value: string) {
+  if (!el) throw new Error('下拉框不存在')
+  await act(async () => {
+    el.value = value
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 0))
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+}
+
+function byAria(el: HTMLElement, label: string): HTMLSelectElement {
+  return el.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement
+}
+
 it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   const el = await render()
   const text = el.textContent ?? ''
@@ -247,10 +261,25 @@ it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   expect(text).toContain('好公司')
   expect(text).toContain('好价格')
   expect(text).toContain('PE 12.5')
+  // 体检两列合并为一列，市值并入名称单元格
+  expect(text).toContain('质量 / 估值体检')
+  expect(text).toContain('估值分 0.70')
+  expect(text).toContain('市值 80.00亿')
   // 历史基线
   expect(text).toContain('历史基线')
   expect(text).not.toContain('尚未回放基线')
   expect(text).toContain('每 5 个交易日抽样一天')
+  // 参考区默认折叠：基线有数据 → 折叠；条件基线缺失 → 展开显示「未验证」；口径 → 折叠
+  const details = Array.from(el.querySelectorAll('details'))
+  expect(details.length).toBe(3)
+  expect(details[0].open).toBe(false)
+  expect(details[1].open).toBe(true)
+  expect(details[2].open).toBe(false)
+  // 折叠摘要行常显关键读数
+  const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
+  expect(summaries[0]).toContain('20 日中位 +2.58%')
+  expect(summaries[0]).toContain('2026 年 -0.09% / 49.2%')
+  expect(summaries[1]).toContain('尚未回放')
   // 读法提示
   expect(text).toContain('不是买入清单')
 })
@@ -282,6 +311,38 @@ it('行业表可点：点行业名把该行业写入候选池筛选', async () =
   const text = el.textContent ?? ''
   expect(text).toContain('早段己')
   expect(text).not.toContain('临界股份')
+  // 行业下拉是唯一筛选状态：点选后回填下拉，并在行业表标出「筛选中」
+  expect(byAria(el, '按行业筛选').value).toBe('银行')
+  expect(text).toContain('筛选中')
+})
+
+it('筛选可一键重置：回撤/涨停/行业恢复默认，阶段保持不变', async () => {
+  const el = await render()
+  await click(button(el, '底部早段'))
+  // 回撤切到全部：浅回撤庚出现（涨停甲仍被排除）
+  await choose(byAria(el, '按 250 日回撤筛选'), 'all')
+  let text = el.textContent ?? ''
+  expect(text).toContain('浅回撤庚')
+  expect(text).not.toContain('涨停甲')
+  expect(text).toContain('重置筛选')
+  // 取消排除今日涨停：涨停甲出现
+  const checkbox = el.querySelector('input[type="checkbox"]') as HTMLInputElement | null
+  await click(checkbox)
+  expect(el.textContent ?? '').toContain('涨停甲')
+  // 点行业表写入行业筛选
+  const bank = Array.from(el.querySelectorAll('button')).find(b => (b.textContent ?? '').trim() === '银行')
+  await click(bank)
+  expect(byAria(el, '按行业筛选').value).toBe('银行')
+  // 重置：回撤 ≥10%、排除涨停、行业清空；阶段不变
+  await click(button(el, '重置筛选'))
+  text = el.textContent ?? ''
+  expect(text).toContain('早段己')
+  expect(text).not.toContain('涨停甲')
+  expect(text).not.toContain('浅回撤庚')
+  expect(button(el, '重置筛选')).toBeUndefined()
+  expect(byAria(el, '按 250 日回撤筛选').value).toBe('10')
+  expect(byAria(el, '按行业筛选').value).toBe('')
+  expect((el.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(true)
 })
 
 it('gap 为负时显示「已越过确认线」，不显示负的再涨幅度', async () => {
@@ -351,6 +412,14 @@ it('条件基线与预注册检验：未通过时不接策略/监控，H2 翻档
   expect(text).toContain('预注册检验：未通过')
   expect(text).toContain('不接策略/监控')
   expect(text).toContain('顶部形成')
+  // 参考区默认折叠；摘要行常显预注册结论；口径也折叠
+  const details = Array.from(el.querySelectorAll('details'))
+  expect(details.length).toBe(3)
+  expect(details.every(d => !d.open)).toBe(true)
+  const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
+  expect(summaries.some(s => s.includes('预注册检验：未通过 · 不接策略/监控'))).toBe(true)
+  expect(summaries.some(s => s.includes('历史基线 · 五态分段回放'))).toBe(true)
+  // 展开后条件维度仍可切换
   await click(button(el, 'H2 翻档'))
   text = el.textContent ?? ''
   expect(text).toContain('低翻回（≤15%）')

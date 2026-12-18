@@ -12,6 +12,7 @@
  */
 import type { ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/cn'
 
 export function Panel({
@@ -68,6 +69,7 @@ export function Panel({
  */
 export function SectionHeading({
   id, no, title, lead, right, className, children,
+  collapsible = false, defaultOpen = false, hint,
 }: {
   id?: string
   no?: string
@@ -76,7 +78,35 @@ export function SectionHeading({
   right?: ReactNode
   className?: string
   children?: ReactNode
+  /** 参考材料默认折叠（原生 `<details>`，内容仍在 DOM 里可搜）；摘要行常显。 */
+  collapsible?: boolean
+  defaultOpen?: boolean
+  /** 折叠摘要行里紧挨标题的一句话读数（常显）。 */
+  hint?: ReactNode
 }) {
+  if (collapsible) {
+    return (
+      <section id={id} className={cn('scroll-mt-24', className)}>
+        <details className="group" open={defaultOpen ? true : undefined}>
+          <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2 [&::-webkit-details-marker]:hidden">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h2 className="flex min-w-0 items-baseline gap-2.5 text-title font-semibold leading-[1.45] tracking-[-0.01em] text-foreground">
+                {no && <span className="shrink-0 font-mono text-label font-medium tabular-nums text-muted">{no}</span>}
+                <span className="min-w-0">{title}</span>
+              </h2>
+              {hint && <span className="text-label text-muted">{hint}</span>}
+            </div>
+            <div className="flex shrink-0 items-center gap-2 text-label text-muted">
+              {right}
+              <ChevronDown aria-hidden strokeWidth={2} className="h-3.5 w-3.5 shrink-0 text-muted transition-transform group-open:rotate-180" />
+            </div>
+          </summary>
+          {lead && <div className="mt-2 max-w-[76ch] text-body leading-[1.75] text-secondary">{lead}</div>}
+          {children}
+        </details>
+      </section>
+    )
+  }
   return (
     <section id={id} className={cn('scroll-mt-24', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">

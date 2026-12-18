@@ -30,6 +30,7 @@ import bisect
 import json
 import logging
 import math
+import os
 import threading
 import time
 from datetime import date, timedelta
@@ -154,24 +155,36 @@ def _state_dates(data_dir: Path) -> list[str]:
     return [str(d) for d in df["date"].to_list()]
 
 
-def _enriched_dates_upto(data_dir: Path, as_of: str) -> list[date]:
+def _enriched_date_names(data_dir: Path) -> list[str]:
+    """`kline_daily_enriched/date=*` 的目录名，升序；只用 scandir 的 d_type，不逐目录 stat。
+
+    历史分区有 5000+ 个（2005 起）；在 Docker 绑定挂载上逐个 `part.parquet.is_file()` 要
+    5~12s，而 `os.scandir` 读目录项只需 ~0.02s。调用方只在真正要读盘时对少数分区校验文件。
+    """
     root = data_dir / "kline_daily_enriched"
-    if not root.is_dir():
+    out: list[str] = []
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                if entry.name.startswith("date=") and entry.is_dir():
+                    out.append(entry.name)
+    except OSError:
         return []
+    out.sort()
+    return out
+
+
+def _enriched_dates_upto(data_dir: Path, as_of: str) -> list[date]:
+    """`as_of` 及以前的 enriched 分区日期（不逐分区校验 part.parquet，读盘时再校验）。"""
     out: list[date] = []
-    for p in root.iterdir():
-        if not p.is_dir() or not p.name.startswith("date="):
-            continue
-        day_text = p.name[5:]
+    for name in _enriched_date_names(data_dir):
+        day_text = name[5:]
         if day_text > as_of:
-            continue
-        if not (p / "part.parquet").is_file():
             continue
         try:
             out.append(date.fromisoformat(day_text))
         except ValueError:
             continue
-    out.sort()
     return out
 
 
@@ -186,7 +199,16 @@ def trailing_metrics(
     dates = _enriched_dates_upto(data_dir, as_of)
     if not dates:
         return pl.DataFrame(), None
-    take = dates[-_TRAIL_DAYS:]
+    # 只对真正要读的最近 250 个分区校验 part.parquet；逐目录 stat 在绑定挂载上很贵。
+    take: list[date] = []
+    for d in reversed(dates):
+        if (data_dir / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet").is_file():
+            take.append(d)
+            if len(take) == _TRAIL_DAYS:
+                break
+    if not take:
+        return pl.DataFrame(), None
+    take.reverse()
     files = [str(data_dir / "kline_daily_enriched" / f"date={d.isoformat()}" / "part.parquet") for d in take]
     cols = [
         "symbol", "date", "close", "raw_close", "amount", "turnover_rate",
@@ -340,12 +362,15 @@ def _stamp(data_dir: Path) -> str:
             parts.append(f"{st.st_mtime_ns}|{st.st_size}")
         except OSError:
             parts.append("-")
+    # 最新分区名：只 scandir 目录名，再从头校验 part.parquet；不要把 5000+ 个历史分区
+    # 逐个 stat（Docker 绑定挂载上一次就是 5~12s，缓存命中也会被拖慢）。
+    latest = "-"
     try:
-        latest = max(
-            p.name for p in (data_dir / "kline_daily_enriched").iterdir()
-            if p.is_dir() and p.name.startswith("date=") and (p / "part.parquet").is_file()
-        )
-    except (OSError, StopIteration, ValueError):
+        for name in reversed(_enriched_date_names(data_dir)):
+            if (data_dir / "kline_daily_enriched" / name / "part.parquet").is_file():
+                latest = name
+                break
+    except OSError:
         latest = "-"
     parts.append(latest)
     try:
@@ -364,13 +389,15 @@ def _stamp(data_dir: Path) -> str:
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
     except OSError:
         parts.append("-")
-    # 质量/估值体检读财务、股本、行业与历史 ST；任一更新都要让缓存失效。
+    # 质量/估值体检读财务、股本、行业与历史 ST；名称/市值读维表与同花顺简称。
     for rel in (
         "financials/income/part.parquet",
         "financials/balance_sheet/part.parquet",
         "financials/cash_flow/part.parquet",
         "financials/shares/part.parquet",
         "ext_data/ext_hy_ths/part.parquet",
+        "ext_data/ext_gn_ths/part.parquet",
+        "instruments/instruments.parquet",
         "_st_hist/st_days.parquet",
     ):
         try:
@@ -511,7 +538,6 @@ def _build(data_dir: Path) -> dict:
         next_label = STAGE_META.get(str(r["_stage"]), {}).get("next_label")
         raw_close = _num(m.get("price"))
         total_shares = _num(m.get("total_shares"))
-        float_shares = _num(m.get("float_shares"))
         dd250 = _num(m.get("dd250"))
         chg = _num(m.get("change_pct"))
         boards = int(m.get("boards") or 0)
@@ -525,7 +551,6 @@ def _build(data_dir: Path) -> dict:
                 r["state"], r["state"]
             ),
             "stage": r["_stage"],
-            "stage_label": STAGE_META[str(r["_stage"])]["label"],
             "gap_pp": round(gap, 2) if gap is not None else None,
             # gap < 0 表示进入当日已越过确认线（次日确认）；触发所需涨幅记 0，不显示负的「再涨」。
             "trigger_pct": round(max(gap, 0.0) / 100.0, 4) if gap is not None else None,
@@ -534,8 +559,6 @@ def _build(data_dir: Path) -> dict:
             "since": since,
             "age_days": age_days,
             "chg_since": _num(r.get("chg_since")),
-            "chg_high": _num(r.get("chg_high")),
-            "chg_low": _num(r.get("chg_low")),
             "dd250": round(dd250, 4) if dd250 is not None else None,
             "dd_bucket": _dd_bucket(dd250),
             "ret5": _num(m.get("ret5")),
@@ -547,8 +570,6 @@ def _build(data_dir: Path) -> dict:
             "boards": boards,
             "limit_up": boards >= 1,
             "market_cap": (raw_close * total_shares) if (raw_close and total_shares) else None,
-            "float_market_cap": (raw_close * float_shares) if (raw_close and float_shares) else None,
-            "metrics_date": str(m.get("metrics_date")) if m.get("metrics_date") is not None else None,
         })
 
     stage_counts = {s: sum(1 for c in candidates if c["stage"] == s) for s in STAGES}

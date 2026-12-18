@@ -134,7 +134,7 @@ v2 的目标不是"更好看"，而是让**换页不重新对焦**：同一套�
 | `Segmented` | 2–5 项互斥筛选 | 超过 5 项（改 Tabs 或下拉） |
 | `Panel` | 一个可独立命名/操作的对象 | 只是分组（用 `SectionHeading`） |
 | `Card` | 网格中的一张结果卡（候选/降级/标的） | 只是分组（用 hairline）；不要套在 `Panel` 里 |
-| `SectionHeading` | 文章的一节 | 卡片内部（用 `SubHeading`） |
+| `SectionHeading` | 文章的一节；长页的参考材料用 `collapsible` 默认折叠（原生 `<details>`，摘要行常显、内容留在 DOM 可搜） | 卡片内部（用 `SubHeading`） |
 | `Stat` / `StatStrip` | 截面读数，横向可比 | 单个数字（直接写） |
 | `Metric` / `MetricGrid` | 卡片内的 2–4 个属性（波动、成交额、现价） | 页面级读数带（用 `StatStrip`） |
 | `Table` / `TableRow` / `TableHeaderCell` / `TableCell` | 证据、明细表 | 需要合并单元格/复杂布局的 Excel 式表 |
