@@ -39,7 +39,13 @@ from typing import Any
 
 import polars as pl
 
-from app.services import lifecycle_board, low_position_value, market_lifecycle, stock_state
+from app.services import (
+    lifecycle_board,
+    low_position_growth,
+    low_position_value,
+    market_lifecycle,
+    stock_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -383,6 +389,13 @@ def _stamp(data_dir: Path) -> str:
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
     except OSError:
         parts.append("-")
+    # 成长低位清单与跟踪记录（scripts/low_position_growth.py 产出）
+    for name in ("growth.json", "growth_track.json"):
+        try:
+            st = (data_dir / "low_position" / name).stat()
+            parts.append(f"{st.st_mtime_ns}|{st.st_size}")
+        except OSError:
+            parts.append("-")
     # 指数五态走 lifecycle_board 缓存；它更新时也要让本页缓存失效。
     try:
         st = (data_dir / "user_data" / "lifecycle_board.json").stat()
@@ -459,6 +472,7 @@ def _empty_payload(reason: str, as_of: str | None = None) -> dict:
         "industries": [],
         "baseline": None,
         "conditional": None,
+        "growth": low_position_growth.empty_growth("无五态进度，成长低位清单不可用", as_of),
         "value_screen": {
             "available": False, "as_of": as_of, "quality_cut": None, "value_cut": None,
             "counts": None, "definitions": low_position_value.DEFINITIONS,
@@ -696,6 +710,7 @@ def _build(data_dir: Path) -> dict:
         "industries": industries_out,
         "baseline": load_baseline(data_dir),
         "conditional": load_conditional(data_dir),
+        "growth": low_position_growth.load_growth(data_dir, as_of),
         "value_screen": value_screen,
         "caveats": caveats,
     }

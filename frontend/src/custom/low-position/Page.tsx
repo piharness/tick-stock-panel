@@ -1,18 +1,17 @@
 /**
  * 低位潜伏 `/low-position`。
  *
- * 用生命周期五态机找「低位 + 接近状态切换」的观察池。页面顺序按提问顺序：
- * - 首屏：三段潜伏候选（左侧临界 / 底部早段 / 确认前夜）+ 当前筛选的体检计数；
- * - 其下：行业分布（点行业名写回候选筛选并滚回候选表）；
- * - 背景：五个指数五态 + 全市场个股五态分布 + 出清进度谱 + 底部事件/H2 判定；
- * - 参考区（默认折叠，摘要常显、内容仍在 DOM 里可搜）：历史基线（分段 × 5/20/60 日、
- *   回撤分桶、年度稳定性）、条件基线（同段 × 指数五态 / H2 翻档 / 早批-落后批）+ 预注册
- *   组合的 walk-forward 与成本检验、口径。
+ * 页面核心问题：**怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？**
+ * 首屏 = 成长质量 × 估值 × 位置 × 状态 观察流水线（后端 `low_position_growth.py` 产物）：
+ * - 观察清单（闸门内 composite 前 3、行业去重，每只带四轴读数、失效线与跟踪状态）；
+ * - 漏斗（2,678 → … → 26 → 3）与四道闸门口径；比亚迪模板对照（现在也不在清单里）；
+ * - 预注册检验（两折、可执行、含成本）与跟踪规则。
  *
- * 候选每行给出 gap_pp（再涨几个百分点触发下一状态）、状态年龄、前低参考、250 日回撤、
- * 5/20 日收益、成交额/换手、市值与连板；质量/估值体检合并为一列，只作描述、不参与默认筛选/排序。
- * 页面不输出买卖判定：阶段、gap、基线都只是事实；候选是观察名单，不是买入清单。
- * 前端不做跨行聚合（阶段/行业/年度统计都在后端或基线产物里算完）。
+ * 其余全部是**参考**，默认折叠：全量潜伏候选池（三段 × 筛选/排序）、行业分布、市场五态时钟、
+ * 历史基线、旧条件基线与预注册检验、口径。参考区仍保留原交互与「缺失不补零」的降级文案。
+ *
+ * 观察清单不是买入判定：预注册检验未通过时只用于跟踪与失效检验；观察记录在
+ * `data/low_position/growth_track.json`，页面只读产物，不重算。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -28,7 +27,7 @@ import {
   SearchField,
   SectionHeading,
   Segmented,
-  StatStrip,
+  Stat,
   Table,
   TableCell,
   TableHeaderCell,
@@ -44,6 +43,9 @@ import {
   type LowPositionConditional,
   type LowPositionConditionalCell,
   type LowPositionData,
+  type LowPositionGrowth,
+  type LowPositionGrowthScreened,
+  type LowPositionGrowthTrackEntry,
   type LowPositionStat,
   type LowPositionValue,
 } from '@/lib/api'
@@ -151,6 +153,8 @@ function ValueCell({ c }: { c: LowPositionCandidate }) {
   )
 }
 
+const MARKET_CLOCK_LEAD = '五个指数的五态来自 /lifecycle 同一个 Lifecycle（θ=25%）；个股分布是 5000+ 只各自跑五态机再聚合。指数是权重层的投影，个股宽度才是多数股票的位置——背离时以个股五态为主。'
+
 function MarketClock({ data }: { data: LowPositionData }) {
   const ss = data.market.stock_state
   const ev = ss?.event ?? null
@@ -169,13 +173,7 @@ function MarketClock({ data }: { data: LowPositionData }) {
       : '中间带（待验证）'
 
   return (
-    <section className="space-y-3">
-      <SectionHeading
-        title="市场五态时钟"
-        lead="五个指数的五态来自 /lifecycle 同一个 Lifecycle（θ=25%）；个股分布是 5000+ 只各自跑五态机再聚合。指数是权重层的投影，个股宽度才是多数股票的位置——背离时以个股五态为主。"
-        right={<span className="font-mono tabular-nums">数据日 {ss?.as_of ?? data.as_of ?? '—'}</span>}
-      />
-
+    <div className="space-y-3">
       {indexes.length > 0 && (
         <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
           {indexes.map(ix => (
@@ -293,7 +291,7 @@ function MarketClock({ data }: { data: LowPositionData }) {
           只有 stock_state_progress.parquet 的进度；分布/事件/H2 需要 stock_state_history / events / transitions 三个文件，等 18:30 的 reconciler 跑完。
         </Callout>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -1171,6 +1169,405 @@ function baselineHint(baseline: LowPositionBaseline | null, stage: string): stri
   return parts.length > 0 ? parts.join(' · ') : '点开看明细'
 }
 
+// ── 成长质量 × 估值 × 位置 × 状态 观察流水线（首屏） ──────────────────────────
+
+const STAGE_LABEL: Record<string, string> = {
+  dt_ready: '左侧临界',
+  bf_early: '底部早段',
+  bf_ready: '确认前夜',
+}
+const TRACK_LABEL: Record<string, string> = {
+  tracking: '跟踪中',
+  invalid: '已失效',
+  matured: '到期复核',
+}
+
+function signed(v: number | null | undefined, digits = 1): string {
+  return fmtPct(v, digits)
+}
+function fixed(v: number | null | undefined, digits = 1): string {
+  return v == null || Number.isNaN(v) ? '—' : v.toFixed(digits)
+}
+/** 小数比例 → 无符号百分数（负债率、ROE、分位等非涨跌量，不上涨跌色）。 */
+function asPct(v: number | null | undefined, digits = 1): string {
+  return v == null || Number.isNaN(v) ? '—' : fmtPctPoint(v * 100, digits)
+}
+
+function Axis({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-label text-muted">{label}</div>
+      <div className="font-mono text-body font-medium tabular-nums text-foreground">{value}</div>
+      <div className="mt-0.5 text-label leading-[15px] text-muted">{sub}</div>
+    </div>
+  )
+}
+
+/** 取该标的最新一条跟踪记录（entries 按写入顺序追加）。 */
+function latestEntry(entries: LowPositionGrowthTrackEntry[], symbol: string): LowPositionGrowthTrackEntry | undefined {
+  const mine = entries.filter(e => e.symbol === symbol)
+  return mine.length > 0 ? mine[mine.length - 1] : undefined
+}
+
+function WatchCard({
+  w,
+  entry,
+  onOpenStock,
+}: {
+  w: LowPositionGrowthScreened
+  entry?: LowPositionGrowthTrackEntry
+  onOpenStock: (symbol: string) => void
+}) {
+  const low = w.low_ref != null ? w.low_ref.toFixed(2) : '—'
+  const status = entry?.status ?? 'tracking'
+  const statusTone = status === 'invalid' ? 'danger' : status === 'matured' ? 'warn' : 'accent'
+  return (
+    <Card className="flex min-w-0 flex-col p-3">
+      <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenStock(w.symbol)}
+          className="min-w-0 text-left transition-colors hover:text-accent"
+          title={`${w.name} ${w.symbol} · 打开个股详情`}
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-title font-medium text-foreground">{w.name}</span>
+            <span className="font-mono text-label tabular-nums text-muted">{w.symbol}</span>
+          </div>
+          <div className="mt-0.5 text-label text-muted">
+            {w.industry} · {STAGE_LABEL[w.stage] ?? w.stage} · 市值 {fmtBigNum(w.mcap)} · 现价 {fixed(w.price, 2)}
+          </div>
+        </button>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className="font-mono text-label tabular-nums text-muted"
+            title={`闸门内排序分 ${fixed(w.composite, 3)}（成长 35% / 质量 30% / 估值 20% / 位置 15%，组内百分位）`}
+          >
+            #{w.rank}
+          </span>
+          {w.strict && (
+            <Badge tone="accent" variant="dot" title="pct3y ≤30%：同时处在近 3 年价格低位">
+              严格
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
+        <Axis
+          label="成长"
+          value={`营收 ${signed(w.rev_yoy)}`}
+          sub={`TTM 净利 ${signed(w.ni_yoy)} · 单季 ${signed(w.q_rev_yoy)}/${signed(w.q_ni_yoy)} · 2年CAGR ${asPct(w.rev_cagr_2y, 0)}`}
+        />
+        <Axis
+          label="质量"
+          value={`ROE ${asPct(w.roe)}`}
+          sub={`OCF/NI ${fixed(w.ocf_ni, 2)} · 负债 ${asPct(w.debt, 0)} · 毛利同比 ${signed(w.gm_delta)}`}
+        />
+        <Axis
+          label="估值"
+          value={`PE ${fixed(w.pe_ttm, 1)}`}
+          sub={`PEG ${fixed(w.peg, 2)} · PB ${fixed(w.pb, 2)} · FCF ${asPct(w.fcf_yield)}`}
+        />
+        <Axis
+          label="位置"
+          value={`3年分位 ${asPct(w.pct3y, 0)}`}
+          sub={`250日回撤 ${asPct(w.dd250, 0)} · 前低 ${low}`}
+        />
+      </div>
+
+      <div className="mt-3 space-y-1 border-t border-border/60 pt-2 text-label leading-[1.6] text-muted">
+        <div>
+          状态 <span className="text-secondary">{STAGE_LABEL[w.stage] ?? w.stage}</span>
+          {w.gap_pp != null && (
+            <>
+              {' '}· gap <span className="font-mono tabular-nums text-secondary">{w.gap_pp.toFixed(2)}pp</span>
+            </>
+          )}
+          {w.confirm_rise != null && (
+            <>
+              （再涨 <span className="font-mono tabular-nums text-secondary">{signed(w.confirm_rise)}</span> 触发确认）
+            </>
+          )}
+        </div>
+        <div title="命中任一失效线即移出观察清单；growth_track.json 记录日期与原因">
+          失效线：跌破 <span className="font-mono tabular-nums text-secondary">{low}</span> · 退回下行 · TTM 营收&lt;15%
+          或净利&lt;0 · OCF/NI&lt;0.7 · PE&gt;35
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          {entry ? (
+            <>
+              <Badge tone={statusTone} variant="dot">{TRACK_LABEL[status] ?? status}</Badge>
+              <span>
+                建仓 <span className="font-mono tabular-nums">{entry.added_as_of}</span> · 持有{' '}
+                <span className="font-mono tabular-nums text-secondary">{entry.holding_days}</span> 日
+                {entry.return_since != null && (
+                  <>
+                    {' '}· 收益{' '}
+                    <span className={cn('font-mono tabular-nums', priceColorClass(entry.return_since))}>
+                      {signed(entry.return_since)}
+                    </span>
+                  </>
+                )}
+              </span>
+              {entry.status_reason && <span className="text-danger">{entry.status_reason}</span>}
+            </>
+          ) : (
+            <span>尚未入跟踪（重跑 scripts/low_position_growth.py 建档）</span>
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function FunnelStrip({ growth }: { growth: LowPositionGrowth }) {
+  if (growth.funnel.length === 0) return null
+  return (
+    <ol
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1"
+      aria-label="成长质量漏斗：低位池逐步收窄到观察清单"
+    >
+      {growth.funnel.map((s, i) => (
+        <li key={s.key} className="flex items-center gap-1.5" title={s.note}>
+          {i > 0 && <span aria-hidden className="text-muted">→</span>}
+          <span className="text-label text-muted">{s.label}</span>
+          <span className="font-mono text-body tabular-nums text-foreground">{s.n.toLocaleString()}</span>
+        </li>
+      ))}
+      <li className="flex items-center gap-1.5">
+        <span aria-hidden className="text-muted">→</span>
+        <span className="text-label text-muted">观察</span>
+        <span className="font-mono text-body font-semibold tabular-nums text-accent">{growth.watchlist.length}</span>
+        <span className="text-label text-muted">（严格 {growth.strict_count} 只）</span>
+      </li>
+    </ol>
+  )
+}
+
+function GrowthHero({
+  growth,
+  onOpenStock,
+}: {
+  growth: LowPositionGrowth
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!growth.available) {
+    return (
+      <section className="space-y-2.5">
+        <SectionHeading
+          title="观察清单"
+          hint="成长质量 × 估值 × 位置 × 状态"
+          lead="先证明公司还在成长，再看估值、价格位置与五态状态。"
+        />
+        <Callout tone="warn" title="成长低位清单尚未生成">
+          还没有 <span className="font-mono">data/low_position/growth.json</span>。在仓库根目录运行
+          <span className="font-mono"> backend/.venv/Scripts/python.exe backend/scripts/low_position_growth.py </span>
+          （当前截面 + 预注册检验 + 跟踪，约 30 秒），然后刷新本页。缺失显示为「未生成」，不补零。
+          {growth.reason && <div className="mt-1 text-label text-muted">原因：{growth.reason}</div>}
+        </Callout>
+      </section>
+    )
+  }
+  const pr = growth.prereg
+  const entries = growth.tracking.entries
+  const active = entries.filter(e => e.status === 'tracking')
+  const watch = growth.watchlist
+  const universeN = growth.universe?.n ?? growth.funnel[0]?.n ?? 0
+  return (
+    <section id="growth-watch" className="scroll-mt-24 space-y-3">
+      {/* 四格读数：窄屏 2×2、宽屏 1×4（sm:grid-cols-4 在平板宽度会把「2026-12-17」截断） */}
+      <div className="grid grid-cols-2 gap-x-5 gap-y-3 lg:grid-cols-4">
+        {[
+          {
+            label: '观察清单',
+            value: `${watch.length} 只`,
+            sub: `严格（3年分位≤30%）${growth.strict_count} 只 · 跟踪中 ${active.length} 只`,
+          },
+          {
+            label: '成长闸门通过',
+            value: `${growth.screened_count} / ${universeN.toLocaleString()}`,
+            sub: '低位池 → 成长质量 → 估值 → 位置 → 状态',
+          },
+          {
+            label: '预注册检验',
+            value: pr ? (pr.passed ? '通过' : '未通过') : '未运行',
+            tone: pr ? (pr.passed ? 'accent' : 'danger') : 'warn',
+            sub: pr ? (pr.passed ? '可进入纸上跟踪 / 策略候选' : '仅观察，不接策略/监控') : '重跑流水线脚本',
+          },
+          {
+            label: '清单数据日',
+            value: growth.as_of ?? '—',
+            tone: growth.stale ? 'warn' : 'neutral',
+            sub: growth.stale ? '落后于五态日 · 重跑流水线' : `生成 ${growth.generated_at ?? '—'}`,
+          },
+        ].map(it => (
+          <Stat
+            key={it.label}
+            label={it.label}
+            value={it.value}
+            sub={it.sub}
+            tone={it.tone === 'accent' ? 'accent' : it.tone === 'warn' ? 'warn' : it.tone === 'danger' ? 'danger' : 'neutral'}
+          />
+        ))}
+      </div>
+
+      {growth.stale && (
+        <Callout tone="warn" title="成长清单落后于五态日">
+          清单数据日 {growth.as_of ?? '—'} ≠ 页面五态日。重跑
+          <span className="font-mono"> backend/scripts/low_position_growth.py </span>后再看；不要跨日混用。
+        </Callout>
+      )}
+
+      <SectionHeading
+        title="今天的清单"
+        hint={`${growth.watch_rule || 'composite 前 3（行业去重）'} · 口径 ${growth.config_hash}`}
+        lead="闸门内按成长 35% / 质量 30% / 估值 20% / 位置 15% 排序；前三名且行业互不重复进入清单。每只带失效线与跟踪状态——它不是买入判定。"
+        right={<span className="font-mono tabular-nums">{watch.length} 只 · 严格 {growth.strict_count} 只</span>}
+      />
+
+      {watch.length === 0 ? (
+        <Callout tone="warn" title="当前截面没有通过闸门的标的">
+          不补零、不降阈值：等下一份财报或换一条规则（重走预注册）。
+        </Callout>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          {watch.map(w => (
+            <WatchCard key={w.symbol} w={w} entry={latestEntry(entries, w.symbol)} onOpenStock={onOpenStock} />
+          ))}
+        </div>
+      )}
+
+      <div className="rounded-card border border-border bg-surface/70 px-3 py-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-label font-medium tracking-[0.08em] text-muted">从低位池到观察清单</span>
+          <span className="font-mono text-label tabular-nums text-muted">as_of {growth.as_of ?? '—'}</span>
+        </div>
+        <div className="mt-1.5">
+          <FunnelStrip growth={growth} />
+        </div>
+      </div>
+
+      <Callout tone="warn" title="读法与边界">
+        {growth.caveat} 样本每 5 个交易日抽样、相互重叠；退市股与历史 ST 不完整 ⇒ 正向结果会被高估。
+        观察记录在 <span className="font-mono">data/low_position/growth_track.json</span>，命中失效线即移出。
+      </Callout>
+    </section>
+  )
+}
+
+function GrowthMethod({ growth }: { growth: LowPositionGrowth }) {
+  const t = growth.template
+  return (
+    <section className="space-y-2.5">
+      <SectionHeading
+        title="怎么筛的"
+        hint={`${growth.version} · ${growth.config_hash}`}
+        lead="四道闸门 + 状态，固定口径、预注册后不调参。其它都是参考。"
+        right={<span className="font-mono tabular-nums">成长 {Math.round((growth.weights.growth ?? 0.35) * 100)}% · 质量 {Math.round((growth.weights.quality ?? 0.3) * 100)}% · 估值 {Math.round((growth.weights.value ?? 0.2) * 100)}% · 位置 {Math.round((growth.weights.position ?? 0.15) * 100)}%</span>}
+      />
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+        {growth.gates.map(g => (
+          <div key={g.key} className="min-w-0">
+            <div className="text-label font-medium tracking-[0.08em] text-muted">{g.label}</div>
+            <p className="mt-1 text-meta leading-[1.6] text-secondary">{g.rule}</p>
+          </div>
+        ))}
+      </div>
+      {t && (
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-meta">
+          <span className="font-medium text-foreground">模板对照 · {t.name}</span>
+          <span className="text-muted">TTM 营收 <Pct value={t.rev_yoy} /></span>
+          <span className="text-muted">TTM 净利 <Pct value={t.ni_yoy} /></span>
+          <span className="text-muted">PE <span className="font-mono tabular-nums text-secondary">{fixed(t.pe_ttm, 1)}</span></span>
+          <span className="text-muted">PB <span className="font-mono tabular-nums text-secondary">{fixed(t.pb, 2)}</span></span>
+          <span className="text-muted">3年分位 <span className="font-mono tabular-nums text-secondary">{asPct(t.pct3y, 0)}</span></span>
+          <Badge tone={t.passes_gates ? 'accent' : 'warn'} variant="dot">
+            {t.passes_gates ? '当前通过闸门' : '当前不在清单'}
+          </Badge>
+          <span className="text-muted">
+            状态 {stateBadge(t.state, STATE_CN[t.state ?? ''] ?? t.state ?? undefined)}
+            {t.gap_pp != null && <> · gap <span className="font-mono tabular-nums">{t.gap_pp.toFixed(2)}pp</span></>}
+            {' '}—— 你要买的是 2020–2023 年的它，不是现在的它。
+          </span>
+        </div>
+      )}
+      <Footnote>
+        口径：TTM 财务按法定披露截止日 known_date 合成；pct3y = 近 750 交易日复权收盘分位（0=窗口最低）；
+        「严格」= pct3y≤30%；「位置」里的回撤 = 距 250 日最高复权收盘。观察清单是规则排序结果，
+        不构成买入判定；预注册检验未通过前只用于跟踪。
+      </Footnote>
+    </section>
+  )
+}
+
+function PreregTable({ growth }: { growth: LowPositionGrowth }) {
+  const pr = growth.prereg
+  if (!pr) {
+    return (
+      <Callout tone="warn" title="预注册检验尚未运行">
+        还没有 <span className="font-mono">prereg</span> 结果。在仓库根目录运行
+        <span className="font-mono"> backend/.venv/Scripts/python.exe backend/scripts/low_position_growth.py </span>
+        生成后刷新本页。缺失显示为「未验证」，不补零。
+      </Callout>
+    )
+  }
+  return (
+    <div className="space-y-3">
+      <Callout
+        tone={pr.passed ? 'accent' : 'danger'}
+        title={pr.passed ? '预注册检验：通过' : '预注册检验：未通过'}
+      >
+        <div className="font-medium">{pr.conclusion}</div>
+        <div className="mt-1 text-label text-secondary">判据：{pr.rule}</div>
+      </Callout>
+      <div className="overflow-x-auto">
+        <Table>
+          <thead>
+            <tr>
+              <TableHeaderCell>测试折</TableHeaderCell>
+              <TableHeaderCell align="right">信号（股票-日 / 日）</TableHeaderCell>
+              <TableHeaderCell align="right">60 日收益中位</TableHeaderCell>
+              <TableHeaderCell align="right">0.20% 成本净超额中位</TableHeaderCell>
+              <TableHeaderCell align="right">净超额胜率</TableHeaderCell>
+              <TableHeaderCell align="right">0.30% 成本净超额</TableHeaderCell>
+              <TableHeaderCell>结果</TableHeaderCell>
+            </tr>
+          </thead>
+          <tbody>
+            {pr.folds.map(f => (
+              <TableRow key={f.name}>
+                <TableCell><span className="font-mono tabular-nums">{f.name}</span> 折</TableCell>
+                <TableCell align="right" numeric>
+                  {f.n.toLocaleString()} / {f.n_dates}
+                </TableCell>
+                <TableCell align="right" numeric><Pct value={f.ret_median} /></TableCell>
+                <TableCell align="right" numeric><Pct value={f.net_excess_median} /></TableCell>
+                <TableCell align="right" numeric>{fmtPctPoint((f.net_excess_win ?? 0) * 100, 1)}</TableCell>
+                <TableCell align="right" numeric><Pct value={f.net_excess_median_03} /></TableCell>
+                <TableCell>
+                  <span className={f.passed ? 'text-accent' : 'text-danger'}>{f.passed ? '通过' : '未通过'}</span>
+                  {f.reasons.length > 0 && <div className="text-label text-muted">{f.reasons.join('；')}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+      <Footnote>
+        窗口 <span className="font-mono tabular-nums">{pr.window.start ?? '—'} → {pr.window.end ?? '—'}</span>，
+        每 {pr.window.sample_every} 个交易日抽样；{pr.window.entry} → {pr.window.exit}；基准 = {pr.window.benchmark}；
+        成本 {(pr.window.costs ?? []).map(c => `${(c * 100).toFixed(2)}%`).join(' / ')}。
+        预注册文档：<span className="font-mono">{pr.prereg_doc}</span>（先写规则、后跑结果，不回头调参）。
+        两折之外的全窗口：n={pr.overall.n}、净超额中位 <Pct value={pr.overall.net_excess_median} />、
+        胜率 {fmtPctPoint((pr.overall.net_excess_win ?? 0) * 100, 1)}。样本重叠，不是独立显著性结论。
+        跟踪：每天写入 growth_track.json；满 {growth.tracking.review_horizon} 个交易日到期复核；
+        命中失效线（跌破前低 / 退回下行 / 成长失速 / 现金流恶化 / 估值透支）即移出。
+      </Footnote>
+    </div>
+  )
+}
+
 export function LowPosition() {
   const [preview, setPreview] = useState<string | null>(null)
   const [stage, setStage] = useState('dt_ready')
@@ -1192,9 +1589,10 @@ export function LowPosition() {
   return (
     <PageFrame
       width="full"
+      wrapSubtitle
       title="低位潜伏"
-      eyebrow="低位潜伏 · 个股五态机 · 距状态切换还有多远"
-      subtitle="用个股自己的五态机找低位、接近状态切换的观察池；指数五态、全市场宽度与历史回放只作背景与校准。"
+      eyebrow="成长 × 低位 · 成长质量 × 估值 × 位置 × 状态"
+      subtitle="怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？先过成长质量，再看估值、位置与状态，最后用失效线跟踪。"
       meta={(
         <>
           <span className="font-mono tabular-nums">五态日 {data?.as_of ?? '—'}</span>
@@ -1202,6 +1600,12 @@ export function LowPosition() {
           <span className="font-mono tabular-nums">指标日 {data?.metrics_as_of ?? '—'}</span>
           <span aria-hidden className="text-border">·</span>
           <span>五态 θ=25% · band=10%</span>
+          {data?.growth?.available && (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="font-mono tabular-nums">清单口径 {data.growth.config_hash}</span>
+            </>
+          )}
         </>
       )}
       actions={(
@@ -1234,66 +1638,60 @@ export function LowPosition() {
             </Callout>
           )}
 
-          <StatStrip
-            cols={4}
-            divider
-            items={[
-              {
-                label: '市场底确认（事件）',
-                value: data.market.stock_state?.event?.verdict ?? '—',
-                tone: data.market.stock_state?.event?.verdict === '成立'
-                  ? 'accent'
-                  : data.market.stock_state?.event?.verdict === '失败' ? 'danger' : 'warn',
-                sub: data.market.stock_state?.event
-                  ? `波首 ${data.market.stock_state.event.first_date} · 峰值 ${data.market.stock_state.event.peak} 只`
-                  : '没有事件记录',
-              },
-              {
-                label: '个股底部形成占比',
-                value: fmtPctPoint((data.market.stock_state?.shares?.bottom_forming ?? 0) * 100, 1),
-                sub: data.market.stock_state
-                  ? `${data.market.stock_state.n.toLocaleString()} 只各自跑五态 · 下行 ${fmtPctPoint((data.market.stock_state.shares?.downtrend ?? 0) * 100, 1)}`
-                  : '个股五态快照缺失',
-              },
-              {
-                label: '潜伏候选（三阶段）',
-                value: data.summary.n_candidates.toLocaleString(),
-                sub: `左侧 ${data.summary.stage_counts.dt_ready ?? 0} · 早段 ${data.summary.stage_counts.bf_early ?? 0} · 前夜 ${data.summary.stage_counts.bf_ready ?? 0}`,
-              },
-              {
-                label: 'H2 早批翻回率',
-                value: data.market.stock_state?.event_h2
-                  ? fmtPctPoint(data.market.stock_state.event_h2.revert_rate * 100, 1)
-                  : '—',
-                tone: data.market.stock_state?.event_h2?.complete === false
-                  ? 'warn'
-                  : data.market.stock_state?.event_h2?.kind === 'low_revert'
-                    ? 'accent'
-                    : data.market.stock_state?.event_h2?.kind === 'high_revert' ? 'danger' : 'warn',
-                sub: data.market.stock_state?.event_h2
-                  ? `早批 ${data.market.stock_state.event_h2.early_n} 只 · 20 个自然日窗${data.market.stock_state.event_h2.complete === false ? `（窗口未满，至 ${data.market.stock_state.event_h2.window_end ?? '—'}）` : ''}`
-                  : '无 H2 记录',
-              },
-            ]}
-          />
+          <GrowthHero growth={data.growth} onOpenStock={setPreview} />
+          <GrowthMethod growth={data.growth} />
 
-          <CandidatePool
-            data={data}
-            stage={stage}
-            setStage={setStage}
-            industry={industry}
-            setIndustry={setIndustry}
-            onOpenStock={setPreview}
-          />
+          <SectionHeading
+            title="预注册检验与跟踪"
+            hint={data.growth.prereg
+              ? (data.growth.prereg.passed ? '通过' : '未通过 · 不接策略/监控')
+              : '尚未运行'}
+            lead="规则先写定，再在 2025、2026 两折做可执行回放（t+1 开盘买 → t+1+60 开盘卖，0.20%/0.30% 成本，同日等权基准）。未通过就只跟踪，不接策略。"
+            right={<span className="font-mono tabular-nums">可执行 · 含成本</span>}
+          >
+            <div className="mt-3">
+              <PreregTable growth={data.growth} />
+            </div>
+          </SectionHeading>
 
-          <IndustryPanel data={data} active={industry} onPick={pickIndustry} />
+          <SectionHeading
+            collapsible
+            title="参考 · 全量潜伏候选池"
+            hint={`三阶段 ${data.summary.n_candidates.toLocaleString()} 只 · 默认阶段 ${data.summary.stage_counts.dt_ready ?? 0} 只`}
+            lead="原先的页面主体：三段候选的全部行与筛选（左侧临界 / 底部早段 / 确认前夜）、行业分布。现在只是参考——观察清单从上面的闸门来，不从这里挑。"
+            right={<span className="font-mono tabular-nums">非核心 · 参考</span>}
+          >
+            <div className="mt-3 space-y-8">
+              <CandidatePool
+                data={data}
+                stage={stage}
+                setStage={setStage}
+                industry={industry}
+                setIndustry={setIndustry}
+                onOpenStock={setPreview}
+              />
+              <IndustryPanel data={data} active={industry} onPick={pickIndustry} />
+            </div>
+          </SectionHeading>
 
-          <MarketClock data={data} />
+          <SectionHeading
+            collapsible
+            title="参考 · 市场五态时钟"
+            hint={data.market.stock_state
+              ? `个股底部形成 ${fmtPctPoint((data.market.stock_state.shares?.bottom_forming ?? 0) * 100, 1)} · 底部事件 ${data.market.stock_state.event?.verdict ?? '—'} · H2 ${data.market.stock_state.event_h2 ? fmtPctPoint(data.market.stock_state.event_h2.revert_rate * 100, 1) : '—'}`
+              : '个股五态快照缺失'}
+            lead={MARKET_CLOCK_LEAD}
+            right={<span className="font-mono tabular-nums">数据日 {data.market.stock_state?.as_of ?? data.as_of ?? '—'}</span>}
+          >
+            <div className="mt-3">
+              <MarketClock data={data} />
+            </div>
+          </SectionHeading>
 
           <SectionHeading
             collapsible
             defaultOpen={!data.baseline}
-            title="历史基线 · 五态分段回放"
+            title="参考 · 历史基线（五态分段回放）"
             hint={baselineHint(data.baseline, stage)}
             lead={data.baseline
               ? `不是页面自评：用 ${data.baseline.window.start} 以来 ${data.baseline.window.symbols_done} 只股票的逐日五态重放，抽样统计每个分段之后 5/20/60 个交易日的中位收益、胜率与样本，并给出回撤分桶与分年度稳定性。`
@@ -1312,11 +1710,11 @@ export function LowPosition() {
           <SectionHeading
             collapsible
             defaultOpen={!data.conditional}
-            title="条件基线与预注册检验"
+            title="参考 · 条件基线与旧预注册检验"
             hint={data.conditional
-              ? (data.conditional.decision.passed ? '预注册检验：通过' : '预注册检验：未通过 · 不接策略/监控')
+              ? (data.conditional.decision.passed ? '旧预注册检验：通过' : '旧预注册检验：未通过 · 不接策略/监控')
               : '尚未回放'}
-            lead="同段 × 指数五态 / H2 翻档 / 早批-落后批的条件基线，以及预注册组合的 walk-forward 与成本检验。"
+            lead="旧口径：同段 × 指数五态 / H2 翻档 / 早批-落后批的条件基线，以及预注册组合的 walk-forward 与成本检验。与上面的成长清单无关，只作参考。"
             right={<span className="font-mono tabular-nums">可执行 · 含成本</span>}
           >
             <div className="mt-3">

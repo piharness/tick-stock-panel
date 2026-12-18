@@ -22,9 +22,50 @@
 - core_V × bf_ready 长历史独立预注册检验：`backend/scripts/low_position_long_history.py` →
   `data/low_position/core_v_long.json`；预注册见
   `docs/low-position-corev-bfready-prereg-20261217.md`
-- 测试：`backend/tests/test_low_position.py`、`frontend/src/custom/low-position/Page.test.tsx`
+- **成长质量 × 估值 × 位置 × 状态 观察流水线（页面首屏，2026-12-18）**：
+  口径 `backend/app/services/low_position_growth.py`；脚本 `backend/scripts/low_position_growth.py` →
+  `data/low_position/growth.json` + `data/low_position/growth_track.json`；预注册见
+  `docs/low-position-growth-prereg-20261218.md`
+- 测试：`backend/tests/test_low_position.py`、`backend/tests/test_low_position_growth.py`、
+  `frontend/src/custom/low-position/Page.test.tsx`
 - 五态机口径来源：`analysis/build_stock_state_history.py`（个股）、`app/services/market_lifecycle.py`（指数）、
   `app/services/stock_state.py`（分段 `_seg_key` / `SEGMENTS`）
+
+## 核心：成长质量 × 估值 × 位置 × 状态（2026-12-18 重构，页面首屏）
+
+一句话问题：**怎样在低位池里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？**
+
+页面顺序 = 提问顺序：
+1. **观察清单**（首屏）：4 格读数（观察清单 / 成长闸门通过 / 预注册检验 / 清单数据日）→
+   3 张观察卡（闸门内 composite 前 3、行业去重）。每卡：四轴（成长/质量/估值/位置）+ 五态状态与
+   `gap_pp` / 再涨多少到确认线 / 前低参考 + 失效线 + 跟踪状态（跟踪中/已失效/到期复核）。
+2. **漏斗与「怎么筛的」**：低位池 2,678 → 可交易 798 → 盈利+现金流 500 → … → 26（闸门内）→ 观察 3；
+   四道闸门 + 状态口径；比亚迪模板对照（当前截面：TTM 营收 -4.4%、净利 -17.5%、下行 gap 5.77pp、不在清单
+   ——「要买的是 2020–2023 年的它，不是现在的它」）。
+3. **预注册检验与跟踪**：两折（2025/2026）可执行回放判据与结果；未通过 → 仅观察、不接策略/监控；
+   跟踪每天写入 `growth_track.json`，命中失效线即移出。
+4. **参考（默认折叠）**：全量潜伏候选池与行业分布（原页面主体）、市场五态时钟、历史基线、
+   旧条件基线与旧预注册检验、口径。参考区保留原交互与「缺失不补零」的降级文案。
+
+口径要点（`docs/low-position-growth-prereg-20261218.md`）：
+- 闸门（固定）：TTM 营收/净利同比 ≥15%、最新单季同比 ≥0、两年营收 CAGR ≥10%、最近两个年报营收均正增长、
+  TTM 净利/经营现金流>0、权益>0、年报盈利、ROE≥10%、OCF/NI≥0.7、负债率≤65%、毛利率同比降幅≤3pp、PE 0~50；
+  池条件：低位三段之一、非 ST、非涨停、回撤≥10%、成交额≥1亿。
+- 排序：`composite = 0.35×成长 + 0.30×质量 + 0.20×估值 + 0.15×位置`（闸门内组内百分位，缺失按 0）；
+  `strict = pct3y≤30%` 只作标注；观察清单 = 前 3 且行业（同花顺一级）互不重复。
+- 失效线：跌破建仓前低 `low_ref` / 状态退回 downtrend / TTM 营收<15% 或净利<0 / OCF/NI<0.7 或负债率>65% /
+  PE>35；满 60 交易日 → 到期复核（非失效）。失效记录不恢复。
+- 预注册检验（2023-10-09→2026-12-17，每 5 交易日，t+1 开盘买 → t+1+60 开盘卖，0.20%/0.30% 成本，
+  基准=同日同法全样本等权 open→open）：两折均需 n≥60、信号日≥20、净超额中位>0（两档成本）、
+  净超额胜率>50%。**结果：未通过**（2025 折 n=139、净超额中位 -7.95%、胜率 36.0%；2026 折 n=102、
+  中位 -2.11%、胜率 46.1%；全窗口 n=366、中位 -5.08%）。
+- 当前截面（2026-12-17）：闸门内 26 只、strict 2 只；观察清单 = 兆易创新（603986.SH，半导体）、
+  北方铜业（000737.SZ，工业金属）、海通发展（603162.SH，港口航运）。
+- **口径更正（2026-12-18）**：`analysis/low_position_growth_screen.py` 初版把面板的 `period_end`
+  （来自股本表的期末日）当财务报表期末日去 join TTM，导致一部分标的 `rev_yoy/ni_yoy/gm_delta`
+  缺失、闸门只剩 11 只；流水线按 `known_date`（法定披露截止日）join_asof，`rev_yoy` 与
+  `low_position_value.snapshot_panel` 一致（如沃尔核材 TTM 营收同比 19.8% 而非 26.1%），闸门内为 26 只。
+  以脚本产物 `growth.json` 为准。
 
 ## 它回答什么
 
@@ -368,9 +409,12 @@
 
 ## 候选池交互（2026-12-18 页面优化后）
 
-页面顺序按提问顺序：**潜伏候选池 → 行业分布 → 市场五态时钟 → 历史基线 → 条件基线与预注册检验 → 口径**；
-后三块参考区默认折叠（`SectionHeading collapsible` 的原生 `<details>`，摘要行常显关键读数/结论，内容仍在
-DOM 里可搜；基线/条件产物缺失时自动展开显示「尚未回放」）。
+页面顺序（2026-12-18 注意力预算重构后）：**观察清单（成长质量 × 估值 × 位置 × 状态）→ 漏斗与判据 →
+预注册检验与跟踪 → 参考**；参考区全部默认折叠（`SectionHeading collapsible` 的原生 `<details>`，摘要行常显
+关键读数/结论，内容仍在 DOM 里可搜；基线/条件产物缺失时自动展开显示「尚未回放」）。
+参考区依次是：全量潜伏候选池与行业分布、市场五态时钟、历史基线、旧条件基线与旧预注册检验、口径。
+
+以下候选池交互为参考区（全量潜伏候选池）的现行行为，保持不变：
 
 - 默认阶段 `左侧临界`；`Segmented` 可切 `底部早段` / `确认前夜`（各自带总数）。
 - 默认：**排除今日涨停**、**回撤 ≥10%**；可切换回撤 25%/40%/全部、成交额下限（5000 万/1 亿/3 亿）、行业、

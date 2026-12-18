@@ -5751,6 +5751,187 @@ export interface LowPositionConditional {
   caveat: string
 }
 
+// ── 成长质量 × 估值 × 位置 × 状态 观察流水线（2026-12-18，页面首屏） ──
+
+export interface LowPositionGrowthFunnelStep {
+  key: string
+  label: string
+  n: number
+  note: string
+}
+
+export interface LowPositionGrowthGate {
+  key: string
+  label: string
+  rule: string
+}
+
+export interface LowPositionGrowthScreened {
+  rank: number
+  symbol: string
+  name: string
+  industry: string
+  stage: string
+  state: string
+  gap_pp: number | null
+  /** 再涨多少（小数）触发本段确认线；由 gap 反推，非预测 */
+  confirm_rise: number | null
+  /** 建仓时估算的前低参考价（跌破即失效） */
+  low_ref: number | null
+  since: string | null
+  age_days: number | null
+  price: number | null
+  mcap: number | null
+  amount: number | null
+  rev_yoy: number | null
+  ni_yoy: number | null
+  rev_cagr_2y: number | null
+  q_rev_yoy: number | null
+  q_ni_yoy: number | null
+  roe: number | null
+  ocf_ni: number | null
+  debt: number | null
+  gm_delta: number | null
+  rd_ratio: number | null
+  pe_ttm: number | null
+  peg: number | null
+  pb: number | null
+  fcf_yield: number | null
+  pct3y: number | null
+  dd250: number | null
+  quality_score: number | null
+  value_score: number | null
+  core: boolean
+  good_company: boolean
+  good_price: boolean
+  composite: number
+  growth_score: number
+  quality_sub: number
+  value_sub: number
+  position_sub: number
+  /** pct3y ≤30%：同时处在近 3 年价格低位 */
+  strict: boolean
+}
+
+export interface LowPositionGrowthCheck {
+  key: string
+  label: string
+  ok: boolean | null
+  detail: string
+}
+
+export interface LowPositionGrowthTrackEntry {
+  id: string
+  symbol: string
+  name: string
+  industry: string
+  added_as_of: string
+  added_rank: number | null
+  added_composite: number | null
+  entry_state: string
+  entry_stage: string
+  entry_price: number | null
+  entry_low: number | null
+  entry_gap_pp: number | null
+  status: 'tracking' | 'invalid' | 'matured'
+  status_reason: string | null
+  holding_days: number
+  return_since: number | null
+  last_eval_as_of: string
+  checks: LowPositionGrowthCheck[]
+}
+
+export interface LowPositionGrowthPreregStat {
+  n: number
+  n_dates: number
+  ret_median?: number
+  ret_mean?: number
+  ret_win?: number
+  net_excess_median?: number
+  net_excess_mean?: number
+  net_excess_win?: number
+  net_excess_median_03?: number
+  net_excess_win_03?: number
+}
+
+export interface LowPositionGrowthPreregFold extends LowPositionGrowthPreregStat {
+  name: string
+  passed: boolean
+  reasons: string[]
+}
+
+export interface LowPositionGrowthPrereg {
+  passed: boolean
+  conclusion: string
+  rule: string
+  window: {
+    start: string | null
+    end: string | null
+    sample_every: number
+    horizon: number
+    entry: string
+    exit: string
+    costs: number[]
+    benchmark: string
+    symbols_replayed: number
+    n_evals: number
+    elapsed_s: number
+  }
+  overall: LowPositionGrowthPreregStat
+  by_year: Record<string, LowPositionGrowthPreregStat>
+  folds: LowPositionGrowthPreregFold[]
+  signal_count: number
+  signal_dates: number
+  prereg_doc: string
+}
+
+export interface LowPositionGrowthTemplate {
+  symbol: string
+  name: string
+  state: string | null
+  stage: string | null
+  gap_pp: number | null
+  rev_yoy: number | null
+  ni_yoy: number | null
+  pe_ttm: number | null
+  pb: number | null
+  roe: number | null
+  pct3y: number | null
+  dd250: number | null
+  in_low_pool: boolean
+  passes_gates: boolean
+}
+
+export interface LowPositionGrowth {
+  available: boolean
+  reason: string | null
+  /** 产物数据日落后于页面五态日 */
+  stale: boolean
+  as_of: string | null
+  generated_at: string | null
+  version: string
+  config_hash: string
+  prereg_doc: string
+  universe: { label: string; n: number } | null
+  funnel: LowPositionGrowthFunnelStep[]
+  screened_count: number
+  strict_count: number
+  screened: LowPositionGrowthScreened[]
+  watchlist: LowPositionGrowthScreened[]
+  template: LowPositionGrowthTemplate | null
+  gates: LowPositionGrowthGate[]
+  weights: Record<string, number>
+  limits: Record<string, number>
+  watch_rule: string
+  prereg: LowPositionGrowthPrereg | null
+  tracking: {
+    entries: LowPositionGrowthTrackEntry[]
+    review_horizon: number
+    config_hash?: string
+  }
+  caveat: string
+}
+
 export interface LowPositionData {
   state: 'ok' | 'no_data'
   reason: string | null
@@ -5778,6 +5959,8 @@ export interface LowPositionData {
   industries: LowPositionIndustry[]
   baseline: LowPositionBaseline | null
   conditional: LowPositionConditional | null
+  /** 成长质量 × 估值 × 位置 × 状态 观察流水线（首屏）；缺产物时 available=false */
+  growth: LowPositionGrowth
   /** 质量/估值体检的当前截面汇总；缺数据时 available=false */
   value_screen: LowPositionValueScreen
   caveats: string[]

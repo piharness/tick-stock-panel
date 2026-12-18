@@ -30,7 +30,7 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.services import low_position_value as lpv  # noqa: E402
+from app.services import low_position_value as lpv
 
 DATA = ROOT / "data"
 OUT = ROOT / "analysis" / "_low_position_growth_screen_result.json"
@@ -97,8 +97,18 @@ def _ttm_statements() -> pl.DataFrame:
         pl.col("ttm_ni").alias("prev_ttm_ni"),
     ]).with_columns((pl.col("year") + 1).alias("year"))
     d = d.join(prior, on=["symbol", "year", "month"], how="left")
-    return d.select([
-        "symbol", "period_end", "ttm_rev", "ttm_opcost", "ttm_ni", "ttm_rd",
+    # 法定披露截止日（与 low_position_value 同口径）：主表按 known_date 对齐，
+    # 不能用 period_end —— 面板里的 period_end 来自股本表，和财报期末不是一回事。
+    d = d.with_columns(
+        pl.when(pl.col("month") == 3).then(pl.date(pl.col("year"), 4, 30))
+        .when(pl.col("month") == 6).then(pl.date(pl.col("year"), 8, 31))
+        .when(pl.col("month") == 9).then(pl.date(pl.col("year"), 10, 31))
+        .otherwise(pl.date(pl.col("year") + 1, 4, 30)).alias("known_date")
+    )
+    return d.sort(["symbol", "known_date", "period_end"]).unique(
+        subset=["symbol", "known_date"], keep="last"
+    ).select([
+        "symbol", "period_end", "known_date", "ttm_rev", "ttm_opcost", "ttm_ni", "ttm_rd",
         "prev_ttm_rev", "prev_ttm_opcost", "prev_ttm_ni",
     ])
 
@@ -229,12 +239,11 @@ def _round(v):
 
 def main() -> None:
     panel, as_of = lpv.snapshot_panel(DATA, with_dd250=True)
-    pool = panel.filter(pl.col("stage").is_in(list(lpv.STAGES)) & (~pl.col("is_st")))
     ttm = _ttm_statements()
     ann = _annual_growth()
 
     df = (
-        panel.join(ttm, on=["symbol", "period_end"], how="left")
+        panel.join(ttm, on=["symbol", "known_date"], how="left")
         .join(ann, on="symbol", how="left")
         .with_columns([
             pl.when(pl.col("prev_ttm_rev") > 0)

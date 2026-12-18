@@ -302,6 +302,10 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     # 质量/估值体检没有财务数据时：整体不可用，候选 value 为空；不影响候选/排序
     assert p["value_screen"]["available"] is False
     assert all(c["value"] is None for c in p["candidates"])
+    # 成长清单产物缺失时：available=false（不补零），参考字段仍在
+    assert p["growth"]["available"] is False
+    assert "growth.json" in (p["growth"]["reason"] or "")
+    assert p["growth"]["watchlist"] == []
 
     # 市场块
     assert p["market"]["indexes"][0]["state"] == "bottom_forming"

@@ -21,6 +21,9 @@ import {
   type LowPositionCandidate,
   type LowPositionConditional,
   type LowPositionData,
+  type LowPositionGrowth,
+  type LowPositionGrowthScreened,
+  type LowPositionGrowthTrackEntry,
   type LowPositionStat,
 } from '@/lib/api'
 
@@ -89,6 +92,85 @@ const baseline: LowPositionBaseline = {
     },
   },
   caveat: '每 5 个交易日抽样一天；这是描述性基线，不是独立样本检验。',
+}
+
+function screened(
+  p: Partial<LowPositionGrowthScreened> & Pick<LowPositionGrowthScreened, 'symbol' | 'name'>,
+): LowPositionGrowthScreened {
+  return {
+    rank: 1, industry: '半导体', stage: 'bf_early', state: 'bottom_forming',
+    gap_pp: 10.14, confirm_rise: 0.088, low_ref: 8.9, since: '2026-11-27', age_days: 14,
+    price: 10, mcap: 8e9, amount: 2e8,
+    rev_yoy: 0.261, ni_yoy: 0.216, rev_cagr_2y: 0.215, q_rev_yoy: 0.305, q_ni_yoy: 0.178,
+    roe: 0.121, ocf_ni: 1.07, debt: 0.388, gm_delta: -0.022, rd_ratio: 0.051,
+    pe_ttm: 16.1, peg: 0.74, pb: 1.95, fcf_yield: 0.004, pct3y: 0.25, dd250: -0.58,
+    quality_score: 0.69, value_score: 0.78, core: true, good_company: true, good_price: true,
+    composite: 0.737, growth_score: 0.7, quality_sub: 0.6, value_sub: 0.5, position_sub: 0.9,
+    strict: false,
+    ...p,
+  }
+}
+
+const growthEntry: LowPositionGrowthTrackEntry = {
+  id: '2026-12-16:000010.SZ', symbol: '000010.SZ', name: '优质一号', industry: '半导体',
+  added_as_of: '2026-12-16', added_rank: 1, added_composite: 0.737,
+  entry_state: 'bottom_forming', entry_stage: 'bf_early', entry_price: 10, entry_low: 8.9,
+  entry_gap_pp: 10.14, status: 'tracking', status_reason: null, holding_days: 0,
+  return_since: 0, last_eval_as_of: '2026-12-16', checks: [],
+}
+
+const growth: LowPositionGrowth = {
+  available: true, reason: null, stale: false, as_of: '2026-12-16', generated_at: '2026-12-18',
+  version: 'growth-low-v1-20261218', config_hash: 'abc123def456',
+  prereg_doc: 'docs/low-position-growth-prereg-20261218.md',
+  universe: { label: '低位池（三段、非 ST）', n: 5 },
+  funnel: [
+    { key: 'pool', label: '低位池', n: 5, note: '三段、非 ST' },
+    { key: 'tradeable', label: '可交易', n: 3, note: '非涨停 · 回撤≥10% · 成交额≥1亿' },
+    { key: 'value', label: '估值上限', n: 2, note: 'PE_TTM 0~50' },
+  ],
+  screened_count: 2, strict_count: 1,
+  screened: [
+    screened({ symbol: '000010.SZ', name: '优质一号', rank: 1, composite: 0.737, strict: true }),
+    screened({ symbol: '000011.SZ', name: '周期二号', rank: 2, industry: '工业金属', composite: 0.714, pct3y: 0.44, strict: false }),
+  ],
+  watchlist: [
+    screened({ symbol: '000010.SZ', name: '优质一号', rank: 1, composite: 0.737, strict: true }),
+    screened({ symbol: '000011.SZ', name: '周期二号', rank: 2, industry: '工业金属', composite: 0.714, pct3y: 0.44, strict: false }),
+  ],
+  template: {
+    symbol: '002594.SZ', name: '比亚迪', state: 'downtrend', stage: null, gap_pp: 5.77,
+    rev_yoy: -0.044, ni_yoy: -0.175, pe_ttm: 21.5, pb: 2.44, roe: 0.113,
+    pct3y: 0.18, dd250: -0.307, in_low_pool: false, passes_gates: false,
+  },
+  gates: [
+    { key: 'growth', label: '成长', rule: 'TTM 营收/净利同比 ≥15%' },
+    { key: 'quality', label: '质量', rule: 'ROE≥10% · OCF/NI≥0.7' },
+  ],
+  weights: { growth: 0.35, quality: 0.3, value: 0.2, position: 0.15 },
+  limits: {},
+  watch_rule: 'composite 前 3（行业去重）',
+  prereg: {
+    passed: false,
+    conclusion: '未通过：不接策略/监控；观察清单只用于跟踪与失效检验',
+    rule: '两折均须满足：n≥60、信号日≥20、0.20% 成本净超额中位>0、净胜率>50%、0.30% 成本净超额中位>0',
+    window: {
+      start: '2023-10-09', end: '2026-12-17', sample_every: 5, horizon: 60,
+      entry: 't+1 开盘买', exit: 't+1+60 交易日开盘卖', costs: [0.002, 0.003],
+      benchmark: '同日同法全样本等权（open→open）', symbols_replayed: 5315, n_evals: 144, elapsed_s: 24,
+    },
+    overall: { n: 366, n_dates: 131, net_excess_median: -0.0508, net_excess_win: 0.393 },
+    by_year: {},
+    folds: [
+      { name: '2025', n: 139, n_dates: 48, ret_median: 0.0056, net_excess_median: -0.0795,
+        net_excess_win: 0.36, net_excess_median_03: -0.0805, passed: false, reasons: ['0.20% 成本净超额中位≤0'] },
+      { name: '2026', n: 102, n_dates: 35, ret_median: -0.0889, net_excess_median: -0.0211,
+        net_excess_win: 0.461, net_excess_median_03: -0.0221, passed: false, reasons: ['0.20% 成本净超额中位≤0'] },
+    ],
+    signal_count: 366, signal_dates: 131, prereg_doc: 'docs/low-position-growth-prereg-20261218.md',
+  },
+  tracking: { entries: [growthEntry], review_horizon: 60 },
+  caveat: '观察清单 = 闸门内 composite 前 3（行业去重）；不是买入判定。',
 }
 
 const fixture: LowPositionData = {
@@ -162,6 +244,7 @@ const fixture: LowPositionData = {
   ],
   baseline,
   conditional: null,
+  growth,
   value_screen: {
     available: true, as_of: '2026-12-16', quality_cut: 0.64, value_cut: 0.63,
     counts: { n_candidates: 5, core: 1, good_company: 2, good_price: 1, qv: 1, good_company_not_price: 1 },
@@ -219,6 +302,11 @@ function button(el: HTMLElement, text: string) {
   return Array.from(el.querySelectorAll('button')).find(b => (b.textContent ?? '').includes(text))
 }
 
+/** 阶段分段按钮（文本以阶段名开头；观察卡按钮也含阶段名，但以股票名开头）。 */
+function stageBtn(el: HTMLElement, label: string) {
+  return Array.from(el.querySelectorAll('button')).find(b => (b.textContent ?? '').trim().startsWith(label))
+}
+
 async function choose(el: HTMLSelectElement | null, value: string) {
   if (!el) throw new Error('下拉框不存在')
   await act(async () => {
@@ -233,10 +321,32 @@ function byAria(el: HTMLElement, label: string): HTMLSelectElement {
   return el.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement
 }
 
-it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
+it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，参考区默认折叠', async () => {
   const el = await render()
   const text = el.textContent ?? ''
   expect(text).toContain('低位潜伏')
+  expect(text).toContain('成长闸门通过')
+  expect(text).toContain('观察清单')
+  // 观察卡：四轴读数 + 失效线 + 跟踪状态 + 严格标记
+  expect(text).toContain('优质一号')
+  expect(text).toContain('周期二号')
+  expect(text).toContain('营收 +26.1%')
+  expect(text).toContain('ROE 12.1%')
+  expect(text).toContain('PE 16.1')
+  expect(text).toContain('3年分位 25%')
+  expect(text).toContain('失效线：跌破')
+  expect(text).toContain('跟踪中')
+  expect(text).toContain('严格')
+  // 漏斗 + 比亚迪模板对照
+  expect(text).toContain('低位池')
+  expect(text).toContain('比亚迪')
+  expect(text).toContain('你要买的是 2020–2023 年的它')
+  // 预注册检验：未通过 → 仅观察
+  expect(text).toContain('预注册检验：未通过')
+  expect(text).toContain('仅观察，不接策略/监控')
+  expect(text).toContain('-7.95%')
+  expect(text).toContain('0.30% 成本净超额')
+  // 参考区仍渲染（可搜），默认折叠；条件基线缺失 → 展开显示「未验证」
   expect(text).toContain('市场五态时钟')
   expect(text).toContain('上证指数')
   expect(text).toContain('顶部形成')
@@ -248,7 +358,7 @@ it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   expect(text).toContain('H2 早批 20 个自然日翻回率')
   expect(text).toContain('3.8%')
   expect(text).toContain('窗口未满')
-  // 默认阶段 = 左侧临界
+  // 默认阶段 = 左侧临界（候选池在参考区里，仍在 DOM）
   expect(text).toContain('临界股份')
   expect(text).toContain('距转入底部形成')
   expect(text).toContain('2.00pp')
@@ -261,32 +371,56 @@ it('渲染五态时钟、默认阶段的候选与历史基线', async () => {
   expect(text).toContain('好公司')
   expect(text).toContain('好价格')
   expect(text).toContain('PE 12.5')
-  // 体检两列合并为一列，市值并入名称单元格
   expect(text).toContain('质量 / 估值体检')
   expect(text).toContain('估值分 0.70')
   expect(text).toContain('市值 80.00亿')
-  // 历史基线
-  expect(text).toContain('历史基线')
+  // 历史基线（参考区）
+  expect(text).toContain('参考 · 历史基线（五态分段回放）')
   expect(text).not.toContain('尚未回放基线')
   expect(text).toContain('每 5 个交易日抽样一天')
-  // 参考区默认折叠：基线有数据 → 折叠；条件基线缺失 → 展开显示「未验证」；口径 → 折叠
+  // 参考区默认折叠：候选池/市场时钟/历史基线/口径折叠；条件基线缺失 → 展开显示「未验证」
   const details = Array.from(el.querySelectorAll('details'))
-  expect(details.length).toBe(3)
+  expect(details.length).toBe(5)
   expect(details[0].open).toBe(false)
-  expect(details[1].open).toBe(true)
+  expect(details[1].open).toBe(false)
   expect(details[2].open).toBe(false)
-  // 折叠摘要行常显关键读数
+  expect(details[3].open).toBe(true)
+  expect(details[4].open).toBe(false)
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
-  expect(summaries[0]).toContain('20 日中位 +2.58%')
-  expect(summaries[0]).toContain('2026 年 -0.09% / 49.2%')
-  expect(summaries[1]).toContain('尚未回放')
-  // 读法提示
-  expect(text).toContain('不是买入清单')
+  expect(summaries[0]).toContain('三阶段 5 只')
+  expect(summaries[2]).toContain('20 日中位 +2.58%')
+  expect(summaries[2]).toContain('2026 年 -0.09% / 49.2%')
+  expect(summaries[3]).toContain('尚未回放')
+  expect(text).toContain('不是买入判定')
+})
+
+it('成长清单缺失时给出生成命令，不补零', async () => {
+  vi.spyOn(api, 'lowPosition').mockResolvedValue({
+    ...fixture,
+    growth: { ...growth, available: false, reason: 'data/low_position/growth.json 缺失或不可读' },
+  })
+  const el = await render()
+  const text = el.textContent ?? ''
+  expect(text).toContain('成长低位清单尚未生成')
+  expect(text).toContain('low_position_growth.py')
+  expect(text).toContain('data/low_position/growth.json 缺失或不可读')
+  // 参考区仍可用
+  expect(text).toContain('临界股份')
+})
+
+it('成长清单落后于五态日时提示重跑，不跨日展示', async () => {
+  vi.spyOn(api, 'lowPosition').mockResolvedValue({
+    ...fixture,
+    growth: { ...growth, stale: true, as_of: '2026-12-15' },
+  })
+  const el = await render()
+  expect(el.textContent).toContain('成长清单落后于五态日')
+  expect(el.textContent).toContain('重跑')
 })
 
 it('切到早段后，默认排除今日涨停与回撤<10% 的票；取消勾选可看涨停票', async () => {
   const el = await render()
-  await click(button(el, '底部早段'))
+  await click(stageBtn(el, '底部早段'))
   let text = el.textContent ?? ''
   expect(text).toContain('早段己')
   expect(text).not.toContain('涨停甲') // 默认排除今日涨停
@@ -304,7 +438,7 @@ it('切到早段后，默认排除今日涨停与回撤<10% 的票；取消勾�
 
 it('行业表可点：点行业名把该行业写入候选池筛选', async () => {
   const el = await render()
-  await click(button(el, '底部早段'))
+  await click(stageBtn(el, '底部早段'))
   const bank = Array.from(el.querySelectorAll('button')).find(b => (b.textContent ?? '').trim() === '银行')
   expect(bank).toBeTruthy()
   await click(bank)
@@ -318,7 +452,7 @@ it('行业表可点：点行业名把该行业写入候选池筛选', async () =
 
 it('筛选可一键重置：回撤/涨停/行业恢复默认，阶段保持不变', async () => {
   const el = await render()
-  await click(button(el, '底部早段'))
+  await click(stageBtn(el, '底部早段'))
   // 回撤切到全部：浅回撤庚出现（涨停甲仍被排除）
   await choose(byAria(el, '按 250 日回撤筛选'), 'all')
   let text = el.textContent ?? ''
@@ -347,7 +481,7 @@ it('筛选可一键重置：回撤/涨停/行业恢复默认，阶段保持不�
 
 it('gap 为负时显示「已越过确认线」，不显示负的再涨幅度', async () => {
   const el = await render()
-  await click(button(el, '确认前夜'))
+  await click(stageBtn(el, '确认前夜'))
   const text = el.textContent ?? ''
   expect(text).toContain('越线壬')
   expect(text).toContain('已越过上行确认')
@@ -408,17 +542,17 @@ it('条件基线与预注册检验：未通过时不接策略/监控，H2 翻档
   vi.spyOn(api, 'lowPosition').mockResolvedValue({ ...fixture, conditional: cond })
   const el = await render()
   let text = el.textContent ?? ''
-  expect(text).toContain('条件基线与预注册检验')
+  expect(text).toContain('条件基线与旧预注册检验')
   expect(text).toContain('预注册检验：未通过')
   expect(text).toContain('不接策略/监控')
   expect(text).toContain('顶部形成')
-  // 参考区默认折叠；摘要行常显预注册结论；口径也折叠
+  // 参考区默认折叠；摘要行常显旧预注册结论；口径也折叠
   const details = Array.from(el.querySelectorAll('details'))
-  expect(details.length).toBe(3)
+  expect(details.length).toBe(5)
   expect(details.every(d => !d.open)).toBe(true)
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
-  expect(summaries.some(s => s.includes('预注册检验：未通过 · 不接策略/监控'))).toBe(true)
-  expect(summaries.some(s => s.includes('历史基线 · 五态分段回放'))).toBe(true)
+  expect(summaries.some(s => s.includes('旧预注册检验：未通过 · 不接策略/监控'))).toBe(true)
+  expect(summaries.some(s => s.includes('参考 · 历史基线'))).toBe(true)
   // 展开后条件维度仍可切换
   await click(button(el, 'H2 翻档'))
   text = el.textContent ?? ''
