@@ -405,7 +405,7 @@ def _stamp(data_dir: Path) -> str:
     except OSError:
         parts.append("-")
     # 成长低位清单与跟踪记录（scripts/low_position_growth.py 产出）
-    for name in ("growth.json", "growth_track.json", "normalized.json"):
+    for name in ("growth.json", "growth_track.json", "normalized.json", "normalized_track.json"):
         try:
             st = (data_dir / "low_position" / name).stat()
             parts.append(f"{st.st_mtime_ns}|{st.st_size}")

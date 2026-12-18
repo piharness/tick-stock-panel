@@ -1742,7 +1742,9 @@ function NormalizedCard({
           （同比 <span className="font-mono tabular-nums text-secondary">{signed(w.holder_yoy)}</span>）· 正常化 FCF 收益率{' '}
           <span className="font-mono tabular-nums text-secondary">{asPct(w.norm_fcf_yield)}</span>
         </div>
-        <div>10 年窗口（≥7 年）；只作观察，不预测。复核：下一年报/季报证伪正常化假设即移出。</div>
+        <div>
+          观察前低 <span className="font-mono tabular-nums text-secondary">{fixed(w.low_ref, 2)}</span>（跌破移出纸面跟踪）· 10 年窗口（≥7 年）；只作观察，不预测。
+        </div>
       </div>
     </Card>
   )
@@ -1760,14 +1762,14 @@ function NormalizedWatch({
     return (
       <section id="normalized-watch" className="scroll-mt-24 space-y-2.5">
         <SectionHeading
-          title="周期正常化清单（v2）"
-          hint="10 年正常化盈利 × 质量 × 长周期成长 × 筹码"
-          lead="用正常化盈利替代 TTM，避免周期顶的假便宜；剔除周期顶与散户化。"
+          title="周期正常化清单（v2.1）"
+          hint="10 年正常化盈利 × 质量 × 长周期成长 × 滞回"
+          lead="用正常化盈利替代 TTM，避免周期顶的假便宜；滞回减少每日换人。"
         />
         <Callout tone="warn" title="周期正常化清单尚未生成">
           还没有 <span className="font-mono">data/low_position/normalized.json</span>。在仓库根目录运行
           <span className="font-mono"> backend/.venv/Scripts/python.exe backend/scripts/low_position_normalized.py </span>
-          （当前截面 + 预注册检验，约 35 秒），然后刷新本页。缺失显示为「未生成」，不补零。
+          （当前截面 + 预注册检验 + 纸面跟踪，约 35 秒），然后刷新本页。缺失显示为「未生成」，不补零。
           {normalized.reason && <div className="mt-1 text-label text-muted">原因：{normalized.reason}</div>}
         </Callout>
       </section>
@@ -1775,12 +1777,14 @@ function NormalizedWatch({
   }
   const pr = normalized.prereg
   const watch = normalized.watchlist
+  const tr = normalized.tracking
+  const activeTr = tr.entries.filter(e => e.status === 'tracking').length
   return (
     <section id="normalized-watch" className="scroll-mt-24 space-y-3">
       <SectionHeading
-        title="周期正常化清单（v2）"
-        hint={`${normalized.watch_rule || '按 composite 降序取前 3 个行业互不重复的标的'} · 口径 ${normalized.config_hash}`}
-        lead="v1 的教训：TTM 低 PE 可能是周期顶的假便宜。v2 用最近 10 年正常化盈利算 PE，剔除周期顶（TTM 盈利 > 10 年均值 1.5 倍）与散户化（股东户数同比 > +30%）的标的；同样只是观察名单。"
+        title="周期正常化清单（v2.1）"
+        hint={`${normalized.watch_rule || '滞回：进前 3 行业去重，出闸门失败或排名>6'} · 口径 ${normalized.config_hash}`}
+        lead="v2 的教训：闸门过紧（样本不足）且每日换人。v2.1 放宽到正常化 PE≤25 / 周期位置≤1.75 / pct3y≤60%，股东户数只作排序与警告；榜单加滞回：进榜=前 3 行业去重，出榜=闸门失败或排名>6。仍只是观察名单。"
         right={<span className="font-mono tabular-nums">{normalized.screened_count} 过闸 / {watch.length} 只</span>}
       />
       {normalized.stale && (
@@ -1791,13 +1795,21 @@ function NormalizedWatch({
       )}
       <div className="grid grid-cols-2 gap-x-5 gap-y-3 lg:grid-cols-4">
         {[
-          { label: '正常化清单', value: `${watch.length} 只`, sub: `闸门内 ${normalized.screened_count} 只 · 行业去重` },
-          { label: '正常化窗口', value: `${normalized.window.years} 年`, sub: `至少 ${normalized.window.min_years} 个有效年报` },
+          {
+            label: '观察清单',
+            value: `${watch.length} 只`,
+            sub: `闸门内 ${normalized.screened_count} 只 · 滞回：进前 3 / 出 >${normalized.hysteresis.exit_rank}`,
+          },
           {
             label: '预注册检验',
             value: pr ? (pr.passed ? '通过' : '未通过') : '未运行',
             tone: pr ? (pr.passed ? 'accent' : 'danger') : 'warn',
-            sub: pr ? (pr.passed ? '可进入纸上跟踪' : '仅观察 · 不接策略/监控') : '重跑脚本',
+            sub: pr ? (pr.passed ? '可进入纸上跟踪/策略候选' : '仅观察 · 不接策略/监控') : '重跑脚本',
+          },
+          {
+            label: '纸面跟踪',
+            value: `${tr.entries.length} 条`,
+            sub: `持有中 ${activeTr} 条 · 满 ${tr.review_horizon} 个交易日复核`,
           },
           {
             label: '清单数据日',
@@ -1847,7 +1859,7 @@ function NormalizedWatch({
         </ol>
       </div>
       <details className="rounded-card border border-border bg-surface/70 px-3 py-2">
-        <summary className="cursor-pointer text-label text-muted">怎么筛的（v2）</summary>
+        <summary className="cursor-pointer text-label text-muted">怎么筛的（v2.1）</summary>
         <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-label leading-[1.6] md:grid-cols-2">
           {normalized.gates.map(g => (
             <div key={g.key}>
@@ -1867,7 +1879,7 @@ function NormalizedWatch({
         <div className="space-y-2">
           <Callout
             tone={pr.passed ? 'accent' : 'danger'}
-            title={pr.passed ? 'v2 预注册检验：通过' : 'v2 预注册检验：未通过'}
+            title={pr.passed ? 'v2.1 预注册检验：通过' : 'v2.1 预注册检验：未通过'}
           >
             <div className="font-medium">{pr.conclusion}</div>
             <div className="mt-1 text-label text-secondary">判据：{pr.rule}</div>
@@ -1910,15 +1922,98 @@ function NormalizedWatch({
               <>，其中 {pr.window.dates_with_passers} 个有通过闸门的标的（每日中位 {pr.window.passers_per_date_median ?? '—'}{' '}
               只、最多 {pr.window.passers_per_date_max ?? '—'} 只）</>
             )}；全窗口 n={pr.overall.n}、净超额中位 <Pct value={pr.overall.net_excess_median} />、胜率{' '}
-            {fmtPctPoint((pr.overall.net_excess_win ?? 0) * 100, 1)}。正常化规则与 v1 同法回放；未通过前不接策略/监控，也不进入
-            growth_track 正式跟踪。
+            {fmtPctPoint((pr.overall.net_excess_win ?? 0) * 100, 1)}
+            {pr.window.entries != null && (
+              <>；滞回状态机 {pr.window.entries} 次进榜 / {pr.window.exits ?? '—'} 次移出</>
+            )}
+            。规则与 v1 同法回放；未通过前不接策略/监控，纸面记录见下方（normalized_track.json）。
           </Footnote>
         </div>
       ) : (
-        <Callout tone="warn" title="v2 预注册检验尚未运行">
+        <Callout tone="warn" title="v2.1 预注册检验尚未运行">
           重跑 <span className="font-mono">backend/scripts/low_position_normalized.py</span>（约 35 秒）生成。
         </Callout>
       )}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-label font-medium tracking-[0.08em] text-muted">纸面跟踪（只增不删 · 不是买入判定）</span>
+          <span className="font-mono text-label tabular-nums text-muted">
+            记录 {tr.entries.length} 条 · 满 {tr.review_horizon} 交易日复核
+          </span>
+        </div>
+        {tr.entries.length === 0 ? (
+          <Callout tone="warn" title="尚无纸面记录">
+            重跑脚本后把当日观察清单写入 <span className="font-mono">normalized_track.json</span>；不补零。
+          </Callout>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <thead>
+                <tr>
+                  <TableHeaderCell>建仓日</TableHeaderCell>
+                  <TableHeaderCell>标的</TableHeaderCell>
+                  <TableHeaderCell>状态</TableHeaderCell>
+                  <TableHeaderCell align="right">持有</TableHeaderCell>
+                  <TableHeaderCell align="right">复权收益</TableHeaderCell>
+                  <TableHeaderCell>说明</TableHeaderCell>
+                </tr>
+              </thead>
+              <tbody>
+                {[...tr.entries].reverse().map(e => {
+                  const failed = (e.checks ?? []).filter(c => c.ok === false)
+                  return (
+                    <TableRow key={e.id}>
+                      <TableCell numeric><span className="font-mono tabular-nums">{e.added_as_of}</span></TableCell>
+                      <TableCell>
+                        <button
+                          type="button"
+                          onClick={() => onOpenStock(e.symbol)}
+                          className="flex min-w-0 flex-col text-left transition-colors hover:text-accent"
+                        >
+                          <span className="text-body text-foreground">{e.name}</span>
+                          <span className="font-mono text-label tabular-nums text-muted">{e.symbol}</span>
+                        </button>
+                      </TableCell>
+                      <TableCell>
+                        <Badge tone={TRACK_STATUS_TONE[e.status] ?? 'accent'} variant="dot">
+                          {TRACK_LABEL[e.status] ?? e.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell align="right" numeric>{e.holding_days} 日</TableCell>
+                      <TableCell align="right" numeric>
+                        {e.return_since == null ? (
+                          '—'
+                        ) : (
+                          <span className={cn('font-mono tabular-nums', priceColorClass(e.return_since))}>
+                            {signed(e.return_since)}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {e.status_reason ? (
+                          <span className={e.status === 'invalid' ? 'text-danger' : 'text-warning'}>
+                            {e.status_reason}
+                          </span>
+                        ) : failed.length > 0 ? (
+                          <span className="text-meta text-warning">
+                            {failed.map(c => `${c.label}：${c.detail}`).join('；')}
+                          </span>
+                        ) : (
+                          <span className="text-meta text-muted">检查 {(e.checks ?? []).length} 项，未触发失效线</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </tbody>
+            </Table>
+          </div>
+        )}
+        <Footnote>
+          失效线：跌破观察前低 · 退出正常化闸门 · 跌出滞回线（排名&gt;{normalized.hysteresis.exit_rank}）；股东户数同比 &gt;+30% 仅警告、不移出；
+          满 {tr.review_horizon} 个交易日到期复核；失效记录不恢复。复权收益 = 建仓日 → 最新数据日的复权收盘比（不含分红再投）。
+        </Footnote>
+      </div>
     </section>
   )
 }

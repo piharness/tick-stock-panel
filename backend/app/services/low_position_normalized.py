@@ -28,11 +28,13 @@ import polars as pl
 
 from app.services import low_position_growth as g
 
-VERSION = "norm-low-v1-20261218"
-PREREG_DOC = "docs/low-position-normalized-prereg-20261218.md"
+VERSION = "norm-low-v2.1-20261218"
+PREREG_DOC = "docs/low-position-normalized-prereg-v2.1-20261218.md"
 WINDOW = 10
 MIN_YEARS = 7
 WATCH_N = 3
+EXIT_RANK = 6  # 滞回退出线：在闸门内但排名 > 6 即移出观察清单
+REVIEW_HORIZON = 60  # 纸面跟踪：满 60 个交易日到期复核
 WEIGHTS: dict[str, float] = {"value": 0.35, "quality": 0.30, "growth": 0.20, "chips": 0.15}
 LIMITS: dict[str, float] = {
     "min_years": MIN_YEARS,
@@ -42,10 +44,12 @@ LIMITS: dict[str, float] = {
     "debt_max": 0.65,
     "norm_rev_cagr_min": 0.03,
     "alive_min": 0.0,
-    "norm_pe_max": 20.0,
-    "cycle_pos_max": 1.5,
-    "pct3y_max": 0.50,
-    "holder_yoy_max": 0.30,
+    "norm_pe_max": 25.0,
+    "cycle_pos_max": 1.75,
+    "pct3y_max": 0.60,
+    # 股东户数同比不再做硬门槛：>+30% 只作排序因子与纸面跟踪警告
+    "holder_yoy_warn_max": 0.30,
+    "exit_rank": EXIT_RANK,
     "amount_min": 1e8,
     "dd250_max": -0.10,
 }
@@ -54,8 +58,9 @@ GATES_META: tuple[dict[str, str], ...] = (
     {"key": "history", "label": "历史与盈利", "rule": "≥7 个有效年报 · 10 年均净利>0 · 均权益>0 · 盈利年占比≥70%"},
     {"key": "quality", "label": "穿越周期质量", "rule": "正常化 ROE≥10% · 正常化 OCF/NI≥0.7 · 负债率≤65%"},
     {"key": "growth", "label": "长周期成长", "rule": "10 年营收 CAGR≥3% · TTM 营收同比≥0 · 最新单季营收/净利同比≥0"},
-    {"key": "value", "label": "正常化估值", "rule": "0 < 正常化 PE(市值/10年均净利) ≤20 · 周期位置(TTM/均净利) ≤1.5"},
-    {"key": "chips", "label": "位置与筹码", "rule": "pct3y≤50% · 股东户数同比≤+30%（明显散户化剔除）"},
+    {"key": "value", "label": "正常化估值", "rule": "0 < 正常化 PE(市值/10年均净利) ≤25 · 周期位置(TTM/均净利) ≤1.75"},
+    {"key": "chips", "label": "位置与筹码", "rule": "pct3y≤60% · 股东户数同比≤+30% 仅作排序/警告，不再硬剔除"},
+    {"key": "hysteresis", "label": "滞回榜单", "rule": "进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6"},
 )
 
 FUNNEL_STEPS: tuple[tuple[str, str, str], ...] = (
@@ -64,12 +69,13 @@ FUNNEL_STEPS: tuple[tuple[str, str, str], ...] = (
     ("history", "有 10 年账", "n_years≥7 · 均净利>0 · 盈利年占比≥70%"),
     ("quality", "穿越周期质量", "正常化 ROE≥10% · OCF/NI≥0.7 · 负债率≤65%"),
     ("growth", "长周期成长", "10年营收CAGR≥3% · TTM/单季不衰退"),
-    ("value", "正常化估值", "正常化 PE ≤20 · 周期位置 ≤1.5"),
-    ("chips", "位置 + 筹码", "pct3y≤50% · 股东户数同比≤+30%"),
+    ("value", "正常化估值", "正常化 PE ≤25 · 周期位置 ≤1.75"),
+    ("position", "价格位置", "pct3y≤60%（股东户数只作排序/警告）"),
 )
 
 _FIELDS: tuple[str, ...] = (
     "rank", "symbol", "name", "industry", "stage", "state", "gap_pp", "price", "mcap",
+    "low_ref", "confirm_rise",
     "pe_ttm", "pb", "norm_pe", "norm_pb", "norm_roe", "norm_ocf_ni", "norm_fcf_yield",
     "cycle_pos", "norm_rev_cagr", "pos_year_ratio", "n_years",
     "rev_yoy", "q_rev_yoy", "q_ni_yoy", "ocf_ni", "debt", "pct3y", "dd250",
@@ -246,7 +252,7 @@ def holder_table(data_dir: Path) -> pl.DataFrame:
 
 
 def norm_gate_expr() -> pl.Expr:
-    """v2 硬门槛（快照与回放共用；列名统一）。"""
+    """v2.1 硬门槛（快照与回放共用；列名统一）。股东户数不再做硬门槛。"""
     lim = LIMITS
     return (
         (pl.col("n_years") >= lim["min_years"])
@@ -264,8 +270,6 @@ def norm_gate_expr() -> pl.Expr:
         & (pl.col("norm_pe") <= lim["norm_pe_max"])
         & (pl.col("cycle_pos") <= lim["cycle_pos_max"])
         & (pl.col("pct3y") <= lim["pct3y_max"])
-        & pl.col("holder_yoy").is_not_null()
-        & (pl.col("holder_yoy") <= lim["holder_yoy_max"])
     ).fill_null(False)
 
 
@@ -347,8 +351,7 @@ def _funnel(base: pl.DataFrame) -> list[dict]:
          & (pl.col("q_rev_yoy") >= LIMITS["alive_min"]) & (pl.col("q_ni_yoy") >= LIMITS["alive_min"])),
         ("value", (pl.col("norm_pe") > 0) & (pl.col("norm_pe") <= LIMITS["norm_pe_max"])
          & (pl.col("cycle_pos") <= LIMITS["cycle_pos_max"])),
-        ("chips", (pl.col("pct3y") <= LIMITS["pct3y_max"]) & pl.col("holder_yoy").is_not_null()
-         & (pl.col("holder_yoy") <= LIMITS["holder_yoy_max"])),
+        ("position", (pl.col("pct3y") <= LIMITS["pct3y_max"])),
     ]
     for i, (key, expr) in enumerate(checks, start=2):
         steps = steps.filter(expr.fill_null(False))
@@ -356,8 +359,77 @@ def _funnel(base: pl.DataFrame) -> list[dict]:
     return counts
 
 
-def build_snapshot(data_dir: Path) -> dict:
-    """当前截面：先复用 v1 的全市场指标帧（含 pct3y / dd250 / 单季同比等），再挂正常化与筹码。"""
+def update_watch_state(
+    gated_ranked: pl.DataFrame,
+    state: dict | None,
+    as_of: str,
+    cfg_hash: str | None = None,
+) -> dict:
+    """滞回榜单状态机（快照与回放共用）。
+
+    gated_ranked：当日闸门内、按 composite 降序、带 rank 的帧（列为 `_FIELDS` 子集即可，需含
+    symbol/name/industry/rank/composite）。规则：
+    - 现有成员：不在当日闸门内或 rank > `EXIT_RANK` → 移出；
+    - 用当日排名从高到低补位，跳过榜单里已有的行业（同花顺一级），直到 `WATCH_N` 个；
+    - 新进成员记 entered_as_of / entered_rank；被移出后再进榜按新记录处理。
+    """
+    prev = list((state or {}).get("members") or [])
+    rows = {str(r["symbol"]): r for r in gated_ranked.iter_rows(named=True)}
+    kept: list[dict] = []
+    for m in prev:
+        sym = str(m.get("symbol"))
+        r = rows.get(sym)
+        if r is None:
+            continue  # 闸门失败 / 不在低位池
+        rank = r.get("rank")
+        if rank is None or int(rank) > EXIT_RANK:
+            continue  # 跌出滞回线
+        kept.append({
+            **m,
+            "name": r.get("name") or m.get("name"),
+            "industry": r.get("industry") or m.get("industry") or "未分类",
+            "last_rank": int(rank),
+            "last_composite": _round(r.get("composite")),
+            "last_as_of": as_of,
+        })
+    used_industries = {str(k.get("industry") or "未分类") for k in kept}
+    used_symbols = {str(k.get("symbol")) for k in kept}
+    for r in gated_ranked.sort("rank").iter_rows(named=True):
+        if len(kept) >= WATCH_N:
+            break
+        sym = str(r["symbol"])
+        ind = str(r.get("industry") or "未分类")
+        if sym in used_symbols or ind in used_industries:
+            continue
+        used_symbols.add(sym)
+        used_industries.add(ind)
+        kept.append({
+            "symbol": sym,
+            "name": r.get("name"),
+            "industry": ind,
+            "entered_as_of": as_of,
+            "entered_rank": int(r.get("rank")) if r.get("rank") is not None else None,
+            "entered_composite": _round(r.get("composite")),
+            "last_rank": int(r.get("rank")) if r.get("rank") is not None else None,
+            "last_composite": _round(r.get("composite")),
+            "last_as_of": as_of,
+        })
+    kept.sort(key=lambda k: (k.get("last_rank") if k.get("last_rank") is not None else 10**6))
+    return {
+        "as_of": as_of,
+        "config_hash": cfg_hash,
+        "watch_n": WATCH_N,
+        "exit_rank": EXIT_RANK,
+        "members": kept,
+    }
+
+
+def build_snapshot_full(data_dir: Path, state: dict | None = None) -> tuple[dict, pl.DataFrame, pl.DataFrame]:
+    """当前截面：复用 v1 的全市场指标帧（含 pct3y / dd250 / 单季同比 / low_ref），再挂正常化与筹码。
+
+    返回 (snapshot, frame, gated_ranked)：frame = 低位池可交易帧（含 rank 列），供纸面跟踪评估用；
+    gated_ranked = 闸门内、按 composite 排序带 rank 的帧。watchlist 按滞回状态机从 gated 中取。
+    """
     v1, df = g.build_snapshot(data_dir)
     as_of = date.fromisoformat(str(v1["as_of"]))
     base = df.filter(
@@ -371,22 +443,16 @@ def build_snapshot(data_dir: Path) -> dict:
     funnel[0]["n"] = int(v1["universe"]["n"])
     gated = frame.filter(norm_gate_expr())
     gated = add_composite_norm(gated).with_row_index("rank", offset=1)
-    seen: set[str] = set()
-    watch_rows: list[dict] = []
-    for r in gated.iter_rows(named=True):
-        ind = r.get("industry") or "未分类"
-        if ind in seen:
-            continue
-        seen.add(ind)
-        watch_rows.append(r)
-        if len(watch_rows) == WATCH_N:
-            break
-    watch = gated.filter(pl.col("symbol").is_in([r["symbol"] for r in watch_rows])) if watch_rows else gated.head(0)
+    frame = frame.join(gated.select(["symbol", "rank", "composite"]), on="symbol", how="left")
+    cfg = config_hash()
+    state_out = update_watch_state(gated, state, str(as_of), cfg)
+    watch_symbols = [m["symbol"] for m in state_out["members"]]
+    watch = gated.filter(pl.col("symbol").is_in(watch_symbols)) if watch_symbols else gated.head(0)
     watch = watch.sort("rank") if watch.height else watch
     fields = tuple(c for c in _FIELDS if c in gated.columns)
-    return {
+    snap = {
         "version": VERSION,
-        "config_hash": config_hash(),
+        "config_hash": cfg,
         "prereg_doc": PREREG_DOC,
         "as_of": str(as_of),
         "generated_at": date.today().isoformat(),
@@ -395,16 +461,202 @@ def build_snapshot(data_dir: Path) -> dict:
         "screened_count": int(gated.height),
         "screened": [{k: _round(r.get(k)) for k in fields} for r in gated.iter_rows(named=True)],
         "watchlist": [{k: _round(r.get(k)) for k in fields} for r in watch.iter_rows(named=True)],
+        "watch_state": state_out,
+        "hysteresis": {"entry_rank": WATCH_N, "exit_rank": EXIT_RANK, "watch_n": WATCH_N},
         "gates": [dict(x) for x in GATES_META],
         "weights": WEIGHTS,
         "limits": LIMITS,
         "window": {"years": WINDOW, "min_years": MIN_YEARS},
-        "watch_rule": f"闸门内按 composite 降序，取前 {WATCH_N} 个行业互不重复的标的",
+        "review_horizon": REVIEW_HORIZON,
+        "watch_rule": (
+            f"滞回：进榜=闸门内按 composite 取前 {WATCH_N} 个行业互不重复；"
+            f"出榜=闸门失败或排名>{EXIT_RANK}；每日复核"
+        ),
         "caveat": (
-            "v2 是看到 v1 的周期顶问题后设计的事后规则：正常化 PE = 总市值 ÷ 最近最多 10 个年度归母净利均值，"
-            "cycle_pos = TTM 归母净利 ÷ 该均值；股东户数同比来自季报披露（notice_date）。"
+            "v2.1 = 正常化 PE（总市值 ÷ 最近最多 10 年年度归母净利均值，窗口≥7 年，年报按法定披露日 known_date）"
+            " + 质量/成长/位置门槛 + 滞回榜单；股东户数同比（notice_date）只作排序因子与警告，不做硬门槛。"
             "预注册检验通过前只作观察清单，不是买入判定。"
         ),
+    }
+    return snap, frame, gated
+
+
+def build_snapshot(data_dir: Path, state: dict | None = None) -> dict:
+    return build_snapshot_full(data_dir, state)[0]
+
+
+# ------------------------------------------------------------------ 纸面跟踪（normalized_track.json）
+
+_EMPTY_TRACK: dict = {"version": 1, "config_hash": None, "review_horizon": REVIEW_HORIZON, "entries": []}
+
+
+def empty_track() -> dict:
+    return dict(_EMPTY_TRACK)
+
+
+def load_track(data_dir: Path) -> dict:
+    p = data_dir / "low_position" / "normalized_track.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return empty_track()
+    if not isinstance(raw, dict) or not isinstance(raw.get("entries"), list):
+        return empty_track()
+    return raw
+
+
+def _check(key: str, label: str, ok: bool, detail: str) -> dict:
+    return {"key": key, "label": label, "ok": ok, "detail": detail}
+
+
+def evaluate_track_entry(
+    entry: dict,
+    row: dict | None,
+    holding_days: int,
+    return_since: float | None,
+    as_of: str,
+) -> dict:
+    """纸面跟踪检查（只记录、不是买卖信号）：
+
+    - 前低：现价 < 建仓时估算的观察前低 `entry_low` → 失效；
+    - 闸门：当日不在正常化闸门内 → 失效；
+    - 滞回：在闸门内但排名 > `EXIT_RANK` → 失效（与榜单的移出规则一致）；
+    - 筹码：`holder_yoy > +30%` → 检查失败但只警告、不移出；
+    - 持有 ≥ 60 交易日 → `matured`（到期复核，非失效）。
+    """
+    checks: list[dict] = []
+    invalid: list[str] = []
+    if row is None:
+        return {
+            "status": "tracking",
+            "status_reason": "当前截面无该标的数据（停牌/退市/未匹配），保留待复核",
+            "holding_days": int(holding_days),
+            "return_since": return_since,
+            "last_eval_as_of": as_of,
+            "checks": [],
+        }
+    price = _num(row.get("price"))
+    entry_low = _num(entry.get("entry_low"))
+    if entry_low is not None and price is not None:
+        broke = price < entry_low
+        checks.append(_check("low", "前低", not broke, f"现价 {price:.2f} {'<' if broke else '≥'} 观察前低 {entry_low:.2f}"))
+        if broke:
+            invalid.append("跌破观察前低")
+    in_gate = row.get("rank") is not None
+    if in_gate:
+        rank = int(row["rank"])
+        checks.append(_check("gate", "闸门", True, "仍在正常化闸门内"))
+        if rank > EXIT_RANK:
+            checks.append(_check("rank", "滞回", False, f"排名 {rank} > {EXIT_RANK}"))
+            invalid.append(f"跌出滞回线（排名>{EXIT_RANK}）")
+        else:
+            checks.append(_check("rank", "滞回", True, f"排名 {rank} ≤ {EXIT_RANK}"))
+    else:
+        checks.append(_check("gate", "闸门", False, "不在正常化闸门内"))
+        invalid.append("退出正常化闸门")
+    hy = _num(row.get("holder_yoy"))
+    if hy is not None:
+        warn = hy > LIMITS["holder_yoy_warn_max"]
+        checks.append(_check("chips", "筹码", not warn, f"股东户数同比 {hy:+.1%}" + ("（仅警告，不移出）" if warn else "")))
+    if invalid:
+        status, reason = "invalid", "；".join(dict.fromkeys(invalid))
+    elif holding_days >= REVIEW_HORIZON:
+        status, reason = "matured", f"已满 {REVIEW_HORIZON} 个交易日，进入复核"
+    else:
+        status, reason = "tracking", None
+    return {
+        "status": status,
+        "status_reason": reason,
+        "holding_days": int(holding_days),
+        "return_since": return_since,
+        "last_eval_as_of": as_of,
+        "checks": checks,
+    }
+
+
+def update_track(
+    data_dir: Path,
+    snapshot: dict,
+    frame: pl.DataFrame,
+    prices: pl.DataFrame,
+    track: dict,
+) -> dict:
+    """把当前滞回观察清单落成纸面记录，并重算每条未失效记录的检查与复权收益。"""
+    as_of = snapshot["as_of"]
+    try:
+        dates: list[date] = sorted(pl.read_parquet(data_dir / "stock_state_history.parquet", columns=["date"])["date"].to_list())
+    except (OSError, pl.exceptions.PolarsError):
+        dates = []
+    entries: list[dict] = list(track.get("entries") or [])
+    by_id = {e.get("id"): i for i, e in enumerate(entries)}
+    rows_by_symbol = {str(r["symbol"]): r for r in frame.iter_rows(named=True)}
+    members = {m["symbol"]: m for m in (snapshot.get("watch_state") or {}).get("members", [])}
+
+    for w in snapshot.get("watchlist") or []:
+        sym = w["symbol"]
+        eid = f"{as_of}:{sym}"
+        if eid in by_id:
+            continue
+        m = members.get(sym) or {}
+        entries.append({
+            "id": eid,
+            "symbol": sym,
+            "name": w.get("name"),
+            "industry": w.get("industry"),
+            "config_hash": snapshot.get("config_hash"),
+            "added_as_of": as_of,
+            "added_rank": w.get("rank"),
+            "added_composite": w.get("composite"),
+            "entered_as_of": m.get("entered_as_of", as_of),
+            "entry_state": w.get("state"),
+            "entry_stage": w.get("stage"),
+            "entry_price": w.get("price"),
+            "entry_low": w.get("low_ref"),
+            "entry_gap_pp": w.get("gap_pp"),
+            "entry_metrics": {
+                "norm_pe": w.get("norm_pe"), "cycle_pos": w.get("cycle_pos"),
+                "norm_roe": w.get("norm_roe"), "norm_ocf_ni": w.get("norm_ocf_ni"),
+                "norm_rev_cagr": w.get("norm_rev_cagr"), "pe_ttm": w.get("pe_ttm"),
+                "holder_yoy": w.get("holder_yoy"), "pct3y": w.get("pct3y"), "dd250": w.get("dd250"),
+            },
+            "status": "tracking",
+            "status_reason": None,
+            "holding_days": 0,
+            "return_since": 0.0,
+            "last_eval_as_of": as_of,
+            "checks": [],
+        })
+
+    pmap: dict[str, dict[date, float]] = {}
+    syms = [e["symbol"] for e in entries]
+    if syms and prices is not None:
+        for r in prices.filter(pl.col("symbol").is_in(syms)).iter_rows(named=True):
+            pmap.setdefault(str(r["symbol"]), {})[r["date"]] = float(r["adj_close"])
+
+    for e in entries:
+        e.setdefault("config_hash", snapshot.get("config_hash"))
+        if e.get("status") == "invalid":
+            continue
+        sym = e["symbol"]
+        added = e.get("added_as_of")
+        row = rows_by_symbol.get(sym)
+        holding = g._trading_days_between(dates, added, as_of) if added and dates else 0
+        ret = None
+        pm = pmap.get(sym, {})
+        try:
+            p0 = pm.get(date.fromisoformat(str(added)))
+            p1 = pm.get(date.fromisoformat(str(as_of)))
+            if p0 and p1 and p0 > 0:
+                ret = p1 / p0 - 1.0
+        except ValueError:
+            ret = None
+        e.update(evaluate_track_entry(e, row, holding, ret, as_of))
+
+    return {
+        "version": 1,
+        "config_hash": snapshot.get("config_hash"),
+        "review_horizon": REVIEW_HORIZON,
+        "entries": entries,
     }
 
 
@@ -416,8 +668,10 @@ def empty_normalized(reason: str, as_of: str | None = None) -> dict:
         "available": False, "reason": reason, "stale": False, "as_of": as_of, "generated_at": None,
         "version": VERSION, "config_hash": config_hash(), "prereg_doc": PREREG_DOC,
         "universe": None, "funnel": [], "screened_count": 0, "screened": [], "watchlist": [],
+        "watch_state": {"members": []}, "hysteresis": {"entry_rank": WATCH_N, "exit_rank": EXIT_RANK, "watch_n": WATCH_N},
         "gates": [], "weights": WEIGHTS, "limits": LIMITS, "window": {"years": WINDOW, "min_years": MIN_YEARS},
-        "watch_rule": "", "prereg": None, "caveat": "",
+        "review_horizon": REVIEW_HORIZON, "watch_rule": "", "prereg": None,
+        "tracking": {"entries": [], "review_horizon": REVIEW_HORIZON}, "caveat": "",
     }
 
 
@@ -434,4 +688,10 @@ def load_normalized(data_dir: Path, page_as_of: str | None = None) -> dict:
     out["reason"] = None
     out["stale"] = bool(page_as_of and payload.get("as_of") != page_as_of)
     out["prereg"] = payload.get("prereg")
+    tr = payload.get("tracking")
+    out["tracking"] = tr if isinstance(tr, dict) and isinstance(tr.get("entries"), list) else {
+        "entries": [], "review_horizon": REVIEW_HORIZON,
+    }
+    out["watch_state"] = payload.get("watch_state") or {"members": []}
+    out["hysteresis"] = payload.get("hysteresis") or {"entry_rank": WATCH_N, "exit_rank": EXIT_RANK, "watch_n": WATCH_N}
     return out

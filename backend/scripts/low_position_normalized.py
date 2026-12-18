@@ -191,9 +191,15 @@ def run_replay(data_dir: Path) -> dict:
     )
     gated = base.filter(gn.norm_gate_expr())
 
+    # 滞回状态机（v2.1）：成员只在「闸门失败 / 排名 > EXIT_RANK」时移出；空位按当日排名补入（行业去重）。
+    # 评估仍是「每个信号日榜单里的每只（股票-日）→ t+1 开盘买 → t+1+60 开盘卖」，与 v2 同口径。
+    cfg = gn.config_hash()
     picks: list[dict] = []
     gated_dates: list[str] = []
     passers: list[int] = []
+    state: dict = {"members": []}
+    n_entries = 0
+    n_exits = 0
     for d in [all_dates[i] for i in eval_idx]:
         day = gated.filter(pl.col("date") == d)
         if day.is_empty():
@@ -201,15 +207,14 @@ def run_replay(data_dir: Path) -> dict:
         gated_dates.append(str(d))
         passers.append(int(day.height))
         day = gn.add_composite_norm(day).with_row_index("rank", offset=1)
-        seen: set[str] = set()
+        prev_syms = {m["symbol"] for m in state.get("members", [])}
+        state = gn.update_watch_state(day, state, str(d), cfg)
+        cur_syms = {m["symbol"] for m in state["members"]}
+        n_entries += len(cur_syms - prev_syms)
+        n_exits += len(prev_syms - cur_syms)
         for r in day.iter_rows(named=True):
-            ind = r.get("industry") or "未分类"
-            if ind in seen:
-                continue
-            seen.add(ind)
-            picks.append(r)
-            if len(seen) == gn.WATCH_N:
-                break
+            if str(r["symbol"]) in cur_syms:
+                picks.append(r)
     if not picks:
         return {
             "error": "no picks", "passed": False,
@@ -274,6 +279,8 @@ def run_replay(data_dir: Path) -> dict:
             "dates_with_passers": len(gated_dates),
             "passers_per_date_median": int(np.median(passers)) if passers else 0,
             "passers_per_date_max": int(max(passers)) if passers else 0,
+            "entries": n_entries,
+            "exits": n_exits,
             "elapsed_s": round(time.time() - t0, 1),
         },
         "overall": _stat(s),
@@ -293,20 +300,44 @@ def main() -> None:
     data_dir = args.data_dir
 
     t0 = time.time()
-    snapshot = gn.build_snapshot(data_dir)
-    snapshot["prereg"] = None if args.skip_replay else run_replay(data_dir)
     folder = data_dir / "low_position"
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "normalized.json"
+    # 读取上一版产物里的滞回状态（仅当版本一致：v2 没有滞回状态 → 空状态起步）
+    prev_state = None
+    try:
+        prev = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(prev, dict) and prev.get("version") == gn.VERSION:
+            prev_state = prev.get("watch_state")
+    except (OSError, ValueError):
+        prev_state = None
+
+    snapshot, frame, _gated = gn.build_snapshot_full(data_dir, prev_state)
+    snapshot["prereg"] = None if args.skip_replay else run_replay(data_dir)
+    track = gn.load_track(data_dir)
+    years = [str(snapshot["as_of"])[:4]] + [
+        str(e.get("added_as_of"))[:4] for e in track.get("entries") or [] if e.get("added_as_of")
+    ]
+    prices = g.load_adj_prices(data_dir, start=f"{min(years)}-01")
+    track = gn.update_track(data_dir, snapshot, frame, prices, track)
+    snapshot["tracking"] = {
+        "entries": track["entries"],
+        "review_horizon": track["review_horizon"],
+        "config_hash": track.get("config_hash"),
+    }
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     tmp.replace(target)
+    ttarget = folder / "normalized_track.json"
+    ttmp = ttarget.with_suffix(".json.tmp")
+    ttmp.write_text(json.dumps(track, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    ttmp.replace(ttarget)
     pr = snapshot.get("prereg") or {}
     print(
         f"写入 {target}  as_of={snapshot['as_of']} 闸门内={snapshot['screened_count']} "
         f"观察={[w['name'] for w in snapshot['watchlist']]} "
         f"检验={'通过' if pr.get('passed') else '未通过' if pr else '跳过'} "
-        f"用时={round(time.time() - t0, 1)}s"
+        f"纸面记录={len(track['entries'])} 用时={round(time.time() - t0, 1)}s"
     )
 
 

@@ -179,45 +179,72 @@ const growth: LowPositionGrowth = {
 
 function normRow(p: Partial<LowPositionData['normalized']['screened'][number]> = {}) {
   return {
-    rank: 1, symbol: '601666.SH', name: '煤业一号', industry: '煤炭开采加工', stage: 'bf_early',
-    state: 'bottom_forming', gap_pp: 12.0, price: 9.0, mcap: 2e10,
+    rank: 2, symbol: '601666.SH', name: '平煤股份', industry: '煤炭开采加工', stage: 'bf_early',
+    state: 'bottom_forming', gap_pp: 12.0, price: 7.58, mcap: 1.87e10, low_ref: 7.04, confirm_rise: 0.08,
     pe_ttm: 30.1, pb: 1.1, norm_pe: 9.1, norm_pb: 0.92, norm_roe: 0.101, norm_ocf_ni: 2.25,
-    norm_fcf_yield: 0.09, cycle_pos: 0.30, norm_rev_cagr: 0.033, pos_year_ratio: 0.8, n_years: 10,
-    rev_yoy: 0.15, q_rev_yoy: 0.10, q_ni_yoy: 0.30, ocf_ni: 2.1, debt: 0.40,
-    pct3y: 0.08, dd250: -0.25, holders: 51000, holder_yoy: -0.42, holder_qoq_pct: -0.009,
-    composite: 0.636, value_sub: 0.89, quality_sub: 0.42, growth_sub: 0.5, chips_sub: 0.67,
+    norm_fcf_yield: 0.036, cycle_pos: 0.30, norm_rev_cagr: 0.033, pos_year_ratio: 1.0, n_years: 10,
+    rev_yoy: 0.149, q_rev_yoy: 0.497, q_ni_yoy: 15.18, ocf_ni: 2.1, debt: 0.65,
+    pct3y: 0.08, dd250: -0.25, holders: 50878, holder_yoy: -0.42, holder_qoq_pct: -0.0094,
+    composite: 0.656, value_sub: 0.89, quality_sub: 0.42, growth_sub: 0.5, chips_sub: 0.67,
     ...p,
   }
 }
 
+const normYongxing = normRow({
+  rank: 1, symbol: '002756.SZ', name: '永兴材料', industry: '能源金属', price: 32.76, mcap: 1.77e10,
+  low_ref: 30.50, confirm_rise: 0.14, norm_pe: 12.7, norm_roe: 0.189, norm_ocf_ni: 1.05, cycle_pos: 1.08,
+  norm_rev_cagr: 0.099, pct3y: 0.19, dd250: -0.62, holders: 59140, holder_yoy: 0.125961, composite: 0.752,
+})
+const normWanhua = normRow({
+  rank: 3, symbol: '600309.SH', name: '万华化学', industry: '化学制品', price: 69.0, mcap: 2.16e11,
+  low_ref: 64.95, norm_pe: 16.1, cycle_pos: 1.42, holder_yoy: -0.0056, composite: 0.522,
+})
+
+const normTrackEntry: LowPositionData['normalized']['tracking']['entries'][number] = {
+  id: '2026-12-18:002756.SZ', symbol: '002756.SZ', name: '永兴材料', industry: '能源金属',
+  added_as_of: '2026-12-18', added_rank: 1, added_composite: 0.752, entered_as_of: '2026-12-18',
+  entry_state: 'bottom_forming', entry_stage: 'bf_early', entry_price: 32.76, entry_low: 30.50,
+  entry_gap_pp: 12.0, status: 'tracking', status_reason: null, holding_days: 0, return_since: 0,
+  last_eval_as_of: '2026-12-18',
+  checks: [
+    { key: 'low', label: '前低', ok: true, detail: '现价 32.76 ≥ 观察前低 30.50' },
+    { key: 'gate', label: '闸门', ok: true, detail: '仍在正常化闸门内' },
+    { key: 'rank', label: '滞回', ok: true, detail: '排名 1 ≤ 6' },
+    { key: 'chips', label: '筹码', ok: true, detail: '股东户数同比 +12.6%' },
+  ],
+}
+
 const normalized: LowPositionData['normalized'] = {
   available: true, reason: null, stale: false, as_of: '2026-12-16', generated_at: '2026-12-18',
-  version: 'norm-low-v1-20261218', config_hash: 'def456abc123',
-  prereg_doc: 'docs/low-position-normalized-prereg-20261218.md',
+  version: 'norm-low-v2.1-20261218', config_hash: 'eee111fff222',
+  prereg_doc: 'docs/low-position-normalized-prereg-v2.1-20261218.md',
   universe: { label: '低位池（三段、非 ST）', n: 5 },
   funnel: [
     { key: 'pool', label: '低位池', n: 5, note: '三段、非 ST' },
     { key: 'tradeable', label: '可交易', n: 3, note: '非涨停 · 回撤≥10% · 成交额≥1亿' },
     { key: 'history', label: '有 10 年账', n: 2, note: 'n_years≥7' },
-    { key: 'chips', label: '位置 + 筹码', n: 2, note: 'pct3y≤50% · 户数同比≤+30%' },
+    { key: 'position', label: '价格位置', n: 2, note: 'pct3y≤60%' },
   ],
-  screened_count: 2,
-  screened: [
-    normRow(),
-    normRow({ rank: 2, symbol: '600309.SH', name: '化工二号', industry: '化学制品', norm_pe: 16.1, cycle_pos: 1.42, composite: 0.428 }),
-  ],
-  watchlist: [
-    normRow(),
-    normRow({ rank: 2, symbol: '600309.SH', name: '化工二号', industry: '化学制品', norm_pe: 16.1, cycle_pos: 1.42, composite: 0.428 }),
-  ],
+  screened_count: 3,
+  screened: [normYongxing, normRow(), normWanhua],
+  watchlist: [normYongxing, normRow(), normWanhua],
+  watch_state: {
+    members: [
+      { symbol: '002756.SZ', name: '永兴材料', industry: '能源金属', entered_as_of: '2026-12-18', last_rank: 1 },
+      { symbol: '601666.SH', name: '平煤股份', industry: '煤炭开采加工', entered_as_of: '2026-12-18', last_rank: 2 },
+    ],
+  },
+  hysteresis: { entry_rank: 3, exit_rank: 6, watch_n: 3 },
   gates: [
     { key: 'history', label: '历史与盈利', rule: '≥7 个有效年报 · 10 年均净利>0' },
-    { key: 'value', label: '正常化估值', rule: '0 < 正常化 PE ≤20 · 周期位置 ≤1.5' },
+    { key: 'value', label: '正常化估值', rule: '0 < 正常化 PE ≤25 · 周期位置 ≤1.75' },
+    { key: 'hysteresis', label: '滞回榜单', rule: '进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6' },
   ],
   weights: { value: 0.35, quality: 0.3, growth: 0.2, chips: 0.15 },
   limits: {},
   window: { years: 10, min_years: 7 },
-  watch_rule: '闸门内按 composite 降序，取前 3 个行业互不重复的标的',
+  review_horizon: 60,
+  watch_rule: '滞回：进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6；每日复核',
   prereg: {
     passed: false,
     conclusion: '未通过：不接策略/监控；观察清单只用于观察',
@@ -226,20 +253,22 @@ const normalized: LowPositionData['normalized'] = {
       start: '2023-10-09', end: '2026-12-18', sample_every: 5, horizon: 60,
       entry: 't+1 开盘买', exit: 't+1+60 交易日开盘卖', costs: [0.002, 0.003],
       benchmark: '同日同法全样本等权（open→open）', symbols_replayed: 5315, n_evals: 144,
-      dates_with_passers: 48, passers_per_date_median: 1, passers_per_date_max: 7, elapsed_s: 33,
+      dates_with_passers: 89, passers_per_date_median: 2, passers_per_date_max: 13,
+      entries: 74, exits: 71, elapsed_s: 34,
     },
-    overall: { n: 76, n_dates: 48, net_excess_median: -0.0255, net_excess_win: 0.461 },
+    overall: { n: 177, n_dates: 89, net_excess_median: -0.0235, net_excess_win: 0.446 },
     by_year: {},
     folds: [
-      { name: '2025', n: 19, n_dates: 15, ret_median: 0.1912, net_excess_median: 0.0302,
-        net_excess_win: 0.526, net_excess_median_03: 0.0292, passed: false, reasons: ['n<60', '信号日<20'] },
-      { name: '2026', n: 45, n_dates: 26, ret_median: -0.0438, net_excess_median: -0.02,
-        net_excess_win: 0.467, net_excess_median_03: -0.021, passed: false,
+      { name: '2025', n: 56, n_dates: 31, ret_median: 0.1337, net_excess_median: -0.0064,
+        net_excess_win: 0.5, net_excess_median_03: -0.0074, passed: false,
         reasons: ['n<60', '0.20% 成本净超额中位≤0', '0.30% 成本净超额中位≤0', '净超额胜率≤50%'] },
+      { name: '2026', n: 60, n_dates: 29, ret_median: -0.0444, net_excess_median: 0.022,
+        net_excess_win: 0.517, net_excess_median_03: 0.021, passed: true, reasons: [] },
     ],
-    signal_count: 76, signal_dates: 48, prereg_doc: 'docs/low-position-normalized-prereg-20261218.md',
+    signal_count: 177, signal_dates: 89, prereg_doc: 'docs/low-position-normalized-prereg-v2.1-20261218.md',
   },
-  caveat: 'v2 是事后规则：正常化 PE = 总市值 ÷ 10 年归母净利均值；预注册检验通过前只作观察。',
+  tracking: { entries: [normTrackEntry], review_horizon: 60 },
+  caveat: 'v2.1 是事后规则：正常化 PE = 总市值 ÷ 10 年归母净利均值；预注册检验通过前只作观察。',
 }
 
 const fixture: LowPositionData = {
@@ -422,16 +451,20 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('跟踪记录')
   expect(text).toContain('跟踪中 1 条记录')
   expect(text).toContain('失效线未触发（2 项检查）')
-  // 周期正常化（v2）：10 年正常化盈利 + 筹码；预注册未通过 → 仅观察
-  expect(text).toContain('周期正常化清单（v2）')
-  expect(text).toContain('煤业一号')
-  expect(text).toContain('化工二号')
+  // 周期正常化（v2.1）：10 年正常化盈利 + 滞回 + 纸面跟踪；预注册未通过 → 仅观察
+  expect(text).toContain('周期正常化清单（v2.1）')
+  expect(text).toContain('永兴材料')
+  expect(text).toContain('平煤股份')
+  expect(text).toContain('万华化学')
   expect(text).toContain('正常化估值')
-  expect(text).toContain('PE 9.1')
-  expect(text).toContain('周期位置 0.30×')
-  expect(text).toContain('v2 预注册检验：未通过')
+  expect(text).toContain('PE 12.7')
+  expect(text).toContain('周期位置 1.08×')
+  expect(text).toContain('v2.1 预注册检验：未通过')
   expect(text).toContain('n<60')
   expect(text).toContain('有 10 年账')
+  expect(text).toContain('滞回')
+  expect(text).toContain('纸面跟踪')
+  expect(text).toContain('检查 4 项，未触发失效线')
   // 参考区仍渲染（可搜），默认折叠；条件基线缺失 → 展开显示「未验证」
   expect(text).toContain('市场五态时钟')
   expect(text).toContain('上证指数')
@@ -475,7 +508,7 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(details[4].open).toBe(true) // 条件基线（缺失 → 展开显示未验证）
   expect(details[5].open).toBe(false) // 口径
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
-  expect(summaries[0]).toContain('怎么筛的（v2）')
+  expect(summaries[0]).toContain('怎么筛的（v2.1）')
   expect(summaries[1]).toContain('三阶段 5 只')
   expect(summaries[3]).toContain('20 日中位 +2.58%')
   expect(summaries[3]).toContain('2026 年 -0.09% / 49.2%')

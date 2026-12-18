@@ -5879,6 +5879,9 @@ export interface LowPositionGrowthPrereg {
     dates_with_passers?: number
     passers_per_date_median?: number
     passers_per_date_max?: number
+    /** 滞回状态机：进榜/移出次数（v2.1 起） */
+    entries?: number
+    exits?: number
     elapsed_s: number
   }
   overall: LowPositionGrowthPreregStat
@@ -5946,6 +5949,9 @@ export interface LowPositionNormalizedRow {
   gap_pp: number | null
   price: number | null
   mcap: number | null
+  /** 观察前低：跌破即移出纸面跟踪（由 gap 反推，非预测） */
+  low_ref: number | null
+  confirm_rise: number | null
   pe_ttm: number | null
   pb: number | null
   /** 总市值 ÷ 最近最多 10 个年度归母净利均值 */
@@ -5976,7 +5982,48 @@ export interface LowPositionNormalizedRow {
   chips_sub: number
 }
 
-/** 周期正常化（v2）观察清单：10 年正常化盈利 + 穿越周期质量 + 长周期成长 + 筹码 */
+export interface LowPositionNormalizedTrackCheck {
+  key: string
+  label: string
+  ok: boolean | null
+  detail: string
+}
+
+export interface LowPositionNormalizedTrackEntry {
+  id: string
+  symbol: string
+  name: string
+  industry: string
+  added_as_of: string
+  added_rank: number | null
+  added_composite: number | null
+  entered_as_of?: string | null
+  entry_state: string | null
+  entry_stage: string | null
+  entry_price: number | null
+  entry_low: number | null
+  entry_gap_pp: number | null
+  status: 'tracking' | 'invalid' | 'matured'
+  status_reason: string | null
+  holding_days: number
+  return_since: number | null
+  last_eval_as_of: string
+  checks: LowPositionNormalizedTrackCheck[]
+}
+
+export interface LowPositionNormalizedStateMember {
+  symbol: string
+  name?: string | null
+  industry?: string | null
+  entered_as_of?: string | null
+  entered_rank?: number | null
+  entered_composite?: number | null
+  last_rank?: number | null
+  last_composite?: number | null
+  last_as_of?: string | null
+}
+
+/** 周期正常化（v2.1）观察清单：10 年正常化盈利 + 质量 + 长周期成长 + 滞回榜单 + 纸面跟踪 */
 export interface LowPositionNormalized {
   available: boolean
   reason: string | null
@@ -5991,12 +6038,21 @@ export interface LowPositionNormalized {
   screened_count: number
   screened: LowPositionNormalizedRow[]
   watchlist: LowPositionNormalizedRow[]
+  /** 滞回状态：进榜=前 3 行业去重，出榜=闸门失败或排名 > exit_rank */
+  watch_state: { members: LowPositionNormalizedStateMember[]; as_of?: string | null }
+  hysteresis: { entry_rank: number; exit_rank: number; watch_n: number }
   gates: LowPositionGrowthGate[]
   weights: Record<string, number>
   limits: Record<string, number>
   window: { years: number; min_years: number }
+  review_horizon: number
   watch_rule: string
   prereg: LowPositionGrowthPrereg | null
+  tracking: {
+    entries: LowPositionNormalizedTrackEntry[]
+    review_horizon: number
+    config_hash?: string
+  }
   caveat: string
 }
 

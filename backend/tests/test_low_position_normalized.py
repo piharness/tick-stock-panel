@@ -40,7 +40,7 @@ def _passes(df: pl.DataFrame) -> bool:
 def test_config_hash_stable_and_threshold_sensitive(monkeypatch):
     h1 = gn.config_hash()
     assert h1 == gn.config_hash() and len(h1) == 12
-    monkeypatch.setitem(gn.LIMITS, "norm_pe_max", 25.0)
+    monkeypatch.setitem(gn.LIMITS, "norm_pe_max", 30.0)
     assert gn.config_hash() != h1
 
 
@@ -63,12 +63,21 @@ def test_gate_expr_boundaries():
     assert not _passes(_gate_frame(norm_pe=gn.LIMITS["norm_pe_max"] + 1e-6))
     assert not _passes(_gate_frame(norm_pe=0.0))
     assert not _passes(_gate_frame(cycle_pos=gn.LIMITS["cycle_pos_max"] + 1e-6))
-    # 位置与筹码
+    # 位置：pct3y 上限（v2.1 起为 60%）
     assert not _passes(_gate_frame(pct3y=gn.LIMITS["pct3y_max"] + 1e-6))
-    assert not _passes(_gate_frame(holder_yoy=gn.LIMITS["holder_yoy_max"] + 1e-6))
-    assert not _passes(_gate_frame(holder_yoy=None))
+    # v2.1：股东户数不再做硬门槛（只作排序因子与纸面跟踪警告）
+    assert _passes(_gate_frame(holder_yoy=0.99))
+    assert _passes(_gate_frame(holder_yoy=None))
     # 缺失周期统计 → 不过（不把缺数据当便宜）
     assert not _passes(_gate_frame(norm_mean_ni=None, norm_pe=None, cycle_pos=None))
+
+
+def test_v21_relaxed_thresholds():
+    """v2.1 放宽：norm_pe 20~25、cycle_pos 1.5~1.75、pct3y 50%~60% 通过；超过新门槛仍拒绝。"""
+    assert _passes(_gate_frame(norm_pe=22.0, cycle_pos=1.6, pct3y=0.55))
+    assert not _passes(_gate_frame(norm_pe=25.01))
+    assert not _passes(_gate_frame(cycle_pos=1.76))
+    assert not _passes(_gate_frame(pct3y=0.61))
 
 
 def test_rolling_stats_window_and_known_date():
@@ -124,6 +133,64 @@ def test_add_composite_norm_order():
     assert df["composite"].to_list() == sorted(df["composite"].to_list(), reverse=True)
     for c in ("value_sub", "quality_sub", "growth_sub", "chips_sub"):
         assert df[c].to_list()[0] >= df[c].to_list()[-1]
+
+
+def _day(rows: list[tuple[str, str, int, float]]) -> pl.DataFrame:
+    """rows: (symbol, industry, rank, composite) → 当日闸门内带 rank 的帧。"""
+    return pl.DataFrame(
+        [{"symbol": s, "name": s, "industry": ind, "rank": r, "composite": c} for s, ind, r, c in rows]
+    )
+
+
+def test_update_watch_state_hysteresis():
+    # 第 1 日：空状态 → 取前 3 个行业互不重复
+    d1 = _day([("A", "半导体", 1, 0.9), ("B", "半导体", 2, 0.85), ("C", "煤炭", 3, 0.8), ("D", "化工", 4, 0.7), ("E", "化工", 5, 0.65)])
+    st = gn.update_watch_state(d1, None, "2026-12-18", "h")
+    assert [m["symbol"] for m in st["members"]] == ["A", "C", "D"]
+    assert all(m["entered_as_of"] == "2026-12-18" for m in st["members"])
+    # 第 2 日：C 跌到第 6（≤exit_rank=6）→ 保留；A 仍是第 1；D 跌出第 6 → 移出，由 E 补位（化工与 D 同行业但 D 已移出）
+    d2 = _day([("A", "半导体", 1, 0.9), ("B", "半导体", 2, 0.89), ("E", "化工", 4, 0.8), ("F", "医药", 5, 0.7), ("C", "煤炭", 6, 0.6), ("D", "化工", 7, 0.5)])
+    st2 = gn.update_watch_state(d2, st, "2026-12-19", "h")
+    syms = [m["symbol"] for m in st2["members"]]
+    assert "A" in syms and "C" in syms and "D" not in syms
+    assert "E" in syms  # 新补位
+    assert st2["members"][[m["symbol"] for m in st2["members"]].index("A")]["entered_as_of"] == "2026-12-18"
+    # 第 3 日：闸门失败（不在当日帧里）→ 移出
+    d3 = _day([("B", "半导体", 1, 0.9), ("F", "医药", 2, 0.8)])
+    st3 = gn.update_watch_state(d3, st2, "2026-12-20", "h")
+    assert {m["symbol"] for m in st3["members"]} == {"B", "F"}
+    # 同行业去重：只剩一个成员但候选全是已占用行业 → 不补，宁缺毋滥
+    d4 = _day([("B", "半导体", 1, 0.9), ("G", "半导体", 2, 0.8), ("H", "半导体", 3, 0.7)])
+    st4 = gn.update_watch_state(d4, {"members": [{"symbol": "B", "industry": "半导体", "entered_as_of": "2026-12-18"}]}, "2026-12-21", "h")
+    assert [m["symbol"] for m in st4["members"]] == ["B"]
+    assert st4["exit_rank"] == 6 and st4["watch_n"] == 3
+
+
+def test_evaluate_track_entry_checks():
+    entry = {"entry_low": 9.0}
+    row = {"price": 10.0, "rank": 3, "holder_yoy": 0.1}
+    out = gn.evaluate_track_entry(entry, row, 5, 0.02, "2026-12-19")
+    assert out["status"] == "tracking" and out["holding_days"] == 5 and out["return_since"] == 0.02
+    # 跌破观察前低 → invalid
+    out = gn.evaluate_track_entry(entry, {**row, "price": 8.9}, 5, None, "2026-12-19")
+    assert out["status"] == "invalid" and "跌破观察前低" in out["status_reason"]
+    # 跌出滞回线（排名>6）→ invalid
+    out = gn.evaluate_track_entry(entry, {**row, "rank": 7}, 5, None, "2026-12-19")
+    assert out["status"] == "invalid" and "跌出滞回线" in out["status_reason"]
+    # 不在闸门内（rank 为空）→ invalid
+    out = gn.evaluate_track_entry(entry, {**row, "rank": None}, 5, None, "2026-12-19")
+    assert out["status"] == "invalid" and "退出正常化闸门" in out["status_reason"]
+    # 股东户数同比 > +30% → 检查失败但只警告，不移出
+    out = gn.evaluate_track_entry(entry, {**row, "holder_yoy": 0.5}, 5, None, "2026-12-19")
+    assert out["status"] == "tracking"
+    chips = next(c for c in out["checks"] if c["key"] == "chips")
+    assert chips["ok"] is False and "仅警告" in chips["detail"]
+    # 满 60 交易日 → matured（非失效）
+    out = gn.evaluate_track_entry(entry, row, 60, None, "2026-12-19")
+    assert out["status"] == "matured" and "复核" in out["status_reason"]
+    # 无截面数据 → 保留待复核
+    out = gn.evaluate_track_entry(entry, None, 5, None, "2026-12-19")
+    assert out["status"] == "tracking" and "保留待复核" in out["status_reason"]
 
 
 def test_holder_table_yoy(tmp_path):
