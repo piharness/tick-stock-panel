@@ -12,7 +12,7 @@
 4. **状态**：低位三段（左侧临界/底部早段/确认前夜）之一；`gap_pp` 是状态出口距离，不是收益预测。
 
 `composite = 0.35×成长 + 0.30×质量 + 0.20×估值 + 0.15×位置`，都在**闸门内**做组内百分位；
-观察清单 = composite 前三、且行业互不重复（`WATCH_N = 3`）。
+观察清单 = 闸门内按 composite 降序，取前 3 个行业互不重复的标的（`WATCH_N = 3`；同行业跳过）。
 
 口径与 `analysis/low_position_growth_screen.py` / `_growth_at_low_replay.py` 一致：
 - 财务按法定披露截止日 `known_date` 合成 TTM，不使用错位的 `announce_date`；
@@ -21,7 +21,7 @@
 - 本模块只产出观察清单与可失效条件，**不输出买入判定**；预注册检验结果由脚本写入产物。
 
 产物（`data/low_position/growth.json` 由 `backend/scripts/low_position_growth.py` 生成）：
-`funnel`（漏斗）、`screened`（闸门内全部）、`watchlist`（前三、行业去重）、`template`（比亚迪对照）、
+`funnel`（漏斗）、`screened`（闸门内全部）、`watchlist`（前 3 个行业互不重复的标的）、`template`（比亚迪对照）、
 `prereg`（预注册检验）、`tracking`（观察记录，来自 `growth_track.json`）。
 """
 from __future__ import annotations
@@ -83,7 +83,7 @@ GATES_META: tuple[dict[str, str], ...] = (
     {"key": "growth", "label": "成长", "rule": "TTM 营收/净利同比 ≥15% · 最新单季同比 ≥0 · 两年营收 CAGR ≥10% · 最近两个年报营收均正增长"},
     {"key": "quality", "label": "质量", "rule": "TTM 净利/经营现金流>0 · 权益>0 · 年报盈利 · ROE≥10% · OCF/NI≥0.7 · 负债率≤65% · 毛利率降幅≤3pp"},
     {"key": "value", "label": "估值", "rule": "PE_TTM 0~50；组内按低 PE/PEG/PB、高 FCF 收益率排序"},
-    {"key": "position", "label": "位置", "rule": "低位池 + 250日回撤≥10%；组内按低 pct3y、深回撤排序；严格= pct3y≤30%"},
+    {"key": "position", "label": "位置", "rule": "低位池 + 250日回撤≥10%（复权）；组内按低 pct3y、深回撤排序；3年低位= pct3y≤30%（只标注，不参与入选）"},
     {"key": "state", "label": "状态", "rule": "低位三段之一（左侧临界/底部早段/确认前夜）；gap_pp 是状态出口距离，不是收益预测"},
 )
 
@@ -489,6 +489,29 @@ def _funnel_counts(low_pool: pl.DataFrame, tradeable: pl.DataFrame) -> list[dict
     return counts
 
 
+def dd250_from_adjusted(prices: pl.DataFrame, as_of: date) -> pl.DataFrame:
+    """距 250 日最高**复权**收盘的回撤（与页面 candidate.dd250 同口径：近 250 交易日、≥60 样本）。
+
+    不用 `low_position_value.snapshot_panel(with_dd250=True)` 的 dd250：那里用 raw_close，
+    与页面「前复权收盘」口径不一致（有大额分红/拆股的标的会差很多，如海通发展）。
+    """
+    p = (
+        prices.filter(pl.col("date") <= as_of)
+        .sort(["symbol", "date"])
+        .with_columns(
+            pl.col("adj_close").rolling_max(250, min_samples=60).over("symbol").alias("_hi250")
+        )
+        .with_columns(
+            pl.when(pl.col("_hi250") > 0)
+            .then(pl.col("adj_close") / pl.col("_hi250") - 1.0)
+            .otherwise(None)
+            .alias("dd250")
+        )
+        .sort(["symbol", "date"])
+    )
+    return p.group_by("symbol").last().select(["symbol", "dd250"])
+
+
 def _template(df: pl.DataFrame) -> dict | None:
     sub = df.filter(pl.col("symbol") == TEMPLATE_SYMBOL)
     if sub.is_empty():
@@ -519,6 +542,7 @@ def build_snapshot(data_dir: Path) -> tuple[dict, pl.DataFrame]:
     inputs = load_growth_inputs(data_dir)
     prices = load_adj_prices(data_dir, start=f"{as_of_d.year - 3}-01")
     pct = price_percentile_3y(prices, as_of_d)
+    dd = dd250_from_adjusted(prices, as_of_d)
 
     base = panel.select("symbol").with_columns(pl.lit(as_of_d).cast(pl.Date).alias("_asof"))
     base = base.sort(["symbol", "_asof"])
@@ -541,10 +565,12 @@ def build_snapshot(data_dir: Path) -> tuple[dict, pl.DataFrame]:
     ).select(["symbol", "q_rev_yoy", "q_ni_yoy", "period_end"])
 
     df = (
-        panel.join(f, on="symbol", how="left")
+        panel.drop("dd250")
+        .join(f, on="symbol", how="left")
         .join(a, on="symbol", how="left")
         .join(q, on="symbol", how="left")
         .join(pct, on="symbol", how="left")
+        .join(dd, on="symbol", how="left")
         .with_columns(pl.col("raw_close").alias("price"))
     )
     df = df.with_columns([
@@ -634,7 +660,10 @@ def build_snapshot(data_dir: Path) -> tuple[dict, pl.DataFrame]:
         "gates": [dict(g) for g in GATES_META],
         "weights": WEIGHTS,
         "limits": LIMITS,
-        "watch_rule": f"composite 前 {WATCH_N}（行业去重）；strict = pct3y≤{LIMITS['pct3y_strict']:.0%}",
+        "watch_rule": (
+            f"闸门内按 composite 降序，取前 {WATCH_N} 个行业互不重复的标的；"
+            f"3年低位 = pct3y≤{LIMITS['pct3y_strict']:.0%}（只标注，不参与入选）"
+        ),
     }
     return snapshot, df
 
@@ -808,6 +837,8 @@ def update_track(
         pmap.setdefault(str(r["symbol"]), {})[r["date"]] = float(r["adj_close"])
 
     for e in entries:
+        # 旧记录补齐口径指纹（不覆盖已有值）
+        e.setdefault("config_hash", snapshot.get("config_hash"))
         if e.get("status") == "invalid":
             continue
         sym = e["symbol"]

@@ -36,7 +36,7 @@ function stat(median = 0.0258, win = 0.581, n = 15746): LowPositionStat {
 function cand(p: Partial<LowPositionCandidate> & Pick<LowPositionCandidate, 'symbol' | 'name' | 'stage'>): LowPositionCandidate {
   return {
     industry: '半导体', board: '主板', state: 'bottom_forming', state_label: '底部形成',
-    gap_pp: 10, trigger_pct: 0.10, next_label: '上行确认',
+    gap_pp: 10, trigger_pct: 1.25 / 1.15 - 1, next_label: '上行确认',
     to_low_pct: -0.13, since: '2026-12-08', age_days: 6, chg_since: 0.03,
     dd250: -0.30, dd_bucket: '-40<dd<=-25', ret5: 0.01, ret20: 0.05, price: 10, change_pct: 0.02,
     amount: 2e8, turnover_rate: 3.0, boards: 0, limit_up: false, market_cap: 8e9,
@@ -116,7 +116,11 @@ const growthEntry: LowPositionGrowthTrackEntry = {
   added_as_of: '2026-12-16', added_rank: 1, added_composite: 0.737,
   entry_state: 'bottom_forming', entry_stage: 'bf_early', entry_price: 10, entry_low: 8.9,
   entry_gap_pp: 10.14, status: 'tracking', status_reason: null, holding_days: 0,
-  return_since: 0, last_eval_as_of: '2026-12-16', checks: [],
+  return_since: 0, last_eval_as_of: '2026-12-16',
+  checks: [
+    { key: 'low', label: '前低', ok: true, detail: '现价 10.00 ≥ 建仓前低 8.90' },
+    { key: 'state', label: '状态', ok: true, detail: 'bottom_forming' },
+  ],
 }
 
 const growth: LowPositionGrowth = {
@@ -159,18 +163,18 @@ const growth: LowPositionGrowth = {
       entry: 't+1 开盘买', exit: 't+1+60 交易日开盘卖', costs: [0.002, 0.003],
       benchmark: '同日同法全样本等权（open→open）', symbols_replayed: 5315, n_evals: 144, elapsed_s: 24,
     },
-    overall: { n: 366, n_dates: 131, net_excess_median: -0.0508, net_excess_win: 0.393 },
+    overall: { n: 359, n_dates: 130, net_excess_median: -0.0552, net_excess_win: 0.384 },
     by_year: {},
     folds: [
-      { name: '2025', n: 139, n_dates: 48, ret_median: 0.0056, net_excess_median: -0.0795,
-        net_excess_win: 0.36, net_excess_median_03: -0.0805, passed: false, reasons: ['0.20% 成本净超额中位≤0'] },
+      { name: '2025', n: 138, n_dates: 48, ret_median: 0.0035, net_excess_median: -0.0801,
+        net_excess_win: 0.355, net_excess_median_03: -0.0811, passed: false, reasons: ['0.20% 成本净超额中位≤0'] },
       { name: '2026', n: 102, n_dates: 35, ret_median: -0.0889, net_excess_median: -0.0211,
         net_excess_win: 0.461, net_excess_median_03: -0.0221, passed: false, reasons: ['0.20% 成本净超额中位≤0'] },
     ],
-    signal_count: 366, signal_dates: 131, prereg_doc: 'docs/low-position-growth-prereg-20261218.md',
+    signal_count: 359, signal_dates: 130, prereg_doc: 'docs/low-position-growth-prereg-20261218.md',
   },
   tracking: { entries: [growthEntry], review_horizon: 60 },
-  caveat: '观察清单 = 闸门内 composite 前 3（行业去重）；不是买入判定。',
+  caveat: '观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的；不是买入判定。',
 }
 
 const fixture: LowPositionData = {
@@ -223,7 +227,7 @@ const fixture: LowPositionData = {
   },
   candidates: [
     cand({ symbol: '000003.SZ', name: '临界股份', stage: 'dt_ready', state: 'downtrend', state_label: '下行',
-      gap_pp: 2, trigger_pct: 0.02, next_label: '转入底部形成',
+      gap_pp: 2, trigger_pct: 1.10 / 1.08 - 1, next_label: '转入底部形成',
       to_low_pct: -0.074, age_days: 7, dd250: -0.30, ret20: 0.05, industry: '半导体',
       value: { core: true, good_company: true, good_price: true, quality_score: 0.72,
         value_score: 0.70, roe: 0.13, pe_ttm: 12.5, pb: 1.3 } }),
@@ -231,7 +235,7 @@ const fixture: LowPositionData = {
       dd250: -0.50, industry: '半导体' }),
     cand({ symbol: '000007.SZ', name: '浅回撤庚', stage: 'bf_early', dd250: -0.05, industry: '银行' }),
     cand({ symbol: '000008.SZ', name: '早段己', stage: 'bf_early', dd250: -0.20, industry: '银行' }),
-    cand({ symbol: '000002.SZ', name: '前夜乙', stage: 'bf_ready', gap_pp: 3, trigger_pct: 0.03,
+    cand({ symbol: '000002.SZ', name: '前夜乙', stage: 'bf_ready', gap_pp: 3, trigger_pct: 1.25 / 1.22 - 1,
       dd250: -0.20, industry: '银行' }),
     cand({ symbol: '000009.SZ', name: '越线壬', stage: 'bf_ready', gap_pp: -2, trigger_pct: 0,
       dd250: -0.20, industry: '银行' }),
@@ -327,7 +331,7 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('低位潜伏')
   expect(text).toContain('成长闸门通过')
   expect(text).toContain('观察清单')
-  // 观察卡：四轴读数 + 失效线 + 跟踪状态 + 严格标记
+  // 观察卡：四轴读数 + 失效线 + 跟踪状态 + 「3年低位」标注（不是入选条件）
   expect(text).toContain('优质一号')
   expect(text).toContain('周期二号')
   expect(text).toContain('营收 +26.1%')
@@ -336,7 +340,9 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('3年分位 25%')
   expect(text).toContain('失效线：跌破')
   expect(text).toContain('跟踪中')
-  expect(text).toContain('严格')
+  expect(text).toContain('3年低位')
+  expect(text).toContain('其中 3 年低位（pct3y≤30%）1 只')
+  expect(text).toContain('（3年低位 1）')
   // 漏斗 + 比亚迪模板对照
   expect(text).toContain('低位池')
   expect(text).toContain('比亚迪')
@@ -344,8 +350,12 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   // 预注册检验：未通过 → 仅观察
   expect(text).toContain('预注册检验：未通过')
   expect(text).toContain('仅观察，不接策略/监控')
-  expect(text).toContain('-7.95%')
+  expect(text).toContain('-8.01%')
   expect(text).toContain('0.30% 成本净超额')
+  // 跟踪记录：只增不删；今日清单卡之外的历史记录在这里
+  expect(text).toContain('跟踪记录')
+  expect(text).toContain('跟踪中 1 条记录')
+  expect(text).toContain('失效线未触发（2 项检查）')
   // 参考区仍渲染（可搜），默认折叠；条件基线缺失 → 展开显示「未验证」
   expect(text).toContain('市场五态时钟')
   expect(text).toContain('上证指数')
@@ -362,7 +372,8 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('临界股份')
   expect(text).toContain('距转入底部形成')
   expect(text).toContain('2.00pp')
-  expect(text).toContain('再涨 +2.00%')
+  // gap 2pp 是反弹距离；价格再涨 = 1.10/1.08 − 1 ≈ +1.85%（不是 gap/100 的 +2.00%）
+  expect(text).toContain('再涨 +1.85%')
   expect(text).toContain('前低参考')
   // 质量/估值体检列（描述性，不改变默认候选/排序）
   expect(text).toContain('质量/估值体检')

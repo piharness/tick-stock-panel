@@ -263,7 +263,8 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     by_sym = {c["symbol"]: c for c in p["candidates"]}
     c = by_sym["000003.SZ"]  # downtrend gap 2 → dt_ready
     assert c["stage"] == "dt_ready" and c["state"] == "downtrend"
-    assert c["gap_pp"] == 2.0 and c["trigger_pct"] == pytest.approx(0.02)
+    # gap_pp=2（下调目标 band=10pp，bounce=8%）→ 再涨 = 1.10/1.08 - 1 ≈ 1.85%（不是 gap/100=2%）
+    assert c["gap_pp"] == 2.0 and c["trigger_pct"] == pytest.approx(1.10 / 1.08 - 1.0, abs=1e-6)
     assert c["next_label"] == "转入底部形成"
     assert c["to_low_pct"] == pytest.approx(-(0.08 / 1.08), abs=1e-4)
     assert c["since"] == days[-8].isoformat() and c["age_days"] == 7
@@ -276,11 +277,13 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
 
     a = by_sym["000001.SZ"]  # bottom_forming gap 10 → bf_early；今日涨停
     assert a["stage"] == "bf_early" and a["limit_up"] is True and a["boards"] == 1
-    assert a["trigger_pct"] == pytest.approx(0.10)
+    # gap=10（反弹 15%）→ 再涨 = 1.25/1.15 - 1 ≈ 8.70%
+    assert a["trigger_pct"] == pytest.approx(1.25 / 1.15 - 1.0, abs=1e-6)
     assert a["to_low_pct"] == pytest.approx(-(0.15 / 1.15), abs=1e-4)
 
     b = by_sym["000002.SZ"]  # gap 3 → bf_ready
-    assert b["stage"] == "bf_ready" and b["trigger_pct"] == pytest.approx(0.03)
+    # gap=3（反弹 22%）→ 再涨 = 1.25/1.22 - 1 ≈ 2.46%
+    assert b["stage"] == "bf_ready" and b["trigger_pct"] == pytest.approx(1.25 / 1.22 - 1.0, abs=1e-6)
 
     # gap 为负：进入当日已越过 +25% 确认线 → 触发涨幅不显示负数；反弹由 bounce = 0.25 - (-0.02) 反推
     x = by_sym["000008.SZ"]

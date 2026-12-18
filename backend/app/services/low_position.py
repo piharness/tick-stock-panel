@@ -145,6 +145,20 @@ def _dd_bucket(v: float | None) -> str | None:
     return "dd>-10"
 
 
+def _trigger_pct(gap_pp: float | None, target: float, bounce: float | None) -> float | None:
+    """gap_pp（自低点反弹还差几个百分点）→ 价格再涨百分比；target 为 θ(0.25) 或 band(0.10)。
+
+    再涨 = (1 + target) / (1 + bounce) − 1；gap ≤ 0（已越过确认线）记 0；bounce 异常不给值。
+    """
+    if gap_pp is None:
+        return None
+    if gap_pp <= 0:
+        return 0.0
+    if bounce is None or bounce < 0:
+        return None
+    return round((1.0 + target) / (1.0 + bounce) - 1.0, 6)
+
+
 def _stage_of(state: str, gap_pp: float | None) -> str | None:
     if state not in ("downtrend", "bottom_forming"):
         return None
@@ -566,8 +580,10 @@ def _build(data_dir: Path) -> dict:
             ),
             "stage": r["_stage"],
             "gap_pp": round(gap, 2) if gap is not None else None,
-            # gap < 0 表示进入当日已越过确认线（次日确认）；触发所需涨幅记 0，不显示负的「再涨」。
-            "trigger_pct": round(max(gap, 0.0) / 100.0, 4) if gap is not None else None,
+            # gap_pp 是「反弹幅度还差几个百分点」；换成价格「再涨百分之几」需要按当前反弹幅度换算：
+            #   bounce = θ/band − gap/100，再涨 = (1+θ/band)/(1+bounce) − 1。
+            # 不能直接写 gap/100（那会把 8.83% 写成 10.14%）。gap < 0 表示已越过确认线 → 0。
+            "trigger_pct": _trigger_pct(gap, theta_or_band, bounce),
             "next_label": next_label,
             "to_low_pct": round(to_low_pct, 4) if to_low_pct is not None else None,
             "since": since,

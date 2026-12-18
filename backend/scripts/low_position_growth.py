@@ -86,7 +86,7 @@ def _fold_passed(s: dict) -> tuple[bool, list[str]]:
 
 
 def run_replay(data_dir: Path) -> dict:
-    """预注册检验：观察规则（闸门内 composite 前 3、行业去重）的可执行回放。"""
+    """预注册检验：观察规则（闸门内按 composite 降序取前 3 个行业互不重复的标的）的可执行回放。"""
     t0 = time.time()
     hist = pl.read_parquet(data_dir / "stock_state_history.parquet").select(["date", "ew_ret"]).sort("date")
     all_dates = hist["date"].to_list()
@@ -135,6 +135,9 @@ def run_replay(data_dir: Path) -> dict:
         ])
     )
     st_days = lpv.load_st_days(data_dir)
+    # 与页面候选池同口径：当前简称含 ST/*ST/退 也剔除（不只历史 ST 台账）
+    names = lpv.load_names(data_dir)
+    name_df = pl.DataFrame({"symbol": list(names.keys()), "cur_name": list(names.values())})
     ind_map = lpv.load_industry_map(data_dir)
     ind_df = pl.DataFrame({"symbol": list(ind_map.keys()), "industry": list(ind_map.values())})
     inputs = g.load_growth_inputs(data_dir)
@@ -181,6 +184,7 @@ def run_replay(data_dir: Path) -> dict:
         .join(flags, on=["symbol", "date"], how="left")
         .join(pct_all, on=["symbol", "date"], how="left")
         .join(st_days.with_columns(pl.lit(True).alias("_st")), on=["symbol", "date"], how="left")
+        .join(name_df.unique("symbol"), on="symbol", how="left")
         .join(ind_df.unique("symbol"), on="symbol", how="left")
         .sort(["symbol", "date"])
     )
@@ -206,10 +210,13 @@ def run_replay(data_dir: Path) -> dict:
         .then(pl.col("mcap") / pl.col("ttm_ni")).otherwise(None).alias("pe_ttm")
     )
 
+    name_u = pl.col("cur_name").fill_null("").str.to_uppercase()
     base = panel.filter(
         (pl.col("amount_e") >= g.LIMITS["amount_min"])
         & (pl.col("boards") == 0)
         & (~pl.col("_st").fill_null(False))
+        & (pl.col("dd250") <= g.LIMITS["dd250_max"])
+        & ~(name_u.str.starts_with("ST") | name_u.str.starts_with("*ST") | name_u.str.contains("退"))
         & pl.col("stage").is_in(STAGE_KEYS)
     )
     gate = g.gate_expr()
@@ -329,7 +336,7 @@ def main() -> None:
         "config_hash": track.get("config_hash"),
     }
     snapshot["caveat"] = (
-        "观察清单 = 闸门内 composite 前 3（行业去重）；它是可失效、可预注册检验的观察名单，"
+        "观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的；它是可失效、可预注册检验的观察名单，"
         "不是买入判定。预注册检验未通过前，页面只展示跟踪与失效条件，不接策略/监控。"
     )
     folder = data_dir / "low_position"

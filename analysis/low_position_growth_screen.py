@@ -30,7 +30,7 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.services import low_position_value as lpv
+from app.services import low_position_value as lpv  # noqa: E402
 
 DATA = ROOT / "data"
 OUT = ROOT / "analysis" / "_low_position_growth_screen_result.json"
@@ -168,6 +168,12 @@ def _price_percentile(symbols: list[str]) -> pl.DataFrame:
     df = df.with_columns(
         (1.0 + pl.col("change_pct").fill_null(0.0)).cum_prod().over("symbol").alias("_idx")
     )
+    # 250 日回撤用同一条复权路径（与页面 candidate.dd250 / 流水线 dd250 同口径，不用 raw_close）
+    df = df.with_columns(
+        pl.col("_idx").rolling_max(250, min_samples=60).over("symbol").alias("_hi250")
+    ).with_columns(
+        pl.when(pl.col("_hi250") > 0).then(pl.col("_idx") / pl.col("_hi250") - 1.0).otherwise(None).alias("dd250_adj")
+    )
     n = pl.col("_idx").count().over("symbol")
     r = pl.col("_idx").rank("average").over("symbol")
     df = df.with_columns([
@@ -178,6 +184,7 @@ def _price_percentile(symbols: list[str]) -> pl.DataFrame:
         df.group_by("symbol")
         .agg([
             pl.col("pct3y").last(),
+            pl.col("dd250_adj").last(),
             pl.col("_n").last(),
             pl.col("date").min().alias("pct_start"),
             pl.col("date").max().alias("pct_end"),
@@ -263,12 +270,15 @@ def main() -> None:
     pct = _price_percentile(df["symbol"].to_list())
     qy = _quarterly_yoy(df["symbol"].to_list())
     df = (
-        df.join(pct, on="symbol", how="left")
+        df.drop("dd250")
+        .join(pct, on="symbol", how="left")
         .join(qy, on="symbol", how="left")
         .with_columns([
+            pl.col("dd250_adj").alias("dd250"),
             pl.when((pl.col("pe_ttm") > 0) & (pl.col("ni_yoy_ttm") > 0))
             .then(pl.col("pe_ttm") / (pl.col("ni_yoy_ttm") * 100.0)).otherwise(None).alias("peg"),
         ])
+        .drop("dd250_adj")
     )
 
     # 低位池 + 页面默认（非涨停、回撤≥10%）+ 预注册基础（成交额≥1亿）
@@ -337,7 +347,7 @@ def main() -> None:
         ]).alias("quality_sub"),
         pl.mean_horizontal([
             _pr("pe_ttm", reverse=True), _pr("peg", reverse=True), _pr("pb", reverse=True),
-            _pr("fcf_yield"), _pr("value_score"),
+            _pr("fcf_yield"),
         ]).alias("value_sub"),
         pl.mean_horizontal([_pr("pct3y", reverse=True), _pr("dd250", reverse=True)]).alias("position_sub"),
     ]).with_columns(
