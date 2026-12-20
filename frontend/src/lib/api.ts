@@ -10384,9 +10384,12 @@ export interface EtfLifecycleGroupMember {
   te_bp: number | null
   bars: number
   is_leader: boolean
-  /** 费率与规模本地暂无数据源，恒为 null；补源后无需改前端 */
+  /** 管理费 + 托管费（年化小数，如 0.20% → 0.0020）；缺失为 null */
   fee_rate: number | null
+  /** 最新份额 × 最新不复权收盘（元，近似 AUM）；份额通常滞后几天 */
   scale: number | null
+  /** 最新份额 / 20 个披露日前 - 1；缺失为 null */
+  share_chg20_pct: number | null
 }
 
 /** 同一指数（`theme`）下的一簇 ETF。`n` 是组内只数，等于 `members.length`。 */
@@ -10406,18 +10409,29 @@ export interface EtfLifecycleGroup {
 
 /** `GET /api/etf-lifecycle` 的 `groups` 键；缺失时页面降级为平铺表。 */
 export interface EtfLifecycleGroups {
-  as_of: string
+  as_of?: string
   built_at?: string
   cost_note?: string
+  /** 份额日（etf_shares 最新可得日期，通常早于 as_of） */
+  shares_as_of?: string | null
+  fee_as_of?: string | null
+  /** 组内成员总数（不含单只主题） */
+  members?: number
   summary?: {
     etfs: number
     groups: number
     /** 只含 1 只、不生成组行的主题数 */
     singletons: number
+    /** 组内成员总数（不含单只主题） */
+    members?: number
     max_group: number
     spread_60d_median_bp: number | null
     spread_60d_p90_bp: number | null
     te_median_bp: number | null
+    /** 有费率/规模的成员数（分母 = 成员数，不含单只主题） */
+    fee_covered?: number
+    scale_covered?: number
+    shares_as_of?: string | null
   }
   groups?: EtfLifecycleGroup[]
   /** groups.json 不可读时的降级原因，原样显示给读者 */

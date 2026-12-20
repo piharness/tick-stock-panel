@@ -1474,7 +1474,16 @@ export function Lifecycle() {
             etfError={etfQ.error}
             sseBoard={sseQ.data}
           />
-          <StocksView />
+          {/* 个股广度是第二层证据，不再和 ETF 载体抢首屏；保留内容在 DOM 里，锚点 #breadth 可直达。 */}
+          <SectionHeading
+            id="breadth"
+            title="个股广度"
+            hint="只摆事实 · 低吸/避风险由你判断"
+            collapsible
+            defaultOpen={false}
+          >
+            <StocksView />
+          </SectionHeading>
         </div>
       )}
       {view === 'evidence' && (

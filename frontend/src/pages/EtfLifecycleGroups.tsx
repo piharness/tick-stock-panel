@@ -1,7 +1,7 @@
 /**
  * /etf-lifecycle 折叠视图 —— 同一指数的多只 ETF 折成一行，展开才是成员。
  *
- * 为什么要有这一层：746 只里 745 只挤在 138 个主题上（沪深300 22 只、中证500 17 只），
+ * 为什么要有这一层：当前 741 只里有 559 只挤在 136 个主题上（沪深300 22 只、中证500 16 只），
  * 平铺表把「同一根指数的 22 个副本」当成 22 个独立选项，读者无法判断该看哪一行。
  * 折叠之后，一行 = 一个真实的标的，展开才是「这只指数有哪几个壳、每个壳贵不贵」。
  *
@@ -12,10 +12,9 @@
  *   2) 距低点/回撤**不上色**：只有涨跌（60 日收益）走 bull/bear。
  *   3) 组内状态同态（某态 ≥90%）时只写一个态名、不写计数 —— 同指数的 ETF 会同态进出，
  *      「底部形成 11」会被读成「11 只都在底部」，实际是「11 只在跟踪同一根指数」。
- *   4) 费率/规模没有数据源时显示「—」，不显示 0。这里刻意不写「待补」，每行都写等于噪声；
- *      口径只写在 Panel 的 hint 里一次。
+ *   4) 费率/规模/份额变化缺失时显示「—」，不显示 0；口径写在成员表头和页脚，不在每行重复。
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { EtfLifecycleGroup, EtfLifecycleGroups } from '@/lib/api'
 import { CatBadge } from '@/components/ui'
@@ -28,9 +27,10 @@ type StateCell = { state: string; label: string }
  *  2026-12-14 删「距低点/回撤」两列：groups.json 的 dist_from_low 是 **250 日低点**口径
  *  （groups.py 的 lo250），主表 items 的同名字段是**本轮低点**（状态机 run_low）——
  *  同名列两种口径，且 12-13 shape 裁决已证位置类指标在主题内信息为 0。
- *  数据契约保留字段，前端不再渲染。 */
+ *  2026-12-20 补成本四列：费率（管理+托管）、规模（份额×收盘）、份额变化（20 披露日）；
+ *  加上 20 日均额，同一个主题的壳才有「贵不贵、有没有人在跑」的可比口径。 */
 const MEMBER_GRID =
-  'grid grid-cols-[80px_minmax(110px,1fr)_64px_52px_80px_50px_58px_56px] items-center gap-2'
+  'grid grid-cols-[78px_minmax(120px,1fr)_58px_44px_78px_54px_68px_62px_54px_52px] items-center gap-2'
 
 function stateMix(g: EtfLifecycleGroup, stateOf: Map<string, StateCell>) {
   const counts = new Map<string, { label: string; n: number }>()
@@ -65,7 +65,7 @@ function GroupState({ g, stateOf, labels }: { g: EtfLifecycleGroup; stateOf: Map
 }
 
 export function EtfGroupTable({
-  groups, summary, stateOf, onPick, selectedSymbol, labels,
+  groups, summary, stateOf, onPick, selectedSymbol, labels, autoOpenThemes,
 }: {
   groups: EtfLifecycleGroup[]
   summary?: EtfLifecycleGroups['summary']
@@ -76,8 +76,10 @@ export function EtfGroupTable({
   /** state → 中文文案（payload.states）。stale 改写后同桶成员的 label 可能不一致，
    *  聚合显示必须按 state 唯一取值，不能用「桶里第一个成员的 label」。 */
   labels?: Record<string, string>
+  /** 搜索命中的组：自动展开，避免「搜到了组却还要手动点开」 */
+  autoOpenThemes?: string[]
 }) {
-  // 默认只展开第一组：首屏能看见「组 → 成员」的层级，又不至于 746 行全铺开
+  // 默认只展开第一组：首屏能看见「组 → 成员」的层级，又不至于 741 行全铺开
   const [open, setOpen] = useState<Set<string>>(() => new Set(groups.slice(0, 1).map(g => g.theme)))
   const toggle = (theme: string) =>
     setOpen(prev => {
@@ -87,9 +89,21 @@ export function EtfGroupTable({
       return next
     })
 
+  useEffect(() => {
+    if (!autoOpenThemes?.length) return
+    setOpen(prev => {
+      const next = new Set(prev)
+      let changed = false
+      for (const theme of autoOpenThemes) {
+        if (!next.has(theme)) { next.add(theme); changed = true }
+      }
+      return changed ? next : prev
+    })
+  }, [autoOpenThemes])
+
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] border-collapse text-[11px]">
+      <table className="w-full min-w-[1000px] border-collapse text-[11px]">
         <colgroup>
           <col style={{ width: 210 }} />
           <col style={{ width: 44 }} />
@@ -113,6 +127,9 @@ export function EtfGroupTable({
         <tbody>
           {groups.map(g => {
             const isOpen = open.has(g.theme)
+            const leader = g.members.find(m => m.is_leader)
+            const feeText = (v: number | null | undefined) =>
+              v == null ? '—' : `${(v * 100).toFixed(2)}%`
             return [
               <tr
                 key={g.theme}
@@ -143,8 +160,14 @@ export function EtfGroupTable({
                 <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{g.n}</td>
                 <td className="px-2 py-1.5"><GroupState g={g} stateOf={stateOf} labels={labels} /></td>
                 <td className="px-2 py-1.5">
-                  <span className="text-accent">{g.leader_name}</span>
-                  <span className="ml-1 font-mono text-[10px] text-secondary">{g.leader}</span>
+                  <div>
+                    <span className="text-accent">{g.leader_name}</span>
+                    <span className="ml-1 font-mono text-[10px] text-secondary">{g.leader}</span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px] tabular-nums text-secondary">
+                    <span>费率 {feeText(leader?.fee_rate)}</span>
+                    <span>规模 {money(leader?.scale)}</span>
+                  </div>
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{money(g.amount_20d)}</td>
                 <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary"
@@ -160,6 +183,18 @@ export function EtfGroupTable({
                 <tr key={`${g.theme}-members`} className="border-b border-border/60 bg-elevated/25">
                   <td colSpan={7} className="px-0 py-0">
                     <div className="px-3 pb-2 pt-1">
+                      <div className={cn(MEMBER_GRID, 'px-1 pb-1 text-[9px] uppercase tracking-wider text-muted')}>
+                        <span>代码</span>
+                        <span>名称</span>
+                        <span>状态</span>
+                        <span>额</span>
+                        <span className="text-right">20日均额</span>
+                        <span className="text-right">费率</span>
+                        <span className="text-right">规模</span>
+                        <span className="text-right">份额20日</span>
+                        <span className="text-right">跟踪σ</span>
+                        <span className="text-right">60日</span>
+                      </div>
                       {g.members.map(m => {
                         const st = stateOf.get(m.symbol)
                         const pct = g.members[0]?.amount_20d
@@ -185,7 +220,17 @@ export function EtfGroupTable({
                             <span className="block h-[3px] rounded-chip bg-accent/55" style={{ width: `${pct}%` }} />
                             <span className="text-right font-mono text-[10px] tabular-nums">{money(m.amount_20d)}</span>
                             <span className="text-right font-mono text-[10px] tabular-nums text-secondary"
-                              title="费率暂无数据源">—</span>
+                              title="管理费 + 托管费（年化）">
+                              {m.fee_rate == null ? '—' : `${(m.fee_rate * 100).toFixed(2)}%`}
+                            </span>
+                            <span className="text-right font-mono text-[10px] tabular-nums"
+                              title="最新份额 × 最新不复权收盘（近似 AUM；份额日见页脚）">
+                              {money(m.scale)}
+                            </span>
+                            <span className="text-right font-mono text-[10px] tabular-nums text-secondary"
+                              title="最新份额 / 20 个披露日前 - 1">
+                              {signed(m.share_chg20_pct)}
+                            </span>
                             <span className="text-right font-mono text-[10px] tabular-nums text-secondary">
                               {m.te_bp == null ? '—' : `${m.te_bp.toFixed(1)}bp`}
                             </span>
@@ -196,10 +241,14 @@ export function EtfGroupTable({
                           </button>
                         )
                       })}
-                      <div className="mt-1 flex gap-3 pl-1 text-[10px] text-secondary">
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 pl-1 text-[10px] text-secondary">
                         <span>份额条 = 该只 20 日均额 ÷ 组内最大</span>
+                        <span>费率 = 管理 + 托管（年化）</span>
+                        <span>规模 = 最新份额 × 最新不复权收盘</span>
+                        <span>份额20日 = 最新 / 20 个披露日前 - 1</span>
+                        <span>跟踪σ = 相对龙头日偏差稳健 σ（非年化）</span>
                         {summary?.spread_60d_p90_bp != null && (
-                          <span>· 全市场组内极差 p90 {summary.spread_60d_p90_bp.toFixed(0)}bp</span>
+                          <span>全市场组内极差 p90 {summary.spread_60d_p90_bp.toFixed(0)}bp</span>
                         )}
                       </div>
                     </div>

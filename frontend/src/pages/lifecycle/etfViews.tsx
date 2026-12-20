@@ -41,7 +41,7 @@ import {
   type LifecyclePayload,
 } from '@/lib/api'
 import {
-  Badge, Button, Callout, CatBadge, Panel, SearchField, Segmented, SectionHeading, StatStrip, SubHeading,
+  Badge, Button, Callout, Card, CatBadge, Panel, SearchField, Segmented, SectionHeading, StatStrip, SubHeading,
 } from '@/components/ui'
 import { EtfGroupTable } from '@/pages/EtfLifecycleGroups'
 import {
@@ -462,6 +462,11 @@ export function EtfCarriersView({
     () => (query.trim() ? groups.filter(g => groupMatchesQuery(g, query)) : groups),
     [groups, query],
   )
+  /** 搜索命中的组自动展开；无搜索词时不给 autoOpen，用户手动开合不被覆盖。 */
+  const autoOpenThemes = useMemo(
+    () => (query.trim() ? filteredGroups.map(g => g.theme) : []),
+    [query, filteredGroups],
+  )
   /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
   const groupStateOf = useMemo(
     () => new Map(items.map(it => [it.symbol, { state: it.state, label: it.state_label }])),
@@ -526,7 +531,7 @@ export function EtfCarriersView({
       )}
 
       <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
-        <div className="rounded-card border border-border bg-surface/70 p-3">
+        <Card className="p-3">
           <StatStrip
             cols={3}
             divider
@@ -536,7 +541,7 @@ export function EtfCarriersView({
               {
                 label: '覆盖',
                 value: <span className="font-mono tabular-nums">{data.coverage.computed}<span className="text-[11px]"> 只可判</span></span>,
-                sub: `数据日 ${data.as_of} · 上市不足 500 日 ${data.coverage.insufficient} 只无法判定`,
+                sub: `分类 ${data.coverage.classified} → 有日K ${data.coverage.fetched} → 可判 ${data.coverage.computed}；不足 500 日 ${data.coverage.insufficient}（数据日 ${data.as_of}）`,
               },
             ]}
           />
@@ -544,7 +549,7 @@ export function EtfCarriersView({
             上证状态与「判定」tab 同一来源（board 链，θ=25%）；ETF 状态按每只自身不复权收盘 θ=25%——两处不是同一个 θ。
             大盘与行业可以背离：这是 2026 上半年结构牛里 ETF 状态与宽基不同频的原因。
           </p>
-        </div>
+        </Card>
         <Callout tone="neutral" title="三个宇宙，分母不同">
           个股、ETF、指数是三个宇宙：同一个「底部形成」在个股（≈5500 只各自跑五态）、
           ETF（本节 {items.length} 只）、指数（1 个，权重层的投影）里的分母不同，占比不可互比。
@@ -574,20 +579,20 @@ export function EtfCarriersView({
           const stats = stateStats[k] ?? { n: 0, themes: 0 }
           const filterKey = STATE_TO_FILTER[k as keyof typeof STATE_TO_FILTER]
           return (
-            <button
-              key={k}
-              type="button"
-              data-state={k}
-              disabled={!filterKey}
-              onClick={filterKey
-                ? () => { setMode('pool'); setFilter(filterKey); setSelected(null); setQuery('') }
-                : undefined}
-              title={filterKey ? `筛选观察池：${data.states[k]}` : undefined}
-              className={cn(
-                'w-full rounded-card border border-border bg-surface/70 p-3 text-left transition-colors',
-                filterKey && 'cursor-pointer hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-              )}
-            >
+            <Card key={k} className="p-0">
+              <button
+                type="button"
+                data-state={k}
+                disabled={!filterKey}
+                onClick={filterKey
+                  ? () => { setMode('pool'); setFilter(filterKey); setSelected(null); setQuery('') }
+                  : undefined}
+                title={filterKey ? `筛选观察池：${data.states[k]}` : undefined}
+                className={cn(
+                  'w-full p-3 text-left transition-colors',
+                  filterKey && 'cursor-pointer hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                )}
+              >
               <div className="flex items-center justify-between">
                 <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
                 <span className="font-mono text-[11px] tabular-nums text-secondary">
@@ -601,7 +606,8 @@ export function EtfCarriersView({
               <div className="mt-2 h-1 w-full overflow-hidden rounded-chip bg-elevated">
                 <div className="h-full bg-accent/70" style={{ width: `${ratio * 100}%` }} />
               </div>
-            </button>
+              </button>
+            </Card>
           )
         })}
       </div>
@@ -632,7 +638,7 @@ export function EtfCarriersView({
               width="w-52"
             />
             <span className="text-[10px] leading-relaxed text-secondary">
-              费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
+              费率=管理+托管（年，源天天基金）；规模=最新份额×收盘（份额日 {groupsData?.shares_as_of ?? '—'}）；缺失显示「—」。
             </span>
           </div>
         </div>
@@ -651,6 +657,7 @@ export function EtfCarriersView({
                     selectedSymbol={preview?.symbol ?? null}
                     onPick={(symbol, name) => setPreview({ symbol, name })}
                     labels={data.states}
+                    autoOpenThemes={autoOpenThemes}
                   />
                 )}
                 {filteredSingletons.length > 0 && (

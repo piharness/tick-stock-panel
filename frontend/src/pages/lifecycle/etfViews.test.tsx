@@ -57,13 +57,16 @@ function groupsPayload(): NonNullable<EtfLifecyclePayload['groups']> {
   const m = (symbol: string, name: string, amt: number, te: number | null, lead = false) => ({
     symbol, name, amount_20d: amt, amount_today: amt, ret_60d: 0.02,
     dist_from_low: 0.18, drawdown: -0.05, te_bp: te, bars: 1200, is_leader: lead,
-    fee_rate: null, scale: null,
+    fee_rate: lead ? 0.0015 : 0.002, scale: 2.4e11, share_chg20_pct: 0.05,
   })
   return {
     as_of: '2026-12-11',
+    shares_as_of: '2026-12-11',
+    members: 2,
     summary: {
       etfs: 5, groups: 1, singletons: 3, max_group: 2,
       spread_60d_median_bp: 80, spread_60d_p90_bp: 620, te_median_bp: 14.1,
+      fee_covered: 2, scale_covered: 2, shares_as_of: '2026-12-11',
     },
     groups: [{
       theme: '沪深300', category: 'broad', n: 2,
@@ -369,6 +372,31 @@ it('折叠视图：一组一壳，默认展开首组，收起后成员消失，�
   expect(host.textContent).not.toContain('510310.SH')
   expect(host.textContent).toContain('单只主题')
   expect(host.textContent).toContain('VRETF银华')
+})
+
+it('折叠成员行显示费率/规模/份额变化，不再写「费率暂无数据源」', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  expect(host.textContent).toContain('费率')
+  expect(host.textContent).toContain('规模')
+  expect(host.textContent).toContain('份额20日')
+  expect(host.textContent).toContain('0.15%')
+  expect(host.textContent).toContain('0.20%')
+  expect(host.textContent).toContain('2400.00亿')
+  expect(host.textContent).toContain('+5.0%')
+  expect(host.textContent).not.toContain('费率暂无数据源')
+})
+
+it('折叠视图搜索命中组时自动展开成员', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  // 先手动收起首组，证明搜索会重新展开
+  const groupRow = Array.from(host.querySelectorAll('tbody tr'))
+    .find(r => r.textContent?.includes('沪深300') && r.textContent?.includes('2'))
+  await act(async () => { (groupRow as HTMLElement).click() })
+  expect(host.textContent).not.toContain('510310.SH')
+
+  await search('沪深300')
+  expect(host.textContent).toContain('510300.SH')
+  expect(host.textContent).toContain('510310.SH')
 })
 
 it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
