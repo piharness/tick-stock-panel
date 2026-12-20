@@ -1254,33 +1254,37 @@ export function Lifecycle() {
     queryFn: () => api.lifecycle({ symbol: sym, peer: peerSym, threshold: thrVal }),
     staleTime: 5 * 60 * 1000,
   })
-  // 信号走独立端点：要读成交额/行业换手/ETF 份额，四条链各有各的延迟，
-  // 合进主 payload 会让 board 的 25 个组合重复算同一份全市场数据。
-  const qs = useQuery({
-    queryKey: [...QK.lifecycle, 'signals', sym, thrVal],
-    queryFn: () => api.lifecycleSignals({ symbol: sym, threshold: thrVal }),
-    staleTime: 5 * 60 * 1000,
-  })
-  // 筹码层同样走独立端点：它要扫 2005 起全市场日线，不挂在主 payload 上。
-  // 判定页看读数，证据页看校准，两处共用这一份查询。
-  const chipQ = useQuery({
-    queryKey: [...QK.lifecycle, 'chips', sym, thrVal],
-    queryFn: () => api.lifecycleChips({ symbol: sym, threshold: thrVal }),
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  })
-  const d = q.data as LifecyclePayload | undefined
-  const [sel, setSel] = useState<number | null>(null)
-  /** 个股广度默认折叠：内容按需挂载，避免隐藏区域仍请求 lifecycleStocks（冗余等待）。 */
-  const [breadthOpen, setBreadthOpen] = useState(false)
   // 默认落在「判定」：先给结论与条件，截面/证据/执行是另外三面。
   // hash 驱动（旧 /etf-lifecycle 的 5 个 hash 由 viewFromHash 映射），书签可深链。
+  // 放在独立查询之前：qs/chipQ 按 view 懒加载，不能等声明完才用。
   const [view, setView] = useState<'verdict' | 'carriers' | 'evidence' | 'execution'>(viewFromHash)
   useEffect(() => {
     const onHash = () => setView(viewFromHash())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+  // 信号走独立端点：要读成交额/行业换手/ETF 份额，四条链各有各的延迟，
+  // 合进主 payload 会让 board 的 25 个组合重复算同一份全市场数据。
+  // 仅判定 tab 用；carriers/evidence/execution 不拉，避免隐藏等待。
+  const qs = useQuery({
+    queryKey: [...QK.lifecycle, 'signals', sym, thrVal],
+    queryFn: () => api.lifecycleSignals({ symbol: sym, threshold: thrVal }),
+    staleTime: 5 * 60 * 1000,
+    enabled: view === 'verdict',
+  })
+  // 筹码层同样走独立端点：它要扫 2005 起全市场日线，不挂在主 payload 上。
+  // 判定页看读数，证据页看校准，两处共用这一份查询；其它 tab 不拉。
+  const chipQ = useQuery({
+    queryKey: [...QK.lifecycle, 'chips', sym, thrVal],
+    queryFn: () => api.lifecycleChips({ symbol: sym, threshold: thrVal }),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    enabled: view === 'verdict' || view === 'evidence',
+  })
+  const d = q.data as LifecyclePayload | undefined
+  const [sel, setSel] = useState<number | null>(null)
+  /** 个股广度默认折叠：内容按需挂载，避免隐藏区域仍请求 lifecycleStocks（冗余等待）。 */
+  const [breadthOpen, setBreadthOpen] = useState(false)
 
   // 上证@25% 的唯一前端来源（D5）：board 链的专取——判定 tab 的止盈结论（D6）与
   // 截面 tab 的上证 IndexCell 都读它；ETF 快照的 market.sse 不再渲染。
