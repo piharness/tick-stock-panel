@@ -31,6 +31,7 @@ import { cn } from '@/lib/cn'
 import { STATE_TONE, STATE_CN } from '@/lib/etfLifecycleState'
 import { EtfCarriersView, EtfTakeProfitEvidence, GridDipView, GridRulesView, TakeProfitCallout } from './lifecycle/etfViews'
 import { ChipEvidence, ChipReadout } from './lifecycle/chipViews'
+import { ThreeClocks } from './lifecycle/clockViews'
 
 const pct = (v: number | null | undefined, d = 1) =>
   v == null || Number.isNaN(v) ? '—' : `${(v * 100).toFixed(d)}%`
@@ -503,6 +504,8 @@ function AnalogList({
         最像的是 #{rows[0].cycle_no}（{rows[0].top}）：上行 {rows[0].up_months.toFixed(0)} 个月、{signed(rows[0].up_ret, 0)}，
         之后 {rows[0].dn_months.toFixed(0)} 个月 {signed(rows[0].dn_ret, 0)}。
         这不是预测，是把同位置的样本摆出来——n 只有 {rows.length}。
+        这是价格 / 时间匹配，不是制度 / 政策 regime 匹配：样本多来自「无类平准基金、无央行再贷款」的旧 regime；
+        同位置在不同制度下分布可能不同。
       </Callout>
     </>
   )
@@ -833,6 +836,7 @@ function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: Lifecycle
               ? `顶已确认：${cur.run_high?.toFixed(0)} 之后跌了 ${pct(cur.drawdown)}，低点 ${cur.run_low?.toFixed(0)}；反弹过 ${cur.toward_px?.toFixed(0)} 才进底部形成。`
               : `自 ${cur.low} 起 ${cur.month_in_cycle.toFixed(1)} 个月，距起点 ${pct(cur.gain_from_low)}；回撤 ${pct(cur.drawdown)} 未到形成带。`}
       </p>
+      <ThreeClocks d={d} />
       {/* 执行含义（D6）：这个状态在止盈上意味着什么——结论的一部分，不是操作页 */}
       {tpSlot}
       <div className="mt-4">
@@ -1004,9 +1008,10 @@ function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: Lifecycle
           </tbody>
         </table>
         </div>
-        <div className="mt-2 text-[10px] leading-4 text-muted">
+        <div className="mt-2 text-label leading-5 text-muted">
           五条全部未触发 = 判断还没到被推翻的时候，不是「判断成立」。触发线是可写进代码的收盘价/比例；
           每条的数据来源见证据页。概率与路径是人工加权，随数据日失效——不是模型输出，也不构成交易建议。
+          政策 / 外部条件不在五条里：汇金 / 央行 / 两融 / IPO 转向，或美债 / 汇率 / 地缘冲击，即使五条未触发也要重估。
         </div>
       </div>
     </Panel>
@@ -1642,9 +1647,10 @@ export function Lifecycle() {
               </span>
             )}
           </div>
-          <div className="mt-1.5 text-[10px] text-muted">
+          <div className="mt-1.5 text-label leading-5 text-muted">
             这 {d.scenarios.rows.length} 条路只由「收盘价 + 日期」判死。本地没有份额、资金流、估值，所以不把政策或资金当假设——
-            没有数据支撑的条件，写上去只会变成事后解释。
+            没有数据支撑的条件，写上去只会变成事后解释。时间到期只说明「价格没走到」，不等于模型失效；
+            若政策托底把底部拖后，先按「政策延迟」读，等政策工具与价格一起证伪。
           </div>
         </Panel>
       )}
