@@ -69,7 +69,7 @@ export function Panel({
  */
 export function SectionHeading({
   id, no, title, lead, right, className, children,
-  collapsible = false, defaultOpen = false, hint,
+  collapsible = false, defaultOpen = false, hint, onToggle,
 }: {
   id?: string
   no?: string
@@ -83,11 +83,17 @@ export function SectionHeading({
   defaultOpen?: boolean
   /** 折叠摘要行里紧挨标题的一句话读数（常显）。 */
   hint?: ReactNode
+  /** 折叠状态变化：懒加载内容时用（关闭则卸掉 children，避免隐藏区域仍发请求）。 */
+  onToggle?: (open: boolean) => void
 }) {
   if (collapsible) {
     return (
       <section id={id} className={cn('scroll-mt-24', className)}>
-        <details className="group" open={defaultOpen ? true : undefined}>
+        <details
+          className="group"
+          open={defaultOpen ? true : undefined}
+          onToggle={onToggle ? e => onToggle(e.currentTarget.open) : undefined}
+        >
           <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2 [&::-webkit-details-marker]:hidden">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <h2 className="flex min-w-0 items-baseline gap-2.5 text-title font-semibold leading-[1.45] tracking-[-0.01em] text-foreground">

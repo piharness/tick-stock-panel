@@ -430,9 +430,9 @@ it('数据停更：观察池剔除、平铺标停更、今日显示—、覆盖�
 
 it('低波动剔除数来自 coverage.low_vol，不写死', async () => {
   const p = payload()
-  p.coverage = { ...p.coverage, low_vol: 92 }
+  p.coverage = { ...p.coverage, low_vol: 287 }
   await mountCarriers({ etf: p })
-  expect(host.textContent).toContain('低波动 92')
+  expect(host.textContent).toContain('低波动 287')
   expect(host.textContent).toContain('已剔除')
 })
 

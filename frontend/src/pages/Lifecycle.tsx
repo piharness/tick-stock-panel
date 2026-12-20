@@ -1271,6 +1271,8 @@ export function Lifecycle() {
   })
   const d = q.data as LifecyclePayload | undefined
   const [sel, setSel] = useState<number | null>(null)
+  /** 个股广度默认折叠：内容按需挂载，避免隐藏区域仍请求 lifecycleStocks（冗余等待）。 */
+  const [breadthOpen, setBreadthOpen] = useState(false)
   // 默认落在「判定」：先给结论与条件，截面/证据/执行是另外三面。
   // hash 驱动（旧 /etf-lifecycle 的 5 个 hash 由 viewFromHash 映射），书签可深链。
   const [view, setView] = useState<'verdict' | 'carriers' | 'evidence' | 'execution'>(viewFromHash)
@@ -1480,15 +1482,16 @@ export function Lifecycle() {
             etfError={etfQ.error}
             sseBoard={sseQ.data}
           />
-          {/* 个股广度是第二层证据，不再和 ETF 载体抢首屏；内容仍在 DOM 里，锚点 #breadth 可定位。 */}
+          {/* 个股广度是第二层证据，不再和 ETF 载体抢首屏；默认不挂载，展开时才拉 lifecycleStocks。 */}
           <SectionHeading
             id="breadth"
             title="个股广度"
-            hint="第二层证据 · 默认折叠"
+            hint="第二层证据 · 展开时加载"
             collapsible
             defaultOpen={false}
+            onToggle={setBreadthOpen}
           >
-            <StocksView />
+            {breadthOpen && <StocksView />}
           </SectionHeading>
         </div>
       )}

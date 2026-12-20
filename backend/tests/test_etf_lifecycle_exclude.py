@@ -29,6 +29,12 @@ def test_cash_and_gold_etfs_are_excluded() -> None:
         "货币ETF易方达",
         "中证500低波动ETF华安",
         "高股息ETF",
+        "证券ETF国泰",
+        "券商ETF华宝",
+        "证券保险ETF易方达",
+        "证券指数ETF",
+        "证券先锋ETF华富",
+        "上证券商ETF汇安",
     ):
         assert re.search(EXCLUDE, name), name
 
@@ -43,5 +49,8 @@ def test_equity_etfs_are_not_excluded() -> None:
         # 价值/质量里也有高波动品种，不按名称一刀切，交给 60 日波动率过滤
         "创业板价值ETF华夏",
         "500质量成长ETF",
+        # 管理人叫「中银证券」不是证券行业 ETF；裸「证券」关键词会误杀
+        "创业板ETF中银证券",
+        "中证500ETF中银证券",
     ):
         assert not re.search(EXCLUDE, name), name
