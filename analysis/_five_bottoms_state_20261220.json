@@ -1,0 +1,621 @@
+{
+  "as_of": "2026-12-18",
+  "indices": [
+    {
+      "name": "上证",
+      "symbol": "000001.SH",
+      "last_date": "2026-12-18",
+      "close": 3619.74,
+      "peak_date": "2026-05-13",
+      "peak": 4242.57,
+      "low_date": "2026-11-25",
+      "low": 3476.47,
+      "drawdown_pct": -14.7,
+      "rebound_pct": 4.1,
+      "vs_ma20_pct": 0.3,
+      "vs_ma60_pct": -1.7,
+      "vs_ma120_pct": -4.9,
+      "vs_ma250_pct": -8.0
+    },
+    {
+      "name": "沪深300",
+      "symbol": "000300.SH",
+      "last_date": "2026-12-18",
+      "close": 3990.7,
+      "peak_date": "2026-06-22",
+      "peak": 5059.66,
+      "low_date": "2026-11-25",
+      "low": 3898.24,
+      "drawdown_pct": -21.1,
+      "rebound_pct": 2.4,
+      "vs_ma20_pct": -0.4,
+      "vs_ma60_pct": -2.9,
+      "vs_ma120_pct": -9.0,
+      "vs_ma250_pct": -12.5
+    },
+    {
+      "name": "中证500",
+      "symbol": "000905.SH",
+      "last_date": "2026-12-18",
+      "close": 6477.87,
+      "peak_date": "2026-06-30",
+      "peak": 9031.38,
+      "low_date": "2026-11-26",
+      "low": 5863.34,
+      "drawdown_pct": -28.3,
+      "rebound_pct": 10.5,
+      "vs_ma20_pct": 1.2,
+      "vs_ma60_pct": -3.3,
+      "vs_ma120_pct": -11.5,
+      "vs_ma250_pct": -16.4
+    },
+    {
+      "name": "中证1000",
+      "symbol": "000852.SH",
+      "last_date": "2026-12-18",
+      "close": 6130.16,
+      "peak_date": "2026-05-13",
+      "peak": 8955.45,
+      "low_date": "2026-11-26",
+      "low": 5531.84,
+      "drawdown_pct": -31.5,
+      "rebound_pct": 10.8,
+      "vs_ma20_pct": 1.1,
+      "vs_ma60_pct": -5.9,
+      "vs_ma120_pct": -13.7,
+      "vs_ma250_pct": -19.9
+    },
+    {
+      "name": "创业板",
+      "symbol": "399006.SZ",
+      "last_date": "2026-12-18",
+      "close": 2338.39,
+      "peak_date": "2026-06-25",
+      "peak": 4371.99,
+      "low_date": "2026-11-25",
+      "low": 2183.58,
+      "drawdown_pct": -46.5,
+      "rebound_pct": 7.1,
+      "vs_ma20_pct": -0.5,
+      "vs_ma60_pct": -10.2,
+      "vs_ma120_pct": -24.4,
+      "vs_ma250_pct": -29.4
+    },
+    {
+      "name": "科创50",
+      "symbol": "000688.SH",
+      "last_date": "2026-12-18",
+      "close": 1343.9,
+      "peak_date": "2026-06-30",
+      "peak": 2207.86,
+      "low_date": "2026-11-03",
+      "low": 1151.28,
+      "drawdown_pct": -39.1,
+      "rebound_pct": 16.7,
+      "vs_ma20_pct": 0.9,
+      "vs_ma60_pct": -0.5,
+      "vs_ma120_pct": -13.7,
+      "vs_ma250_pct": -12.2
+    },
+    {
+      "name": "上证50",
+      "symbol": "000016.SH",
+      "last_date": "2026-12-18",
+      "close": 2782.57,
+      "peak_date": "2026-01-06",
+      "peak": 3158.76,
+      "low_date": "2026-10-22",
+      "low": 2724.81,
+      "drawdown_pct": -11.9,
+      "rebound_pct": 2.1,
+      "vs_ma20_pct": -0.7,
+      "vs_ma60_pct": -0.4,
+      "vs_ma120_pct": -2.6,
+      "vs_ma250_pct": -4.7
+    }
+  ],
+  "regime": {
+    "as_of": "2026-12-18",
+    "above_ma20_pct": 59.7,
+    "above_ma20_low_pct": 6.5,
+    "above_ma20_low_date": "2026-11-25",
+    "limit_up_current": 50,
+    "limit_down_current": 12,
+    "limit_up_2026_max": 427,
+    "limit_up_2026_max_date": "2026-11-27",
+    "total_amount_current_trillion": 1.35,
+    "amount20_current_trillion": 1.63,
+    "amount20_2026_peak_date": "2026-07-10",
+    "amount20_2026_peak_trillion": 3.25,
+    "amount20_current_pct_of_peak": 50.1,
+    "up_leg_avg_trillion": 2.47,
+    "down_leg_avg_trillion": 2.03,
+    "post_low_avg_trillion": 1.64,
+    "amount_2026_min_date": "2026-11-19",
+    "amount_2026_min_trillion": 1.31
+  },
+  "breadth_snapshot": {
+    "as_of": "2026-12-18",
+    "n": 5513,
+    "median_dd250_pct": -44.0,
+    "share_dd_gt_25_pct": 86.5,
+    "share_dd_10_25_pct": 9.2,
+    "share_dd_lt_10_pct": 4.3,
+    "by_board": {
+      "主板": {
+        "n": 3187,
+        "median_dd250_pct": -40.9,
+        "share_dd_gt_25_pct": 82.0
+      },
+      "创业板": {
+        "n": 1396,
+        "median_dd250_pct": -46.2,
+        "share_dd_gt_25_pct": 91.5
+      },
+      "北交所": {
+        "n": 320,
+        "median_dd250_pct": -51.6,
+        "share_dd_gt_25_pct": 98.4
+      },
+      "科创": {
+        "n": 610,
+        "median_dd250_pct": -49.9,
+        "share_dd_gt_25_pct": 91.6
+      }
+    }
+  },
+  "etf_cycle": {
+    "as_of": "2026-12-11",
+    "series": {
+      "2025-11-04": {
+        "broad_shares_yi": 8607.0,
+        "broad_aum_trillion": 2.386,
+        "equity_etf_aum_trillion": 3.65,
+        "hs300_etf_510300_shares_yi": 897.07,
+        "hs300_etf_510300_aum_yi": 4242.0
+      },
+      "2026-01-05": {
+        "broad_shares_yi": 9450.0,
+        "broad_aum_trillion": 2.569,
+        "equity_etf_aum_trillion": 3.863,
+        "hs300_etf_510300_shares_yi": 890.58,
+        "hs300_etf_510300_aum_yi": 4314.0
+      },
+      "2026-01-06": {
+        "broad_shares_yi": 9461.0,
+        "broad_aum_trillion": 2.615,
+        "equity_etf_aum_trillion": 3.933,
+        "hs300_etf_510300_shares_yi": 893.44,
+        "hs300_etf_510300_aum_yi": 4395.0
+      },
+      "2026-06-30": {
+        "broad_shares_yi": 3996.0,
+        "broad_aum_trillion": 0.946,
+        "equity_etf_aum_trillion": 2.56,
+        "hs300_etf_510300_shares_yi": 189.15,
+        "hs300_etf_510300_aum_yi": 949.0
+      },
+      "2026-09-01": {
+        "broad_shares_yi": 5150.0,
+        "broad_aum_trillion": 1.03,
+        "equity_etf_aum_trillion": 2.592,
+        "hs300_etf_510300_shares_yi": 230.0,
+        "hs300_etf_510300_aum_yi": 1077.0
+      },
+      "2026-10-09": {
+        "broad_shares_yi": 5499.0,
+        "broad_aum_trillion": 1.023,
+        "equity_etf_aum_trillion": 2.491,
+        "hs300_etf_510300_shares_yi": 243.92,
+        "hs300_etf_510300_aum_yi": 1070.0
+      },
+      "2026-11-03": {
+        "broad_shares_yi": 7581.0,
+        "broad_aum_trillion": 1.34,
+        "equity_etf_aum_trillion": 2.655,
+        "hs300_etf_510300_shares_yi": 445.87,
+        "hs300_etf_510300_aum_yi": 1825.0
+      },
+      "2026-11-25": {
+        "broad_shares_yi": 8496.0,
+        "broad_aum_trillion": 1.55,
+        "equity_etf_aum_trillion": 2.805,
+        "hs300_etf_510300_shares_yi": 559.25,
+        "hs300_etf_510300_aum_yi": 2220.0
+      },
+      "2026-12-11": {
+        "broad_shares_yi": 8889.0,
+        "broad_aum_trillion": 1.744,
+        "equity_etf_aum_trillion": 3.088,
+        "hs300_etf_510300_shares_yi": 597.76,
+        "hs300_etf_510300_aum_yi": 2431.0
+      }
+    },
+    "broad_shares_change": {
+      "jan_peak_to_jun_trough_pct": -57.8,
+      "jun_trough_to_dec11_pct": 122.4,
+      "dec11_vs_jan_peak_pct": -6.0
+    },
+    "hs300_etf_aum": {
+      "peak_yi": 4395.0,
+      "jun_trough_yi": 949.0,
+      "dec11_yi": 2431.0,
+      "peak_to_trough_pct": -78.4,
+      "trough_to_dec11_pct": 156.2
+    }
+  },
+  "valuation": {
+    "as_of": "2026-12-18",
+    "method": "PB = 2026-12-18 raw_close / 2026-09-30 BPS；仅 BPS>0",
+    "n": 5515,
+    "pct_below_1": 10.7,
+    "pct_below_08": 5.58,
+    "median_pb": 2.29,
+    "by_board": {
+      "主板": {
+        "n": 3150,
+        "pct_below_1": 16.9,
+        "median_pb": 1.9
+      },
+      "创业板": {
+        "n": 1395,
+        "pct_below_1": 2.4,
+        "median_pb": 2.73
+      },
+      "北交所": {
+        "n": 354,
+        "pct_below_1": 1.4,
+        "median_pb": 2.31
+      },
+      "科创": {
+        "n": 616,
+        "pct_below_1": 3.4,
+        "median_pb": 3.33
+      }
+    },
+    "historical_approx": [
+      {
+        "date": "2005-06-06",
+        "n": 1142,
+        "pct_below_1": 20.2,
+        "median_pb": 1.44,
+        "aggregate_pb": 1.49
+      },
+      {
+        "date": "2008-10-28",
+        "n": 1363,
+        "pct_below_1": 16.7,
+        "median_pb": 1.58,
+        "aggregate_pb": 1.88
+      },
+      {
+        "date": "2013-06-25",
+        "n": 2153,
+        "pct_below_1": 9.8,
+        "median_pb": 2.0,
+        "aggregate_pb": 1.34
+      },
+      {
+        "date": "2019-01-03",
+        "n": 3329,
+        "pct_below_1": 15.2,
+        "median_pb": 1.92,
+        "aggregate_pb": 1.24
+      },
+      {
+        "date": "2024-02-05",
+        "n": 5242,
+        "pct_below_1": 19.0,
+        "median_pb": 1.62,
+        "aggregate_pb": 1.09
+      },
+      {
+        "date": "2026-12-18",
+        "n": 5571,
+        "pct_below_1": 13.0,
+        "median_pb": 2.21,
+        "aggregate_pb": 1.37
+      }
+    ]
+  },
+  "policy_events": {
+    "n": 12,
+    "broke_entry": 10,
+    "broke_entry_pct": 83.3,
+    "days_to_trough_median": 132.5,
+    "days_to_trough_mean": 110.2,
+    "days_to_trough_min": 0,
+    "days_to_trough_max": 238,
+    "days_to_trough_le_30": 3,
+    "min_mdd_pct": -57.2,
+    "fwd250_positive": 7,
+    "fwd250_mean_pct": 7.58,
+    "fwd250_median_pct": 4.57,
+    "events": [
+      {
+        "date": "2008-04-24",
+        "label": "印花税下调 3‰→1‰",
+        "hs300": {
+          "entry": 3803.07,
+          "fwd_pct": -27.3,
+          "mdd_pct": -57.2,
+          "days_to_trough": 128,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 3557.75,
+          "fwd_pct": -27.13,
+          "mdd_pct": -52.03,
+          "days_to_trough": 128,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2008-09-18",
+        "label": "汇金宣布增持三大行",
+        "hs300": {
+          "entry": 2073.11,
+          "fwd_pct": 43.39,
+          "mdd_pct": -21.48,
+          "days_to_trough": 27,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2075.09,
+          "fwd_pct": 33.18,
+          "mdd_pct": -17.75,
+          "days_to_trough": 27,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2011-10-10",
+        "label": "汇金增持四大行",
+        "hs300": {
+          "entry": 2551.99,
+          "fwd_pct": -8.6,
+          "mdd_pct": -14.38,
+          "days_to_trough": 238,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2348.52,
+          "fwd_pct": -9.38,
+          "mdd_pct": -14.66,
+          "days_to_trough": 238,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2012-10-10",
+        "label": "汇金增持四大行",
+        "hs300": {
+          "entry": 2302.53,
+          "fwd_pct": 3.02,
+          "mdd_pct": -8.41,
+          "days_to_trough": 37,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2102.87,
+          "fwd_pct": 1.24,
+          "mdd_pct": -7.27,
+          "days_to_trough": 169,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2013-06-20",
+        "label": "汇金首持ETF",
+        "hs300": {
+          "entry": 2317.39,
+          "fwd_pct": -6.6,
+          "mdd_pct": -9.94,
+          "days_to_trough": 181,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2073.09,
+          "fwd_pct": -1.1,
+          "mdd_pct": -5.94,
+          "days_to_trough": 4,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2015-07-08",
+        "label": "证金公司入场",
+        "hs300": {
+          "entry": 3897.63,
+          "fwd_pct": -16.31,
+          "mdd_pct": -26.78,
+          "days_to_trough": 137,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 3709.33,
+          "fwd_pct": -17.95,
+          "mdd_pct": -28.41,
+          "days_to_trough": 137,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2018-10-19",
+        "label": "高层喊话稳市场",
+        "hs300": {
+          "entry": 3270.27,
+          "fwd_pct": 18.85,
+          "mdd_pct": -9.34,
+          "days_to_trough": 51,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2654.88,
+          "fwd_pct": 10.33,
+          "mdd_pct": -7.18,
+          "days_to_trough": 51,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2022-03-16",
+        "label": "金融委喊话稳预期",
+        "hs300": {
+          "entry": 4237.7,
+          "fwd_pct": -5.62,
+          "mdd_pct": -17.2,
+          "days_to_trough": 150,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 3215.05,
+          "fwd_pct": 0.94,
+          "mdd_pct": -10.22,
+          "days_to_trough": 26,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2023-10-11",
+        "label": "汇金增持四大行+ETF",
+        "hs300": {
+          "entry": 3702.38,
+          "fwd_pct": 6.12,
+          "mdd_pct": -14.67,
+          "days_to_trough": 228,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 3107.9,
+          "fwd_pct": 5.55,
+          "mdd_pct": -13.05,
+          "days_to_trough": 81,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2024-02-06",
+        "label": "汇金扩大ETF增持",
+        "hs300": {
+          "entry": 3343.63,
+          "fwd_pct": 18.68,
+          "mdd_pct": -5.51,
+          "days_to_trough": 145,
+          "broke": true,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2829.7,
+          "fwd_pct": 19.73,
+          "mdd_pct": -4.44,
+          "days_to_trough": 145,
+          "broke": true,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2024-09-24",
+        "label": "一揽子政策",
+        "hs300": {
+          "entry": 3401.53,
+          "fwd_pct": 35.06,
+          "mdd_pct": 0.0,
+          "days_to_trough": 0,
+          "broke": false,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 2896.31,
+          "fwd_pct": 34.29,
+          "mdd_pct": 0.0,
+          "days_to_trough": 0,
+          "broke": false,
+          "horizon": 250
+        }
+      },
+      {
+        "date": "2025-04-07",
+        "label": "汇金类平准基金定位",
+        "hs300": {
+          "entry": 3650.76,
+          "fwd_pct": 30.31,
+          "mdd_pct": 0.0,
+          "days_to_trough": 0,
+          "broke": false,
+          "horizon": 250
+        },
+        "sse": {
+          "entry": 3145.55,
+          "fwd_pct": 29.77,
+          "mdd_pct": 0.0,
+          "days_to_trough": 0,
+          "broke": false,
+          "horizon": 250
+        }
+      }
+    ],
+    "in_progress": {
+      "date": "2026-11-27",
+      "label": "国常会：加力发挥国家队稳市作用、优化汇金类平准基金功能",
+      "hs300": {
+        "entry": 4114.32,
+        "fwd_pct": -3.0,
+        "mdd_pct": -3.03,
+        "days_to_trough": 9,
+        "broke": true,
+        "horizon": 14
+      },
+      "sse": {
+        "entry": 3674.49,
+        "fwd_pct": -1.49,
+        "mdd_pct": -2.01,
+        "days_to_trough": 5,
+        "broke": true,
+        "horizon": 14
+      }
+    }
+  },
+  "technical_signal": {
+    "shock_date": "2026-11-27",
+    "pre_breadth_pct": 7.1,
+    "shock_breadth_pct": 18.4,
+    "shock_close": 3606.49,
+    "shock_low": 3467.41,
+    "t3_date": "2026-12-02",
+    "t3_close": 3667.76,
+    "t3_breadth_pct": 40.5,
+    "t3_avg_volume_ratio": 1.01,
+    "conditions": {
+      "close_above_shock": true,
+      "breadth": true,
+      "volume": true
+    },
+    "confirmed": true,
+    "tier": "洗盘档"
+  },
+  "margin": {
+    "snapshot_sum_trillion": 2.133,
+    "float_mcap_trillion": 87.86,
+    "snapshot_ratio_pct": 2.43,
+    "note": "本地两融快照无日期字段；报告用新华财经 2026-12-17 的 2.204 万亿做最新值"
+  }
+}

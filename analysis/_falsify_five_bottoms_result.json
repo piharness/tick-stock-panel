@@ -1,0 +1,308 @@
+{
+ "H1_number_check": {
+  "n_events": 9,
+  "broke_entry_300": 7,
+  "min_mdd_300": -32.9,
+  "min_mdd_all_symbols": [
+   "2015-07-08",
+   "399006.SZ",
+   -39.4
+  ]
+ },
+ "H2_volatility": {
+  "pre_2016": {
+   "n_days": 6124,
+   "std_pct": 2.617,
+   "le_-5_pct_per_yr": 4.86,
+   "le_-3_pct_per_yr": 12.13,
+   "ge_+3_pct_per_yr": 12.37,
+   "ge_+5_pct_per_yr": 4.15,
+   "le_-5_count": 123,
+   "ge_+5_count": 105,
+   "p01": -6.32,
+   "p99": 6.55,
+   "skew": 11.73
+  },
+  "post_2016": {
+   "n_days": 2640,
+   "std_pct": 1.079,
+   "le_-5_pct_per_yr": 1.01,
+   "le_-3_pct_per_yr": 2.75,
+   "ge_+3_pct_per_yr": 1.74,
+   "ge_+5_pct_per_yr": 0.28,
+   "le_-5_count": 11,
+   "ge_+5_count": 3,
+   "p01": -3.09,
+   "p99": 2.63,
+   "skew": -0.68
+  },
+  "ratio_le_-5": 0.208,
+  "ratio_ge_+5": 0.067,
+  "std_ratio": 0.412
+ },
+ "H3_broad_events": {
+  "n_events": 12,
+  "broke_entry": 10,
+  "broke_entry_pct": 83.3,
+  "trough_days_median": 132.5,
+  "trough_days_mean": 110.2,
+  "trough_days_le_30": 3,
+  "trough_days_list": [
+   128,
+   27,
+   238,
+   37,
+   181,
+   137,
+   51,
+   150,
+   228,
+   145,
+   0,
+   0
+  ],
+  "min_mdd": -57.2,
+  "rows": [
+   {
+    "date": "2008-04-24",
+    "label": "印花税下调 3‰→1‰",
+    "沪深300": {
+     "entry": 3803.07,
+     "fwd": -27.3,
+     "mdd": -57.2,
+     "days_to_trough": 128,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 3557.75,
+     "fwd": -27.13,
+     "mdd": -52.03,
+     "days_to_trough": 128,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2008-09-18",
+    "label": "汇金宣布增持三大行",
+    "沪深300": {
+     "entry": 2073.11,
+     "fwd": 43.39,
+     "mdd": -21.48,
+     "days_to_trough": 27,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2075.09,
+     "fwd": 33.18,
+     "mdd": -17.75,
+     "days_to_trough": 27,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2011-10-10",
+    "label": "汇金增持四大行",
+    "沪深300": {
+     "entry": 2551.99,
+     "fwd": -8.6,
+     "mdd": -14.38,
+     "days_to_trough": 238,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2348.52,
+     "fwd": -9.38,
+     "mdd": -14.66,
+     "days_to_trough": 238,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2012-10-10",
+    "label": "汇金增持四大行",
+    "沪深300": {
+     "entry": 2302.53,
+     "fwd": 3.02,
+     "mdd": -8.41,
+     "days_to_trough": 37,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2102.87,
+     "fwd": 1.24,
+     "mdd": -7.27,
+     "days_to_trough": 169,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2013-06-20",
+    "label": "汇金首持ETF",
+    "沪深300": {
+     "entry": 2317.39,
+     "fwd": -6.59,
+     "mdd": -9.94,
+     "days_to_trough": 181,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2073.09,
+     "fwd": -1.1,
+     "mdd": -5.94,
+     "days_to_trough": 4,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2015-07-08",
+    "label": "证金公司入场",
+    "沪深300": {
+     "entry": 3897.63,
+     "fwd": -16.31,
+     "mdd": -26.78,
+     "days_to_trough": 137,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 3709.33,
+     "fwd": -17.95,
+     "mdd": -28.41,
+     "days_to_trough": 137,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2018-10-19",
+    "label": "高层喊话稳市场",
+    "沪深300": {
+     "entry": 3270.27,
+     "fwd": 18.85,
+     "mdd": -9.34,
+     "days_to_trough": 51,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2654.88,
+     "fwd": 10.33,
+     "mdd": -7.18,
+     "days_to_trough": 51,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2022-03-16",
+    "label": "金融委喊话稳预期",
+    "沪深300": {
+     "entry": 4237.7,
+     "fwd": -5.62,
+     "mdd": -17.2,
+     "days_to_trough": 150,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 3215.04,
+     "fwd": 0.94,
+     "mdd": -10.22,
+     "days_to_trough": 26,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2023-10-11",
+    "label": "汇金增持四大行+ETF",
+    "沪深300": {
+     "entry": 3702.38,
+     "fwd": 6.12,
+     "mdd": -14.67,
+     "days_to_trough": 228,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 3107.9,
+     "fwd": 5.55,
+     "mdd": -13.05,
+     "days_to_trough": 81,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2024-02-06",
+    "label": "汇金扩大ETF增持",
+    "沪深300": {
+     "entry": 3343.63,
+     "fwd": 18.68,
+     "mdd": -5.51,
+     "days_to_trough": 145,
+     "broke": true,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2829.7,
+     "fwd": 19.73,
+     "mdd": -4.44,
+     "days_to_trough": 145,
+     "broke": true,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2024-09-24",
+    "label": "一揽子政策",
+    "沪深300": {
+     "entry": 3401.53,
+     "fwd": 35.06,
+     "mdd": 0.0,
+     "days_to_trough": 0,
+     "broke": false,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 2896.31,
+     "fwd": 34.29,
+     "mdd": 0.0,
+     "days_to_trough": 0,
+     "broke": false,
+     "horizon": 250
+    }
+   },
+   {
+    "date": "2025-04-07",
+    "label": "汇金类平准基金定位",
+    "沪深300": {
+     "entry": 3650.76,
+     "fwd": 30.31,
+     "mdd": 0.0,
+     "days_to_trough": 0,
+     "broke": false,
+     "horizon": 250
+    },
+    "上证": {
+     "entry": 3145.55,
+     "fwd": 29.77,
+     "mdd": 0.0,
+     "days_to_trough": 0,
+     "broke": false,
+     "horizon": 250
+    }
+   }
+  ]
+ }
+}
