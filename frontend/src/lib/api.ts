@@ -10366,6 +10366,10 @@ export interface EtfLifecycleItem {
   stale: boolean
   bars: number
   first: string
+  /** 最后一根日K的日期；早于快照 as_of 说明停牌/缺数据（data_stale） */
+  last_date?: string
+  /** 数据停更：不是状态机的结构过期（stale）；今日/超额/百分位不可读 */
+  data_stale?: boolean
 }
 
 /** 折叠视图里的一只成员。`amount_20d` 与 `te_bp` 都与组内龙头同口径，可横向比。 */
@@ -10383,6 +10387,9 @@ export interface EtfLifecycleGroupMember {
   /** 相对组内龙头的日收益差**稳健 σ**（MAD→σ，非年化）；历史不足 60 日为 null */
   te_bp: number | null
   bars: number
+  /** 最后一根日K的日期；早于 as_of 说明停牌/缺数据 */
+  last_date?: string
+  data_stale?: boolean
   is_leader: boolean
   /** 管理费 + 托管费（年化小数，如 0.20% → 0.0020）；缺失为 null */
   fee_rate: number | null
@@ -10432,6 +10439,7 @@ export interface EtfLifecycleGroups {
     fee_covered?: number
     scale_covered?: number
     shares_as_of?: string | null
+    data_stale?: number
   }
   groups?: EtfLifecycleGroup[]
   /** groups.json 不可读时的降级原因，原样显示给读者 */
@@ -10441,7 +10449,11 @@ export interface EtfLifecycleGroups {
 export interface EtfLifecyclePayload {
   as_of: string
   generated_at: string
-  coverage: { classified: number; fetched: number; computed: number; insufficient: number }
+  coverage: {
+    classified: number; fetched: number; computed: number; insufficient: number
+    /** 可判标的中最后交易日早于 as_of 的只数（停牌/缺数据） */
+    data_stale?: number
+  }
   market: { sse: EtfLifecycleIndexState; nonferrous: EtfLifecycleIndexState }
   distribution: Record<string, number>
   states: Record<string, string>

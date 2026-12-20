@@ -3,6 +3,8 @@
 日期：2026-12-14　｜　裁决：**融合，分两步走**　｜　先例：2026-12-03 `/handbook` + `/library` 并入 `/etf-intraday`
 依据：`docs/lifecycle-domain-model.md`、`docs/structural-edge/etf-lifecycle-shape-20261213.md`、`docs/bull-bear-lifecycle-20261212.md`、`docs/lifecycle-next20d-offense-defense-20261213.md`、`docs/ui-design-language.md`
 
+> 2026-12-20 状态注：本文是 12-14 的设计快照；当前为 **741 只 / 136 组 / 182 单只**（SH 维表补齐后），文中 746/138 为当时数字。状态机口径见 §0：同一 `Lifecycle`、同一 θ=25%，但 ETF 用份额拆分前复权（不含分红）收盘。
+
 ---
 
 ## 0 裁决与理由

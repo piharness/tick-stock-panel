@@ -184,12 +184,22 @@ def main() -> None:
             "stale": bool(st.stale),
             "bars": sub.height,
             "first": lc.dates[0],
+            # 数据新鲜度：最后一个交易日早于全局 as_of（停牌/无成交）≠ 状态机结构过期 st.stale
+            "last_date": lc.dates[-1],
         })
 
     items.sort(key=lambda r: (STATE_ORDER.index(r["state"]) if r["state"] in STATE_ORDER else 9,
                               r["dist_from_low"]))
 
     as_of = raw["date"].max()
+    # 最后交易日早于全局 as_of 的标的：今日涨跌、超额/百分位都不能冒充当日读数；
+    # 保留状态（停牌期间的最后状态）但在页面显式标「停更」，避免 11 月的涨跌被读成今日。
+    for it in items:
+        data_stale = it["last_date"] < as_of
+        it["data_stale"] = data_stale
+        if data_stale:
+            it["day_chg"] = None
+
     # 当日成交额：官方 enriched 当日分区（金额单位=元）；缺该日则留空
     amount_map: dict[str, float] = {}
     snap = Path(f"data/kline_etf_enriched/date={as_of}/part.parquet")
@@ -221,7 +231,8 @@ def main() -> None:
     bench_60d = _benchmark_ret_60d()
     for r in items:
         r["excess_60d"] = (round(r["ret_60d"] - bench_60d, 4)
-                           if r.get("ret_60d") is not None and bench_60d is not None else None)
+                           if not r["data_stale"] and r.get("ret_60d") is not None
+                           and bench_60d is not None else None)
     ranked = sorted([r for r in items if r["excess_60d"] is not None], key=lambda r: r["excess_60d"])
     n = len(ranked)
     for i, r in enumerate(ranked):
@@ -232,6 +243,18 @@ def main() -> None:
     items.sort(key=lambda r: (STATE_ORDER.index(r["state"]) if r["state"] in STATE_ORDER else 9,
                               r["dist_from_low"]))
     dist = {k: sum(1 for i in items if i["state"] == k) for k in STATE_ORDER}
+    since_counts: dict[str, int] = {}
+    for it in items:
+        if it["state"] == "bottom_forming" and it["since"]:
+            since_counts[it["since"]] = since_counts.get(it["since"], 0) + 1
+    top_since = sorted(since_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+    batch_n = sum(n for _, n in top_since)
+    batch_dates = "/".join(d[5:] for d in sorted(d for d, _ in top_since))
+    batch_caveat = (
+        f"同一波反弹会在同一天把大批 ETF 批量推入底部形成（{batch_dates} 共 {batch_n} 只），"
+        "标签本身区分度低"
+        if batch_n else "同一波反弹会在同一天把大批 ETF 批量推入底部形成，标签本身区分度低"
+    )
 
     payload = {
         "as_of": as_of,
@@ -241,6 +264,7 @@ def main() -> None:
             "fetched": raw["symbol"].n_unique(),
             "computed": len(items),
             "insufficient": short,
+            "data_stale": sum(1 for it in items if it["data_stale"]),
         },
         "benchmark": {"symbol": "000001.SH", "window": "60 交易日", "ret_60d": _benchmark_ret_60d()},
         "market": {
@@ -257,7 +281,7 @@ def main() -> None:
              "拆分（2026 年 5–8 月为主），按「单日 −30% 以下裂口 + 份额台阶佐证」识别后前复权。"
              "不复权的裂口会把回撤读成 −70% 以上、并凭空造出拐点"),
             "距本轮低点小 = 反弹得少，不等于会涨；本表是结构位置，不是买入信号",
-            "同一波反弹会在同一天把大批 ETF 批量推入底部形成（2026-11-27/30 共 275 只），标签本身区分度低",
+            batch_caveat,
             "上市不足 500 个交易日的 ETF 无法判定状态，已计入 insufficient",
         ],
     }

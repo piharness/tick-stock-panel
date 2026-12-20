@@ -30,7 +30,7 @@ type StateCell = { state: string; label: string }
  *  2026-12-20 补成本四列：费率（管理+托管）、规模（份额×收盘）、份额变化（20 披露日）；
  *  加上 20 日均额，同一个主题的壳才有「贵不贵、有没有人在跑」的可比口径。 */
 const MEMBER_GRID =
-  'grid grid-cols-[78px_minmax(120px,1fr)_58px_44px_78px_54px_68px_62px_54px_52px] items-center gap-2'
+  'grid grid-cols-[78px_minmax(120px,1fr)_74px_44px_78px_54px_68px_62px_54px_52px] items-center gap-2'
 
 function stateMix(g: EtfLifecycleGroup, stateOf: Map<string, StateCell>) {
   const counts = new Map<string, { label: string; n: number }>()
@@ -167,6 +167,11 @@ export function EtfGroupTable({
                   <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px] tabular-nums text-secondary">
                     <span>费率 {feeText(leader?.fee_rate)}</span>
                     <span>规模 {money(leader?.scale)}</span>
+                    {leader?.data_stale && (
+                      <span className="text-warning" title={`最后交易日 ${leader.last_date ?? '—'}；规模用最后可得收盘`}>
+                        停更 {leader.last_date ?? '—'}
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{money(g.amount_20d)}</td>
@@ -175,7 +180,7 @@ export function EtfGroupTable({
                   {g.te_median_bp == null ? '—' : `${g.te_median_bp.toFixed(1)} bp`}
                 </td>
                 <td className="py-1.5 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums text-secondary"
-                  title="组内 60 日收益极差；不复权口径，含除息跳空，只标「同指数也会差多少」">
+                  title="组内 60 日收益极差；份额拆分前复权（不含分红），仍含除息跳空，只标「同指数也会差多少」">
                   {g.spread_60d_bp == null ? '—' : `${g.spread_60d_bp.toFixed(0)} bp`}
                 </td>
               </tr>,
@@ -192,7 +197,7 @@ export function EtfGroupTable({
                         <span className="text-right">费率</span>
                         <span className="text-right">规模</span>
                         <span className="text-right">份额20日</span>
-                        <span className="text-right">跟踪σ</span>
+                        <span className="text-right">跟踪偏差</span>
                         <span className="text-right">60日</span>
                       </div>
                       {g.members.map(m => {
@@ -216,7 +221,12 @@ export function EtfGroupTable({
                             <span className={cn('truncate text-[11px]', m.is_leader ? 'text-accent' : 'text-foreground')}>
                               {m.name}
                             </span>
-                            <span className="text-[10px] text-secondary">{st?.label ?? '未判定'}</span>
+                            <span className="whitespace-nowrap text-[10px] text-secondary">
+                              {st?.label ?? '未判定'}
+                              {m.data_stale && (
+                                <span className="ml-1 text-warning" title={`最后交易日 ${m.last_date ?? '—'}`}>停更</span>
+                              )}
+                            </span>
                             <span className="block h-[3px] rounded-chip bg-accent/55" style={{ width: `${pct}%` }} />
                             <span className="text-right font-mono text-[10px] tabular-nums">{money(m.amount_20d)}</span>
                             <span className="text-right font-mono text-[10px] tabular-nums text-secondary"
@@ -246,7 +256,8 @@ export function EtfGroupTable({
                         <span>费率 = 管理 + 托管（年化）</span>
                         <span>规模 = 最新份额 × 最新不复权收盘</span>
                         <span>份额20日 = 最新 / 20 个披露日前 - 1</span>
-                        <span>跟踪σ = 相对龙头日偏差稳健 σ（非年化）</span>
+                        <span>跟踪偏差 = 相对龙头日偏差稳健 σ（非年化）</span>
+                        <span>停更 = 最后交易日早于快照数据日</span>
                         {summary?.spread_60d_p90_bp != null && (
                           <span>全市场组内极差 p90 {summary.spread_60d_p90_bp.toFixed(0)}bp</span>
                         )}

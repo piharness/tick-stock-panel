@@ -14,7 +14,8 @@
  *   - GridDipView / GridRulesView —— 旧「日内网格」+「规则」两个 tab，合成执行 tab 的上下两节。
  *
  * 口径全部由 `analysis/etf_lifecycle.py` 算完落盘，页面只读 `/api/etf-lifecycle`：
- *   - 状态：每只 ETF 自身不复权收盘价跑 Lifecycle（θ=25%），confirmed_index 因果重放；
+ *   - 状态：每只 ETF 自身份额拆分前复权收盘价（不含分红）跑 Lifecycle（θ=25%），
+ *     confirmed_index 因果重放；
  *   - 距底部 = 收盘 / 本轮低点 − 1；距确认 = toward_px / 收盘 − 1；
  *   - 成交额：官方 enriched 当日分区；主题：基金简称剥掉管理人后缀；
  *   - 止盈收益 = 卖在阈值 vs 当日收盘，扣双边 2bp（2024-01~2026-12，25 只主流 ETF）。
@@ -61,17 +62,26 @@ const STATE_TO_FILTER = {
   bottom_forming: 'bottom', downtrend: 'down', top_forming: 'top', uptrend: 'up',
 } as const
 
+/** 表格里主题后的「宽基」角标也是可搜索文本；否则搜「宽基」/「沪深300宽基」会 0 行。 */
+function categoryLabel(category: 'broad' | 'sector') {
+  return category === 'broad' ? '宽基' : '行业'
+}
+
 function matchesEtfQuery(it: EtfLifecycleItem, query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return true
-  return [it.symbol, it.name, it.theme].some(v => v.toLowerCase().includes(q))
+  const label = categoryLabel(it.category)
+  const hay = [it.symbol, it.name, it.theme, label, `${it.theme}${label}`, `${it.theme} ${label}`]
+  return hay.some(v => v.toLowerCase().includes(q))
 }
 
 function groupMatchesQuery(g: EtfLifecycleGroup, query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return true
+  const label = categoryLabel(g.category)
+  const hay = [g.theme, g.leader, g.leader_name, label, `${g.theme}${label}`, `${g.theme} ${label}`]
   return (
-    [g.theme, g.leader, g.leader_name].some(v => v.toLowerCase().includes(q))
+    hay.some(v => v.toLowerCase().includes(q))
     || g.members.some(m => m.symbol.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
   )
 }
@@ -188,6 +198,9 @@ function Row({
         {/* stale 时后端 label 已写「区间」；颜色跟标签走（区间灰），不再用原态的 cat 色 */}
         <CatBadge tone={it.stale ? (STATE_TONE.range ?? 6) : (STATE_TONE[it.state] ?? 6)}>{it.state_label}</CatBadge>
         {it.stale && <span className="ml-1 text-[10px] text-warning">过期</span>}
+        {it.data_stale && (
+          <span className="ml-1 text-[10px] text-warning" title={`最后交易日 ${it.last_date ?? '—'}；今日涨跌与超额不可读`}>停更</span>
+        )}
       </td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">{price(it.last)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums text-secondary">{money(it.amount)}</td>
@@ -197,8 +210,10 @@ function Row({
         {signed(it.excess_60d)}
         {it.rs_pct != null && <span className="ml-1 text-[9px] opacity-70">#{Math.round(it.rs_pct * 100)}</span>}
       </td>
-      <td className={cn('py-1.5 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums', tone(it.day_chg))}>
-        {signed(it.day_chg)}
+      <td className={cn('py-1.5 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums',
+        it.data_stale ? 'text-secondary' : tone(it.day_chg))}
+        title={it.data_stale ? `最后交易日 ${it.last_date ?? '—'}` : undefined}>
+        {it.data_stale ? '—' : signed(it.day_chg)}
       </td>
     </tr>
   )
@@ -243,7 +258,8 @@ function Figures({ it }: { it: EtfLifecycleItem }) {
   const cells = [
     { k: '收盘', v: price(it.last), cls: '' },
     { k: '成交额', v: money(it.amount), cls: '' },
-    { k: '今日', v: signed(it.day_chg), cls: tone(it.day_chg) },
+    { k: '今日', v: it.data_stale ? '—' : signed(it.day_chg), cls: it.data_stale ? '' : tone(it.day_chg) },
+    ...(it.data_stale ? [{ k: '数据日', v: it.last_date ?? '—', cls: '' }] : []),
     { k: '距本轮低点', v: signed(it.dist_from_low), cls: '' },
     { k: '距本轮高点', v: signed(it.drawdown), cls: '' },
     { k: '距确认还需', v: signed(it.toward_pct), cls: '' },
@@ -293,6 +309,9 @@ function DetailCard({
         <div className="flex items-center gap-2">
           <CatBadge tone={it.stale ? (STATE_TONE.range ?? 6) : (STATE_TONE[it.state] ?? 6)}>{it.state_label}</CatBadge>
           {it.stale && <Badge tone="warn" variant="soft">结构过期 · 按区间读</Badge>}
+          {it.data_stale && (
+            <Badge tone="warn" variant="soft">数据停更 · {it.last_date ?? '—'}</Badge>
+          )}
           <span className="font-mono text-[10px] text-secondary">{it.since ?? '—'} · {it.age_days ?? '—'} 天</span>
           <span className="ml-auto truncate text-[10px] text-secondary">{it.theme}</span>
         </div>
@@ -365,14 +384,18 @@ export function EtfCarriersView({
   const data = etf
   const items = data?.items ?? []
   const dist = data?.distribution ?? {}
+  const dataStaleN = data?.coverage?.data_stale ?? items.filter(it => it.data_stale).length
   /** 搜索作用于表格/折叠/观察池；五态分布仍用全量，避免搜索时卡片数字跟着跳动。 */
   const searchItems = useMemo(
     () => (query.trim() ? items.filter(it => matchesEtfQuery(it, query)) : items),
     [items, query],
   )
-  /** 交易视图（观察池）的候选池：先过搜索/流动性，再分状态。counts、表格、右卡都用这一份。 */
-  const liquid = useMemo(() => (liq <= 0 ? searchItems
-    : searchItems.filter(it => it.amount != null && it.amount >= liq)), [searchItems, liq])
+  /** 交易视图（观察池）的候选池：先过搜索/流动性/数据新鲜度，再分状态。counts、表格、右卡都用这一份。
+   *  停牌/数据停更的标的即使旧成交额很大，也不进当日观察池。 */
+  const liquid = useMemo(() => {
+    const fresh = searchItems.filter(it => !it.data_stale)
+    return liq <= 0 ? fresh : fresh.filter(it => it.amount != null && it.amount >= liq)
+  }, [searchItems, liq])
   const byState = useMemo(() => {
     const map: Record<string, EtfLifecycleItem[]> = {}
     for (const it of liquid) (map[it.state] ??= []).push(it)
@@ -447,7 +470,7 @@ export function EtfCarriersView({
     return sorted[0] ?? null
   }, [selected, visible, sorted])
 
-  /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
+  /** 折叠视图数据；老快照没有 groups 键 → 折叠分支降级为提示，平铺/观察池照常 */
   const groupsData: EtfLifecycleGroups | undefined = data?.groups
   /** 前端也守一次：API 守卫失效/缓存旧包时，绝不让不同日/不同批的分组上屏。 */
   const groupsStale = Boolean(groupsData?.as_of && data?.as_of && groupsData.as_of !== data.as_of)
@@ -541,12 +564,13 @@ export function EtfCarriersView({
               {
                 label: '覆盖',
                 value: <span className="font-mono tabular-nums">{data.coverage.computed}<span className="text-[11px]"> 只可判</span></span>,
-                sub: `分类 ${data.coverage.classified} → 有日K ${data.coverage.fetched} → 可判 ${data.coverage.computed}；不足 500 日 ${data.coverage.insufficient}（数据日 ${data.as_of}）`,
+                sub: `分类 ${data.coverage.classified} → 有日K ${data.coverage.fetched} → 可判 ${data.coverage.computed}（其中数据停更 ${dataStaleN}）；不足 500 日 ${data.coverage.insufficient}（数据日 ${data.as_of}）`,
               },
             ]}
           />
           <p className="mt-2 text-[10px] leading-relaxed text-secondary">
-            上证状态与「判定」tab 同一来源（board 链，θ=25%）；ETF 状态按每只自身不复权收盘 θ=25%——两处不是同一个 θ。
+            上证状态与「判定」tab 同一来源（board 链，θ=25%）；ETF 状态按每只自身份额拆分前复权收盘
+            （不含分红）跑同一台五态机（θ=25%）——两处用的不是同一条价格序列：一个是权重层指数，一个是各自 ETF。
             大盘与行业可以背离：这是 2026 上半年结构牛里 ETF 状态与宽基不同频的原因。
           </p>
         </Card>
@@ -568,7 +592,8 @@ export function EtfCarriersView({
                 {Math.round((bottomBatch.n / Math.max(1, dist.bottom_forming ?? 0)) * 100)}%）的进入日集中在
                 {' '}{bottomBatch.dates.map(d => d.slice(5)).join('、')}</>
             )}
-            ——同一波反弹批量推入，标签本身区分度低。点卡片只看该状态，不再按「距低点」挑代表。
+            ——同一波反弹批量推入，标签本身区分度低。点卡片清空搜索，到观察池按当前成交额门槛只看该状态
+            （默认 ≥5000 万，并排除数据停更），因此可能少于卡片上的全量只数；不再按「距低点」挑代表。
           </>
         ) : undefined}
       />
@@ -587,7 +612,7 @@ export function EtfCarriersView({
                 onClick={filterKey
                   ? () => { setMode('pool'); setFilter(filterKey); setSelected(null); setQuery('') }
                   : undefined}
-                title={filterKey ? `筛选观察池：${data.states[k]}` : undefined}
+                title={filterKey ? `到观察池只看「${data.states[k]}」（按当前成交额门槛）` : undefined}
                 className={cn(
                   'w-full p-3 text-left transition-colors',
                   filterKey && 'cursor-pointer hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
@@ -601,7 +626,7 @@ export function EtfCarriersView({
               </div>
               <div className="mt-1 flex items-baseline justify-between font-mono text-[10px] tabular-nums text-secondary">
                 <span>{n} 只 · {Math.round(ratio * 100)}%</span>
-                {filterKey && <span className="font-sans">点击筛选</span>}
+                {filterKey && <span className="font-sans">看观察池</span>}
               </div>
               <div className="mt-2 h-1 w-full overflow-hidden rounded-chip bg-elevated">
                 <div className="h-full bg-accent/70" style={{ width: `${ratio * 100}%` }} />
@@ -638,7 +663,7 @@ export function EtfCarriersView({
               width="w-52"
             />
             <span className="text-[10px] leading-relaxed text-secondary">
-              费率=管理+托管（年，源天天基金）；规模=最新份额×收盘（份额日 {groupsData?.shares_as_of ?? '—'}）；缺失显示「—」。
+              折叠视图（组代表/成员）：费率=管理+托管（年，源天天基金）；规模=最新份额×收盘（份额日 {groupsData?.shares_as_of ?? '—'}）；缺失显示「—」。
             </span>
           </div>
         </div>

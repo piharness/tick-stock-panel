@@ -738,7 +738,9 @@ function viewFromHash(): 'verdict' | 'carriers' | 'evidence' | 'execution' {
   return VIEW_BY_HASH[h] ?? 'verdict'
 }
 
-function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: LifecycleSignals; tpSlot?: React.ReactNode }) {
+function VerdictPanel({ d, sig, tpSlot, etfCount }: {
+  d: LifecyclePayload; sig?: LifecycleSignals; tpSlot?: React.ReactNode; etfCount?: number
+}) {
   const cur = d.current
   const seg = d.state_stats?.segment
   const scen = d.scenarios
@@ -902,7 +904,10 @@ function VerdictPanel({ d, sig, tpSlot }: { d: LifecyclePayload; sig?: Lifecycle
                 (monthAgo != null ? `一个月前这个数字是 ${pct(monthAgo, 0)}。` : '') +
                 `这条分布是校准：指数状态是它权重层的投影，多数个股走到哪一步要另看。` +
                 `个股、ETF、指数是三个宇宙——同一个「底部形成」在三者里的分母不同（本页 ≈${d.stock_state!.n.toLocaleString()} 只个股、` +
-                `ETF 载体层 746 只在 ETF 生命周期页），占比不可互比。`
+                (etfCount != null
+                  ? `ETF 载体层 ${etfCount} 只在 ETF 生命周期页`
+                  : 'ETF 载体层见 ETF 生命周期页') +
+                `），占比不可互比。`
             })()}
           </p>
         </div>
@@ -1454,6 +1459,7 @@ export function Lifecycle() {
           <VerdictPanel
             d={d}
             sig={qs.data}
+            etfCount={etfQ.data?.items.length}
             tpSlot={etfQ.data && sseQ.data?.state ? (
               // board 不可读时不出结论：「上证当前是「—」」是假话——判不了就不写
               <TakeProfitCallout
@@ -1474,11 +1480,11 @@ export function Lifecycle() {
             etfError={etfQ.error}
             sseBoard={sseQ.data}
           />
-          {/* 个股广度是第二层证据，不再和 ETF 载体抢首屏；保留内容在 DOM 里，锚点 #breadth 可直达。 */}
+          {/* 个股广度是第二层证据，不再和 ETF 载体抢首屏；内容仍在 DOM 里，锚点 #breadth 可定位。 */}
           <SectionHeading
             id="breadth"
             title="个股广度"
-            hint="只摆事实 · 低吸/避风险由你判断"
+            hint="第二层证据 · 默认折叠"
             collapsible
             defaultOpen={false}
           >

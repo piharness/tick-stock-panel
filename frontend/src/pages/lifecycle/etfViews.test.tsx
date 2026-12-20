@@ -399,6 +399,35 @@ it('折叠视图搜索命中组时自动展开成员', async () => {
   expect(host.textContent).toContain('510310.SH')
 })
 
+it('搜索「宽基」或「沪深300宽基」能命中组，不被角标文案漏掉', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  await search('宽基')
+  expect(host.textContent).toContain('沪深300宽基')
+  expect(host.textContent).toContain('510310.SH')
+
+  await search('沪深300宽基')
+  expect(host.textContent).toContain('510310.SH')
+  expect(host.textContent).not.toContain('有色金属ETF南方')
+})
+
+it('数据停更：观察池剔除、平铺标停更、今日显示—、覆盖率计数', async () => {
+  const items = ITEMS.map(it => it.symbol === '560990.SH'
+    ? { ...it, data_stale: true, last_date: '2026-11-23', day_chg: null }
+    : it)
+  await mountCarriers({ etf: payload({ items }) })
+  expect(host.textContent).toContain('数据停更 1')
+
+  await clickButton('观察池')
+  const poolTable = () => Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable().textContent).not.toContain('560990.SH')
+  expect(poolTable().querySelectorAll('tbody tr').length).toBe(1)
+
+  await clickButton('全部标的')
+  const row = Array.from(host.querySelectorAll('tbody tr')).find(r => r.textContent?.includes('560990.SH'))!
+  expect(row.textContent).toContain('停更')
+  expect(row.textContent).toContain('—')
+})
+
 it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
   await mountCarriers()
   expect(host.textContent).toContain('五态分布')

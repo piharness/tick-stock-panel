@@ -82,8 +82,8 @@ def _fetch_one(symbol: str, delay: float = 0.2, retries: int = 3) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--refresh", action="store_true", help="忽略缓存，全量重抓")
-    ap.add_argument("--workers", type=int, default=6)
-    ap.add_argument("--delay", type=float, default=0.2, help="每次请求前的等待秒数")
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--delay", type=float, default=0.4, help="每次请求前的等待秒数")
     args = ap.parse_args()
 
     cache: dict[str, dict] = {}

@@ -1,4 +1,4 @@
-"""把 793 只 ETF 按「同一指数」折叠成组，并算组内成本可比项。
+"""把当前可判 ETF 按「同一指数」折叠成组，并算组内成本可比项。
 
 产出 `data/etf_lifecycle/groups.json`，供 /etf-lifecycle 的折叠视图使用。
 口径：
@@ -120,6 +120,7 @@ def build_payload() -> dict:
                  pl.col("close").tail(250).min().alias("lo250"),
                  pl.col("close").tail(250).max().alias("hi250"),
                  pl.len().alias("bars"),
+                 pl.col("date").last().alias("last_date"),
                  pl.col("name").last(), pl.col("theme").last(), pl.col("category").last()))
     feat = feat.with_columns(
         (pl.col("last") / pl.col("lo250") - 1).alias("dist_from_low"),
@@ -158,6 +159,8 @@ def build_payload() -> dict:
                 "drawdown": round(float(row["drawdown"]), 4),
                 "te_bp": te.get(row["symbol"]),  # 稳健 σ（MAD），非年化
                 "bars": int(row["bars"]),
+                "last_date": row["last_date"],
+                "data_stale": row["last_date"] < as_of,
                 "is_leader": row["symbol"] == leader,
                 "fee_rate": fee_map.get(row["symbol"]),
                 "scale": scale_map.get(row["symbol"]),
@@ -212,6 +215,7 @@ def build_payload() -> dict:
             "fee_covered": fee_covered,
             "scale_covered": scale_covered,
             "shares_as_of": shares_as_of,
+            "data_stale": sum(1 for g in groups for m in g["members"] if m["data_stale"]),
         },
         "groups": groups,
     }
@@ -226,7 +230,7 @@ def _report(payload: dict) -> None:
     print(f"组内 60 日收益极差：中位 {s['spread_60d_median_bp']}bp，p90 {s['spread_60d_p90_bp']}bp")
     print(f"组内跟踪偏差（vs 龙头）中位 {s['te_median_bp']}bp/日")
     print(f"成本覆盖：成员 费率 {s.get('fee_covered')}/{s.get('members')}，规模 {s.get('scale_covered')}/{s.get('members')}，"
-          f"份额日 {s.get('shares_as_of')}")
+          f"份额日 {s.get('shares_as_of')}；成员数据停更 {s.get('data_stale')}")
     print("\n最大 8 组：")
     for g in payload["groups"][:8]:
         print(f"  {g['theme']:<10} {g['n']:>3} 只  额 {g['amount_20d']/1e8:>7.2f}亿  "

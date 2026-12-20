@@ -47,7 +47,8 @@ def test_missing_snapshot_points_at_producer(tmp_path: Path) -> None:
     assert "analysis/etf_lifecycle.py" in ei.value.detail
 
 
-def test_cache_is_keyed_by_mtime(tmp_path: Path) -> None:
+def test_cache_is_keyed_by_content(tmp_path: Path) -> None:
+    """同一时间片内等长改写（mtime/size 相同）也必须换缓存；2026-12-20 审计修。"""
     p = _write(tmp_path, {"as_of": "2026-12-10", "items": []})
     assert get_etf_lifecycle(_req(tmp_path))["as_of"] == "2026-12-10"
     p.write_text(json.dumps({"as_of": "2026-12-11", "items": []}), encoding="utf-8")
@@ -75,7 +76,7 @@ def _valid_groups(as_of: str = "2026-12-11") -> dict:
         "as_of": as_of,
         "summary": {"etfs": 2, "groups": 1, "singletons": 0},
         "groups": [{
-            "theme": "沪深300", "leader": "510300.SH",
+            "theme": "沪深300", "leader": "510300.SH", "n": 2,
             "members": [{"symbol": "510300.SH"}, {"symbol": "510310.SH"}],
         }],
     }
@@ -112,8 +113,36 @@ def test_groups_with_member_missing_from_snapshot_are_hidden(tmp_path: Path) -> 
     _write(tmp_path, _grouped_payload())
     groups = _valid_groups()
     groups["groups"][0]["members"].append({"symbol": "159915.SZ"})
+    groups["groups"][0]["n"] = 3
     groups["summary"]["etfs"] = 2  # 数量故意仍匹配，验证成员级检查
     _write_groups(tmp_path, groups)
     out = get_etf_lifecycle(_req(tmp_path))
     assert "1 只不在快照中的标的" in out["groups"]["error"]
     assert "159915.SZ" in out["groups"]["error"]
+
+
+def test_groups_with_group_count_mismatch_are_hidden(tmp_path: Path) -> None:
+    _write(tmp_path, _grouped_payload())
+    groups = _valid_groups()
+    groups["summary"]["groups"] = 2
+    _write_groups(tmp_path, groups)
+    out = get_etf_lifecycle(_req(tmp_path))
+    assert "分组声明 2 组、实际 1 组" in out["groups"]["error"]
+
+
+def test_groups_with_member_count_mismatch_are_hidden(tmp_path: Path) -> None:
+    _write(tmp_path, _grouped_payload())
+    groups = _valid_groups()
+    groups["groups"][0]["n"] = 3
+    _write_groups(tmp_path, groups)
+    out = get_etf_lifecycle(_req(tmp_path))
+    assert "声明 3 只、成员 2 只" in out["groups"]["error"]
+
+
+def test_groups_with_singleton_count_mismatch_are_hidden(tmp_path: Path) -> None:
+    _write(tmp_path, _grouped_payload())
+    groups = _valid_groups()
+    groups["summary"]["singletons"] = 1
+    _write_groups(tmp_path, groups)
+    out = get_etf_lifecycle(_req(tmp_path))
+    assert "声明 1 只单只主题、按成员反推 0 只" in out["groups"]["error"]
