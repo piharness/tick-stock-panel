@@ -24,6 +24,49 @@ def _root(request: Request) -> Path:
     return Path(override) if override else Path(settings.data_dir)
 
 
+def _groups_problem(data: dict, groups: object) -> str | None:
+    """分组必须与 latest 同一日期、同一批标的；否则不渲染，避免 329/746 混屏。"""
+    if not isinstance(groups, dict):
+        return "groups.json 不是对象"
+    if groups.get("error"):
+        return str(groups["error"])
+    as_of = data.get("as_of")
+    groups_as_of = groups.get("as_of")
+    if not groups_as_of or groups_as_of != as_of:
+        return (
+            f"分组数据日 {groups_as_of or '缺失'} 与 ETF 快照 {as_of or '缺失'} 不一致；"
+            "分组已隐藏，请重跑 analysis/etf_lifecycle_groups.py"
+        )
+    items = data.get("items") or []
+    summary = groups.get("summary") or {}
+    expected = summary.get("etfs")
+    if expected is not None and int(expected) != len(items):
+        return (
+            f"分组覆盖 {expected} 只，与快照 {len(items)} 只不一致；"
+            "分组已隐藏，请重跑 analysis/etf_lifecycle_groups.py"
+        )
+    symbols = {
+        str(it.get("symbol"))
+        for it in items
+        if isinstance(it, dict) and it.get("symbol")
+    }
+    missing = {
+        str(member.get("symbol"))
+        for group in (groups.get("groups") or [])
+        if isinstance(group, dict)
+        for member in (group.get("members") or [])
+        if isinstance(member, dict)
+        and member.get("symbol")
+        and str(member.get("symbol")) not in symbols
+    }
+    if missing:
+        return (
+            f"分组包含 {len(missing)} 只不在快照中的标的（如 {next(iter(sorted(missing)))}）；"
+            "分组已隐藏，请重跑 analysis/etf_lifecycle_groups.py"
+        )
+    return None
+
+
 @router.get("")
 def get_etf_lifecycle(request: Request) -> dict:
     """最新一份快照。字段原样透传，页面要能看见「缺什么」。"""
@@ -48,11 +91,18 @@ def get_etf_lifecycle(request: Request) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=500, detail=f"读数不是合法 JSON：{exc}") from exc
-    # 折叠用的组：缺失不影响主表，页面按「无分组」降级为平铺
+    # 折叠用的组：缺失不影响主表，页面按「无分组」降级为平铺；
+    # 但分组与快照不同日/不同批时不能原样透传，否则页面会把 329 和 746 并排展示。
     if gst is not None:
         try:
-            data["groups"] = json.loads(gp.read_text(encoding="utf-8"))
+            groups = json.loads(gp.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError) as exc:
             data["groups"] = {"error": f"groups.json 不可读：{exc}"}
+        else:
+            problem = _groups_problem(data, groups)
+            data["groups"] = (
+                {"error": f"ETF 主题分组不可用：{problem}"}
+                if problem else groups
+            )
     _cache[str(path)] = (stamp, data)
     return data

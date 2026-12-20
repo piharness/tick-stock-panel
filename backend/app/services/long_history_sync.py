@@ -172,14 +172,16 @@ def append_etf_daily(data_dir: Path) -> dict[str, object]:
     if old.height == 0 or "date" not in old.columns or "symbol" not in old.columns:
         return result
 
-    # 每个标的各有一条尾部：先按全局 max 剪分区，再按标的各自的 last_date 过滤
+    # 每个标的各有一条尾部：先剪掉早于全局 max 的分区，再按标的各自的 last_date 过滤。
+    # 全局 max 当天也要读：日K/enriched 可能只到部分交易所（2026-12-18 沪市 966 只
+    # 缺失，底座的 12-18 只有 583 只深市），若用 <= global_last 会把缺的标的永远漏掉。
     last_by_sym = old.group_by("symbol").agg(pl.col("date").max().alias("last_date"))
     global_last = str(old["date"].max())
 
     cols = ("symbol", "date", "open", "high", "low", "close", "volume")
     chunks: list[pl.DataFrame] = []
     for day, d in _partition_dirs(enriched):
-        if day <= global_last:
+        if day < global_last:
             continue
         part = _read_partition(d)
         if part is None or "symbol" not in part.columns:

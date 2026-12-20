@@ -201,6 +201,17 @@ async function clickButton(text: string) {
   await act(async () => { await new Promise(r => setTimeout(r, 0)) })
 }
 
+async function search(value: string) {
+  const input = host.querySelector('input') as HTMLInputElement
+  expect(input, '载体截面应有搜索框').toBeTruthy()
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+}
+
 beforeEach(() => {
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -372,6 +383,70 @@ it('全部标的平铺：按成交额降序，距低点不进默认排序', asyn
 
   const first = host.querySelector('tbody tr td')?.textContent ?? ''
   expect(first).toBe('512400.SH')   // 9 亿最大；不是距低点最近的 159786
+})
+
+it('五态卡显示「只 + 主题」并可点击筛选，不再按距低点挑 Top3 名字', async () => {
+  await mountCarriers()
+  const card = host.querySelector('[data-state="bottom_forming"]') as HTMLElement
+  expect(card, '底部形成卡应存在').toBeTruthy()
+  expect(card.textContent).toContain('3 主题')
+  expect(card.textContent).toContain('3 只')
+  // 距低点最近的 VRETF银华/科技先锋不再被当作「代表」展示；卡片里没有名字
+  expect(card.textContent).not.toContain('VRETF银华')
+  expect(card.textContent).not.toContain('科技先锋ETF中金')
+
+  await act(async () => { card.click() })
+  const poolTable = Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable.textContent).toContain('有色金属')
+  expect(poolTable.textContent).not.toContain('VRETF银华')
+  // 默认选中池内成交额最大的 512400，右侧卡直接出持仓
+  expect(host.textContent).toContain('前十大重仓')
+  expect(host.textContent).toContain('紫金矿业')
+})
+
+it('观察池默认选中成交额最大的一行，而不是空右卡', async () => {
+  await mountCarriers()
+  await clickButton('观察池')
+  expect(host.textContent).toContain('前十大重仓')
+  expect(host.textContent).toContain('紫金矿业')
+})
+
+it('搜索按主题/名称/代码过滤折叠与观察池', async () => {
+  await mountCarriers({ etf: payload({ items: ITEMS_FOLDED, groups: groupsPayload() }) })
+  // 折叠：有色金属是单只主题，沪深300 组应被过滤掉
+  await search('有色')
+  expect(host.textContent).toContain('有色金属ETF南方')
+  expect(host.textContent).not.toContain('510300.SH')
+
+  // 观察池：同一搜索词只留 512400；再按代码搜 560990
+  await clickButton('观察池')
+  let poolTable = Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable.textContent).toContain('512400.SH')
+  expect(poolTable.textContent).not.toContain('560990.SH')
+
+  // 当前是「底部形成」筛选；搜沪深300 时自动切到「全部」，否则两只 top_forming 会被筛成 0 行
+  await search('沪深300')
+  poolTable = Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable.textContent).toContain('510300.SH')
+  expect(poolTable.textContent).toContain('510310.SH')
+
+  await search('560990')
+  poolTable = Array.from(host.querySelectorAll('table')).find(t => t.textContent?.includes('超大盘'))!
+  expect(poolTable.textContent).toContain('科技先锋ETF中金')
+  expect(poolTable.textContent).not.toContain('512400.SH')
+})
+
+it('分组与快照不同日时折叠视图隐藏分组并提示，而不是 329/746 混屏', async () => {
+  await mountCarriers({
+    etf: payload({
+      items: ITEMS_FOLDED,
+      groups: { ...groupsPayload(), as_of: '2026-12-10' },
+    }),
+  })
+  expect(host.textContent).toContain('主题分组不可用')
+  expect(host.textContent).toContain('分组数据日 2026-12-10')
+  expect(host.textContent).not.toContain('510300.SH')
+  expect(host.textContent).not.toContain('138 组')
 })
 
 it('止盈证据：唯一可执行的一条与 bp 表都在，数字来自 payload', async () => {

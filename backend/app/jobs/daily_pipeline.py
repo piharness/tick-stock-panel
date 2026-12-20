@@ -3504,13 +3504,15 @@ def _etf_grid_dip_reconciler_item(repo):
             if not asof_5m:
                 raise RuntimeError("ETF 5min 样本缺失，无法回填网格")
             lc = base / "etf_lifecycle" / "latest.json"
-            need_lc = True
-            if lc.exists():
+
+            def _latest_asof() -> str:
                 try:
-                    lc_asof = str(json.loads(lc.read_text(encoding="utf-8")).get("as_of") or "")
-                    need_lc = lc_asof < asof_5m
+                    return str(json.loads(lc.read_text(encoding="utf-8")).get("as_of") or "")
                 except (OSError, json.JSONDecodeError):
-                    need_lc = True
+                    return ""
+
+            lc_asof = _latest_asof()
+            need_lc = not lc_asof or lc_asof < asof_5m
             if need_lc:
                 # 五态链的日K底座（sina 长历史）同样是手工种子、无增量写入方：
                 # 不先把尾部补进来，etf_lifecycle 的 as_of 会一直停在前一交易日，
@@ -3524,6 +3526,25 @@ def _etf_grid_dip_reconciler_item(repo):
                     Path(__file__).resolve().parents[2] / "analysis" / "etf_lifecycle.py",
                     progress=progress,
                     stage="etf_lifecycle",
+                )
+                lc_asof = _latest_asof()
+            # 分组是另一份产出物，必须跟 latest 同日；否则页面只能隐藏（API 守卫）。
+            # 以前它只在手工脚本里跑，所以 12-18 的 latest 配着 12-14 的 groups。
+            groups = base / "etf_lifecycle" / "groups.json"
+            need_groups = True
+            if groups.exists():
+                try:
+                    need_groups = (
+                        str(json.loads(groups.read_text(encoding="utf-8")).get("as_of") or "")
+                        != lc_asof
+                    )
+                except (OSError, json.JSONDecodeError):
+                    need_groups = True
+            if lc_asof and need_groups:
+                maintenance.run_analysis_script(
+                    Path(__file__).resolve().parents[2] / "analysis" / "etf_lifecycle_groups.py",
+                    progress=progress,
+                    stage="etf_lifecycle_groups",
                 )
             maintenance.run_analysis_script(
                 Path(__file__).resolve().parents[2] / "analysis" / "etf_grid_dip.py",

@@ -41,7 +41,7 @@ import {
   type LifecyclePayload,
 } from '@/lib/api'
 import {
-  Badge, Button, Callout, CatBadge, Panel, Segmented, SectionHeading, StatStrip, SubHeading,
+  Badge, Button, Callout, CatBadge, Panel, SearchField, Segmented, SectionHeading, StatStrip, SubHeading,
 } from '@/components/ui'
 import { EtfGroupTable } from '@/pages/EtfLifecycleGroups'
 import {
@@ -55,6 +55,26 @@ type SortKey = 'symbol' | 'name' | 'theme' | 'state' | 'last' | 'amount' | 'dist
 type SortDir = 'asc' | 'desc'
 /** 首次点某列时的方向：金额/价格/涨幅默认从大到小，其余从「近到远」升序。 */
 const FIRST_DIR: Partial<Record<SortKey, SortDir>> = { last: 'desc', amount: 'desc', day_chg: 'desc', excess_60d: 'desc' }
+
+type StateFilter = 'bottom' | 'down' | 'top' | 'up' | 'all'
+const STATE_TO_FILTER = {
+  bottom_forming: 'bottom', downtrend: 'down', top_forming: 'top', uptrend: 'up',
+} as const
+
+function matchesEtfQuery(it: EtfLifecycleItem, query: string) {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [it.symbol, it.name, it.theme].some(v => v.toLowerCase().includes(q))
+}
+
+function groupMatchesQuery(g: EtfLifecycleGroup, query: string) {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return (
+    [g.theme, g.leader, g.leader_name].some(v => v.toLowerCase().includes(q))
+    || g.members.some(m => m.symbol.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+  )
+}
 
 /** 表格排序：state 按五态顺序、文本按中文拼音、缺值永远沉底（不随方向翻转）。 */
 function sortItems(rows: EtfLifecycleItem[], sort: { key: SortKey; dir: SortDir }) {
@@ -329,10 +349,11 @@ export function EtfCarriersView({
   sseBoard?: LifecyclePayload
 }) {
   const [mode, setMode] = useState<'fold' | 'flat' | 'pool'>('fold')
-  const [filter, setFilter] = useState<'bottom' | 'down' | 'top' | 'up' | 'all'>('bottom')
+  const [filter, setFilter] = useState<StateFilter>('bottom')
   /** 流动性下限（元）。0 = 不过滤。只作用于观察池；结构视图保持全集。 */
   const [liq, setLiq] = useState(5e7)
   const [selected, setSelected] = useState<EtfLifecycleItem | null>(null)
+  const [query, setQuery] = useState('')
   /** 观察池的默认排序：按成交额降序（成本轴）。距低点**不进默认排序** ——
    *  主题内去均值后位置类指标信息为 0（etf-lifecycle-shape-20261213.md §1），
    *  给它默认排序等于邀请读者用它选品；列保留但仅描述。 */
@@ -344,30 +365,56 @@ export function EtfCarriersView({
   const data = etf
   const items = data?.items ?? []
   const dist = data?.distribution ?? {}
-  /** 交易视图（观察池）的候选池：先过流动性，再分状态。counts、表格、右卡都用这一份。 */
-  const liquid = useMemo(() => (liq <= 0 ? items
-    : items.filter(it => it.amount != null && it.amount >= liq)), [items, liq])
+  /** 搜索作用于表格/折叠/观察池；五态分布仍用全量，避免搜索时卡片数字跟着跳动。 */
+  const searchItems = useMemo(
+    () => (query.trim() ? items.filter(it => matchesEtfQuery(it, query)) : items),
+    [items, query],
+  )
+  /** 交易视图（观察池）的候选池：先过搜索/流动性，再分状态。counts、表格、右卡都用这一份。 */
+  const liquid = useMemo(() => (liq <= 0 ? searchItems
+    : searchItems.filter(it => it.amount != null && it.amount >= liq)), [searchItems, liq])
   const byState = useMemo(() => {
     const map: Record<string, EtfLifecycleItem[]> = {}
     for (const it of liquid) (map[it.state] ??= []).push(it)
     for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
     return map
   }, [liquid])
-  /** 结构视图的代表标的：不受流动性筛选影响，与 distribution 同一口径。 */
-  const byStateAll = useMemo(() => {
-    const map: Record<string, EtfLifecycleItem[]> = {}
-    for (const it of items) (map[it.state] ??= []).push(it)
-    for (const k of Object.keys(map)) map[k].sort((a, b) => a.dist_from_low - b.dist_from_low)
-    return map
+  /** 五态卡片的统计单位是「只 + 主题」：同一指数的 11 只克隆不是 11 个独立机会。 */
+  const stateStats = useMemo(() => {
+    const out: Record<string, { n: number; themes: number }> = {}
+    const themes: Record<string, Set<string>> = {}
+    for (const it of items) {
+      out[it.state] ??= { n: 0, themes: 0 }
+      out[it.state].n += 1
+      ;(themes[it.state] ??= new Set()).add(it.theme)
+    }
+    for (const k of Object.keys(out)) out[k].themes = themes[k]?.size ?? 0
+    return out
+  }, [items])
+  /** 底部形成里最集中的两个进入日：让「批量推入」的读数由数据决定，不写死 275。 */
+  const bottomBatch = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const it of items) {
+      if (it.state !== 'bottom_forming' || !it.since) continue
+      counts.set(it.since, (counts.get(it.since) ?? 0) + 1)
+    }
+    const top = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))
+      .slice(0, 2)
+    return { n: top.reduce((sum, [, c]) => sum + c, 0), dates: top.map(([d]) => d) }
   }, [items])
 
-  const segItems = useMemo(() => [
-    { key: 'bottom' as const, label: '底部形成', count: byState.bottom_forming?.length ?? 0 },
-    { key: 'down' as const, label: '下行', count: byState.downtrend?.length ?? 0 },
-    { key: 'top' as const, label: '顶部形成', count: byState.top_forming?.length ?? 0 },
-    { key: 'up' as const, label: '上行', count: byState.uptrend?.length ?? 0 },
-    { key: 'all' as const, label: '全部', count: liquid.length },
-  ], [byState, liquid.length])
+  const segItems = useMemo(() => {
+    const themeCount = (rows: EtfLifecycleItem[] | undefined) =>
+      new Set((rows ?? []).map(it => it.theme)).size
+    return [
+      { key: 'bottom' as const, label: '底部形成', count: `${byState.bottom_forming?.length ?? 0}只/${themeCount(byState.bottom_forming)}主题` },
+      { key: 'down' as const, label: '下行', count: `${byState.downtrend?.length ?? 0}只/${themeCount(byState.downtrend)}主题` },
+      { key: 'top' as const, label: '顶部形成', count: `${byState.top_forming?.length ?? 0}只/${themeCount(byState.top_forming)}主题` },
+      { key: 'up' as const, label: '上行', count: `${byState.uptrend?.length ?? 0}只/${themeCount(byState.uptrend)}主题` },
+      { key: 'all' as const, label: '全部', count: `${liquid.length}只/${themeCount(liquid)}主题` },
+    ]
+  }, [byState, liquid])
 
   const liqItems = useMemo(() => LIQ_TIERS.map(t => ({
     key: t.key as string, label: t.label,
@@ -379,6 +426,12 @@ export function EtfCarriersView({
     return byState[key[filter]] ?? []
   }, [filter, liquid, byState])
 
+  /** 搜索是全局的：一旦输入关键词就切到「全部」状态，避免停在某个状态里搜出 0 行。 */
+  const onSearch = (value: string) => {
+    setQuery(value)
+    if (value.trim() && filter !== 'all') setFilter('all')
+  }
+
   const onSort = (k: SortKey) =>
     setSort(s => (s.key === k ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
       : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
@@ -387,11 +440,28 @@ export function EtfCarriersView({
       : { key: k, dir: FIRST_DIR[k] ?? 'asc' }))
 
   const sorted = useMemo(() => sortItems(visible, sort), [visible, sort])
-  const sortedAll = useMemo(() => sortItems(items, sortAll), [items, sortAll])
+  const sortedAll = useMemo(() => sortItems(searchItems, sortAll), [searchItems, sortAll])
+  /** 默认选中：未手动选过，或当前筛选/搜索把选中项筛掉时，落到可见第一行。 */
+  const activeSelected = useMemo(() => {
+    if (selected && visible.some(it => it.symbol === selected.symbol)) return selected
+    return sorted[0] ?? null
+  }, [selected, visible, sorted])
 
   /** 折叠视图的数据；老快照没有 groups 键 → 整块降级为平铺，分段器也不出现 */
   const groupsData: EtfLifecycleGroups | undefined = data?.groups
-  const groups: EtfLifecycleGroup[] = groupsData?.groups ?? []
+  /** 前端也守一次：API 守卫失效/缓存旧包时，绝不让不同日/不同批的分组上屏。 */
+  const groupsStale = Boolean(groupsData?.as_of && data?.as_of && groupsData.as_of !== data.as_of)
+  const groupsError = groupsData?.error ?? (
+    groupsStale
+      ? `分组数据日 ${groupsData?.as_of} 与 ETF 快照 ${data?.as_of} 不一致；分组已隐藏，请重跑 analysis/etf_lifecycle_groups.py`
+      : null
+  )
+  const groups: EtfLifecycleGroup[] = groupsError ? [] : (groupsData?.groups ?? [])
+  const groupsAsOf = groupsError ? (data?.as_of ?? null) : (groupsData?.as_of ?? null)
+  const filteredGroups = useMemo(
+    () => (query.trim() ? groups.filter(g => groupMatchesQuery(g, query)) : groups),
+    [groups, query],
+  )
   /** symbol → 五态。组对象里不带状态，这里从 items 直接给，避免两处各算一次。 */
   const groupStateOf = useMemo(
     () => new Map(items.map(it => [it.symbol, { state: it.state, label: it.state_label }])),
@@ -403,6 +473,10 @@ export function EtfCarriersView({
     const folded = new Set(groups.flatMap(g => g.members.map(m => m.symbol)))
     return items.filter(it => !folded.has(it.symbol))
   }, [groups, items])
+  const filteredSingletons = useMemo(
+    () => sortItems(singletons.filter(it => matchesEtfQuery(it, query)), sortAll),
+    [singletons, query, sortAll],
+  )
 
   /** 上证：board 链（与判定页同源）。ETF 快照的 market.sse 不再渲染——上证状态唯一前端来源（D5）。 */
   const sseCell: EtfLifecycleIndexState = sseBoard?.state
@@ -480,39 +554,54 @@ export function EtfCarriersView({
 
       <SectionHeading
         title="五态分布"
-        lead={<>2026-11-27 / 11-30 两天内有 275 只被同一波反弹一起推进入「底部形成」，标签本身区分度低。</>}
+        lead={items.length ? (
+          <>
+            底部形成 <span className="font-mono tabular-nums">{dist.bottom_forming ?? 0}</span> 只 /
+            {' '}<span className="font-mono tabular-nums">{stateStats.bottom_forming?.themes ?? 0}</span> 个主题
+            {bottomBatch.n > 0 && (
+              <>；其中 <span className="font-mono tabular-nums">{bottomBatch.n}</span> 只（
+                {Math.round((bottomBatch.n / Math.max(1, dist.bottom_forming ?? 0)) * 100)}%）的进入日集中在
+                {' '}{bottomBatch.dates.map(d => d.slice(5)).join('、')}</>
+            )}
+            ——同一波反弹批量推入，标签本身区分度低。点卡片只看该状态，不再按「距低点」挑代表。
+          </>
+        ) : undefined}
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {(['bottom_forming', 'downtrend', 'range', 'top_forming', 'uptrend'] as const).map(k => {
           const n = dist[k] ?? 0
           const ratio = items.length ? n / items.length : 0
-          const top = (byStateAll[k] ?? []).slice(0, 3)
+          const stats = stateStats[k] ?? { n: 0, themes: 0 }
+          const filterKey = STATE_TO_FILTER[k as keyof typeof STATE_TO_FILTER]
           return (
-            <div key={k} className="rounded-card border border-border bg-surface/70 p-3">
+            <button
+              key={k}
+              type="button"
+              data-state={k}
+              disabled={!filterKey}
+              onClick={filterKey
+                ? () => { setMode('pool'); setFilter(filterKey); setSelected(null); setQuery('') }
+                : undefined}
+              title={filterKey ? `筛选观察池：${data.states[k]}` : undefined}
+              className={cn(
+                'w-full rounded-card border border-border bg-surface/70 p-3 text-left transition-colors',
+                filterKey && 'cursor-pointer hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+              )}
+            >
               <div className="flex items-center justify-between">
                 <CatBadge tone={STATE_TONE[k]}>{data.states[k]}</CatBadge>
                 <span className="font-mono text-[11px] tabular-nums text-secondary">
-                  {n} · {Math.round(ratio * 100)}%
+                  {stats.themes} 主题
                 </span>
+              </div>
+              <div className="mt-1 flex items-baseline justify-between font-mono text-[10px] tabular-nums text-secondary">
+                <span>{n} 只 · {Math.round(ratio * 100)}%</span>
+                {filterKey && <span className="font-sans">点击筛选</span>}
               </div>
               <div className="mt-2 h-1 w-full overflow-hidden rounded-chip bg-elevated">
                 <div className="h-full bg-accent/70" style={{ width: `${ratio * 100}%` }} />
               </div>
-              <div className="mt-2 space-y-0.5">
-                {top.length ? top.map(it => (
-                  <button
-                    key={it.symbol}
-                    onClick={() => setPreview({ symbol: it.symbol, name: it.name })}
-                    className="flex w-full items-center justify-between rounded-chip px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-elevated"
-                  >
-                    <span className="truncate">{it.name}</span>
-                    <span className="ml-2 shrink-0 font-mono tabular-nums text-secondary">
-                      {signed(it.dist_from_low)}
-                    </span>
-                  </button>
-                )) : <span className="text-[11px] text-secondary">—</span>}
-              </div>
-            </div>
+            </button>
           )
         })}
       </div>
@@ -521,7 +610,7 @@ export function EtfCarriersView({
           折叠方案 §5 的降级纪律：缺 groups 不许把整张表藏掉。 */}
       <Panel
         title="ETF 载体截面"
-        hint={<span className="font-mono tabular-nums">{groupsData?.as_of ?? data.as_of} · {groups.length ? `${groupsData?.summary?.groups ?? groups.length} 组 / ${groupsData?.summary?.etfs ?? items.length} 只` : `${items.length} 只`}</span>}
+        hint={<span className="font-mono tabular-nums">{groupsAsOf ?? data.as_of} · {groups.length ? `${groupsData?.summary?.groups ?? groups.length} 组 / ${groupsData?.summary?.etfs ?? items.length} 只` : `${items.length} 只`}</span>}
         flush
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
@@ -535,39 +624,55 @@ export function EtfCarriersView({
             onChange={setMode}
             size="sm"
           />
-          <span className="text-[10px] leading-relaxed text-secondary">
-            费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchField
+              value={query}
+              onChange={onSearch}
+              placeholder="搜索主题 / 名称 / 代码"
+              width="w-52"
+            />
+            <span className="text-[10px] leading-relaxed text-secondary">
+              费率与规模暂无数据源，成员行显示「—」；跟踪偏差是相对组内龙头的日偏差稳健 σ，非年化。
+            </span>
+          </div>
         </div>
 
         {mode === 'fold' && (
-          groups.length > 0 ? (
-            <>
-              <EtfGroupTable
-                groups={groups}
-                summary={groupsData?.summary}
-                stateOf={groupStateOf}
-                selectedSymbol={preview?.symbol ?? null}
-                onPick={(symbol, name) => setPreview({ symbol, name })}
-                labels={data.states}
-              />
-              {singletons.length > 0 && (
-                <div className="border-t border-border">
-                  <div className="px-3 pb-1 pt-2">
-                    <SubHeading right={<span className="font-mono text-[10px] tabular-nums">{singletons.length} 只</span>}>
-                      单只主题（没有「选哪只」的问题，不进组行）
-                    </SubHeading>
-                  </div>
-                  <Table
-                    rows={sortItems(singletons, sortAll)}
-                    selected={null}
-                    onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
-                    sort={sortAll}
-                    onSort={onSortAll}
+          groupsError ? (
+            <Callout tone="warn" title="主题分组不可用">{groupsError}</Callout>
+          ) : groups.length > 0 ? (
+            filteredGroups.length > 0 || filteredSingletons.length > 0 ? (
+              <>
+                {filteredGroups.length > 0 && (
+                  <EtfGroupTable
+                    groups={filteredGroups}
+                    summary={groupsData?.summary}
+                    stateOf={groupStateOf}
+                    selectedSymbol={preview?.symbol ?? null}
+                    onPick={(symbol, name) => setPreview({ symbol, name })}
+                    labels={data.states}
                   />
-                </div>
-              )}
-            </>
+                )}
+                {filteredSingletons.length > 0 && (
+                  <div className={filteredGroups.length > 0 ? 'border-t border-border' : ''}>
+                    <div className="px-3 pb-1 pt-2">
+                      <SubHeading right={<span className="font-mono text-[10px] tabular-nums">{filteredSingletons.length} 只</span>}>
+                        单只主题（没有「选哪只」的问题，不进组行）
+                      </SubHeading>
+                    </div>
+                    <Table
+                      rows={filteredSingletons}
+                      selected={null}
+                      onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+                      sort={sortAll}
+                      onSort={onSortAll}
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <Empty text="没有匹配的主题 / 标的" />
+            )
           ) : (
             <Callout tone="warn" title="还没有主题分组">
               {groupsData?.error
@@ -577,13 +682,15 @@ export function EtfCarriersView({
         )}
 
         {mode === 'flat' && (
-          <Table
-            rows={sortedAll}
-            selected={null}
-            onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
-            sort={sortAll}
-            onSort={onSortAll}
-          />
+          sortedAll.length
+            ? <Table
+                rows={sortedAll}
+                selected={null}
+                onSelect={it => setPreview({ symbol: it.symbol, name: it.name })}
+                sort={sortAll}
+                onSort={onSortAll}
+              />
+            : <Empty text={query.trim() ? '没有匹配的标的' : '没有可展示的标的'} />
         )}
 
         {mode === 'pool' && (
@@ -600,13 +707,13 @@ export function EtfCarriersView({
                 </div>
               </div>
               {sorted.length
-                ? <Table rows={sorted} selected={selected?.symbol ?? null} onSelect={setSelected}
+                ? <Table rows={sorted} selected={activeSelected?.symbol ?? null} onSelect={setSelected}
                     sort={sort} onSort={onSort} />
-                : <Empty text={liq <= 0 ? '这一档今天没有标的' : '这一档没有达标流动性的标的'} />}
+                : <Empty text={query.trim() ? '没有匹配的标的' : liq <= 0 ? '这一档今天没有标的' : '这一档没有达标流动性的标的'} />}
             </div>
             <aside className="p-3 lg:sticky lg:top-[calc(var(--tf-header-h)+16px)] lg:self-start lg:p-0 lg:py-3 lg:pr-3">
               <DetailCard
-                it={selected}
+                it={activeSelected}
                 holdingsMeta={data.holdings_meta}
                 onOpen={it => setPreview({ symbol: it.symbol, name: it.name })}
                 onPickStock={(symbol, name) => setPreview({ symbol, name })}

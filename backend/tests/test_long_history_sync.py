@@ -136,6 +136,33 @@ def test_etf_daily_appends_tail_only_for_known_symbols(tmp_path):
     assert "159999.SZ" not in df["symbol"].to_list()  # 新标的没有长历史，不补
 
 
+def test_etf_daily_backfills_missing_symbol_on_partial_global_day(tmp_path):
+    """全局 max 当天只到了一部分交易所时，仍要补上缺的标的。
+
+    2026-12-18 现场：底座 12-18 只有 583 只深市，沪市 510300 等 966 只还没进来；
+    旧逻辑 `day <= global_last` 会把整个 12-18 分区跳过，缺的标的永远追不上。
+    """
+    p = _etf_daily(tmp_path)
+    old = pl.read_parquet(p)
+    pl.concat([old, pl.DataFrame({
+        "symbol": ["159919.SZ"], "date": ["2026-12-10"],
+        "open": [4.8], "high": [4.9], "low": [4.7], "close": [4.85], "volume": [100_000_000],
+    })]).write_parquet(p)
+    _etf_enriched(tmp_path, "2026-12-11", {
+        ETF: {"open": 4.06, "high": 4.075, "low": 4.025, "close": 4.067, "volume": 10_973_909.0},
+        "159919.SZ": {"open": 4.2, "high": 4.3, "low": 4.1, "close": 4.25, "volume": 1000.0},
+    })
+
+    out = append_etf_daily(tmp_path)
+
+    assert out["rows"] == 1
+    df = pl.read_parquet(p)
+    tail = df.filter((pl.col("symbol") == "159919.SZ") & (pl.col("date") == "2026-12-11"))
+    assert tail.height == 1
+    assert tail["close"][0] == 4.25
+    assert df.filter((pl.col("symbol") == ETF) & (pl.col("date") == "2026-12-11")).height == 1
+
+
 def test_etf_daily_is_idempotent(tmp_path):
     p = _etf_daily(tmp_path)
     _etf_enriched(tmp_path, "2026-12-11", {  # 重叠日

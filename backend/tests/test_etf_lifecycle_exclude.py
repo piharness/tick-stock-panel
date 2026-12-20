@@ -1,0 +1,42 @@
+"""ETF 生命周期口径的「只保留股票型」：现金/商品不能漏进五态分布。
+
+2026-12-18 的 329 只里，159005 快钱ETF汇添富是唯一的「区间」；另有 3 只
+金 ETF（159830/159831/159834）混在「下行」里。原因是 EXCLUDE 写了
+「快线/添益/黄金/白银」，却漏了「快钱」「金ETF」「上海金」。
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from analysis.etf_lifecycle import EXCLUDE  # noqa: E402
+
+
+def test_cash_and_gold_etfs_are_excluded() -> None:
+    for name in (
+        "快钱ETF汇添富",
+        "金ETF天弘",
+        "金ETF嘉实",
+        "上海金ETF",
+        "黄金ETF华安",
+        "银行ETF",
+        "红利ETF",
+        "货币ETF易方达",
+    ):
+        assert re.search(EXCLUDE, name), name
+
+
+def test_equity_etfs_are_not_excluded() -> None:
+    for name in (
+        "创业板ETF易方达",
+        "沪深300ETF华泰柏瑞",
+        "科创50ETF",
+        "半导体ETF华夏",
+        "储能电池ETF易方达",
+    ):
+        assert not re.search(EXCLUDE, name), name

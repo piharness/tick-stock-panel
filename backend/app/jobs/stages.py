@@ -76,10 +76,11 @@ STAGES: dict[str, StageSpec] = {
     "etf_watch": StageSpec("ETF 扫描"),
     "etf_intraday": StageSpec("ETF 策略"),
     "etf_5min": StageSpec("ETF 5min 回补"),
-    # lifecycle 域的三个产出物（2026-12-13/14 起进了 reconciler 注册表）。
+    # lifecycle 域的产出物（2026-12-13/14 起进了 reconciler 注册表）。
     # 都是判定/读数计算, 不写行情表 → 不归属任何数据卡。
     "stock_state": StageSpec("个股五态分布"),
     "etf_lifecycle": StageSpec("ETF 五态判定"),
+    "etf_lifecycle_groups": StageSpec("ETF 主题分组"),
     "etf_grid_dip": StageSpec("ETF 日内网格"),
     "etf_signals_forward": StageSpec("ETF 信号前向账本"),
     # 账户执行（目标 → 差额下单 → paper 账本投影）与前向登记：同属 ETF 账本链，

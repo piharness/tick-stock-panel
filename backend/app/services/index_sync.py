@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 # exchanges.get_instruments 查询的交易所(沪深京)
 _EXCHANGES = ["SH", "SZ", "BJ"]
+# 指数/ETF 维表必须有沪深两市；北交所当前没有 ETF（指数也基本没有），
+# 它失败时只记日志、不强制回补，避免把 BJ 的瞬时 503 升级成整表同步失败。
+_REQUIRED_EXCHANGES = ("SH", "SZ")
 
 
 def _quotes_to_index_instruments(resp) -> pl.DataFrame:
@@ -79,12 +82,16 @@ def _fetch_instruments_by_type(
     instrument_type: str,
     asset_type_label: str,
     on_progress: Callable[[str], None] | None = None,
-) -> pl.DataFrame:
+) -> tuple[pl.DataFrame, list[str]]:
     """用免费的 exchanges.get_instruments 拉取指定类型的标的列表。
 
     None/Free 档均可使用(标的信息查询免费开放)。
     instrument_type: 'index' / 'etf'
     asset_type_label: 写入 instruments 表的 asset_type 标记('index' / 'etf')
+
+    返回 ``(frame, failed_exchanges)``。单交易所抛错只记入 failed，不在这里抛：
+    调用方必须用旧表补齐失败交易所，否则「SH 503 → 只写 SZ」会把整表缩水
+    （2026-12-18 实测：instruments_etf 全表 811 行只剩 SZ，510300/510050 全丢）。
 
     on_progress: 逐交易所回报。免费接口的 instruments 端点会「响应头 200、body
     挂住」——SDK 内部 timeout=30s × max_retries=3 才报错, 单交易所可静默 2 分钟,
@@ -92,6 +99,7 @@ def _fetch_instruments_by_type(
     """
     tf = get_client()
     rows: list[dict] = []
+    failed: list[str] = []
     for idx, ex in enumerate(_EXCHANGES, start=1):
         if on_progress is not None:
             on_progress(f"{asset_type_label} 维表 {ex}（{idx}/{len(_EXCHANGES)}）…")
@@ -108,14 +116,15 @@ def _fetch_instruments_by_type(
                 })
         except Exception as e:  # noqa: BLE001
             logger.warning("get_instruments(%s, type=%s) failed: %s", ex, instrument_type, e)
+            failed.append(ex)
             if on_progress is not None:
                 # 失败比沉默更需要解释: 用户看到的「不动」往往就是这次超时。
-                on_progress(f"{asset_type_label} 维表 {ex} 超时/失败，继续下一家…")
+                on_progress(f"{asset_type_label} 维表 {ex} 超时/失败，稍后用旧表补齐…")
 
     if not rows:
-        return pl.DataFrame()
+        return pl.DataFrame(), failed
 
-    return (
+    frame = (
         pl.DataFrame(rows)
         .with_columns([
             pl.col("symbol").str.split(".").list.first().alias("code"),
@@ -124,6 +133,68 @@ def _fetch_instruments_by_type(
         .unique(subset=["symbol"], keep="last")
         .sort("symbol")
     )
+    return frame, failed
+
+
+def _with_exchange(df: pl.DataFrame) -> pl.DataFrame:
+    """旧维表没有 exchange 列时，按 symbol 后缀还原；有则原样返回。"""
+    if "exchange" in df.columns or "symbol" not in df.columns:
+        return df
+    return df.with_columns(pl.col("symbol").str.split(".").list.last().alias("exchange"))
+
+
+def _backfill_failed_exchanges(
+    frame: pl.DataFrame,
+    existing: pl.DataFrame | None,
+    failed: list[str],
+    *,
+    label: str,
+    asset_type: str,
+) -> pl.DataFrame:
+    """失败交易所用旧表补齐；缺旧行则拒绝落盘，绝不用残缺结果覆盖完整维表。
+
+    只对 SH/SZ 强制：BJ 当前没有 ETF，瞬时 503 不应升级成整表失败。
+    """
+    missing = [ex for ex in failed if ex in _REQUIRED_EXCHANGES]
+    if not missing or frame.is_empty():
+        return frame
+
+    have = set(_with_exchange(frame)["exchange"].unique().to_list())
+    missing = [ex for ex in missing if ex not in have]
+    if not missing:
+        return frame
+
+    if existing is None or existing.is_empty() or "symbol" not in existing.columns:
+        raise RuntimeError(
+            f"{label}维表拉取不完整且无历史行可补: {'/'.join(missing)}。"
+            "拒绝用残缺结果覆盖维表，请稍后重试或检查数据源"
+        )
+    old = _with_exchange(existing)
+    still_missing = [
+        ex for ex in missing
+        if old.filter(pl.col("exchange") == ex).height == 0
+    ]
+    if still_missing:
+        raise RuntimeError(
+            f"{label}维表拉取不完整且无历史行可补: {'/'.join(still_missing)}。"
+            "拒绝用残缺结果覆盖维表，请稍后重试或检查数据源"
+        )
+
+    kept = old.filter(pl.col("exchange").is_in(missing)).drop("exchange")
+    if "code" not in kept.columns:
+        kept = kept.with_columns(pl.col("symbol").str.split(".").list.first().alias("code"))
+    if "asset_type" not in kept.columns:
+        kept = kept.with_columns(pl.lit(asset_type).alias("asset_type"))
+    merged = (
+        pl.concat([frame, kept], how="diagonal_relaxed")
+        .unique(subset=["symbol"], keep="first")
+        .sort("symbol")
+    )
+    logger.warning(
+        "%s维表: %s 拉取失败，已用历史维表补齐 %d 行 (合计 %d)",
+        label, "/".join(missing), kept.height, merged.height,
+    )
+    return merged
 
 
 def sync_index_instruments(
@@ -141,14 +212,16 @@ def sync_index_instruments(
     """
     index_parts: list[pl.DataFrame] = []
     etf_parts: list[pl.DataFrame] = []
+    index_failed: list[str] = []
+    etf_failed: list[str] = []
 
     # 1) 免费通道:按开关分别拉 index / etf
     if pull_index:
-        index_df = _fetch_instruments_by_type("index", "index", on_progress=on_progress)
+        index_df, index_failed = _fetch_instruments_by_type("index", "index", on_progress=on_progress)
         if not index_df.is_empty():
             index_parts.append(index_df)
     if pull_etf:
-        etf_df = _fetch_instruments_by_type("etf", "etf", on_progress=on_progress)
+        etf_df, etf_failed = _fetch_instruments_by_type("etf", "etf", on_progress=on_progress)
         if not etf_df.is_empty():
             etf_parts.append(etf_df)
 
@@ -179,11 +252,19 @@ def sync_index_instruments(
     total = 0
     if index_parts:
         index_inst = pl.concat(index_parts, how="diagonal_relaxed").unique(subset=["symbol"], keep="last").sort("symbol")
+        index_inst = _backfill_failed_exchanges(
+            index_inst, repo.get_index_instruments(), index_failed,
+            label="指数", asset_type="index",
+        )
         if not index_inst.is_empty():
             repo.save_index_instruments(index_inst)
             total += index_inst.height
     if etf_parts:
         etf_inst = pl.concat(etf_parts, how="diagonal_relaxed").unique(subset=["symbol"], keep="last").sort("symbol")
+        etf_inst = _backfill_failed_exchanges(
+            etf_inst, repo.get_etf_instruments(), etf_failed,
+            label="ETF", asset_type="etf",
+        )
         if not etf_inst.is_empty():
             repo.save_etf_instruments(etf_inst)
             total += etf_inst.height
@@ -197,10 +278,17 @@ def sync_index_instruments(
 
 
 def sync_etf_instruments(repo: KlineRepository) -> int:
-    """单独同步 ETF 标的维表(返回 ETF 数量)。"""
-    etf_df = _fetch_instruments_by_type("etf", "etf")
+    """单独同步 ETF 标的维表(返回 ETF 数量)。
+
+    单交易所失败时用旧表补齐；无旧行可补则抛错，绝不把只剩深市的表写回去。
+    """
+    etf_df, failed = _fetch_instruments_by_type("etf", "etf")
     if etf_df.is_empty():
         return 0
+    etf_df = _backfill_failed_exchanges(
+        etf_df, repo.get_etf_instruments(), failed,
+        label="ETF", asset_type="etf",
+    )
     repo.save_etf_instruments(etf_df)
     refresh_views_for(repo, "instruments_etf")
     return etf_df.height
