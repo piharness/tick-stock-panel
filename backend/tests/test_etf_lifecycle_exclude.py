@@ -27,6 +27,8 @@ def test_cash_and_gold_etfs_are_excluded() -> None:
         "银行ETF",
         "红利ETF",
         "货币ETF易方达",
+        "中证500低波动ETF华安",
+        "高股息ETF",
     ):
         assert re.search(EXCLUDE, name), name
 
@@ -38,5 +40,8 @@ def test_equity_etfs_are_not_excluded() -> None:
         "科创50ETF",
         "半导体ETF华夏",
         "储能电池ETF易方达",
+        # 价值/质量里也有高波动品种，不按名称一刀切，交给 60 日波动率过滤
+        "创业板价值ETF华夏",
+        "500质量成长ETF",
     ):
         assert not re.search(EXCLUDE, name), name

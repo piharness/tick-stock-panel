@@ -14,7 +14,8 @@
     把回撤夸大成 −70% 以上、并凭空造出拐点。识别与复权统一走
     `app.services.etf_adjust`（跳空 −30% 以下 + 份额台阶佐证），产物落 `daily_adj.parquet`。
   - 距底部 = 最新收盘 / 本轮低点 − 1；距确认 = toward_px / 最新收盘 − 1。
-  - 只保留股票型：剔除债/货币/现金理财/跨境/商品，以及用户明确不要的红利与银行。
+  - 只保留股票型：剔除债/货币/现金理财/跨境/商品，以及用户明确不要的红利/银行/低波/高股息；
+    再按最近 60 个交易日年化波动率 <15% 剔除低波动（`MIN_VOL_60D`）。
 
 数据源：`data/etf_lifecycle/daily.parquet`（sina 日K 合并，首次由
 `analysis/_scratch_fetch_all_etf_daily.py` 拉取；缺失时本脚本会提示先跑它）。
@@ -22,6 +23,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -42,8 +44,12 @@ META = Path("data/instruments_etf/instruments_etf.parquet")
 OUT_DIR = Path("data/etf_lifecycle")
 STATE_ORDER = ["bottom_forming", "downtrend", "range", "top_forming", "uptrend"]
 
-# 剔除口径：非股票型 + 用户不要的风格（红利、银行）
-EXCLUDE = "债|国开|政金|短融|信用|转债|货币|现金|理财|保证金|存单|天天金|添利|日利|快线|快钱|添益|日日鑫|天天益|财富宝|黄金|白银|金ETF|上海金|豆粕|原油|能源化工|有色期货|港|恒生|H股|纳指|纳斯达克|标普|日经|德国|法国|中概|海外|亚太|MSCI|美国|东南亚|沙特|越南|全球|红利|银行"
+# 剔除口径：非股票型 + 用户不要的风格（红利、银行、低波、高股息）
+EXCLUDE = "债|国开|政金|短融|信用|转债|货币|现金|理财|保证金|存单|天天金|添利|日利|快线|快钱|添益|日日鑫|天天益|财富宝|黄金|白银|金ETF|上海金|豆粕|原油|能源化工|有色期货|港|恒生|H股|纳指|纳斯达克|标普|日经|德国|法国|中概|海外|亚太|MSCI|美国|东南亚|沙特|越南|全球|红利|高股息|低波|低波动|银行"
+
+# 低波动过滤：60 个交易日的年化波动率（样本标准差 × √244）低于此值即剔除。
+# 债券/货币已在 EXCLUDE；这里处理股票型里的低波宽基、公用/电力、低波因子等。
+MIN_VOL_60D = 0.15
 
 # 会话内实测：日内最高涨幅达到 x 时卖在 x、基准收盘、扣 2bp（2024-01~2026-12，25 只主流 ETF）
 TAKEPROFIT = {
@@ -148,7 +154,7 @@ def main() -> None:
     print(f"股票型 ETF {meta.height} 只，日K 命中 {raw['symbol'].n_unique()} 只"
           f"（份额拆分已前复权）")
 
-    items, short = [], 0
+    items, short, low_vol = [], 0, 0
     for sym, sub in raw.group_by("symbol", maintain_order=True):
         sym = sym[0] if isinstance(sym, tuple) else sym
         sub = sub.sort("date")
@@ -167,8 +173,19 @@ def main() -> None:
         prev = float(lc.close[-2]) if len(lc.close) > 1 else now
         # 60 日收益：与上证同一窗口，用于截面相对强弱（rs_pct 在全量出来后再算）
         r60 = (now / float(lc.close[-1 - 60]) - 1) if len(lc.close) > 60 else None
+        # 低波动剔除：最近 60 个交易日的年化波动率（样本标准差 × √244）
+        rets = [float(lc.close[i]) / float(lc.close[i - 1]) - 1
+                for i in range(len(lc.close) - 60, len(lc.close))]
+        vol_60d = None
+        if len(rets) > 1:
+            mean = sum(rets) / len(rets)
+            vol_60d = math.sqrt(sum((x - mean) ** 2 for x in rets) / (len(rets) - 1) * 244)
+        if vol_60d is not None and vol_60d < MIN_VOL_60D:
+            low_vol += 1
+            continue
         items.append({
             "ret_60d": round(r60, 4) if r60 is not None else None,
+            "vol_60d": round(vol_60d, 4) if vol_60d is not None else None,
             "symbol": sym,
             "name": meta.filter(pl.col("symbol") == sym)["name"][0],
             "state": st.state,
@@ -264,6 +281,7 @@ def main() -> None:
             "fetched": raw["symbol"].n_unique(),
             "computed": len(items),
             "insufficient": short,
+            "low_vol": low_vol,
             "data_stale": sum(1 for it in items if it["data_stale"]),
         },
         "benchmark": {"symbol": "000001.SH", "window": "60 交易日", "ret_60d": _benchmark_ret_60d()},
@@ -283,12 +301,15 @@ def main() -> None:
             "距本轮低点小 = 反弹得少，不等于会涨；本表是结构位置，不是买入信号",
             batch_caveat,
             "上市不足 500 个交易日的 ETF 无法判定状态，已计入 insufficient",
+            (f"低波动剔除：60 日年化波动率 < {MIN_VOL_60D * 100:.0f}% 的股票型 ETF 共 {low_vol} 只；"
+             "名称含「低波/低波动/高股息/红利」及债券/货币/黄金等另在 EXCLUDE"),
         ],
     }
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / "latest.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"写入 {OUT_DIR/'latest.json'}：{len(items)} 只，as_of={as_of}，分布={dist}")
+    print(f"写入 {OUT_DIR/'latest.json'}：{len(items)} 只，as_of={as_of}，分布={dist}，"
+          f"低波动剔除 {low_vol} 只")
 
 
 if __name__ == "__main__":

@@ -91,6 +91,16 @@ def _load_share_metrics(as_of: str) -> tuple[dict[str, float | None], dict[str, 
     return scale, chg, shares_as_of
 
 
+def _latest_symbols() -> set[str]:
+    """与 latest.json 同一批标的（含低波动/数据停更过滤）；避免 two producers 各自算一遍。"""
+    path = OUT.parent / "latest.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    return {str(it["symbol"]) for it in payload.get("items", []) if it.get("symbol")}
+
+
 def load() -> pl.DataFrame:
     meta = pl.read_parquet(META)
     meta = meta.filter(~pl.col("name").str.contains(EXCLUDE))
@@ -101,6 +111,9 @@ def load() -> pl.DataFrame:
     df = load_adjusted(ROOT / "data").filter((pl.col("close") > 0) & (pl.col("volume") > 0))
     cnt = df.group_by("symbol").agg(pl.len().alias("bars")).filter(pl.col("bars") >= MIN_BARS)
     df = df.join(cnt.select("symbol"), on="symbol").join(meta, on="symbol", how="inner")
+    latest = _latest_symbols()
+    if latest:
+        df = df.filter(pl.col("symbol").is_in(latest))
     df = df.with_columns((pl.col("close") * pl.col("volume")).alias("amount"))
     return df.sort(["symbol", "date"])
 

@@ -428,6 +428,14 @@ it('数据停更：观察池剔除、平铺标停更、今日显示—、覆盖�
   expect(row.textContent).toContain('—')
 })
 
+it('低波动剔除数来自 coverage.low_vol，不写死', async () => {
+  const p = payload()
+  p.coverage = { ...p.coverage, low_vol: 92 }
+  await mountCarriers({ etf: p })
+  expect(host.textContent).toContain('低波动 92')
+  expect(host.textContent).toContain('已剔除')
+})
+
 it('折叠视图缺 groups 时降级为提示，不隐藏五态分布', async () => {
   await mountCarriers()
   expect(host.textContent).toContain('五态分布')

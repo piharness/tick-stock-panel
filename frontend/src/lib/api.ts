@@ -10349,6 +10349,8 @@ export interface EtfLifecycleItem {
   amount: number | null
   /** 近 60 交易日收益（自身份额拆分前复权收盘） */
   ret_60d: number | null
+  /** 近 60 交易日年化波动率（样本标准差 × √244）；低波动 <15% 不入池 */
+  vol_60d?: number | null
   /** 60 日收益 − 上证同期 */
   excess_60d: number | null
   /** 超额的截面百分位：0=全市场最弱，1=最强 */
@@ -10451,6 +10453,8 @@ export interface EtfLifecyclePayload {
   generated_at: string
   coverage: {
     classified: number; fetched: number; computed: number; insufficient: number
+    /** 60 日年化波动率 <15% 或名称低波/高股息等被剔除的只数 */
+    low_vol?: number
     /** 可判标的中最后交易日早于 as_of 的只数（停牌/缺数据） */
     data_stale?: number
   }

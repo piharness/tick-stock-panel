@@ -385,6 +385,7 @@ export function EtfCarriersView({
   const items = data?.items ?? []
   const dist = data?.distribution ?? {}
   const dataStaleN = data?.coverage?.data_stale ?? items.filter(it => it.data_stale).length
+  const lowVolN = data?.coverage?.low_vol ?? 0
   /** 搜索作用于表格/折叠/观察池；五态分布仍用全量，避免搜索时卡片数字跟着跳动。 */
   const searchItems = useMemo(
     () => (query.trim() ? items.filter(it => matchesEtfQuery(it, query)) : items),
@@ -564,7 +565,7 @@ export function EtfCarriersView({
               {
                 label: '覆盖',
                 value: <span className="font-mono tabular-nums">{data.coverage.computed}<span className="text-[11px]"> 只可判</span></span>,
-                sub: `分类 ${data.coverage.classified} → 有日K ${data.coverage.fetched} → 可判 ${data.coverage.computed}（其中数据停更 ${dataStaleN}）；不足 500 日 ${data.coverage.insufficient}（数据日 ${data.as_of}）`,
+                sub: `分类 ${data.coverage.classified} → 有日K ${data.coverage.fetched} → 可判 ${data.coverage.computed}（其中数据停更 ${dataStaleN}）；低波动 ${lowVolN}、不足 500 日 ${data.coverage.insufficient} 已剔除（数据日 ${data.as_of}）`,
               },
             ]}
           />
@@ -572,6 +573,7 @@ export function EtfCarriersView({
             上证状态与「判定」tab 同一来源（board 链，θ=25%）；ETF 状态按每只自身份额拆分前复权收盘
             （不含分红）跑同一台五态机（θ=25%）——两处用的不是同一条价格序列：一个是权重层指数，一个是各自 ETF。
             大盘与行业可以背离：这是 2026 上半年结构牛里 ETF 状态与宽基不同频的原因。
+            低波动按最近 60 个交易日年化波动率 &lt;15% 剔除；名称含低波/高股息/红利、以及债券/货币/黄金等另在 EXCLUDE。
           </p>
         </Card>
         <Callout tone="neutral" title="三个宇宙，分母不同">
