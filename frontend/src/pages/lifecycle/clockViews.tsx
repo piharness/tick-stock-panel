@@ -138,7 +138,7 @@ export function ThreeClocks({ d }: { d: ClockInput }) {
   const hasPeer = !!peer
   const hasStocks = !!stocks?.dominantState
   const summary = parts.length > 0
-    ? `三个时钟没有对齐：${parts.join('；')}。指数是权重层的投影，别用单一指数替全市场做判断。`
+    ? `${hasPeer && hasStocks ? '三个时钟没有对齐' : '价格时钟没有对齐'}：${parts.join('；')}。指数是权重层的投影，别用单一指数替全市场做判断。`
     : hasPeer && hasStocks
       ? `三个价格时钟同向：${index.name}「${index.stateLabel}」、${peer.name}「${peer.stateLabel}」、个股中位「${stocks?.dominantLabel ?? '—'}」。指数仍是权重层的投影——同向不等于同一回事。`
       : `当前可比的价格时钟同向${hasPeer ? `（${peer.name}「${peer.stateLabel}」）` : ''}；${hasStocks ? '' : '个股广度缺失，'}指数仍是权重层的投影。`
