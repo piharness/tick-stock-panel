@@ -393,6 +393,45 @@ it('数据就绪但证据已证伪：仍不可作为下单依据', async () => {
   expect(text).not.toContain('今日可执行动作：1')
 })
 
+it('毛利校准通过但扣费后净收益未成立：仍不可执行', async () => {
+  vi.mocked(api.decisionSlate).mockResolvedValue({
+    ...slateResponse,
+    slate: {
+      ...slateResponse.slate,
+      stale: false,
+      lag_sessions: 0,
+      expected_as_of: '2026-11-11',
+    },
+    certificate: {
+      ...l1Certificate,
+      data: {
+        ...l1Certificate.data,
+        status: 'READY', ok: true, stale: false, lag_sessions: 0,
+        expected_as_of: '2026-11-11',
+      },
+      evidence: {
+        ...l1Certificate.evidence,
+        status: 'VALIDATED', ok: false, verdict: 'BEATS_CONSTANT',
+        significance: 'PASS',
+        net: {
+          status: 'NOT_ESTABLISHED', ok: false, basis: 'median',
+          n: 344, days: 34, cost_bp: 25, cost_model: 'paper_account_proportional',
+          min_commission_included: false, accounts: ['default'],
+          excess_mean: -0.001, excess_lcb_hac: -0.0027,
+          reason: '扣费后日等权超额下界 -0.270% ≤ 0（比例成本约 25.0bp/回合）',
+        },
+      },
+      blocked_by: ['EVIDENCE_NET_NOT_ESTABLISHED', 'EXECUTION_UNVERIFIED'],
+      reason: '扣费后日等权超额下界 -0.270% ≤ 0（比例成本约 25.0bp/回合）；执行未验证（成本/容量/库存前提尚未接入）。纸面账本仍会继续记录以积累样本，这不是可下单建议。',
+    },
+  })
+  await render()
+  const text = host.textContent ?? ''
+  expect(text).toContain('证据 · 净收益未成立')
+  expect(text).toContain('今日可执行动作：0')
+  expect(text).not.toContain('三轴通过')
+})
+
 it('只有三轴同时通过才把一条腿计为可执行', async () => {
   const validated: DecisionCertificate = {
     ...l1Certificate,

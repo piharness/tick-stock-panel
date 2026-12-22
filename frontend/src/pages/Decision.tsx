@@ -112,7 +112,9 @@ function certificateTone(cert: DecisionCertificate): Tone {
 
 function CertificateAxes({ certificate }: { certificate: DecisionCertificate }) {
   const data = CERT_DATA_META[certificate.data.status]
-  const evidence = CERT_EVIDENCE_META[certificate.evidence.status]
+  const evidence = certificate.evidence.status === 'VALIDATED' && !certificate.evidence.ok
+    ? { label: '净收益未成立', tone: 'warn' as Tone }
+    : CERT_EVIDENCE_META[certificate.evidence.status]
   const execution = certificate.execution.ok
     ? { label: '执行已验证', tone: 'ok' as Tone }
     : { label: '执行未验证', tone: 'warn' as Tone }
@@ -540,7 +542,7 @@ export function Decision() {
         <aside className="rounded-card border border-border bg-surface p-3">
           <div className="flex items-center gap-1.5">
             <Target className="h-3.5 w-3.5 text-accent" />
-            <h2 className="text-xs font-medium text-foreground">校准</h2>
+            <h2 className="text-xs font-medium text-foreground">毛利校准</h2>
             <span className={cn('ml-auto rounded px-1.5 py-0.5 text-[10px]',
               VERDICT_TONE[s?.verdict ?? 'INSUFFICIENT'] ?? 'bg-elevated text-muted')}>
               {VERDICT_LABEL[s?.verdict ?? 'INSUFFICIENT']}

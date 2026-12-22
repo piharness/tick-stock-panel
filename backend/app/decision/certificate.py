@@ -111,6 +111,102 @@ def _evidence_view(score: Mapping[str, Any]) -> dict[str, Any]:
     return {key: score.get(key) for key in _EVIDENCE_KEYS}
 
 
+def _net_axis(data_dir: Path, rows: list[dict[str, Any]], strategy_id: str,
+              basis: str) -> dict[str, Any]:
+    """按账户费率扣掉往返成本后的日等权超额。
+
+    这里只做**可复核的比例成本**：佣金双边、卖出印花税、双边滑点。最低佣金
+    与冲击成本不在其中（账本行没有数量），因此它是可执行净收益的上界估计。
+    """
+    from app.strategy import paper
+
+    field = "excess_med" if basis == settle.BASIS_MEDIAN else "excess"
+    account_cache: dict[str, dict[str, Any] | None] = {}
+    by_day: dict[str, list[float]] = {}
+    total = 0
+    cost_bp_sum = 0.0
+    accounts: set[str] = set()
+    for row in rows:
+        if row.get("strategy_id") != strategy_id:
+            continue
+        fill = row.get("fill") or {}
+        if fill.get("status") != "FILLED":
+            continue
+        exit_ = row.get("exit") or {}
+        ret = exit_.get("ret")
+        excess = row.get(field)
+        if ret is None or excess is None:
+            continue
+        account_id = str(row.get("account_id") or paper.DEFAULT_ACCOUNT_ID)
+        if account_id not in account_cache:
+            account_cache[account_id] = paper.get_account(Path(data_dir), account_id)
+        acc = account_cache[account_id] or {}
+        commission = float(acc.get("commission_pct", paper.DEFAULT_COMMISSION_PCT))
+        stamp = float(acc.get("stamp_tax_pct", paper.DEFAULT_STAMP_TAX_PCT))
+        slippage = float(acc.get("slippage_bps", paper.DEFAULT_SLIPPAGE_BPS)) / 10000.0
+        buy_cost = commission + slippage
+        sell_cost = commission + stamp + slippage
+        gross = 1.0 + float(ret)
+        net_ret = gross * (1.0 - sell_cost) / (1.0 + buy_cost) - 1.0
+        cost_delta = float(ret) - net_ret
+        by_day.setdefault(str(row.get("as_of")), []).append(float(excess) - cost_delta)
+        total += 1
+        cost_bp_sum += (buy_cost + sell_cost) * 10000.0
+        accounts.add(account_id)
+
+    if total == 0:
+        return {
+            "status": "INSUFFICIENT",
+            "ok": False,
+            "basis": basis,
+            "n": 0,
+            "days": 0,
+            "cost_bp": None,
+            "cost_model": "paper_account_proportional",
+            "min_commission_included": False,
+            "accounts": [],
+            "excess_mean": None,
+            "excess_lcb_hac": None,
+            "reason": "没有可评估的已成交净收益样本",
+        }
+
+    daily = [sum(v) / len(v) for _, v in sorted(by_day.items())]
+    horizon = max(int(row.get("horizon_sessions") or 0)
+                  for row in rows if row.get("strategy_id") == strategy_id)
+    lag = max(0, horizon - 1)
+    est = settle.hac_lcb(daily, lag) if len(daily) >= 2 else None
+    lcb = None if est is None else est[2]
+    mean = None if est is None else est[0]
+    cost_bp = cost_bp_sum / total
+    ok = bool(lcb is not None and lcb > 0)
+    if lcb is None:
+        reason = f"净收益样本不足（{len(daily)} 个决策日）"
+    elif ok:
+        reason = (
+            f"扣费后日等权超额下界 {lcb * 100:.3f}% > 0"
+            f"（比例成本约 {cost_bp:.1f}bp/回合）"
+        )
+    else:
+        reason = (
+            f"扣费后日等权超额下界 {lcb * 100:.3f}% ≤ 0"
+            f"（比例成本约 {cost_bp:.1f}bp/回合）"
+        )
+    return {
+        "status": "VALIDATED" if ok else ("INSUFFICIENT" if lcb is None else "NOT_ESTABLISHED"),
+        "ok": ok,
+        "basis": basis,
+        "n": total,
+        "days": len(daily),
+        "cost_bp": round(cost_bp, 4),
+        "cost_model": "paper_account_proportional",
+        "min_commission_included": False,
+        "accounts": sorted(accounts),
+        "excess_mean": None if mean is None else round(mean, 6),
+        "excess_lcb_hac": None if lcb is None else round(lcb, 6),
+        "reason": reason,
+    }
+
+
 def evidence_axis(data_dir: Path, strategy_id: str | None,
                   *, basis: str | None = None) -> dict[str, Any]:
     """按策略读账本判决。主口径取配置口径，同时保留另一口径供复核。"""
@@ -133,6 +229,7 @@ def evidence_axis(data_dir: Path, strategy_id: str | None,
             ))
             for name in settle.BASIS_CHOICES
         }
+        net = _net_axis(Path(data_dir), rows, strategy_id, chosen)
     except ledger.LedgerCorruptError as exc:
         return {
             "status": settle.VERDICT_UNKNOWN,
@@ -146,9 +243,10 @@ def evidence_axis(data_dir: Path, strategy_id: str | None,
     primary = by_basis[chosen]
     verdict = primary.get("verdict")
     status = EVIDENCE_VALIDATED if verdict == settle.VERDICT_BEATS else str(verdict)
+    gross_ok = status == EVIDENCE_VALIDATED
     return {
         "status": status,
-        "ok": status == EVIDENCE_VALIDATED,
+        "ok": gross_ok and bool(net.get("ok")),
         "basis": chosen,
         "verdict": verdict,
         "significance": primary.get("significance"),
@@ -159,6 +257,7 @@ def evidence_axis(data_dir: Path, strategy_id: str | None,
         "skill_lcb": primary.get("skill_lcb"),
         "reason": primary.get("reason"),
         "by_basis": by_basis,
+        "net": net,
     }
 
 
@@ -251,6 +350,10 @@ def _blocked_reason(data: Mapping[str, Any], evidence: Mapping[str, Any],
         parts.append("无信息增量（与常数基线相同）")
     elif ev_status == EVIDENCE_NO_STRATEGY:
         parts.append("未绑定可验证策略")
+    elif ev_status == EVIDENCE_VALIDATED:
+        net = evidence.get("net") or {}
+        if not net.get("ok"):
+            parts.append(net.get("reason") or "净收益未成立")
 
     if not execution.get("ok"):
         parts.append("执行未验证（成本/容量/库存前提尚未接入）")
@@ -274,8 +377,10 @@ def build(
         blocked.append(f"DATA_{data.get('status')}")
     elif not data.get("has_rows"):
         blocked.append("NO_ROWS")
-    if not evidence.get("ok"):
+    if evidence.get("status") != EVIDENCE_VALIDATED:
         blocked.append(f"EVIDENCE_{evidence.get('status')}")
+    elif not (evidence.get("net") or {}).get("ok"):
+        blocked.append("EVIDENCE_NET_NOT_ESTABLISHED")
     if not execution.get("ok"):
         blocked.append("EXECUTION_UNVERIFIED")
     actionable = not blocked

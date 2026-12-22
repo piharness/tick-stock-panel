@@ -4758,6 +4758,21 @@ export type DecisionCertificateEvidence = {
   skill?: number | null
   skill_lcb?: number | null
   reason?: string | null
+  /** 净收益闸门：按账户费率扣掉往返成本后的日等权超额下界。 */
+  net?: {
+    status: 'VALIDATED' | 'INSUFFICIENT' | 'NOT_ESTABLISHED'
+    ok: boolean
+    basis: 'abs' | 'median'
+    n: number
+    days: number
+    cost_bp: number | null
+    cost_model: string
+    min_commission_included: boolean
+    accounts: string[]
+    excess_mean: number | null
+    excess_lcb_hac: number | null
+    reason: string
+  }
   by_basis?: Record<string, {
     basis: 'abs' | 'median'
     verdict: string

@@ -10,7 +10,9 @@ from app.decision import certificate, ledger
 
 
 def _write_settlements(data_dir: Path, *, wins: bool, days: int = 40,
-                       picks: int = 20) -> None:
+                       picks: int = 20, ret: float | None = None,
+                       account_id: str = "default") -> None:
+    ret_value = float(ret) if ret is not None else (0.01 if wins else -0.01)
     rows: list[dict] = []
     for i in range(days):
         as_of = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
@@ -22,16 +24,16 @@ def _write_settlements(data_dir: Path, *, wins: bool, days: int = 40,
                 "as_of": as_of,
                 "symbol": f"{k:06d}.SZ",
                 "strategy_id": "s",
-                "account_id": "default",
+                "account_id": account_id,
                 "horizon_sessions": 0,
                 "p_win": 0.7,
                 "p_win_source": "ledger",
                 "outcome": 1 if wins else 0,
                 "outcome_med": 1 if wins else 0,
-                "excess": 0.01 if wins else -0.01,
-                "excess_med": 0.01 if wins else -0.01,
+                "excess": ret_value,
+                "excess_med": ret_value,
                 "fill": {"status": "FILLED", "date": as_of},
-                "exit": {"date": as_of, "ret": 0.01 if wins else -0.01},
+                "exit": {"date": as_of, "ret": ret_value},
                 "brier": 0.09,
                 "logloss": 0.3,
             })
@@ -118,6 +120,41 @@ def test_validated_evidence_still_needs_execution_evidence(tmp_path: Path):
     assert cert["blocked_by"] == ["EXECUTION_UNVERIFIED"]
     # 另一口径也保留，不能把两个口径合成一个数。
     assert set(cert["evidence"]["by_basis"]) == {"abs", "median"}
+
+
+def test_net_gate_rejects_gross_positive_after_costs(tmp_path: Path):
+    """毛利 10bp、往返比例成本 25bp：Brier 过关也不能叫可执行。"""
+    _write_settlements(tmp_path, wins=True, ret=0.001)
+    cert = certificate.build(
+        tmp_path, strategy_id="s", data=_ready_data(),
+        fill_mode="open_only", horizon_sessions=0, basis="median",
+    )
+    assert cert["evidence"]["status"] == "VALIDATED"
+    assert cert["evidence"]["net"]["ok"] is False
+    assert cert["evidence"]["net"]["cost_bp"] == pytest.approx(25.0, abs=0.01)
+    assert cert["evidence"]["net"]["min_commission_included"] is False
+    assert cert["evidence"]["ok"] is False
+    assert "EVIDENCE_NET_NOT_ESTABLISHED" in cert["blocked_by"]
+    assert cert["actionable"] is False
+
+
+def test_net_gate_passes_with_zero_costs_but_execution_still_blocks(tmp_path: Path):
+    from app.strategy import paper
+
+    paper.create_account(
+        tmp_path, 1_000_000, account_id="zero",
+        commission_pct=0.0, stamp_tax_pct=0.0, slippage_bps=0.0,
+    )
+    _write_settlements(tmp_path, wins=True, ret=0.001, account_id="zero")
+    cert = certificate.build(
+        tmp_path, strategy_id="s", data=_ready_data(),
+        fill_mode="open_only", horizon_sessions=0, basis="median",
+    )
+    assert cert["evidence"]["net"]["ok"] is True
+    assert cert["evidence"]["net"]["cost_bp"] == pytest.approx(0.0, abs=1e-6)
+    assert cert["evidence"]["ok"] is True
+    assert cert["blocked_by"] == ["EXECUTION_UNVERIFIED"]
+    assert cert["actionable"] is False
 
 
 def test_stale_or_empty_data_blocks_without_calling_it_invalid(tmp_path: Path):
