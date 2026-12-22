@@ -315,7 +315,6 @@ SCRATCH_EXACT = {
     "stock_5min_sina": "fetch_5min_sina.py 一次性拉取（11-21），非面板链路",
     "etf_5min_sina": "同上；只被 _diag_etf_microstructure.py 读",
     "cb_5min_sina": "同上；只被 _diag_feasible_region.py 读",
-    "_aiqa_check": "AI QA 临时检查产物，非数据资产",
 }
 
 #: 与 /api/data/status 的交叉核对：同一天，两种量法。
