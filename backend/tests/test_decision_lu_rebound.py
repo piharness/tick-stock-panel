@@ -329,6 +329,10 @@ def test_endpoint_returns_the_same_list_as_candidates(tmp_path: Path) -> None:
     assert body["status"] == local["status"] == "ready"
     assert body["rows"] == local["rows"]
     assert body["caliber"] == local["caliber"]
+    # D4 已落盘而查询写死 D3：freshness 必须由读侧重算，不能因为 rows 成立就叫 fresh。
+    assert body["stale"] is True
+    assert body["lag_sessions"] >= 1
+    assert body["certificate"]["data"]["status"] == "STALE"
 
 
 def test_endpoint_reports_terminal_states_instead_of_500(tmp_path: Path) -> None:

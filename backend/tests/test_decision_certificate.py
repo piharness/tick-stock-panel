@@ -148,10 +148,12 @@ def test_candidates_certificate_keeps_round_trip_inventory_requirement(tmp_path:
     cert = certificate.for_candidates(
         tmp_path,
         {"strategy_id": "lu", "as_of": "2026-01-01", "status": "ready",
-         "n_rows": 2, "warnings": []},
+         "n_rows": 2, "warnings": [], "stale": True,
+         "expected_as_of": "2026-01-03", "lag_sessions": 2},
         fill_mode="open_only", horizon_sessions=0, basis="median",
     )
-    assert cert["data"]["status"] == "READY"
+    assert cert["data"]["status"] == "STALE"
+    assert cert["data"]["lag_sessions"] == 2
     assert cert["execution"]["requires_base_inventory"] is True
     assert cert["execution"]["ok"] is False
     assert cert["actionable"] is False

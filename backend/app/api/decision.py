@@ -219,6 +219,21 @@ def _attach_card_to_slate(data_dir: Path, slate: dict[str, Any]) -> dict[str, An
     }
 
 
+def _annotate_candidate_freshness(data_dir: Path, out: dict[str, Any],
+                                  *, status: str | None = None) -> dict[str, Any]:
+    """候选清单统一的新鲜度字段（L1 / LU 共用）。"""
+    annotated = slate_mod.annotate_staleness(data_dir, {
+        "as_of": out.get("as_of"),
+        "status": status or out.get("status") or "missing",
+        "n_rows": out.get("n_rows"),
+        "warnings": out.get("warnings") or [],
+    })
+    out["expected_as_of"] = annotated["expected_as_of"]
+    out["lag_sessions"] = annotated["lag_sessions"]
+    out["stale"] = annotated["stale"]
+    return out
+
+
 @router.get("/slate")
 def get_slate(request: Request, as_of: str | None = Query(default=None),
               lookback: int = Query(default=20, ge=2, le=120)) -> dict[str, Any]:
@@ -439,16 +454,13 @@ def l1_candidates(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     rows = out.get("candidates") or []
-    annotated = slate_mod.annotate_staleness(data_dir, {
-        "as_of": out.get("as_of"),
-        "status": "ready" if rows else "empty",
-        "n_rows": len(rows),
-        "warnings": out.get("warnings") or [],
-    })
+    out["status"] = "ready" if rows else "empty"
+    out["n_rows"] = len(rows)
+    _annotate_candidate_freshness(data_dir, out)
     out["certificate"] = certificate_mod.build(
         data_dir,
         strategy_id=str(out.get("strategy_id") or "") or None,
-        data=certificate_mod.data_axis_from_slate(annotated),
+        data=certificate_mod.data_axis_from_candidates(out),
         fill_mode=ledger.FILL_MODE_OPEN_ONLY,
         horizon_sessions=0,
         basis=preferences.get_decision_auto_config()["basis"],
@@ -483,6 +495,7 @@ def lu_rebound_candidates(
         out = lu_rebound_mod.candidates(data_dir, as_of or days[-1])
     except lu_rebound_mod.LuReboundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _annotate_candidate_freshness(data_dir, out)
     out["certificate"] = certificate_mod.for_candidates(
         data_dir, out,
         fill_mode=lu_rebound_mod.FILL_MODE,

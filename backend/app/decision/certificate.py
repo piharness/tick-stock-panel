@@ -94,14 +94,14 @@ def data_axis_from_slate(slate: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def data_axis_from_candidates(candidates: Mapping[str, Any]) -> dict[str, Any]:
-    """第二条腿的读模型。它只在自己的 as_of 上判断，没有单独的陈旧标尺。"""
+    """候选清单的数据轴。陈旧标尺由读侧用 `as_of` 对最新交易日重算。"""
     warnings = candidates.get("warnings") or []
     return _data_axis(
         source_status=str(candidates.get("status") or "missing"),
-        stale=False,
+        stale=bool(candidates.get("stale")),
         as_of=candidates.get("as_of"),
-        expected_as_of=candidates.get("as_of"),
-        lag_sessions=0,
+        expected_as_of=candidates.get("expected_as_of", candidates.get("as_of")),
+        lag_sessions=candidates.get("lag_sessions", 0),
         n_rows=candidates.get("n_rows"),
         reason=candidates.get("reason") or (warnings[0] if warnings else None),
     )

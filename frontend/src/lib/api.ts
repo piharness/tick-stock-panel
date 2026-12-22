@@ -4996,6 +4996,10 @@ export type DecisionLuCandidates = {
   caliber: Record<string, unknown>
   warnings: string[]
   reason?: string
+  /** 读侧按 as_of 对最新交易日重算的新鲜度；旧接口没有这三个字段。 */
+  stale?: boolean
+  expected_as_of?: string | null
+  lag_sessions?: number | null
   certificate?: DecisionCertificate
 }
 
