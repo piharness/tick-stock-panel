@@ -4801,6 +4801,14 @@ export type DecisionCertificateExecution = {
   cost_basis: 'GROSS' | string
   net_included: boolean
   capacity_verified: boolean
+  inventory?: {
+    checked: boolean
+    account_id: string
+    required_picks: number
+    covered: number
+    missing: string[]
+    reason: string | null
+  } | null
   checks: DecisionCertificateExecutionCheck[]
   reason: string
 }

@@ -291,9 +291,16 @@ def get_slate(request: Request, as_of: str | None = Query(default=None),
             )
     slate = slate_mod.annotate_staleness(data_dir, slate)
     card = _attach_card_to_slate(data_dir, slate)
+    cfg = preferences.get_decision_auto_config()
+    inventory = certificate_mod.inventory_for(
+        data_dir,
+        [str(row.get("symbol")) for row in slate.get("rows") or [] if row.get("symbol")],
+        cfg["account_id"],
+    )
     certificate = certificate_mod.for_slate(
         data_dir, slate, card,
-        basis=preferences.get_decision_auto_config()["basis"],
+        basis=cfg["basis"],
+        inventory=inventory,
     )
     return {
         "slate": slate,
@@ -457,13 +464,20 @@ def l1_candidates(
     out["status"] = "ready" if rows else "empty"
     out["n_rows"] = len(rows)
     _annotate_candidate_freshness(data_dir, out)
+    cfg = preferences.get_decision_auto_config()
+    inventory = certificate_mod.inventory_for(
+        data_dir,
+        [str(row.get("symbol")) for row in rows if row.get("symbol")],
+        cfg["account_id"],
+    )
     out["certificate"] = certificate_mod.build(
         data_dir,
         strategy_id=str(out.get("strategy_id") or "") or None,
         data=certificate_mod.data_axis_from_candidates(out),
         fill_mode=ledger.FILL_MODE_OPEN_ONLY,
         horizon_sessions=0,
-        basis=preferences.get_decision_auto_config()["basis"],
+        basis=cfg["basis"],
+        inventory=inventory,
     )
     return out
 
@@ -496,11 +510,18 @@ def lu_rebound_candidates(
     except lu_rebound_mod.LuReboundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     _annotate_candidate_freshness(data_dir, out)
+    cfg = preferences.get_decision_auto_config()
+    inventory = certificate_mod.inventory_for(
+        data_dir,
+        [str(row.get("symbol")) for row in out.get("rows") or [] if row.get("symbol")],
+        cfg["account_id"],
+    )
     out["certificate"] = certificate_mod.for_candidates(
         data_dir, out,
         fill_mode=lu_rebound_mod.FILL_MODE,
         horizon_sessions=0,
-        basis=preferences.get_decision_auto_config()["basis"],
+        basis=cfg["basis"],
+        inventory=inventory,
     )
     return out
 

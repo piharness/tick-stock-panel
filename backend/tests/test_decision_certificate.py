@@ -1,12 +1,14 @@
 """决策凭证：三轴必须独立回答，且不能让毛利/数据就绪冒充可执行。"""
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 from app.decision import certificate, ledger
+from app.strategy import paper
 
 
 def _write_settlements(data_dir: Path, *, wins: bool, days: int = 40,
@@ -195,3 +197,41 @@ def test_candidates_certificate_keeps_round_trip_inventory_requirement(tmp_path:
     assert cert["execution"]["requires_base_inventory"] is True
     assert cert["execution"]["ok"] is False
     assert cert["actionable"] is False
+
+
+def test_inventory_check_reports_missing_base_positions(tmp_path: Path):
+    paper.create_account(tmp_path, 1_000_000, account_id="acc")
+    root = paper.accounts_base(tmp_path) / "acc"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "positions.json").write_text(json.dumps({
+        "positions": {
+            "600519.SH": {
+                "qty": 100,
+                "lots": [{"date": "2020-01-01", "qty": 100}],
+            },
+        },
+    }), encoding="utf-8")
+
+    inv = certificate.inventory_for(tmp_path, ["600519.SH", "000001.SZ"], "acc")
+    assert inv["checked"] is True
+    assert inv["covered"] == 1
+    assert inv["missing"] == ["000001.SZ"]
+
+    cert = certificate.build(
+        tmp_path, strategy_id="s", data=_ready_data(),
+        fill_mode="open_only", horizon_sessions=0, basis="median",
+        inventory=inv,
+    )
+    checks = {c["id"]: c for c in cert["execution"]["checks"]}
+    assert checks["INVENTORY"]["status"] == "TRIGGERED"
+    assert "底仓不足" in cert["execution"]["reason"]
+    assert "执行未验证：底仓不足" in cert["reason"]
+
+
+def test_inventory_check_without_account_is_unknown(tmp_path: Path):
+    inv = certificate.inventory_for(tmp_path, ["600519.SH"], "missing")
+    assert inv["checked"] is False
+    assert "账户不存在" in str(inv["reason"])
+    ex = certificate.execution_axis("open_only", 0, inventory=inv)
+    check = next(c for c in ex["checks"] if c["id"] == "INVENTORY")
+    assert check["status"] == "UNKNOWN"

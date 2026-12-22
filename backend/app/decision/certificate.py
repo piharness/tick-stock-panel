@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +50,41 @@ def requires_base_inventory(fill_mode: str | None,
         return None
     return (str(fill_mode) == ledger.FILL_MODE_OPEN_ONLY
             and int(horizon_sessions) == 0)
+
+
+def inventory_for(data_dir: Path, symbols: Iterable[str],
+                  account_id: str | None) -> dict[str, Any]:
+    """读侧核对指定账户的 T+1 可卖底仓。没有账户时不假装覆盖。"""
+    from app.strategy import paper
+
+    account = str(account_id or paper.DEFAULT_ACCOUNT_ID)
+    unique = sorted({str(symbol) for symbol in symbols if symbol})
+    if paper.get_account(Path(data_dir), account) is None:
+        return {
+            "checked": False,
+            "account_id": account,
+            "required_picks": len(unique),
+            "covered": 0,
+            "missing": [],
+            "reason": "账户不存在，未核对底仓",
+        }
+    missing: list[str] = []
+    covered = 0
+    for symbol in unique:
+        cap = paper.sell_capacity(Path(data_dir), symbol, account)
+        available = int(cap[0]) if cap else 0
+        if available > 0:
+            covered += 1
+        else:
+            missing.append(symbol)
+    return {
+        "checked": True,
+        "account_id": account,
+        "required_picks": len(unique),
+        "covered": covered,
+        "missing": missing,
+        "reason": None,
+    }
 
 
 def _data_axis(
@@ -262,10 +297,37 @@ def evidence_axis(data_dir: Path, strategy_id: str | None,
 
 
 def execution_axis(fill_mode: str | None,
-                   horizon_sessions: int | None) -> dict[str, Any]:
+                   horizon_sessions: int | None,
+                   *, inventory: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """执行前提。成本/容量/库存没有接入读者路径时，这个轴不能判 PASS。"""
     fill_known = fill_mode in ledger.FILL_MODES and horizon_sessions is not None
     needs_inventory = requires_base_inventory(fill_mode, horizon_sessions)
+    inventory_checked = bool(inventory and inventory.get("checked"))
+    missing = list(inventory.get("missing") or []) if inventory_checked else []
+    if needs_inventory is True and inventory_checked:
+        if missing:
+            inv_status = "TRIGGERED"
+            inv_detail = (
+                f"底仓不足：{len(missing)}/{inventory.get('required_picks')} "
+                f"只缺少可卖老股（{'、'.join(missing[:5])}）"
+            )
+        else:
+            inv_status = "PASS"
+            inv_detail = (
+                f"账户 {inventory.get('account_id')} 覆盖 "
+                f"{inventory.get('covered')}/{inventory.get('required_picks')} 只底仓"
+            )
+    elif needs_inventory is False:
+        inv_status = "PASS"
+        inv_detail = "该口径不要求当日卖出老股"
+    else:
+        inv_status = "UNKNOWN"
+        inv_detail = (
+            str(inventory.get("reason"))
+            if inventory and inventory.get("reason")
+            else ("T+1 回合需要可卖底仓：账本只下买入腿，未核对账户库存"
+                  if needs_inventory is True else "底仓前提未知")
+        )
     checks = [
         {
             "id": "FILL_RULES",
@@ -277,14 +339,8 @@ def execution_axis(fill_mode: str | None,
         },
         {
             "id": "INVENTORY",
-            "status": "UNKNOWN" if needs_inventory is True
-            else ("PASS" if needs_inventory is False else "UNKNOWN"),
-            "detail": (
-                "T+1 回合需要可卖底仓：账本只下买入腿，未核对账户库存"
-                if needs_inventory is True
-                else ("该口径不要求当日卖出老股" if needs_inventory is False
-                      else "底仓前提未知")
-            ),
+            "status": inv_status,
+            "detail": inv_detail,
         },
         {
             "id": "COSTS",
@@ -307,10 +363,19 @@ def execution_axis(fill_mode: str | None,
         "cost_basis": "GROSS",
         "net_included": False,
         "capacity_verified": False,
+        "inventory": dict(inventory) if inventory else None,
         "checks": checks,
         "reason": (
             "执行前提已验证" if ok
-            else "执行未验证：最低佣金/冲击/容量/库存前提未接入读路径"
+            else (
+                "执行未验证：底仓不足；最低佣金/冲击/容量未验证"
+                if needs_inventory is True and inv_status == "TRIGGERED"
+                else (
+                    "执行未验证：底仓已覆盖；最低佣金/冲击/容量未验证"
+                    if needs_inventory is True and inv_status == "PASS"
+                    else "执行未验证：最低佣金/冲击/容量/库存前提未接入读路径"
+                )
+            )
         ),
     }
 
@@ -355,7 +420,7 @@ def _blocked_reason(data: Mapping[str, Any], evidence: Mapping[str, Any],
         parts.append(net.get("reason") or "净收益未成立")
 
     if not execution.get("ok"):
-        parts.append("执行未验证（最低佣金/冲击/容量/库存前提尚未接入）")
+        parts.append(str(execution.get("reason") or "执行未验证"))
     return "；".join(parts)
 
 
@@ -367,10 +432,11 @@ def build(
     fill_mode: str | None = None,
     horizon_sessions: int | None = None,
     basis: str | None = None,
+    inventory: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """组合三轴。`data` 必须已经是规范化后的轴（来自上面的 *data_axis*）。"""
     evidence = evidence_axis(Path(data_dir), strategy_id, basis=basis)
-    execution = execution_axis(fill_mode, horizon_sessions)
+    execution = execution_axis(fill_mode, horizon_sessions, inventory=inventory)
     blocked: list[str] = []
     if not data.get("ok"):
         blocked.append(f"DATA_{data.get('status')}")
@@ -409,6 +475,7 @@ def for_slate(
     card: Mapping[str, Any] | None,
     *,
     basis: str | None = None,
+    inventory: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = data_axis_from_slate(slate)
     return build(
@@ -418,6 +485,7 @@ def for_slate(
         fill_mode=(card or {}).get("fill_mode"),
         horizon_sessions=(card or {}).get("horizon_sessions"),
         basis=basis,
+        inventory=inventory,
     )
 
 
@@ -428,6 +496,7 @@ def for_candidates(
     fill_mode: str | None,
     horizon_sessions: int | None,
     basis: str | None = None,
+    inventory: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = data_axis_from_candidates(candidates)
     return build(
@@ -437,4 +506,5 @@ def for_candidates(
         fill_mode=fill_mode,
         horizon_sessions=horizon_sessions,
         basis=basis,
+        inventory=inventory,
     )
