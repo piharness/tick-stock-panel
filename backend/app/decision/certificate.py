@@ -350,10 +350,9 @@ def _blocked_reason(data: Mapping[str, Any], evidence: Mapping[str, Any],
         parts.append("无信息增量（与常数基线相同）")
     elif ev_status == EVIDENCE_NO_STRATEGY:
         parts.append("未绑定可验证策略")
-    elif ev_status == EVIDENCE_VALIDATED:
-        net = evidence.get("net") or {}
-        if not net.get("ok"):
-            parts.append(net.get("reason") or "净收益未成立")
+    net = evidence.get("net") or {}
+    if net.get("n") and not net.get("ok"):
+        parts.append(net.get("reason") or "净收益未成立")
 
     if not execution.get("ok"):
         parts.append("执行未验证（成本/容量/库存前提尚未接入）")

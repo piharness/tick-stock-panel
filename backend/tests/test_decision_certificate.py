@@ -135,6 +135,7 @@ def test_net_gate_rejects_gross_positive_after_costs(tmp_path: Path):
     assert cert["evidence"]["net"]["min_commission_included"] is False
     assert cert["evidence"]["ok"] is False
     assert "EVIDENCE_NET_NOT_ESTABLISHED" in cert["blocked_by"]
+    assert "扣费后日等权超额下界" in cert["reason"]
     assert cert["actionable"] is False
 
 
