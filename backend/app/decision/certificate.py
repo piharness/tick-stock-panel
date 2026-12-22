@@ -289,7 +289,7 @@ def execution_axis(fill_mode: str | None,
         {
             "id": "COSTS",
             "status": "UNKNOWN",
-            "detail": "账本评分使用毛利，未扣佣金/印花税/滑点；可执行净收益未接入",
+            "detail": "凭证已按账户费率比例估算净收益；最低 5 元佣金与冲击成本未计入",
         },
         {
             "id": "CAPACITY",
@@ -310,7 +310,7 @@ def execution_axis(fill_mode: str | None,
         "checks": checks,
         "reason": (
             "执行前提已验证" if ok
-            else "执行未验证：成本/容量/库存前提未接入读路径"
+            else "执行未验证：最低佣金/冲击/容量/库存前提未接入读路径"
         ),
     }
 
@@ -355,7 +355,7 @@ def _blocked_reason(data: Mapping[str, Any], evidence: Mapping[str, Any],
         parts.append(net.get("reason") or "净收益未成立")
 
     if not execution.get("ok"):
-        parts.append("执行未验证（成本/容量/库存前提尚未接入）")
+        parts.append("执行未验证（最低佣金/冲击/容量/库存前提尚未接入）")
     return "；".join(parts)
 
 
