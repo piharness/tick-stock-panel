@@ -173,6 +173,30 @@ const luFixture: DecisionLuCandidates = {
   ] as DecisionLuCandidates['rows'],
   caliber: {},
   warnings: [],
+  certificate: {
+    schema_revision: 1,
+    strategy_id: 'lu_t1_crash_rebound',
+    as_of: '2026-12-02',
+    data: {
+      status: 'READY', ok: true, has_rows: true, as_of: '2026-12-02',
+      expected_as_of: '2026-12-02', lag_sessions: 0, n_rows: 4,
+      source_status: 'ready', stale: false, reason: null,
+    },
+    evidence: {
+      status: 'INSUFFICIENT', ok: false, basis: 'median',
+      verdict: 'INSUFFICIENT', significance: 'UNKNOWN', n: 0, days: 0,
+      n_eff: null, skill: null, skill_lcb: null, reason: '已结算样本 0 < 8',
+    },
+    execution: {
+      status: 'UNVERIFIED', ok: false, fill_mode: 'open_only',
+      horizon_sessions: 0, requires_base_inventory: true, cost_basis: 'GROSS',
+      net_included: false, capacity_verified: false, checks: [],
+      reason: '执行未验证：成本/容量/库存前提未接入读路径',
+    },
+    actionable: false,
+    blocked_by: ['EVIDENCE_INSUFFICIENT', 'EXECUTION_UNVERIFIED'],
+    reason: '证据样本不足；执行未验证（成本/容量/库存前提尚未接入）。纸面账本仍会继续记录以积累样本，这不是可下单建议。',
+  },
 }
 
 let host: HTMLDivElement
@@ -336,13 +360,17 @@ it('游资席位按净买着色，并绑定龙虎榜日期', async () => {
   expect(sell?.className).toContain('text-bear')
 })
 
-it('买点条保留唯一可执行动作与代价', async () => {
+it('未通过凭证时，LU 条只作观察清单，不再叫买点', async () => {
   const el = await render()
   const strip = el.querySelector('[data-testid="lu-buy-point"]')
   expect(strip).not.toBeNull()
+  expect(strip!.textContent).toContain('LU 观察清单')
+  expect(strip!.textContent).toContain('未通过闸门')
+  expect(strip!.textContent).toContain('证据样本不足')
   expect(strip!.textContent).toContain('4 只')
   expect(strip!.textContent).toContain('p10 −6.80%')
   expect(strip!.textContent).toContain('题材与角色是地图，不是买点')
+  expect(strip!.textContent).not.toContain('明日买点')
 })
 
 it('口径面板必须带着「三个传播都失败」的数字', async () => {
@@ -369,4 +397,5 @@ it('历史日期带 ?as_of= 时标记「历史回看」', async () => {
   const el = await render('/shortline-radar?as_of=2026-11-20')
   expect(el.textContent).toContain('历史回看')
   expect(el.textContent).toContain('回到最新')
+  expect(el.querySelector('[data-testid="lu-buy-point"]')?.textContent).toContain('LU 历史清单')
 })

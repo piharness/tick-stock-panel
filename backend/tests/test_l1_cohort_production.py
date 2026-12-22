@@ -565,6 +565,9 @@ def test_api_candidates_endpoint_round_trip() -> None:
     assert body["strategy_id"] == "l1_gap_reversal"
     assert body["n_candidates"] > 0
     assert all(p["limit_price"] > 0 for p in body["candidates"])
+    # 候选清单不是可执行结论：账本未验证/执行未接入时必须能读出来。
+    assert body["certificate"]["execution"]["cost_basis"] == "GROSS"
+    assert body["certificate"]["actionable"] is False
 
     bad = client.get("/api/decision/l1/candidates", params={"as_of": "2026-11-08"})
     assert bad.status_code == 400, "非交易日必须 400，不能 500 也不能返回空清单"

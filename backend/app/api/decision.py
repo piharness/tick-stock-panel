@@ -424,17 +424,36 @@ def l1_candidates(
     两点常被误读，所以写在响应里而不是文档里：
     - `entry_date` 为空 ⇒ 次日分区还没落盘，不是「明天没有交易」；
     - 该日不是最新分区时 `warnings` 会直说——用过期收盘价算出的限价是错的。
+
+    同一响应带 `certificate`：候选清单不是可执行结论。`certificate.actionable`
+    未通过时，页面只能把它当观察，不能叫“明日买点”。
     """
     data_dir = _data_dir(request)
     day = as_of or bars.latest_session(data_dir, bars.STOCK_ENRICHED)
     if not day:
         raise HTTPException(status_code=400, detail="没有可用交易日：请先同步日K数据")
     try:
-        return l1_cohort_mod.candidates(data_dir, day, top_n=top_n)
+        out = l1_cohort_mod.candidates(data_dir, day, top_n=top_n)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    rows = out.get("candidates") or []
+    annotated = slate_mod.annotate_staleness(data_dir, {
+        "as_of": out.get("as_of"),
+        "status": "ready" if rows else "empty",
+        "n_rows": len(rows),
+        "warnings": out.get("warnings") or [],
+    })
+    out["certificate"] = certificate_mod.build(
+        data_dir,
+        strategy_id=str(out.get("strategy_id") or "") or None,
+        data=certificate_mod.data_axis_from_slate(annotated),
+        fill_mode=ledger.FILL_MODE_OPEN_ONLY,
+        horizon_sessions=0,
+        basis=preferences.get_decision_auto_config()["basis"],
+    )
+    return out
 
 
 @router.get("/lu-rebound/candidates")

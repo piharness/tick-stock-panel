@@ -4,8 +4,9 @@
  * 口径（第十三/十四版）不变：题材只由个股自己的涨停原因定义，不传播、不猜。
  * 第十七版（2026-12-04）只改「看不看得懂」：
  *
- *   1. **一屏两个问题**：左边「今天钱在哪」，右边「明天能不能动手」。买点卡此前
- *      在页面最底部，而它是全页唯一有正期望的动作；地图与动作分开摆，但都在首屏。
+ *   1. **一屏两个问题**：左边「今天钱在哪」，右边「候选项有没有过证据闸门」。
+ *      买点卡此前在页面最底部；地图与候选分开摆，但都在首屏。卡上的「能不能
+ *      动手」必须读决策凭证，不能由 `status=ready` 推出来。
  *   2. **战场从表格行改成卡片**：每张卡自带两个数据形状 —— 板高分布（几只是 1 板、
  *      几只 4 板以上）与首封时间带（09:25–15:00，午休不占宽度）。它们回答
  *      「这条题材是广度扩散还是独苗高标」「是竞价一字还是尾盘偷袭」，这两件事
@@ -18,7 +19,8 @@
  * members[].first_seal（缺失就不画点），闭口三个数来自 summary。
  *
  * 角色（龙头/先锋/中军/后排）是当日盘口的描述，不是预测：全样本首板后买入
- * 20 日超额 −1.85%（t −15.94）。唯一有正期望的动作仍是 LU-3，在首屏右侧。
+ * 20 日超额 −1.85%（t −15.94）。历史研究里 LU-3 是唯一有正期望的候选；
+ * 实盘凭证未过闸门前，它只作观察，不叫「买点」。
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -35,7 +37,7 @@ import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { fmtPct } from '@/lib/format'
 import {
-  Button, Callout, PageFrame, SectionHeading, Segmented, StatStrip,
+  Badge, Button, Callout, PageFrame, SectionHeading, Segmented, StatStrip,
 } from '@/components/ui'
 import { DateInput } from '@/components/DateInput'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
@@ -696,25 +698,53 @@ function Verdict({ data }: { data: ShortlineFieldData }) {
 }
 
 // ======================================================================
-// 明日买点：全页唯一可执行的动作，放在首屏右侧
+// 首屏右侧：候选清单 + 决策凭证。「买点」只在凭证三轴通过时出现。
 // ======================================================================
-function LuCard({ lu, asOf }: { lu: DecisionLuCandidates | undefined; asOf: string | null }) {
+function LuCard({ lu, asOf, browsing }: {
+  lu: DecisionLuCandidates | undefined
+  asOf: string | null
+  browsing: boolean
+}) {
   const ready = lu?.status === 'ready'
   const names = (lu?.rows ?? []).map(r => r.name).filter(Boolean)
+  const cert = lu?.certificate
+  const actionable = !browsing && cert?.actionable === true
+  const title = actionable ? '明日买点' : browsing ? 'LU 历史清单' : 'LU 观察清单'
+  const bar = actionable ? 'before:bg-accent'
+    : cert?.evidence.status === 'KILL' ? 'before:bg-danger' : 'before:bg-warning'
   return (
     <aside
       data-testid="lu-buy-point"
-      className="relative overflow-hidden rounded-card border border-border bg-surface/70 px-3 py-2.5 before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-accent before:content-['']"
+      className={cn(
+        'relative overflow-hidden rounded-card border border-border bg-surface/70 px-3 py-2.5 before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:content-[\'\']',
+        bar,
+      )}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10px] font-medium tracking-[0.08em] text-muted">明日买点</span>
+        <span className="text-label font-medium tracking-[0.08em] text-muted">{title}</span>
         <span className="font-mono text-[10px] tabular-nums text-muted">LU-3 · 涨停次日砸盘反转</span>
       </div>
+
+      {cert ? (
+        <div className="mt-1.5">
+          <Badge tone={actionable ? 'ok'
+            : cert.evidence.status === 'KILL' ? 'danger' : 'warn'} variant="dot">
+            {actionable ? '三轴通过' : '未通过闸门'}
+          </Badge>
+          <p className="mt-1 text-label leading-[1.6] text-muted">{cert.reason}</p>
+        </div>
+      ) : (
+        <p className="mt-1 text-label leading-[1.6] text-warning">
+          凭证未生成：按未验证处理，不构成可执行动作。
+        </p>
+      )}
 
       <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
         {ready ? (
           <>
-            <span className="font-mono text-[14px] font-semibold tabular-nums text-accent">{lu!.n_rows} 只</span>
+            <span className="font-mono text-[14px] font-semibold tabular-nums text-accent">
+              {actionable ? lu!.n_rows : `观察 ${lu!.n_rows}`} 只
+            </span>
             <span className="text-[11px] text-secondary">
               次一交易日 <span className="font-mono tabular-nums text-foreground">{lu!.entry_date ?? '开盘'}</span>
             </span>
@@ -1100,7 +1130,7 @@ export function ShortlineRadar() {
           {/* 首屏：左边「今天钱在哪」，右边「明天能不能动手」 */}
           <section className="grid grid-cols-1 gap-4 border-b border-border pb-4 xl:grid-cols-[minmax(0,1fr)_320px]">
             <Verdict data={data} />
-            <LuCard lu={luQ.data} asOf={data.as_of} />
+            <LuCard lu={luQ.data} asOf={data.as_of} browsing={asOf !== ''} />
           </section>
 
           <section>
