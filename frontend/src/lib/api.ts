@@ -4728,6 +4728,80 @@ export type DecisionScore = {
   }>
 }
 
+/** 决策凭证的三轴（`GET /api/decision/slate` / `lu-rebound/candidates`）。
+ *
+ *  `ready` 只回答数据；本类型把「数据 / 证据 / 执行」分开，只有三轴同时通过
+ *  `actionable` 才为真。页面不得用 `slate.status === 'ready'` 代替这个判断。 */
+export type DecisionCertificateData = {
+  status: 'READY' | 'STALE' | 'WAITING' | 'MISSING' | 'FAILED'
+  ok: boolean
+  has_rows: boolean
+  as_of: string | null
+  expected_as_of: string | null
+  lag_sessions: number | null
+  n_rows: number
+  source_status: string
+  stale: boolean
+  reason: string | null
+}
+
+export type DecisionCertificateEvidence = {
+  status: 'VALIDATED' | 'INSUFFICIENT' | 'UNKNOWN' | 'NO_INFORMATION'
+    | 'NOT_ESTABLISHED' | 'KILL' | 'NO_STRATEGY'
+  ok: boolean
+  basis: 'abs' | 'median'
+  verdict: string | null
+  significance?: string | null
+  n?: number
+  days?: number
+  n_eff?: number | null
+  skill?: number | null
+  skill_lcb?: number | null
+  reason?: string | null
+  by_basis?: Record<string, {
+    basis: 'abs' | 'median'
+    verdict: string
+    significance: string
+    n: number
+    days: number
+    n_eff: number | null
+    skill: number | null
+    skill_lcb: number | null
+    reason: string
+  }>
+}
+
+export type DecisionCertificateExecutionCheck = {
+  id: string
+  status: 'PASS' | 'UNKNOWN' | 'TRIGGERED'
+  detail: string
+}
+
+export type DecisionCertificateExecution = {
+  status: 'VERIFIED' | 'UNVERIFIED'
+  ok: boolean
+  fill_mode: string | null
+  horizon_sessions: number | null
+  requires_base_inventory: boolean | null
+  cost_basis: 'GROSS' | string
+  net_included: boolean
+  capacity_verified: boolean
+  checks: DecisionCertificateExecutionCheck[]
+  reason: string
+}
+
+export type DecisionCertificate = {
+  schema_revision: number
+  strategy_id: string | null
+  as_of: string | null
+  data: DecisionCertificateData
+  evidence: DecisionCertificateEvidence
+  execution: DecisionCertificateExecution
+  actionable: boolean
+  blocked_by: string[]
+  reason: string
+}
+
 export type DecisionPrior = {
   p0: number | null
   /** 采样日之间的标准误。横截面观测高度相关，不能用 n_obs 算。 */
@@ -4866,6 +4940,7 @@ export type DecisionSlateCard = {
   picks: number
   in_card: number
   horizon_sessions: number
+  fill_mode?: string | null
   gates_decision: DecisionGateDecision | null
   verified: boolean
   verify_reason: string | null
@@ -4873,12 +4948,13 @@ export type DecisionSlateCard = {
 }
 
 export type DecisionSlateResponse = {
-  /** **可执行的那一份**：窗口内最新一份成立的名单，不是最新文件。 */
+  /** 窗口内最新一份**数据成立**的名单，不是最新文件；有效性看 `certificate`。 */
   slate: DecisionSlate
   card: DecisionSlateCard | null
   /** 目录里最新的一份，无论成不成立。与 `slate` 不同 ⇒ 最近一次运行没成立。 */
   head: DecisionSlate | null
   series: DecisionSlateSeries
+  certificate?: DecisionCertificate
 }
 
 /** 涨停次日砸盘反转（第二条生产腿）的一行。
@@ -4902,7 +4978,7 @@ export type DecisionLuRow = {
   day_amount_yi: number | null
 }
 
-/** `ready` 是唯一能照着挂单的状态；其余三种是「为什么今天没有清单」。 */
+/** `ready` 只表示清单已生成；有效性看 `certificate`。其余三种是「为什么没有清单」。 */
 export type DecisionLuStatus =
   | 'ready' | 'empty' | 'skipped_not_closed' | 'skipped_no_data'
 
@@ -4920,6 +4996,7 @@ export type DecisionLuCandidates = {
   caliber: Record<string, unknown>
   warnings: string[]
   reason?: string
+  certificate?: DecisionCertificate
 }
 
 // ===== 仓位艺术 (position-art) =====

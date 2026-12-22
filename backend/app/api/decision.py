@@ -22,11 +22,14 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app.decision import bars, pwin as pwin_mod
+from app.decision import bars, ledger
+from app.decision import certificate as certificate_mod
 from app.decision import gates as gates_mod
-from app.decision import ledger, producer as producer_mod, settle as settle_mod
 from app.decision import l1_cohort as l1_cohort_mod
 from app.decision import lu_rebound as lu_rebound_mod
+from app.decision import producer as producer_mod
+from app.decision import pwin as pwin_mod
+from app.decision import settle as settle_mod
 from app.decision import slate as slate_mod
 from app.decision.l1_cohort import L1_TOP_N
 from app.services import preferences
@@ -208,6 +211,7 @@ def _attach_card_to_slate(data_dir: Path, slate: dict[str, Any]) -> dict[str, An
         "picks": len(card.get("picks") or []),
         "in_card": in_card,
         "horizon_sessions": card.get("horizon_sessions"),
+        "fill_mode": card.get("fill_mode"),
         "gates_decision": (card.get("gates") or {}).get("decision"),
         "verified": ok,
         "verify_reason": why,
@@ -271,9 +275,15 @@ def get_slate(request: Request, as_of: str | None = Query(default=None),
                 detail="名单不存在（最新）：盘后管道尚未生成，或该日无收盘数据",
             )
     slate = slate_mod.annotate_staleness(data_dir, slate)
+    card = _attach_card_to_slate(data_dir, slate)
+    certificate = certificate_mod.for_slate(
+        data_dir, slate, card,
+        basis=preferences.get_decision_auto_config()["basis"],
+    )
     return {
         "slate": slate,
-        "card": _attach_card_to_slate(data_dir, slate),
+        "card": card,
+        "certificate": certificate,
         "head": head,
         "series": view,
     }
@@ -451,9 +461,16 @@ def lu_rebound_candidates(
     if not days:
         raise HTTPException(status_code=400, detail="没有可用交易日：请先同步日K数据")
     try:
-        return lu_rebound_mod.candidates(data_dir, as_of or days[-1])
+        out = lu_rebound_mod.candidates(data_dir, as_of or days[-1])
     except lu_rebound_mod.LuReboundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    out["certificate"] = certificate_mod.for_candidates(
+        data_dir, out,
+        fill_mode=lu_rebound_mod.FILL_MODE,
+        horizon_sessions=0,
+        basis=preferences.get_decision_auto_config()["basis"],
+    )
+    return out
 
 
 @router.post("/settle")

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   api,
   type DecisionAutoConfig,
+  type DecisionCertificate,
   type DecisionLuCandidates,
   type DecisionOverview,
   type DecisionSlateResponse,
@@ -54,6 +55,32 @@ const autoConfig: DecisionAutoConfig = {
   basis: 'median', account_id: 'default', allow_prior: false,
 }
 
+const l1Certificate: DecisionCertificate = {
+  schema_revision: 1,
+  strategy_id: 'l1_gap_reversal',
+  as_of: '2026-11-11',
+  data: {
+    status: 'STALE', ok: false, has_rows: true, as_of: '2026-11-11',
+    expected_as_of: '2026-11-13', lag_sessions: 2, n_rows: 1,
+    source_status: 'ready', stale: true, reason: null,
+  },
+  evidence: {
+    status: 'KILL', ok: false, basis: 'median', verdict: 'KILL',
+    significance: 'FAIL', n: 344, days: 34, n_eff: 34,
+    skill: -0.0066, skill_lcb: -0.0356,
+    reason: 'Brier skill -0.66%，下界 -3.56% ≤ 0（基线 随机 0.5）',
+  },
+  execution: {
+    status: 'UNVERIFIED', ok: false, fill_mode: 'open_only',
+    horizon_sessions: 0, requires_base_inventory: true, cost_basis: 'GROSS',
+    net_included: false, capacity_verified: false, checks: [],
+    reason: '执行未验证：成本/容量/库存前提未接入读路径',
+  },
+  actionable: false,
+  blocked_by: ['DATA_STALE', 'EVIDENCE_KILL', 'EXECUTION_UNVERIFIED'],
+  reason: '数据陈旧（落后 2 个交易日，期望 2026-11-13）；证据已证伪（median 口径，n_eff=34）；执行未验证（成本/容量/库存前提尚未接入）。纸面账本仍会继续记录以积累样本，这不是可下单建议。',
+}
+
 /** 一份「名单就绪但落后两个交易日」的响应。
  *
  *  这个 fixture 刻意让 `stale_at_build=false` 与 `stale=true` 并存：
@@ -87,6 +114,7 @@ const slateResponse: DecisionSlateResponse = {
     stale: true,
   },
   card: null,
+  certificate: l1Certificate,
   head: null,
   // 覆盖条：两周里每天都成立。断言的落点是「序列存在」而不是某个数字——
   // 数字会随真实数据变，而「近 N 日里有几个缺口」这句话必须一直在。
@@ -132,6 +160,30 @@ const luResponse: DecisionLuCandidates = {
   }],
   caliber: {},
   warnings: [],
+  certificate: {
+    schema_revision: 1,
+    strategy_id: 'lu_t1_crash_rebound',
+    as_of: '2026-11-17',
+    data: {
+      status: 'READY', ok: true, has_rows: true, as_of: '2026-11-17',
+      expected_as_of: '2026-11-17', lag_sessions: 0, n_rows: 1,
+      source_status: 'ready', stale: false, reason: null,
+    },
+    evidence: {
+      status: 'INSUFFICIENT', ok: false, basis: 'median',
+      verdict: 'INSUFFICIENT', significance: 'UNKNOWN', n: 0, days: 0,
+      n_eff: null, skill: null, skill_lcb: null, reason: '已结算样本 0 < 8',
+    },
+    execution: {
+      status: 'UNVERIFIED', ok: false, fill_mode: 'open_only',
+      horizon_sessions: 0, requires_base_inventory: true, cost_basis: 'GROSS',
+      net_included: false, capacity_verified: false, checks: [],
+      reason: '执行未验证：成本/容量/库存前提未接入读路径',
+    },
+    actionable: false,
+    blocked_by: ['EVIDENCE_INSUFFICIENT', 'EXECUTION_UNVERIFIED'],
+    reason: '证据样本不足；执行未验证（成本/容量/库存前提尚未接入）。纸面账本仍会继续记录以积累样本，这不是可下单建议。',
+  },
 }
 
 beforeEach(() => {
@@ -308,9 +360,76 @@ it('名单落后时显示落后天数——status=ready 不许盖住 stale', asy
   const text = host.textContent ?? ''
   expect(text).toContain('每日名单')
   expect(text).toContain('600519.SH')
-  expect(text).toContain('名单就绪')
+  expect(text).toContain('名单已生成')
   expect(text).toContain('落后 2 个交易日')
   expect(text).toContain('2026-11-13')  // 行情已到的日期必须出现在告警里
+})
+
+it('数据就绪但证据已证伪：仍不可作为下单依据', async () => {
+  vi.mocked(api.decisionSlate).mockResolvedValue({
+    ...slateResponse,
+    slate: {
+      ...slateResponse.slate,
+      stale: false,
+      lag_sessions: 0,
+      expected_as_of: '2026-11-11',
+    },
+    certificate: {
+      ...l1Certificate,
+      data: {
+        ...l1Certificate.data,
+        status: 'READY', ok: true, stale: false, lag_sessions: 0,
+        expected_as_of: '2026-11-11',
+      },
+      blocked_by: ['EVIDENCE_KILL', 'EXECUTION_UNVERIFIED'],
+    },
+  })
+  await render()
+  const text = host.textContent ?? ''
+  expect(text).toContain('今日可执行动作：0')
+  expect(text).toContain('数据 · 数据就绪')
+  expect(text).toContain('证据 · 证据已证伪')
+  expect(text).toContain('不可作为下单依据')
+  expect(text).not.toContain('今日可执行动作：1')
+})
+
+it('只有三轴同时通过才把一条腿计为可执行', async () => {
+  const validated: DecisionCertificate = {
+    ...l1Certificate,
+    data: {
+      ...l1Certificate.data,
+      status: 'READY', ok: true, stale: false, lag_sessions: 0,
+      expected_as_of: '2026-11-11',
+    },
+    evidence: {
+      ...l1Certificate.evidence,
+      status: 'VALIDATED', ok: true, verdict: 'BEATS_CONSTANT',
+      significance: 'PASS', skill: 0.2, skill_lcb: 0.1,
+    },
+    execution: {
+      ...l1Certificate.execution,
+      status: 'VERIFIED', ok: true,
+    },
+    actionable: true,
+    blocked_by: [],
+    reason: '数据、证据、执行三轴均通过，可作为决策依据。',
+  }
+  vi.mocked(api.decisionSlate).mockResolvedValue({
+    ...slateResponse,
+    slate: {
+      ...slateResponse.slate,
+      stale: false,
+      lag_sessions: 0,
+      expected_as_of: '2026-11-11',
+    },
+    certificate: validated,
+  })
+  await render()
+  const text = host.textContent ?? ''
+  expect(text).toContain('今日可执行动作：1')
+  expect(text).toContain('证据 · 证据通过')
+  expect(text).toContain('执行 · 执行已验证')
+  expect(text).toContain('三轴通过')
 })
 
 it('最近一次运行没成立时，仍给出最近一份成立的名单并说明病因', async () => {

@@ -277,6 +277,12 @@ def test_api_reads_disk_and_does_not_recompute(client: TestClient, tmp_path: Pat
     assert body["slate"]["as_of"] == "2026-11-13"
     assert body["slate"]["rows"][0]["symbol"] == SYM
     assert body["card"] is None
+    # 读侧凭证：名单成立不等于可执行；没有账本证据时必须判未验证。
+    cert = body["certificate"]
+    assert cert["data"]["ok"] is True
+    assert cert["evidence"]["status"] == "INSUFFICIENT"
+    assert cert["execution"]["ok"] is False
+    assert cert["actionable"] is False
 
 
 def test_api_404_instead_of_falling_back(client: TestClient, tmp_path: Path):
@@ -302,6 +308,7 @@ def test_api_reports_stale_without_changing_status(client: TestClient,
     assert sl["stale"] is True
     assert sl["lag_sessions"] == 1
     assert sl["expected_as_of"] == "2026-11-13"
+    assert r.json()["certificate"]["data"]["status"] == "STALE"
 
 
 def test_api_serves_the_latest_ready_list_when_the_head_failed(client: TestClient,

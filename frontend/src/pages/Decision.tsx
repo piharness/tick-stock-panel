@@ -19,6 +19,7 @@ import {
 import {
   api,
   type DecisionAutoConfig,
+  type DecisionCertificate,
   type DecisionCheck,
   type DecisionCheckStatus,
   type DecisionFlatSummary,
@@ -36,17 +37,17 @@ import { toast } from '@/components/Toast'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { priceColorClass } from '@/lib/format'
-import { Button, PageFrame } from '@/components/ui'
+import { Badge, Button, Callout, PageFrame, type Tone } from '@/components/ui'
 
 const GATE_META: Record<DecisionGateDecision, { label: string; hint: string; tone: string }> = {
   GO: {
     label: 'GO',
-    hint: '四条判据均已评估且未触发，可以登记新决策。',
+    hint: '四条执行前提均已评估且未触发，可以登记新决策；这不是策略有效性判决。',
     tone: 'border-accent/40 bg-accent/10 text-accent',
   },
   GO_WITH_UNKNOWNS: {
     label: 'GO · 带未知',
-    hint: '有判据无法评估。放行不等于证明没问题，只是没有证据要求停止。',
+    hint: '有执行前提无法评估。放行不等于证明没问题，也不是策略有效性判决。',
     tone: 'border-warning/40 bg-warning/10 text-warning',
   },
   STOP_NEW: {
@@ -82,6 +83,98 @@ const VERDICT_TONE: Record<string, string> = {
   BEATS_CONSTANT: 'bg-accent/10 text-accent',
   KILL: 'bg-danger/10 text-danger',
   NOT_ESTABLISHED: 'bg-warning/10 text-warning',
+}
+
+const CERT_DATA_META: Record<DecisionCertificate['data']['status'], { label: string; tone: Tone }> = {
+  READY: { label: '数据就绪', tone: 'ok' },
+  STALE: { label: '数据陈旧', tone: 'danger' },
+  WAITING: { label: '等待数据', tone: 'warn' },
+  MISSING: { label: '无数据', tone: 'warn' },
+  FAILED: { label: '数据失败', tone: 'danger' },
+}
+
+const CERT_EVIDENCE_META: Record<DecisionCertificate['evidence']['status'], { label: string; tone: Tone }> = {
+  VALIDATED: { label: '证据通过', tone: 'ok' },
+  KILL: { label: '证据已证伪', tone: 'danger' },
+  INSUFFICIENT: { label: '样本不足', tone: 'warn' },
+  UNKNOWN: { label: '不可判定', tone: 'warn' },
+  NOT_ESTABLISHED: { label: '未成立', tone: 'warn' },
+  NO_INFORMATION: { label: '无信息增量', tone: 'neutral' },
+  NO_STRATEGY: { label: '未绑定策略', tone: 'warn' },
+}
+
+function certificateTone(cert: DecisionCertificate): Tone {
+  if (cert.actionable) return 'ok'
+  if (cert.evidence.status === 'KILL' || cert.data.status === 'STALE'
+      || cert.data.status === 'FAILED') return 'danger'
+  return 'warn'
+}
+
+function CertificateAxes({ certificate }: { certificate: DecisionCertificate }) {
+  const data = CERT_DATA_META[certificate.data.status]
+  const evidence = CERT_EVIDENCE_META[certificate.evidence.status]
+  const execution = certificate.execution.ok
+    ? { label: '执行已验证', tone: 'ok' as Tone }
+    : { label: '执行未验证', tone: 'warn' as Tone }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge tone={data.tone} variant="dot">数据 · {data.label}</Badge>
+      <Badge tone={evidence.tone} variant="dot">证据 · {evidence.label}</Badge>
+      <Badge tone={execution.tone} variant="dot">执行 · {execution.label}</Badge>
+    </div>
+  )
+}
+
+function DecisionCertificateStrip({ certificate }: { certificate: DecisionCertificate }) {
+  return (
+    <div className="border-b border-border px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-meta font-medium text-foreground">决策凭证</span>
+        <CertificateAxes certificate={certificate} />
+        <Badge tone={certificate.actionable ? 'ok' : 'neutral'} className="ml-auto">
+          {certificate.actionable ? '三轴通过' : '不可作为下单依据'}
+        </Badge>
+      </div>
+      <Callout tone={certificateTone(certificate)} className="mt-1.5"
+        title={certificate.actionable ? '可执行结论' : '阻断原因'}>
+        {certificate.reason}
+      </Callout>
+    </div>
+  )
+}
+
+/** 两条腿共用一张「今天能不能动手」的摘要。只有三轴同时通过才计数。 */
+function ActionGateSummary({ slate, lu }: {
+  slate?: DecisionCertificate
+  lu?: DecisionCertificate
+}) {
+  const rows = [
+    { label: 'L1 每日名单', certificate: slate },
+    { label: 'LU 砸盘反转', certificate: lu },
+  ].filter(row => row.certificate)
+  if (rows.length === 0) return null
+  const actionable = rows.filter(row => row.certificate!.actionable).length
+  const tone: Tone = actionable > 0 ? 'ok' : rows.some(row =>
+    row.certificate!.evidence.status === 'KILL'
+    || row.certificate!.data.status === 'STALE'
+    || row.certificate!.data.status === 'FAILED') ? 'danger' : 'warn'
+  return (
+    <Callout tone={tone} className="mt-3"
+      title={`今日可执行动作：${actionable}`}>
+      <ul className="space-y-1.5">
+        {rows.map(row => (
+          <li key={row.label} className="flex flex-wrap items-center gap-2">
+            <span className="text-meta font-medium text-foreground">{row.label}</span>
+            <CertificateAxes certificate={row.certificate!} />
+            <span className="text-meta text-secondary">{row.certificate!.reason}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1.5 text-label text-muted">
+        只有数据、证据、执行三轴同时通过才计数；未通过时纸面账本仍可继续积累样本，不代表可下单。
+      </p>
+    </Callout>
+  )
 }
 
 /** produce 结果的人话。门禁 STOP / 无证据都是诚实路径，不是错误。 */
@@ -319,7 +412,7 @@ export function Decision() {
       width="full"
       title="决策账本"
       eyebrow="决策账本 · 三态门禁 · 可结算的判断"
-      subtitle="把「我下过的判断」变成可结算、可计分的样本。PASS 是未触发，UNKNOWN 是读不到——两者必须分开显示，否则「读不到」会被读成「没问题」。"
+      subtitle="把「我下过的判断」变成可结算、可计分的样本。名单就绪与策略有效是两件事：只有数据、证据、执行三轴同时通过，才允许作为可执行动作。"
       meta={(
         <>
           <span className="font-mono tabular-nums">决策日 {data?.as_of ?? '—'}</span>
@@ -342,6 +435,7 @@ export function Decision() {
       {gate && meta && (
         <div className={cn('mb-3 rounded-card border px-3 py-2.5', meta.tone)}>
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-label tracking-[0.12em] opacity-70">登记门禁</span>
             <span className="font-mono text-[13px] font-semibold">{meta.label}</span>
             <span className="text-[11px] opacity-90">{meta.hint}</span>
           </div>
@@ -359,6 +453,11 @@ export function Decision() {
         {(gate?.checks ?? []).map(c => <GateCheckCard key={c.id} check={c} />)}
       </div>
 
+      <ActionGateSummary
+        slate={slateAsOf === null ? slateQ.data?.certificate : undefined}
+        lu={luQ.data?.certificate}
+      />
+
       {/* 空仓成绩单。放在门禁之后、名单之前：读者先知道「今天能不能开仓」，
           再知道「我之前不参与的那几次判断对不对」。 */}
       {data?.flat && <FlatScorecard flat={data.flat} />}
@@ -370,6 +469,7 @@ export function Decision() {
         card={slateQ.data?.card}
         head={slateQ.data?.head}
         series={slateQ.data?.series}
+        certificate={slateAsOf === null ? slateQ.data?.certificate : undefined}
         browsing={slateAsOf !== null}
         onSelect={setSlateAsOf}
         failed={slateQ.isError}
@@ -379,6 +479,7 @@ export function Decision() {
       {/* 第二条腿的挂单清单。与上面的名单并列，不是它的一段。 */}
       <LuReboundPanel
         data={luQ.data}
+        certificate={luQ.data?.certificate}
         failed={luQ.isError}
         error={luQ.error instanceof Error ? luQ.error.message : undefined}
       />
@@ -639,10 +740,10 @@ export function Decision() {
   )
 }
 
-/** 名单状态的文案与配色。`ready` 是唯一「可以直接照着挂单」的状态，
- *  其余四种都是「为什么没有名单」——它们不该被同一个灰色 badge 盖住。 */
+/** 名单状态的文案与配色。`ready` 只表示数据已生成，不等于策略有效、可下单；
+ *  可执行性由决策凭证回答。其余状态是「为什么没有名单」。 */
 const SLATE_STATUS_LABEL: Record<DecisionSlate['status'], { label: string; tone: string }> = {
-  ready: { label: '名单就绪', tone: 'bg-accent/10 text-accent' },
+  ready: { label: '名单已生成', tone: 'bg-accent/10 text-accent' },
   empty: { label: '当日 0 只', tone: 'bg-warning/10 text-warning' },
   skipped_not_closed: { label: '数据未收盘', tone: 'bg-warning/10 text-warning' },
   skipped_no_data: { label: '无行情分区', tone: 'bg-danger/10 text-danger' },
@@ -664,11 +765,12 @@ function fix(v: number | null | undefined, digits = 2): string {
  *  3. 没有名单要说清是哪一种「没有」——未收盘、无分区、口径非法、生成失败
  *     是四种不同的病因，压成一个空表就等于让它们都无法诊断。
  */
-function SlatePanel({ slate, card, head, series, browsing, onSelect, failed, error }: {
+function SlatePanel({ slate, card, head, series, certificate, browsing, onSelect, failed, error }: {
   slate?: DecisionSlate
   card?: DecisionSlateCard | null
   head?: DecisionSlate | null
   series?: DecisionSlateSeries
+  certificate?: DecisionCertificate
   /** 正在回看某一天，而不是「最新可执行的那一份」。 */
   browsing: boolean
   onSelect: (asOf: string | null) => void
@@ -722,6 +824,15 @@ function SlatePanel({ slate, card, head, series, browsing, onSelect, failed, err
           )}
         </div>
       </div>
+
+      {certificate && <DecisionCertificateStrip certificate={certificate} />}
+      {browsing && (
+        <div className="border-b border-border px-3 py-2">
+          <Callout tone="warn" title="正在回看历史名单">
+            当前策略证据与执行状态不适用于这一天；这里只展示当时的名单，不构成今天的可执行动作。
+          </Callout>
+        </div>
+      )}
 
       {/* 覆盖条：把「每日」这个词变成可数的东西。
           缺一天在单份文件里看不出来——目录里永远只有「有」和「没有」，
@@ -944,10 +1055,10 @@ function SlatePanel({ slate, card, head, series, browsing, onSelect, failed, err
   )
 }
 
-/** LU 腿的状态文案。`ready` 是唯一「可以照着挂单」的状态，其余三种是
- *  「为什么今天没有清单」——四种病因的处置完全不同，不该共用一个灰 badge。 */
+/** LU 腿的状态文案。`ready` 只表示清单已生成，不等于策略有效、可下单；
+ *  可执行性由决策凭证回答。其余状态是「为什么今天没有清单」。 */
 const LU_STATUS_LABEL: Record<DecisionLuStatus, { label: string; tone: string }> = {
-  ready: { label: '清单就绪', tone: 'bg-accent/10 text-accent' },
+  ready: { label: '清单已生成', tone: 'bg-accent/10 text-accent' },
   empty: { label: '当日 0 只', tone: 'bg-warning/10 text-warning' },
   skipped_not_closed: { label: '数据未收盘', tone: 'bg-warning/10 text-warning' },
   skipped_no_data: { label: '无行情分区', tone: 'bg-danger/10 text-danger' },
@@ -964,8 +1075,9 @@ const LU_STATUS_LABEL: Record<DecisionLuStatus, { label: string; tone: string }>
  *  2. **`entry_date` 为空不是「明天没交易」**：是次日分区还没落盘；
  *  3. **`drop_pct` 是 T+1 日内跌幅**，不是隔夜跌幅——砸盘发生在盘中。
  */
-function LuReboundPanel({ data, failed, error }: {
+function LuReboundPanel({ data, certificate, failed, error }: {
   data?: DecisionLuCandidates
+  certificate?: DecisionCertificate
   failed: boolean
   error?: string
 }) {
@@ -1004,6 +1116,8 @@ function LuReboundPanel({ data, failed, error }: {
           )}
         </div>
       </div>
+
+      {certificate && <DecisionCertificateStrip certificate={certificate} />}
 
       {!data ? (
         <div className="px-3 py-6 text-center text-[11px] text-muted">
