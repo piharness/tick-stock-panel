@@ -16,7 +16,6 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.api import (
     abnormal,
-    ai_qa,
     alerts,
     analysis,
     backtest,
@@ -920,7 +919,6 @@ app.include_router(task_registry.router)
 app.include_router(financials.router)
 app.include_router(stock_analysis.router)
 app.include_router(market_recap.router)
-app.include_router(ai_qa.router)
 app.include_router(settings_api.router)
 app.include_router(upgrade_guard_api.router)
 app.include_router(strategy.router)

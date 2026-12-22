@@ -24,12 +24,11 @@ import {
 // 2026-11-22 明确决策: 两页合并为「投资手册」, 路径 /handbook, 沿用 /structural-edge 的位置;
 //   旧路径 /long-strategy、/structural-edge 与 /position-art 只做 router 重定向, 不再占默认序 ——
 //   已保存 nav_order 的用户由 Layout 的「插回默认前驱之后」逻辑放回 /case-lab 之后。
-// 2026-12-08 明确决策: /ai-qa（问盘）追加在 /etf-intraday 之后 —— 它是「随口问一句」的入口，
-//   不挤进每日固定动线（策略 → 因子 → 数据 → 决策），所以排在最后而不是中间。
+// 2026-12-22 明确决策: 删除 /ai-qa（问盘）整页，不再占默认序。
 describe('navOrder: 迁移前默认排序基准', () => {
-  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday、/ai-qa 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个；2026-12-15 新增 /kline-patterns 后共 25 个；同日新增 /etf-signals 后共 26 个) 且无重复', () => {
-    expect(DEFAULT_NAV_PATHS).toHaveLength(26)
-    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(26)
+  it('覆盖迁移前全部内置路径 (归档 /handbook、/library、/common-sense、/battle、/case-lab，新增 /chip、/etf-intraday 后共 23 个；2026-12-12 新增 /lifecycle 后共 24 个；2026-12-14 融合归档 /etf-lifecycle 后仍 24 个；2026-12-15 新增 /kline-patterns 后共 25 个；同日新增 /etf-signals 后共 26 个；2026-12-22 删除 /ai-qa 后共 25 个) 且无重复', () => {
+    expect(DEFAULT_NAV_PATHS).toHaveLength(25)
+    expect(new Set(DEFAULT_NAV_PATHS).size).toBe(25)
   })
 
   it('关键位置与迁移前核心导航数组一致', () => {
@@ -51,7 +50,7 @@ describe('navOrder: 迁移前默认排序基准', () => {
     // 2026-12-15: /etf-signals（ETF 信号）紧随 ETF 决策台 —— 同一套形态语言，信号对象是 ETF 主题。
     expect(DEFAULT_NAV_PATHS[24]).toBe('/etf-signals')
     // 2026-12-14: /etf-lifecycle 融合进 /lifecycle，不再占默认序（旧路径在 router 里重定向）。
-    expect(DEFAULT_NAV_PATHS[25]).toBe('/ai-qa')
+    expect(defaultNavIndex('/ai-qa')).toBe(Number.POSITIVE_INFINITY)
   })
 
   it('已合并的旧路径不再占默认序 (只做路由重定向)', () => {

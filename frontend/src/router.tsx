@@ -36,7 +36,6 @@ const ChipTheory = lazy(() => import('./pages/chip/ChipTheory').then(m => ({ def
 const EtfIntraday = lazy(() => import('./pages/EtfIntraday').then(m => ({ default: m.EtfIntraday })))
 // 2026-12-14 融合：/etf-lifecycle 整页并入 /lifecycle（判定/截面/证据/执行 四 tab），
 // 旧路径只做重定向并保留 hash；视图组件迁至 pages/lifecycle/etfViews.tsx。
-const AiQa = lazy(() => import('./pages/AiQa').then(m => ({ default: m.AiQa })))
 const Dev = lazy(() => import('./pages/Dev').then(m => ({ default: m.Dev })))
 // Onboarding 只在首次使用时进入, Auth 只在登录页用到 — 均改按需加载
 const Onboarding = lazy(() => import('./pages/Onboarding').then(m => ({ default: m.Onboarding })))
@@ -59,7 +58,6 @@ const CORE_ROUTE_PATHS = new Set([
   '/chip',
   '/etf-intraday',
   '/etf-lifecycle',
-  '/ai-qa',
   // 旧路径仍在用（书签/文档），保留在冲突清单里；它们只做重定向。
   '/long-strategy',
   '/structural-edge',
@@ -195,7 +193,6 @@ export const router = createBrowserRouter([
     { path: 'chip', element: <ChipTheory /> },
     { path: 'etf-intraday', element: <EtfIntraday /> },
     { path: 'etf-lifecycle', element: <LegacyEtfLifecycleRedirect /> },
-    { path: 'ai-qa', element: <AiQa /> },
     { path: 'long-strategy', element: <LegacyHandbookRedirect /> },
     { path: 'structural-edge', element: <LegacyHandbookRedirect /> },
     { path: 'position-art', element: <LegacyHandbookRedirect /> },

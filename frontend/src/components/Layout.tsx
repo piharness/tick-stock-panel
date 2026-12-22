@@ -58,7 +58,6 @@ import {
   IconDecision,
   IconChip,
   IconEtf,
-  IconAsk,
   IconAnalysis,
   IconPattern,
   IconEtfSignals,
@@ -114,8 +113,6 @@ const CORE_NAV_ICONS: Record<CoreNavPath, (props: BrandIconProps) => ReactNode> 
   '/chip': IconChip,
   '/etf-intraday': IconEtf,
   // 2026-12-14 融合：/etf-lifecycle 并入 /lifecycle，侧栏只剩「生命周期」一项。
-  // 问盘：对话气泡里的 K 线 —— 问一句，回一条带价格的判断。
-  '/ai-qa': IconAsk,
 }
 
 const nav = CORE_NAV_PATHS.map(to => ({ to, label: CORE_NAV_LABELS[to], icon: CORE_NAV_ICONS[to] }))

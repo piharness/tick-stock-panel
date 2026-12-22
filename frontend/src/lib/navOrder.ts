@@ -21,9 +21,6 @@ export const CORE_NAV_PATHS = [
   // 2026-12-14 融合：/etf-lifecycle（ETF 生命周期，2026-12-12 新增）整页并入 /lifecycle
   // ——同一台五态机、同一套词汇，读者的问题是同一个（docs/lifecycle-fusion-plan-20261214.md）。
   // 侧栏只剩「生命周期」一项，旧路径在 router 里重定向。
-  // 2026-12-08 新增 /ai-qa（问盘）：一个问题、一天数据、一条判断 + 按日留档。
-  // 放在决策台之后 —— 它是「今天这盘怎么看」的入口，用完成交执行后才需要。
-  '/ai-qa',
 ] as const
 
 export type CoreNavPath = (typeof CORE_NAV_PATHS)[number]
@@ -51,7 +48,6 @@ export const CORE_NAV_LABELS: Record<CoreNavPath, string> = {
   '/chip': '筹码久期',
   '/etf-intraday': 'ETF 策略',
   '/etf-signals': 'ETF 信号',
-  '/ai-qa': '问盘',
 }
 
 /**
@@ -90,9 +86,6 @@ export const DEFAULT_NAV_PATHS = [
   // 2026-12-15 新增 /kline-patterns（形态组合）：接在 /lifecycle 之后 —— 同一套五态机，
   // 形态的 edge 本身按轮次 × 状态分层；它属于研究/工具页，不插进每日数据动线。
   // 2026-12-14 融合：/etf-lifecycle 并入 /lifecycle（见 CORE_NAV_PATHS 注释），不再占默认序。
-  // 2026-12-08 新增 /ai-qa（问盘）：排在最末 —— 它是「随口问一句」的入口，
-  // 不应该挤在每日固定动线（策略 → 因子 → 数据 → 决策）中间。
-  '/ai-qa',
 ] as const
 
 const INDEX = new Map<string, number>(DEFAULT_NAV_PATHS.map((p, i) => [p, i]))
