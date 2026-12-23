@@ -115,6 +115,7 @@ def test_add_composite_norm_order():
         "norm_roe": 0.20, "norm_ocf_ni": 1.5, "debt": 0.30, "pos_year_ratio": 1.0,
         "norm_rev_cagr": 0.10, "rev_yoy": 0.10, "q_rev_yoy": 0.10, "q_ni_yoy": 0.10,
         "holder_yoy": -0.10, "pct3y": 0.10, "dd250": -0.40,
+        "q_gm_yoy": 0.01, "gm_streak": 2, "ni_accel": 0.02, "rev_accel": 0.02,
         "symbol": "A",
     }
     best = dict(base, symbol="A")
@@ -122,17 +123,32 @@ def test_add_composite_norm_order():
         base, symbol="B",
         norm_pe=18.0, norm_pb=1.5, norm_fcf_yield=0.05, norm_roe=0.12, norm_ocf_ni=0.9,
         debt=0.45, norm_rev_cagr=0.05, holder_yoy=0.10, pct3y=0.30, dd250=-0.30,
+        q_gm_yoy=0.0, gm_streak=1, ni_accel=0.0, rev_accel=0.0,
     )
     worst = dict(
         base, symbol="C",
         norm_pe=19.9, norm_pb=2.0, norm_fcf_yield=0.01, norm_roe=0.10, norm_ocf_ni=0.7,
         debt=0.60, norm_rev_cagr=0.03, holder_yoy=0.25, pct3y=0.49, dd250=-0.20,
+        q_gm_yoy=-0.01, gm_streak=0, ni_accel=-0.02, rev_accel=-0.02,
     )
     df = gn.add_composite_norm(pl.DataFrame([worst, best, mid]))
     assert df["symbol"].to_list() == ["A", "B", "C"]
     assert df["composite"].to_list() == sorted(df["composite"].to_list(), reverse=True)
-    for c in ("value_sub", "quality_sub", "growth_sub", "chips_sub"):
+    for c in ("value_sub", "quality_sub", "growth_sub", "chips_sub", "direction_sub"):
         assert df[c].to_list()[0] >= df[c].to_list()[-1]
+
+
+def test_direction_missing_is_zero_not_positive():
+    """方向四项全缺失 → direction_sub=0（不把缺失当利好）。"""
+    row = {
+        "symbol": "A", "norm_pe": 10.0, "norm_pb": 1.0, "norm_fcf_yield": 0.08,
+        "norm_roe": 0.20, "norm_ocf_ni": 1.5, "debt": 0.30, "pos_year_ratio": 1.0,
+        "norm_rev_cagr": 0.10, "rev_yoy": 0.10, "q_rev_yoy": 0.10, "q_ni_yoy": 0.10,
+        "holder_yoy": -0.10, "pct3y": 0.10, "dd250": -0.40,
+        "q_gm_yoy": None, "gm_streak": None, "ni_accel": None, "rev_accel": None,
+    }
+    out = gn.add_composite_norm(pl.DataFrame([row])).row(0, named=True)
+    assert out["direction_sub"] == 0.0
 
 
 def _day(rows: list[tuple[str, str, int, float]]) -> pl.DataFrame:

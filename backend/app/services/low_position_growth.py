@@ -174,6 +174,49 @@ def load_adj_prices(data_dir: Path, start: str = "2020-01") -> pl.DataFrame:
     return k.select(["symbol", "date", "adj_close", "adj_open", "raw_close"])
 
 
+def add_quarterly_direction(q: pl.DataFrame) -> pl.DataFrame:
+    """给单季财务帧补「盈利方向」：毛利率同比、连续改善季数、净利/营收同比加速度。
+
+    输入含 symbol / period_end / year / month / q_rev / q_ni / q_opcost / q_rev_yoy / q_ni_yoy；
+    只用已经实现的季度值，不引用未来期。累计值差分沿用 `load_growth_inputs` 既有口径。
+    """
+    out = q.with_columns([
+        pl.when((pl.col("q_rev") > 0) & pl.col("q_opcost").is_not_null())
+        .then(1.0 - pl.col("q_opcost") / pl.col("q_rev")).otherwise(None).alias("q_gm"),
+    ])
+    prev_year = out.select([
+        "symbol", "month", (pl.col("year") + 1).alias("year"),
+        pl.col("q_gm").alias("_q_gm_prev"),
+    ])
+    out = out.join(prev_year, on=["symbol", "month", "year"], how="left").with_columns(
+        (pl.col("q_gm") - pl.col("_q_gm_prev")).alias("q_gm_yoy")
+    )
+    out = out.with_columns(
+        (pl.col("year") * 4 + (pl.col("month") / 3).cast(pl.Int32) - 1).alias("_qidx")
+    ).sort(["symbol", "_qidx"])
+    out = out.with_columns([
+        pl.col("q_ni_yoy").shift(1).over("symbol").alias("_q_ni_yoy_prev"),
+        pl.col("q_rev_yoy").shift(1).over("symbol").alias("_q_rev_yoy_prev"),
+        pl.col("_qidx").shift(1).over("symbol").alias("_qidx_prev"),
+    ])
+    adjacent = pl.col("_qidx") - pl.col("_qidx_prev") == 1
+    out = out.with_columns([
+        pl.when(adjacent).then(pl.col("q_ni_yoy") - pl.col("_q_ni_yoy_prev")).otherwise(None).alias("ni_accel"),
+        pl.when(adjacent).then(pl.col("q_rev_yoy") - pl.col("_q_rev_yoy_prev")).otherwise(None).alias("rev_accel"),
+        ((pl.col("q_gm_yoy") > 0).fill_null(False) & adjacent).alias("_gm_up"),
+    ])
+    # 连续改善季数：每个 symbol 内以非改善/非相邻季度为界重新计数。
+    out = out.with_columns(
+        (~pl.col("_gm_up")).cast(pl.Int64).cum_sum().over("symbol").alias("_gm_reset")
+    ).with_columns(
+        pl.col("_gm_up").cast(pl.Int64).cum_sum().over(["symbol", "_gm_reset"]).alias("gm_streak")
+    )
+    return out.drop([
+        "_q_gm_prev", "_qidx", "_qidx_prev", "_q_ni_yoy_prev", "_q_rev_yoy_prev",
+        "_gm_up", "_gm_reset",
+    ])
+
+
 def load_growth_inputs(data_dir: Path) -> dict[str, pl.DataFrame]:
     """扩展财务表（与 `low_position_value.load_statements` 同 TTM 口径，另加所需字段）。
 
@@ -328,6 +371,9 @@ def load_growth_inputs(data_dir: Path) -> dict[str, pl.DataFrame]:
             pl.when(pl.col("month") == 3).then(pl.col("net_income_attributable"))
             .otherwise(pl.col("net_income_attributable") - pl.col("net_income_attributable").shift(1).over("symbol"))
             .alias("q_ni"),
+            pl.when(pl.col("month") == 3).then(pl.col("operating_cost"))
+            .otherwise(pl.col("operating_cost") - pl.col("operating_cost").shift(1).over("symbol"))
+            .alias("q_opcost"),
         ])
     )
     q_prev = q.select([
@@ -340,9 +386,14 @@ def load_growth_inputs(data_dir: Path) -> dict[str, pl.DataFrame]:
         pl.when(pl.col("q_ni_p") > 0).then(pl.col("q_ni") / pl.col("q_ni_p") - 1.0)
         .otherwise(None).alias("q_ni_yoy"),
     ])
+    q = add_quarterly_direction(q)
     quarterly = (
         q.sort(["symbol", "known_date"]).unique(subset=["symbol", "known_date"], keep="last")
-        .select(["symbol", "known_date", "period_end", "q_rev_yoy", "q_ni_yoy"])
+        .select([
+            "symbol", "known_date", "period_end",
+            "q_rev_yoy", "q_ni_yoy",
+            "q_gm", "q_gm_yoy", "gm_streak", "ni_accel", "rev_accel",
+        ])
         .sort(["symbol", "known_date"])
     )
     shares = lpv.load_shares(data_dir).select(["symbol", "period_end", "total_shares"]).sort(["symbol", "period_end"])
@@ -562,7 +613,10 @@ def build_snapshot(data_dir: Path) -> tuple[dict, pl.DataFrame]:
     q = base.join_asof(
         inputs["quarterly"].sort(["symbol", "known_date"]),
         left_on="_asof", right_on="known_date", by="symbol", strategy="backward",
-    ).select(["symbol", "q_rev_yoy", "q_ni_yoy", "period_end"])
+    ).select([
+        "symbol", "q_rev_yoy", "q_ni_yoy",
+        "q_gm", "q_gm_yoy", "gm_streak", "ni_accel", "rev_accel", "period_end",
+    ])
 
     df = (
         panel.drop("dd250")

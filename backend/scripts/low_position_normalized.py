@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""低位潜伏 · 「周期正常化」好公司好价格 观察清单（v2.1：放宽 + 滞回 + 纸面跟踪）+ 回放检验。
+"""低位潜伏 · 「周期正常化」好公司好价格 观察清单（v2.2：盈利方向第五维）+ 回放检验。
 
 一次运行做三件事（幂等）：
 1. 当前截面：`app.services.low_position_normalized.build_snapshot_full` →
    `data/low_position/normalized.json`（漏斗、闸门内名单、滞回观察清单，状态沿用上一版 `watch_state`）；
-2. 预注册检验：按 `docs/low-position-normalized-prereg-v2.1-20261218.md` 的口径做可执行回放
+2. 预注册检验：按 `docs/low-position-normalized-prereg-v2.2-20261223.md` 的口径做可执行回放
    （t 收盘出信号 → t+1 开盘买 → t+1+60 交易日开盘卖，扣 0.20% / 0.30% 成本，
    基准 = 同日同法全样本等权；榜单按滞回状态机生成），两折（2025 / 2026）判据写入 `prereg`；
 3. 纸面跟踪：把进入观察清单的新成员写入 `normalized_track.json`，重算持有交易日、复权收益与失效线
@@ -152,7 +152,10 @@ def run_replay(data_dir: Path) -> dict:
     ).drop("known_date").join_asof(
         ann.sort(["symbol", "known_date"]), left_on="date", right_on="known_date", by="symbol", strategy="backward",
     ).drop("known_date").join_asof(
-        q.select(["symbol", "known_date", "q_rev_yoy", "q_ni_yoy"]).sort(["symbol", "known_date"]),
+    q.select([
+        "symbol", "known_date", "q_rev_yoy", "q_ni_yoy",
+        "q_gm", "q_gm_yoy", "gm_streak", "ni_accel", "rev_accel",
+    ]).sort(["symbol", "known_date"]),
         left_on="date", right_on="known_date", by="symbol", strategy="backward",
     ).drop("known_date").join_asof(
         shares.sort(["symbol", "period_end"]), left_on="date", right_on="period_end", by="symbol", strategy="backward",

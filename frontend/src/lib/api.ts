@@ -5995,11 +5995,23 @@ export interface LowPositionNormalizedRow {
   holders: number | null
   holder_yoy: number | null
   holder_qoq_pct: number | null
+  /** 最新单季毛利率（1 − 单季营业成本 / 单季营收） */
+  q_gm: number | null
+  /** 最新单季毛利率 − 上年同季毛利率（百分点） */
+  q_gm_yoy: number | null
+  /** 连续 q_gm_yoy > 0 的季数；非相邻季或缺失清零 */
+  gm_streak: number | null
+  /** 最新单季净利同比 − 上一季净利同比（百分点） */
+  ni_accel: number | null
+  /** 最新单季营收同比 − 上一季营收同比（百分点） */
+  rev_accel: number | null
   composite: number
   value_sub: number
   quality_sub: number
   growth_sub: number
   chips_sub: number
+  /** 盈利方向第五维：q_gm_yoy / gm_streak / ni_accel / rev_accel 组内百分位等权 */
+  direction_sub: number
 }
 
 export interface LowPositionNormalizedTrackCheck {
@@ -6043,7 +6055,7 @@ export interface LowPositionNormalizedStateMember {
   last_as_of?: string | null
 }
 
-/** 周期正常化（v2.1）观察清单：10 年正常化盈利 + 质量 + 长周期成长 + 滞回榜单 + 纸面跟踪 */
+/** 周期正常化（v2.2）观察清单：10 年正常化盈利 + 质量 + 长周期成长 + 盈利方向 + 滞回榜单 + 纸面跟踪 */
 export interface LowPositionNormalized {
   available: boolean
   reason: string | null

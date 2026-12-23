@@ -6,8 +6,8 @@
  * - 观察清单（闸门内按 composite 降序取前 3 个行业互不重复的标的；每只带四轴读数、失效线与跟踪状态）；
  * - 漏斗与四道闸门口径；比亚迪模板对照（现在也不在清单里）；
  * - 预注册检验（两折、可执行、含成本）与跟踪规则。
- * 第二条线 = 周期正常化「好公司好价格」（`low_position_normalized.py`，v2.1：10 年正常化盈利、
- * 放宽闸门、滞回榜单、纸面跟踪 normalized_track.json）——见「周期正常化清单（v2.1）」区。
+ * 第二条线 = 周期正常化「好公司好价格」（`low_position_normalized.py`，v2.2：10 年正常化盈利、
+ * 放宽闸门、盈利方向第五维、滞回榜单、纸面跟踪 normalized_track.json）——见「周期正常化清单（v2.2）」区。
  *
  * 其余全部是**参考**，默认折叠：全量潜伏候选池（三段 × 筛选/排序）、行业分布、市场五态时钟、
  * 历史基线、旧条件基线与预注册检验、口径。参考区仍保留原交互与「缺失不补零」的降级文案。
@@ -54,7 +54,7 @@ import {
   type LowPositionValue,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { fmtBigNum, fmtPct, fmtPctPoint, priceColorClass } from '@/lib/format'
+import { fmtBigNum, fmtPct, fmtPctPoint, fmtPp, priceColorClass } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { STATE_CN, STATE_TONE } from '@/lib/etfLifecycleState'
 
@@ -1197,6 +1197,10 @@ function fixed(v: number | null | undefined, digits = 1): string {
 function asPct(v: number | null | undefined, digits = 1): string {
   return v == null || Number.isNaN(v) ? '—' : fmtPctPoint(v * 100, digits)
 }
+/** 小数比例之差 → 带符号百分点（毛利率同比、同比加速度；吃的是比例差，不是收益率）。 */
+function signedPp(v: number | null | undefined, digits = 1): string {
+  return v == null || Number.isNaN(v) ? '—' : fmtPp(v * 100, digits)
+}
 
 function Axis({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
@@ -1678,7 +1682,7 @@ function TrackingLog({
   )
 }
 
-/** 周期正常化（v2）观察卡：10 年正常化盈利 + 穿越周期质量 + 长周期成长 + 筹码。 */
+/** 周期正常化（v2.2）观察卡：10 年正常化盈利 + 穿越周期质量 + 长周期成长 + 筹码/位置 + 盈利方向。 */
 function NormalizedCard({
   w,
   onOpenStock,
@@ -1706,7 +1710,7 @@ function NormalizedCard({
         </button>
         <span
           className="shrink-0 font-mono text-label tabular-nums text-muted"
-          title={`闸门内排序分 ${fixed(w.composite, 3)}（价值 35% / 质量 30% / 成长 20% / 筹码 15%，组内百分位）`}
+          title={`闸门内排序分 ${fixed(w.composite, 3)}（价值 35% / 质量 25% / 成长 15% / 筹码 10% / 盈利方向 15%，组内百分位）`}
         >
           #{w.rank}
         </span>
@@ -1731,6 +1735,11 @@ function NormalizedCard({
           label="位置与筹码"
           value={`3年分位 ${asPct(w.pct3y, 0)}`}
           sub={`250日回撤 ${asPct(w.dd250, 0)} · 户数同比 ${signed(w.holder_yoy)}`}
+        />
+        <Axis
+          label="盈利方向"
+          value={`方向分 ${fixed(w.direction_sub, 2)}`}
+          sub={`毛利率同比 ${signedPp(w.q_gm_yoy)} · 连续 ${w.gm_streak ?? '—'} 季 · 净利/营收加速 ${signedPp(w.ni_accel)}/${signedPp(w.rev_accel)}`}
         />
       </div>
       <div className="mt-3 space-y-1 border-t border-border/60 pt-2 text-label leading-[1.6] text-muted">
@@ -1764,9 +1773,9 @@ function NormalizedWatch({
     return (
       <section id="normalized-watch" className="scroll-mt-24 space-y-2.5">
         <SectionHeading
-          title="周期正常化清单（v2.1）"
-          hint="10 年正常化盈利 × 质量 × 长周期成长 × 滞回"
-          lead="用正常化盈利替代 TTM，避免周期顶的假便宜；滞回减少每日换人。"
+          title="周期正常化清单（v2.2）"
+          hint="10 年正常化盈利 × 质量 × 长周期成长 × 筹码位置 × 盈利方向 × 滞回"
+          lead="用正常化盈利替代 TTM，避免周期顶的假便宜；新增「盈利方向」回答便宜之外方向是否已经转好；滞回减少每日换人。"
         />
         <Callout tone="warn" title="周期正常化清单尚未生成">
           还没有 <span className="font-mono">data/low_position/normalized.json</span>。在仓库根目录运行
@@ -1784,9 +1793,9 @@ function NormalizedWatch({
   return (
     <section id="normalized-watch" className="scroll-mt-24 space-y-3">
       <SectionHeading
-        title="周期正常化清单（v2.1）"
+        title="周期正常化清单（v2.2）"
         hint={`${normalized.watch_rule || '滞回：进前 3 行业去重，出闸门失败或排名>6'} · 口径 ${normalized.config_hash}`}
-        lead="v2 的教训：闸门过紧（样本不足）且每日换人。v2.1 放宽到正常化 PE≤25 / 周期位置≤1.75 / pct3y≤60%，股东户数只作排序与警告；榜单加滞回：进榜=前 3 行业去重，出榜=闸门失败或排名>6。仍只是观察名单。"
+        lead="v2.1 放宽了闸门、股东户数只作排序/警告，并用滞回榜单减少每日换人。v2.2 再增加第五维「盈利方向」：单季毛利率同比、连续改善季数、净利/营收同比加速度（组内百分位等权，缺失按 0）；低位/便宜/筹码位置代表『站在少数人这边』，盈利方向回答『方向是否对了』。仍只是观察名单。"
         right={<span className="font-mono tabular-nums">{normalized.screened_count} 过闸 / {watch.length} 只</span>}
       />
       {normalized.stale && (
@@ -1861,7 +1870,7 @@ function NormalizedWatch({
         </ol>
       </div>
       <details className="rounded-card border border-border bg-surface/70 px-3 py-2">
-        <summary className="cursor-pointer text-label text-muted">怎么筛的（v2.1）</summary>
+        <summary className="cursor-pointer text-label text-muted">怎么筛的（v2.2）</summary>
         <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-label leading-[1.6] md:grid-cols-2">
           {normalized.gates.map(g => (
             <div key={g.key}>
@@ -1871,9 +1880,10 @@ function NormalizedWatch({
         </div>
         <Footnote>
           排序：价值 {Math.round((normalized.weights.value ?? 0.35) * 100)}% / 质量{' '}
-          {Math.round((normalized.weights.quality ?? 0.3) * 100)}% / 成长{' '}
-          {Math.round((normalized.weights.growth ?? 0.2) * 100)}% / 筹码位置{' '}
-          {Math.round((normalized.weights.chips ?? 0.15) * 100)}%（组内百分位）；预注册文档{' '}
+          {Math.round((normalized.weights.quality ?? 0.25) * 100)}% / 成长{' '}
+          {Math.round((normalized.weights.growth ?? 0.15) * 100)}% / 筹码位置{' '}
+          {Math.round((normalized.weights.chips ?? 0.1) * 100)}% / 盈利方向{' '}
+          {Math.round((normalized.weights.direction ?? 0.15) * 100)}%（组内百分位）；预注册文档{' '}
           <span className="font-mono">{normalized.prereg_doc}</span>。{normalized.caveat}
         </Footnote>
       </details>
@@ -1881,7 +1891,7 @@ function NormalizedWatch({
         <div className="space-y-2">
           <Callout
             tone={pr.passed ? 'accent' : 'danger'}
-            title={pr.passed ? 'v2.1 预注册检验：通过' : 'v2.1 预注册检验：未通过'}
+            title={pr.passed ? 'v2.2 预注册检验：通过' : 'v2.2 预注册检验：未通过'}
           >
             <div className="font-medium">{pr.conclusion}</div>
             <div className="mt-1 text-label text-secondary">判据：{pr.rule}</div>
@@ -1932,7 +1942,7 @@ function NormalizedWatch({
           </Footnote>
         </div>
       ) : (
-        <Callout tone="warn" title="v2.1 预注册检验尚未运行">
+        <Callout tone="warn" title="v2.2 预注册检验尚未运行">
           重跑 <span className="font-mono">backend/scripts/low_position_normalized.py</span>（约 35 秒）生成。
         </Callout>
       )}
@@ -2043,8 +2053,8 @@ export function LowPosition() {
       width="full"
       wrapSubtitle
       title="低位潜伏"
-      eyebrow="成长 × 低位 · 成长清单 v1 · 周期正常化清单 v2.1（滞回）"
-      subtitle="怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？主线先过成长质量，再看估值、位置与状态，最后用失效线跟踪；另一条线用 10 年正常化盈利避免周期顶的假便宜（v2.1：滞回榜单 + 纸面跟踪）。两条线都只是观察名单，不是买入判定。"
+      eyebrow="成长 × 低位 · 成长清单 v1 · 周期正常化清单 v2.2（盈利方向 + 滞回）"
+      subtitle="怎样在低位里找到一只类似比亚迪那种成长型、且价格还没有透支的股票？主线先过成长质量，再看估值、位置与状态，最后用失效线跟踪；另一条线用 10 年正常化盈利避免周期顶的假便宜，v2.2 再补「盈利方向」（毛利率同比/连续改善/净利与营收加速）确认基本面方向（v2.2：第五维 + 滞回榜单 + 纸面跟踪）。两条线都只是观察名单，不是买入判定。"
       meta={(
         <>
           <span className="font-mono tabular-nums">五态日 {data?.as_of ?? '—'}</span>

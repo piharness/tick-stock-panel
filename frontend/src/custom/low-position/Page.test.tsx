@@ -185,7 +185,9 @@ function normRow(p: Partial<LowPositionData['normalized']['screened'][number]> =
     norm_fcf_yield: 0.036, cycle_pos: 0.30, norm_rev_cagr: 0.033, pos_year_ratio: 1.0, n_years: 10,
     rev_yoy: 0.149, q_rev_yoy: 0.497, q_ni_yoy: 15.18, ocf_ni: 2.1, debt: 0.65,
     pct3y: 0.08, dd250: -0.25, holders: 50878, holder_yoy: -0.42, holder_qoq_pct: -0.0094,
+    q_gm: 0.25, q_gm_yoy: 0.03, gm_streak: 1, ni_accel: 0.2, rev_accel: 0.05,
     composite: 0.656, value_sub: 0.89, quality_sub: 0.42, growth_sub: 0.5, chips_sub: 0.67,
+    direction_sub: 0.67,
     ...p,
   }
 }
@@ -216,8 +218,8 @@ const normTrackEntry: LowPositionData['normalized']['tracking']['entries'][numbe
 
 const normalized: LowPositionData['normalized'] = {
   available: true, reason: null, stale: false, as_of: '2026-12-16', generated_at: '2026-12-18',
-  version: 'norm-low-v2.1-20261218', config_hash: 'eee111fff222',
-  prereg_doc: 'docs/low-position-normalized-prereg-v2.1-20261218.md',
+  version: 'norm-low-v2.2-20261223', config_hash: 'eee111fff222',
+  prereg_doc: 'docs/low-position-normalized-prereg-v2.2-20261223.md',
   universe: { label: '低位池（三段、非 ST）', n: 5 },
   funnel: [
     { key: 'pool', label: '低位池', n: 5, note: '三段、非 ST' },
@@ -240,7 +242,7 @@ const normalized: LowPositionData['normalized'] = {
     { key: 'value', label: '正常化估值', rule: '0 < 正常化 PE ≤25 · 周期位置 ≤1.75' },
     { key: 'hysteresis', label: '滞回榜单', rule: '进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6' },
   ],
-  weights: { value: 0.35, quality: 0.3, growth: 0.2, chips: 0.15 },
+  weights: { value: 0.35, quality: 0.25, growth: 0.15, chips: 0.1, direction: 0.15 },
   limits: {},
   window: { years: 10, min_years: 7 },
   review_horizon: 60,
@@ -265,10 +267,10 @@ const normalized: LowPositionData['normalized'] = {
       { name: '2026', n: 60, n_dates: 29, ret_median: -0.0444, net_excess_median: 0.022,
         net_excess_win: 0.517, net_excess_median_03: 0.021, passed: true, reasons: [] },
     ],
-    signal_count: 177, signal_dates: 89, prereg_doc: 'docs/low-position-normalized-prereg-v2.1-20261218.md',
+    signal_count: 177, signal_dates: 89, prereg_doc: 'docs/low-position-normalized-prereg-v2.2-20261223.md',
   },
   tracking: { entries: [normTrackEntry], review_horizon: 60 },
-  caveat: 'v2.1 是事后规则：正常化 PE = 总市值 ÷ 10 年归母净利均值；预注册检验通过前只作观察。',
+  caveat: 'v2.2 是事后规则：正常化 PE = 总市值 ÷ 10 年归母净利均值；预注册检验通过前只作观察。',
 }
 
 const fixture: LowPositionData = {
@@ -451,15 +453,18 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(text).toContain('跟踪记录')
   expect(text).toContain('跟踪中 1 条记录')
   expect(text).toContain('失效线未触发（2 项检查）')
-  // 周期正常化（v2.1）：10 年正常化盈利 + 滞回 + 纸面跟踪；预注册未通过 → 仅观察
-  expect(text).toContain('周期正常化清单（v2.1）')
+  // 周期正常化（v2.2）：10 年正常化盈利 + 盈利方向第五维 + 滞回 + 纸面跟踪；预注册未通过 → 仅观察
+  expect(text).toContain('周期正常化清单（v2.2）')
   expect(text).toContain('永兴材料')
   expect(text).toContain('平煤股份')
   expect(text).toContain('万华化学')
   expect(text).toContain('正常化估值')
   expect(text).toContain('PE 12.7')
   expect(text).toContain('周期位置 1.08×')
-  expect(text).toContain('v2.1 预注册检验：未通过')
+  expect(text).toContain('v2.2 预注册检验：未通过')
+  expect(text).toContain('盈利方向')
+  expect(text).toContain('方向分 0.67')
+  expect(text).toContain('毛利率同比 +3.0pp')
   expect(text).toContain('n<60')
   expect(text).toContain('有 10 年账')
   expect(text).toContain('滞回')
@@ -508,7 +513,7 @@ it('首屏是成长清单：观察卡、漏斗、预注册未通过与跟踪，�
   expect(details[4].open).toBe(true) // 条件基线（缺失 → 展开显示未验证）
   expect(details[5].open).toBe(false) // 口径
   const summaries = Array.from(el.querySelectorAll('summary')).map(s => s.textContent ?? '')
-  expect(summaries[0]).toContain('怎么筛的（v2.1）')
+  expect(summaries[0]).toContain('怎么筛的（v2.2）')
   expect(summaries[1]).toContain('三阶段 5 只')
   expect(summaries[3]).toContain('20 日中位 +2.58%')
   expect(summaries[3]).toContain('2026 年 -0.09% / 49.2%')

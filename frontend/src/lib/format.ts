@@ -18,6 +18,15 @@ export function fmtPctPoint(v: number | null | undefined, digits = 1): string {
   return `${v.toFixed(digits)}%`
 }
 
+/**
+ * 百分点差（已经是百分点单位，带符号）：+3.0pp。
+ * 与 fmtPctPoint 的区别：显式 pp 单位，用于两个百分比之差（毛利率同比、增速加速度）。
+ */
+export function fmtPp(v: number | null | undefined, digits = 1): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  return `${v > 0 ? '+' : ''}${v.toFixed(digits)}pp`
+}
+
 export function fmtPrice(v: number | null | undefined, digits = 2): string {
   if (v == null || Number.isNaN(v)) return '—'
   return v.toFixed(digits)

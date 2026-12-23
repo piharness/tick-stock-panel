@@ -100,6 +100,44 @@ def test_add_composite_orders_best_and_worst():
     assert [r["symbol"] for r in out.iter_rows(named=True)] == ["A", "B", "C"]
 
 
+def test_add_quarterly_direction_gm_streak_and_acceleration():
+    rows = [
+        # A：最新季毛利率同比改善，且净利/营收同比加速
+        {"symbol": "A", "period_end": "2024-03-31", "year": 2024, "month": 3,
+         "q_rev": 100.0, "q_ni": 10.0, "q_opcost": 80.0, "q_rev_yoy": 0.10, "q_ni_yoy": 0.10},
+        {"symbol": "A", "period_end": "2024-06-30", "year": 2024, "month": 6,
+         "q_rev": 110.0, "q_ni": 11.0, "q_opcost": 88.0, "q_rev_yoy": 0.15, "q_ni_yoy": 0.15},
+        {"symbol": "A", "period_end": "2024-09-30", "year": 2024, "month": 9,
+         "q_rev": 120.0, "q_ni": 12.0, "q_opcost": 96.0, "q_rev_yoy": 0.20, "q_ni_yoy": 0.20},
+        {"symbol": "A", "period_end": "2024-12-31", "year": 2024, "month": 12,
+         "q_rev": 130.0, "q_ni": 13.0, "q_opcost": 104.0, "q_rev_yoy": 0.20, "q_ni_yoy": 0.10},
+        {"symbol": "A", "period_end": "2025-03-31", "year": 2025, "month": 3,
+         "q_rev": 120.0, "q_ni": 14.0, "q_opcost": 90.0, "q_rev_yoy": 0.30, "q_ni_yoy": 0.40},
+        # B：最新季毛利率同比恶化，连续改善季数归零
+        {"symbol": "B", "period_end": "2024-03-31", "year": 2024, "month": 3,
+         "q_rev": 100.0, "q_ni": 10.0, "q_opcost": 80.0, "q_rev_yoy": 0.10, "q_ni_yoy": 0.10},
+        {"symbol": "B", "period_end": "2024-12-31", "year": 2024, "month": 12,
+         "q_rev": 130.0, "q_ni": 13.0, "q_opcost": 104.0, "q_rev_yoy": 0.10, "q_ni_yoy": 0.10},
+        {"symbol": "B", "period_end": "2025-03-31", "year": 2025, "month": 3,
+         "q_rev": 100.0, "q_ni": 10.0, "q_opcost": 82.0, "q_rev_yoy": 0.20, "q_ni_yoy": 0.30},
+    ]
+    out = g.add_quarterly_direction(pl.DataFrame(rows))
+    a = out.filter((pl.col("symbol") == "A") & (pl.col("year") == 2025)).row(0, named=True)
+    assert a["q_gm"] == pytest.approx(0.25)
+    assert a["q_gm_yoy"] == pytest.approx(0.05)
+    assert a["ni_accel"] == pytest.approx(0.30)
+    assert a["rev_accel"] == pytest.approx(0.10)
+    assert a["gm_streak"] == 1
+    b = out.filter((pl.col("symbol") == "B") & (pl.col("year") == 2025)).row(0, named=True)
+    assert b["q_gm_yoy"] == pytest.approx(-0.02)
+    assert b["gm_streak"] == 0
+    assert b["ni_accel"] == pytest.approx(0.20)
+    # 非相邻季（B 缺 2024-06/09）不计算加速度：Q1 2025 与 Q4 2024 相邻，故仍有值；
+    # 但 B 的 2024-12 与 2024-03 不相邻，2024-12 的 ni_accel 必须为空。
+    b4 = out.filter((pl.col("symbol") == "B") & (pl.col("year") == 2024) & (pl.col("month") == 12)).row(0, named=True)
+    assert b4["ni_accel"] is None
+
+
 def test_bounce_low_ref_and_confirm_rise():
     df = pl.DataFrame([
         {"symbol": "X", "state": "bottom_forming", "gap_pp": 10.0, "price": 11.0},

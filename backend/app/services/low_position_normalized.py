@@ -1,20 +1,23 @@
-"""低位潜伏 · 周期正常化「好公司好价格」观察清单（v2.1：放宽 + 滞回 + 纸面跟踪，2026-12-18）。
+"""低位潜伏 · 周期正常化「好公司好价格」观察清单（v2.2：新增盈利方向第五维，2026-12-23）。
 
 v1（TTM PE）会在周期股上选出「盈利顶部 + 低 PE」的假便宜（如兆易创新 TTM PE 13.6、10 年正常化 PE 162 倍）；
-v2 把估值对象换成 **10 年正常化盈利**，v2.1 在此基础上**放宽样本量并加滞回**（v2 首跑两折均未通过）：
+v2 把估值对象换成 **10 年正常化盈利**，v2.1 在此基础上放宽样本量并加滞回；
+v2.2 再加 **盈利方向**（单季毛利率同比、连续改善季数、净利/营收同比加速度），
+回答「便宜之外，方向是否已经转好」，防止静态低估值的价值陷阱：
 
 - 正常化窗口：信号日 `t` 已知的最近最多 10 个年度报告（年报法定披露截止日次年 4-30），要求
   `n_years ≥ 7`（不足 7 年不入选）；亏损年份照算均值；
 - 硬门槛（v2.1）：`mean_ni>0 · pos_year_ratio≥0.7 · norm_roe≥10% · norm_ocf_ni≥0.7 · 负债率≤65% ·
   norm_rev_cagr≥3% · TTM/最新单季不衰退 · 0<norm_pe≤25 · cycle_pos≤1.75 · pct3y≤0.60`；
   股东户数同比移出硬门槛（只作排序因子 + 纸面跟踪警告，>+30% 仅警告，`holder_yoy_warn_max`）；
-- 排序：`composite = 0.35×价值 + 0.30×质量 + 0.20×成长 + 0.15×筹码/位置`（闸门内组内百分位）；
+- 排序：`composite = 0.35×价值 + 0.25×质量 + 0.15×成长 + 0.10×筹码/位置 + 0.15×盈利方向`
+  （闸门内组内百分位）；方向四项 = `q_gm_yoy / gm_streak / ni_accel / rev_accel` 等权；
 - 滞回榜单（`update_watch_state`，快照与回放共用）：进榜 = 闸门内按 composite 取前 3 个行业互不重复；
   出榜 = 闸门失败或排名 > `EXIT_RANK=6`；状态持久化在 `normalized.json` 的 `watch_state`；
 - 纸面跟踪（`normalized_track.json`）：每次进榜记一条；失效线 = 跌破观察前低 / 退出正常化闸门 /
   排名 >6；筹码 >+30% 仅警告；满 60 交易日到期复核；失效不恢复。
 
-口径与 `docs/low-position-normalized-prereg-v2.1-20261218.md` 一致（v2 文档为历史）；
+口径与 `docs/low-position-normalized-prereg-v2.2-20261223.md` 一致（v2/v2.1 文档为历史）；
 页面只读 `data/low_position/normalized.json` + `normalized_track.json`
 （脚本 `backend/scripts/low_position_normalized.py` 产出）。本模块只产出观察清单与检验摘要，不输出买入判定。
 """
@@ -31,14 +34,14 @@ import polars as pl
 
 from app.services import low_position_growth as g
 
-VERSION = "norm-low-v2.1-20261218"
-PREREG_DOC = "docs/low-position-normalized-prereg-v2.1-20261218.md"
+VERSION = "norm-low-v2.2-20261223"
+PREREG_DOC = "docs/low-position-normalized-prereg-v2.2-20261223.md"
 WINDOW = 10
 MIN_YEARS = 7
 WATCH_N = 3
 EXIT_RANK = 6  # 滞回退出线：在闸门内但排名 > 6 即移出观察清单
 REVIEW_HORIZON = 60  # 纸面跟踪：满 60 个交易日到期复核
-WEIGHTS: dict[str, float] = {"value": 0.35, "quality": 0.30, "growth": 0.20, "chips": 0.15}
+WEIGHTS: dict[str, float] = {"value": 0.35, "quality": 0.25, "growth": 0.15, "chips": 0.10, "direction": 0.15}
 LIMITS: dict[str, float] = {
     "min_years": MIN_YEARS,
     "pos_year_ratio_min": 0.7,
@@ -63,6 +66,7 @@ GATES_META: tuple[dict[str, str], ...] = (
     {"key": "growth", "label": "长周期成长", "rule": "10 年营收 CAGR≥3% · TTM 营收同比≥0 · 最新单季营收/净利同比≥0"},
     {"key": "value", "label": "正常化估值", "rule": "0 < 正常化 PE(市值/10年均净利) ≤25 · 周期位置(TTM/均净利) ≤1.75"},
     {"key": "chips", "label": "位置与筹码", "rule": "pct3y≤60% · 股东户数同比只作排序/警告（>+30% 标警告，不再硬剔除）"},
+    {"key": "direction", "label": "盈利方向（排序，非闸门）", "rule": "单季毛利率同比 · 毛利率连续改善季数 · 单季净利/营收同比加速度；组内百分位等权，缺失按 0"},
     {"key": "hysteresis", "label": "滞回榜单", "rule": "进榜=闸门内按 composite 取前 3 个行业互不重复；出榜=闸门失败或排名>6"},
 )
 
@@ -83,7 +87,8 @@ _FIELDS: tuple[str, ...] = (
     "cycle_pos", "norm_rev_cagr", "pos_year_ratio", "n_years",
     "rev_yoy", "q_rev_yoy", "q_ni_yoy", "ocf_ni", "debt", "pct3y", "dd250",
     "holders", "holder_yoy", "holder_qoq_pct",
-    "composite", "value_sub", "quality_sub", "growth_sub", "chips_sub",
+    "q_gm", "q_gm_yoy", "gm_streak", "ni_accel", "rev_accel",
+    "composite", "value_sub", "quality_sub", "growth_sub", "chips_sub", "direction_sub",
 )
 
 
@@ -299,11 +304,15 @@ def add_composite_norm(df: pl.DataFrame) -> pl.DataFrame:
     chips = pl.mean_horizontal([
         _pct("holder_yoy", True), _pct("pct3y", True), _pct("dd250", True),
     ])
+    direction = pl.mean_horizontal([
+        _pct("q_gm_yoy"), _pct("gm_streak"), _pct("ni_accel"), _pct("rev_accel"),
+    ])
     out = df.with_columns([
         value.fill_null(0.0).alias("value_sub"),
         quality.fill_null(0.0).alias("quality_sub"),
         growth.fill_null(0.0).alias("growth_sub"),
         chips.fill_null(0.0).alias("chips_sub"),
+        direction.fill_null(0.0).alias("direction_sub"),
     ])
     return out.with_columns(
         (
@@ -311,6 +320,7 @@ def add_composite_norm(df: pl.DataFrame) -> pl.DataFrame:
             + WEIGHTS["quality"] * pl.col("quality_sub")
             + WEIGHTS["growth"] * pl.col("growth_sub")
             + WEIGHTS["chips"] * pl.col("chips_sub")
+            + WEIGHTS["direction"] * pl.col("direction_sub")
         ).alias("composite")
     ).sort(["composite", "symbol"], descending=[True, False])
 
@@ -487,9 +497,9 @@ def build_snapshot_full(data_dir: Path, state: dict | None = None) -> tuple[dict
             f"出榜=闸门失败或排名>{EXIT_RANK}；每日复核"
         ),
         "caveat": (
-            "v2.1 = 正常化 PE（总市值 ÷ 最近最多 10 年年度归母净利均值，窗口≥7 年，年报按法定披露日 known_date）"
-            " + 质量/成长/位置门槛 + 滞回榜单；股东户数同比（notice_date）只作排序因子与警告，不做硬门槛。"
-            "预注册检验通过前只作观察清单，不是买入判定。"
+            "v2.2 = v2.1 门槛（正常化 PE、质量/成长/位置、滞回榜单，股东户数只作排序/警告）"
+            " + 盈利方向第五维（单季毛利率同比/连续改善季数/净利与营收同比加速度，组内百分位等权，缺失按 0）。"
+            "方向是排序维度、不是硬门槛；预注册检验通过前只作观察清单，不是买入判定。"
         ),
     }
     return snap, frame, gated
@@ -632,6 +642,9 @@ def update_track(
                 "norm_roe": w.get("norm_roe"), "norm_ocf_ni": w.get("norm_ocf_ni"),
                 "norm_rev_cagr": w.get("norm_rev_cagr"), "pe_ttm": w.get("pe_ttm"),
                 "holder_yoy": w.get("holder_yoy"), "pct3y": w.get("pct3y"), "dd250": w.get("dd250"),
+                "direction_sub": w.get("direction_sub"), "q_gm_yoy": w.get("q_gm_yoy"),
+                "gm_streak": w.get("gm_streak"), "ni_accel": w.get("ni_accel"),
+                "rev_accel": w.get("rev_accel"),
             },
             "status": "tracking",
             "status_reason": None,
