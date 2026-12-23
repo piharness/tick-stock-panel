@@ -110,6 +110,11 @@ def _index_for(data_dir: Path) -> dict[str, list[tuple[str, str]]]:
     return index
 
 
+def prewarm(data_dir: str | Path) -> None:
+    """后台预热简称索引；数据目录无快照时安静返回。"""
+    _index_for(Path(data_dir))
+
+
 def _bands(obs: list[tuple[str, str]]) -> list[dict]:
     """连续同名观测归并成一段。"""
     bands: list[dict] = []

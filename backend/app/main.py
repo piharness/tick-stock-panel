@@ -656,8 +656,8 @@ async def _application_lifespan(app: FastAPI):
     # schema 自检；任何一轮失败只记 warning —— 请求路径自己会退回冷算。
     # 同一个循环也预热页面级缓存：ETF 信号快照、指数日K 冷读约 330 个日分区
     # （容器内 40s 级）、看板 limit_state 的自适应扩窗（首次 3–4s）、低位潜伏
-    # （结果约 1–2s）与主线龙头（同时把概念/行业映射缓存焐热）；不趁没人时做，
-    # 就会在首屏请求里做。
+    # （结果约 1–2s）、主线龙头（同时把概念/行业映射缓存焐热）、个股分析的
+    # 龙虎榜简称索引与短线雷达战场缓存；不趁没人时做，就会在首屏请求里做。
     warm_task = None
     try:
         import asyncio as _asyncio
@@ -701,6 +701,20 @@ async def _application_lifespan(app: FastAPI):
                 await _asyncio.to_thread(leader_chain_service.build_leader_chain, repo)
             except Exception as e:  # noqa: BLE001
                 logger.warning("leader chain cache refresh failed (ignored): %s", e)
+            try:
+                from app.services import stock_name_history
+                await _asyncio.to_thread(stock_name_history.prewarm, store.data_dir)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("stock name history index refresh failed (ignored): %s", e)
+            try:
+                from app.api import shortline_radar as shortline_api
+                await _asyncio.to_thread(
+                    shortline_api.prewarm_battlefield,
+                    store.data_dir,
+                    getattr(app.state, "depth_service", None),
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("shortline battlefield cache refresh failed (ignored): %s", e)
             logger.info("page cache warm cycle finished (%.2fs)", time.perf_counter() - started)
 
         async def _warm_reports() -> None:

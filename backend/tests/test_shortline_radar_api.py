@@ -89,3 +89,31 @@ def test_battlefield_etag_roundtrip(tmp_path: Path, monkeypatch):
     second = c.get("/api/shortline-radar/battlefield", headers={"If-None-Match": etag})
     assert second.status_code == 304
     assert second.content == b""
+
+
+def test_prewarm_battlefield_matches_injected_depth_signature(tmp_path, monkeypatch):
+    from datetime import date
+
+    from app.services import shortline_field
+
+    seen = {}
+
+    def fake_get_field(data_dir, target=None, sealed_up=None):
+        seen["target"] = target
+        seen["sealed_up"] = sealed_up
+        return b"{}", b""
+
+    class _Depth:
+        def get_sealed_map(self, latest, is_down=False):
+            return {"A.SH": {"sealed": True}, "B.SH": {"sealed": False}}
+
+        def is_sealed_ready(self, latest):
+            return True
+
+    monkeypatch.setattr(shortline_field, "get_field_serialized", fake_get_field)
+    monkeypatch.setattr(shortline_field, "_enriched_days", lambda data_dir: [date(2026, 12, 23)])
+
+    shortline_radar.prewarm_battlefield(tmp_path, _Depth())
+
+    assert seen["target"] is None
+    assert seen["sealed_up"] == {"A.SH": True, "B.SH": False}
