@@ -1571,10 +1571,7 @@ class KlineRepository:
         """从 ETF enriched parquet 加载最新日到内存缓存。"""
         try:
             enriched_dir = self.store.data_dir / "kline_etf_enriched"
-            dates = sorted(
-                p.name[5:] for p in enriched_dir.glob("date=*")
-                if p.is_dir() and p.name.startswith("date=")
-            ) if enriched_dir.exists() else []
+            dates = [p.name[5:] for p in iter_partition_dirs(enriched_dir)]
             if not dates:
                 self._etf_enriched_cache = None
                 self._etf_enriched_cache_date = None
@@ -1593,8 +1590,12 @@ class KlineRepository:
                                      "volume", "amount", "raw_close", "raw_high", "raw_low"]
                          if c in df_latest.columns]
             df_hist = guarded_collect(
-                scan_enriched_parquet(self._etf_enriched_glob,
-                                cast_options=pl.ScanCastOptions(integer_cast="allow-float"))
+                scan_enriched_parquet(
+                    self._daily_scan_source(
+                        "kline_etf_enriched", self._etf_enriched_glob, start_full, latest,
+                    ),
+                    cast_options=pl.ScanCastOptions(integer_cast="allow-float"),
+                )
                 .filter(pl.col("date") >= start_full)
                 .select(read_cols)
                 .sort(["symbol", "date"]),
@@ -1617,10 +1618,7 @@ class KlineRepository:
         """
         try:
             enriched_dir = self.store.data_dir / "kline_index_enriched"
-            dates = sorted(
-                p.name[5:] for p in enriched_dir.glob("date=*")
-                if p.is_dir() and p.name.startswith("date=")
-            ) if enriched_dir.exists() else []
+            dates = [p.name[5:] for p in iter_partition_dirs(enriched_dir)]
             if not dates:
                 self._index_enriched_cache = None
                 self._index_enriched_cache_date = None
@@ -1637,8 +1635,12 @@ class KlineRepository:
                                      "volume", "amount"]
                          if c in df_latest.columns]
             df_hist = guarded_collect(
-                scan_enriched_parquet(self._index_enriched_glob,
-                                cast_options=pl.ScanCastOptions(integer_cast="allow-float"))
+                scan_enriched_parquet(
+                    self._daily_scan_source(
+                        "kline_index_enriched", self._index_enriched_glob, start_full, latest,
+                    ),
+                    cast_options=pl.ScanCastOptions(integer_cast="allow-float"),
+                )
                 .filter(pl.col("date") >= start_full)
                 .select(read_cols)
                 .sort(["symbol", "date"]),

@@ -59,8 +59,9 @@ def _load_index_daily_rows(
 ) -> pl.DataFrame:
     """缓存完整历史行（不含实时蜡烛注入），供指数页与板块轮动卡片共用。
 
-    `refresh=True` 只给后台预热用：重算并重置缓存 TTL，保证 10 分钟周期的预热
-    不会因“命中旧值但 TTL 没续期”而留下空窗。测试/无 store 的 repo 直接透传。
+    `refresh=True` 只给后台预热用：先让条目失效，再走 single-flight 重算并重置
+    缓存 TTL，保证 10 分钟周期的预热不会因“命中旧值但 TTL 没续期”而留下空窗；
+    同时首屏请求若撞上预热会共享同一次计算。测试/无 store 的 repo 直接透传。
     """
     root = _repo_data_dir(repo)
     if root is None:
@@ -70,9 +71,9 @@ def _load_index_daily_rows(
     )
     key = (str(root), symbol, start.isoformat(), end.isoformat(), fingerprint)
     if refresh:
-        df = repo.get_index_daily(symbol, start, end)
-        _index_daily_cache.put(key, df)
-        return df
+        # 走 single-flight 而不是绕过缓存直接算：启动预热还没结束时首屏请求也会
+        # 撞上同一个键，两侧共享一次读盘与计算，而不是各算一遍 40s 冷扫描。
+        _index_daily_cache.invalidate(key)
     return _index_daily_cache.get_or_compute(
         key, lambda: repo.get_index_daily(symbol, start, end),
     )
@@ -101,7 +102,6 @@ def prewarm_index_daily(repo) -> None:
         _load_index_daily_rows(
             repo, _PREWARM_INDEX_SYMBOL, start, end_day, refresh=True,
         )
-
 
 
 @router.get("/daily")

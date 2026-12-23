@@ -1,6 +1,8 @@
 """指数日K请求级缓存：命中、失效、预热区间。"""
 from __future__ import annotations
 
+import threading
+import time
 from datetime import date
 from types import SimpleNamespace
 
@@ -61,6 +63,52 @@ def test_index_daily_rows_force_refresh_resets_ttl(tmp_path):
     assert len(repo.calls) == 2
     indices._load_index_daily_rows(repo, "000001.SH", _START, _END)
     assert len(repo.calls) == 2
+
+
+def test_prewarm_refresh_coalesces_with_concurrent_request(tmp_path):
+    """预热刷新与首屏请求撞键时必须共享同一次读盘计算。"""
+    started = threading.Event()
+    release = threading.Event()
+
+    class _BlockingRepo:
+        store = SimpleNamespace(data_dir=tmp_path)
+        calls = 0
+
+        def get_index_daily(self, symbol, start, end, columns=None):
+            self.calls += 1
+            started.set()
+            release.wait(timeout=5)
+            return pl.DataFrame({"symbol": [symbol], "close": [1.0]})
+
+    repo = _BlockingRepo()
+    warm: list[pl.DataFrame] = []
+    request: list[pl.DataFrame] = []
+
+    def run_warm():
+        warm.append(
+            indices._load_index_daily_rows(
+                repo, "000001.SH", _START, _END, refresh=True,
+            )
+        )
+
+    def run_request():
+        request.append(
+            indices._load_index_daily_rows(repo, "000001.SH", _START, _END)
+        )
+
+    t_warm = threading.Thread(target=run_warm)
+    t_warm.start()
+    assert started.wait(timeout=5)
+    t_request = threading.Thread(target=run_request)
+    t_request.start()
+    time.sleep(0.05)  # 让首屏请求进入 single-flight 等待
+    release.set()
+    t_warm.join(timeout=5)
+    t_request.join(timeout=5)
+
+    assert repo.calls == 1
+    assert len(warm) == 1 and len(request) == 1
+    assert request[0].equals(warm[0])
 
 
 def test_index_daily_rows_passthrough_without_store():

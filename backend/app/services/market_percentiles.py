@@ -21,6 +21,7 @@ from pathlib import Path
 import polars as pl
 
 from app.market_time import cn_today
+from app.tickflow.partitions import partition_index
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,8 @@ def market_percentiles(repo, window: int = DEFAULT_WINDOW) -> dict[str, dict]:
     """
     data_dir = Path(repo.store.data_dir)
     base = data_dir / "kline_daily_enriched"
-    if not base.exists():
+    entries = partition_index(base)
+    if not entries:
         return {}
     key = f"mkt_pct:{base}:{window}:{cn_today().isoformat()}"
     hit = _cache.get(key)
@@ -51,9 +53,7 @@ def market_percentiles(repo, window: int = DEFAULT_WINDOW) -> dict[str, dict]:
     # **要 window+1 个分区**：N 个收盘价只给出 N-1 个交易日的涨跌幅。
     # 早先取 window 个，算出来的是 19 日收益；恰好被切掉的那一天若是大跌
     # （实测宁德时代 2026-10-20 单日 -12%），分位会从低端直接翻到高端。
-    dirs = sorted([d for d in base.iterdir() if d.is_dir() and d.name.startswith("date=")])[
-        -(window + 1):
-    ]
+    dirs = [path for _first, _last, path in entries][-(window + 1):]
     if len(dirs) < 6:
         return {}
     frames = []

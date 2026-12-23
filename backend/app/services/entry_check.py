@@ -40,6 +40,7 @@ import polars as pl
 
 from app.market_time import cn_today
 from app.services import market_percentiles as mp
+from app.tickflow.partitions import partition_index
 
 logger = logging.getLogger(__name__)
 
@@ -366,10 +367,13 @@ def build(repo, symbol: str, holder_pct: float | None) -> dict:
 
 def _latest_trade_date(data_dir: Path) -> str | None:
     base = data_dir / "kline_daily_enriched"
-    if not base.exists():
+    entries = partition_index(base)
+    if not entries:
         return None
-    try:
-        dirs = sorted(d.name for d in base.iterdir() if d.is_dir() and d.name.startswith("date="))
-    except OSError:
-        return None
-    return dirs[-1][5:] if dirs else None
+    latest: date | None = None
+    for first, last, _path in entries:
+        if first is None or last is None or first != last:
+            continue
+        if latest is None or first > latest:
+            latest = first
+    return latest.isoformat() if latest is not None else None

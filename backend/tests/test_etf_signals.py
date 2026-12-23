@@ -259,6 +259,23 @@ def test_build_snapshot_requires_adjusted_layer(etf_data: Path):
         es.build_snapshot(etf_data)
 
 
+def test_build_snapshot_does_not_glob_all_history(etf_data: Path, monkeypatch):
+    """构建快照只按日期名取读取窗口，不再递归枚举 5,308 个历史分区。"""
+    import glob as glob_module
+
+    real_glob = glob_module.glob
+
+    def guarded_glob(pattern, *args, **kwargs):
+        if "kline_etf_enriched" in str(pattern):
+            raise AssertionError("snapshot must not glob the whole ETF enriched history")
+        return real_glob(pattern, *args, **kwargs)
+
+    monkeypatch.setattr(glob_module, "glob", guarded_glob)
+    es.clear_cache()
+    snap = es.build_snapshot(etf_data)
+    assert snap["universe_count"] == 1
+
+
 def test_snapshot_cache_and_stamp(etf_data: Path):
     es.clear_cache()
     s1 = es.get_snapshot(etf_data)

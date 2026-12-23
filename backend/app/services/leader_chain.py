@@ -59,6 +59,7 @@ from typing import Any
 import polars as pl
 
 from app.services import rps_rotation
+from app.tickflow.partitions import partition_index
 
 logger = logging.getLogger(__name__)
 
@@ -262,16 +263,12 @@ def build_membership(repo, taxonomy: dict) -> dict[str, pl.DataFrame]:
 
 def _enriched_dates(data_dir: Path) -> list[date]:
     base = data_dir / "kline_daily_enriched"
-    if not base.is_dir():
-        return []
+    entries = partition_index(base)
     out: list[date] = []
-    for p in base.iterdir():
-        if not p.is_dir() or not p.name.startswith("date="):
+    for first, last, _path in entries or ():
+        if first is None or last is None or first != last:
             continue
-        try:
-            out.append(date.fromisoformat(p.name[5:]))
-        except ValueError:
-            continue
+        out.append(first)
     return sorted(set(out))
 
 

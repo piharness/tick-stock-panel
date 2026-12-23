@@ -654,8 +654,9 @@ async def _application_lifespan(app: FastAPI):
     # 之后每 10 分钟在后台校验一次指纹：数据变了就趁没人在看时重建，用户请求永远只付
     # 一次指纹校验（约 40ms，20 秒内还有记忆）。延后 5s 起跑，避开首屏静态资源与
     # schema 自检；任何一轮失败只记 warning —— 请求路径自己会退回冷算。
-    # 同一个循环也预热页面级缓存：指数日K 冷读约 330 个日分区（容器内 40s 级）与看板
-    # limit_state 的自适应扩窗（首次 3–4s）；不趁没人时做，就会在首屏请求里做。
+    # 同一个循环也预热页面级缓存：ETF 信号快照、指数日K 冷读约 330 个日分区
+    # （容器内 40s 级）与看板 limit_state 的自适应扩窗（首次 3–4s）；不趁没人时做，
+    # 就会在首屏请求里做。
     warm_task = None
     try:
         import asyncio as _asyncio
@@ -672,6 +673,7 @@ async def _application_lifespan(app: FastAPI):
             )
 
         async def _warm_page_caches() -> None:
+            started = time.perf_counter()
             try:
                 from app.api import indices as indices_api
                 await _asyncio.to_thread(indices_api.prewarm_index_daily, repo)
@@ -683,6 +685,12 @@ async def _application_lifespan(app: FastAPI):
                 await _asyncio.to_thread(limit_state.get_limit_state, store.data_dir, latest)
             except Exception as e:  # noqa: BLE001
                 logger.warning("limit state cache refresh failed (ignored): %s", e)
+            try:
+                from app.services import etf_signal_snapshot
+                await _asyncio.to_thread(etf_signal_snapshot.get_snapshot, store.data_dir)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("ETF signal snapshot refresh failed (ignored): %s", e)
+            logger.info("page cache warm cycle finished (%.2fs)", time.perf_counter() - started)
 
         async def _warm_reports() -> None:
             await _asyncio.sleep(5.0)

@@ -139,3 +139,14 @@ def test_uncalibrated_returns_none_not_fake_numbers(tmp_path: Path):
     p.parent.mkdir(parents=True)
     p.write_text("{not json", encoding="utf-8")
     assert entry_check.load_stats(tmp_path) is None
+
+
+def test_latest_trade_date_uses_cached_partition_list_and_sees_new_day(tmp_path: Path):
+    base = tmp_path / "kline_daily_enriched"
+    (base / "date=2026-12-22").mkdir(parents=True)
+    (base / "date=2026-12-23").mkdir()
+    assert entry_check._latest_trade_date(tmp_path) == "2026-12-23"
+
+    # partition_index 命中缓存时也必须能发现新增分区（父目录签名/增长探测）。
+    (base / "date=2026-12-24").mkdir()
+    assert entry_check._latest_trade_date(tmp_path) == "2026-12-24"

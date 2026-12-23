@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import glob
 import hashlib
 import json
 import os
@@ -297,11 +296,12 @@ def _load_panel(data_dir: Path):
     n_s = len(syms)
     sidx = {s: i for i, s in enumerate(syms)}
     enriched = data_dir / "kline_etf_enriched"
-    files = sorted(glob.glob(str(enriched / "date=*/part.parquet")))[-LOAD_PARTITIONS:]
+    entries = _window_entries(_partition_dates(enriched), enriched, LOAD_PARTITIONS)
+    files = [str(part) for _day, part, stamp in entries if stamp != "-"]
+    dates = [day for day, _part, stamp in entries if stamp != "-"]
     if len(files) < WINDOW + 5:
         raise SnapshotUnavailableError(
             f"kline_etf_enriched 分区不足（{len(files)} 个）：先在「数据」页同步 ETF 日K")
-    dates = [re.search(r"date=([0-9-]+)", f).group(1) for f in files]
     n_t = len(dates)
     didx = {d: i for i, d in enumerate(dates)}
     o_arr = np.full((n_t, n_s), np.nan)
@@ -481,7 +481,10 @@ def build_snapshot(data_dir: str | Path) -> dict:
 
     # 最新日成交额 > 1 亿的股票型 ETF 全名单 + 20 日均额（缺失日按 0）
     last = last.join(meta, on="symbol", how="inner")
-    amt_files = sorted(glob.glob(str(data_dir / "kline_etf_enriched/date=*/part.parquet")))[-AMT20_DAYS:]
+    amt_files = [
+        str(data_dir / "kline_etf_enriched" / f"date={day}" / "part.parquet")
+        for day in dates[-AMT20_DAYS:]
+    ]
     amt20 = pl.concat([
         pl.read_parquet(f, columns=["symbol", "amount"]) for f in amt_files
     ]).group_by("symbol").agg((pl.col("amount").sum() / float(AMT20_DAYS)).alias("amt20"))
@@ -694,6 +697,28 @@ def _file_stamp(p: Path) -> str:
         return "-"
 
 
+def _window_entries(
+    dates_all: list[str], enriched: Path, limit: int,
+) -> list[tuple[str, Path, str]]:
+    """倒序凑够 ``limit`` 个已存在的 part.parquet，返回按日期升序的 (day, path, stamp)。
+
+    目录名用 ``scandir`` 枚举，文件只用一次 stat 判断存在；不再对 5,308 个分区做
+    递归 glob（容器绑定挂载上每个目录的元数据开销是秒级的）。
+    """
+    entries: list[tuple[str, Path, str]] = []
+    present = 0
+    for day in reversed(dates_all):
+        part = enriched / f"date={day}" / "part.parquet"
+        stamp = _file_stamp(part)
+        entries.append((day, part, stamp))
+        if stamp != "-":
+            present += 1
+            if present >= limit:
+                break
+    entries.reverse()
+    return entries
+
+
 def _read_window_part_stamps(dates_all: list[str], enriched: Path) -> list[str]:
     """只戳快照真正会读的最近 ``LOAD_PARTITIONS`` 个分区。
 
@@ -705,18 +730,10 @@ def _read_window_part_stamps(dates_all: list[str], enriched: Path) -> list[str]:
     旧实现逐个 stat 全部分区（5,308 × exists+stat），容器内约 20s；这是
     /etf-signals 空闲 20s 后首次打开的总耗时来源。
     """
-    parts: list[str] = []
-    present = 0
-    for day in reversed(dates_all):
-        part = enriched / f"date={day}" / "part.parquet"
-        stamp = _file_stamp(part)
-        parts.append(f"{day}:{stamp}")
-        if stamp != "-":
-            present += 1
-            if present >= LOAD_PARTITIONS:
-                break
-    parts.reverse()
-    return parts
+    return [
+        f"{day}:{stamp}"
+        for day, _part, stamp in _window_entries(dates_all, enriched, LOAD_PARTITIONS)
+    ]
 
 
 def _latest_ready(dates: list[str], enriched: Path) -> str | None:
