@@ -6,6 +6,7 @@ Run order:
   3. _diag_xiaomangfu_build_trades.py
   4. _diag_xiaomangfu_build_exits.py
   5. _diag_xiaomangfu_audit.py
+  6. _diag_xiaomangfu_regime.py (optional regime-gate follow-up)
 
 All artefacts go to data/.scratch/ (ignored). The public report is
 reports/2026-12-23_小蟒夫滚雪球战法_可复现证伪.md.
