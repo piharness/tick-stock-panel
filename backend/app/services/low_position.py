@@ -97,9 +97,13 @@ DRAWDOWN_BUCKETS: tuple[tuple[str, str], ...] = (
 
 _TRAIL_DAYS = 250
 _MIN_TRAIL_SAMPLES = 60
-_CACHE_TTL = 60.0
+_STAMP_RECENT_PARTITIONS = 6
+# 输入指纹已覆盖进度/事件文件与最近行情分区；数据变化先让 stamp 变。这里留足 TTL，
+# 与 main.py 每 10 分钟的后台预热配合，避免稳定数据下反复重建 1–2s 的结果。
+_CACHE_TTL = 900.0
 _CACHE: dict[str, tuple[str, float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
+_BUILD_LOCK = threading.Lock()
 
 
 def invalidate_cache() -> None:
@@ -384,16 +388,26 @@ def _stamp(data_dir: Path) -> str:
         except OSError:
             parts.append("-")
     # 最新分区名：只 scandir 目录名，再从头校验 part.parquet；不要把 5000+ 个历史分区
-    # 逐个 stat（Docker 绑定挂载上一次就是 5~12s，缓存命中也会被拖慢）。
+    # 逐个 stat（Docker 绑定挂载上一次就是 5~12s，缓存命中也会被拖慢）。同时戳最近
+    # 6 个真实分区文件的 mtime/size：当日分区盘中会被覆写，只靠目录名发现不了；更早的
+    # 历史回补由 TTL 兜底。
     latest = "-"
-    try:
-        for name in reversed(_enriched_date_names(data_dir)):
-            if (data_dir / "kline_daily_enriched" / name / "part.parquet").is_file():
-                latest = name
-                break
-    except OSError:
-        latest = "-"
+    recent_parts: list[str] = []
+    for name in reversed(_enriched_date_names(data_dir)):
+        part = data_dir / "kline_daily_enriched" / name / "part.parquet"
+        try:
+            if not part.is_file():
+                continue
+            st = part.stat()
+        except OSError:
+            continue
+        if latest == "-":
+            latest = name
+        recent_parts.append(f"{name}:{st.st_mtime_ns}|{st.st_size}")
+        if len(recent_parts) >= _STAMP_RECENT_PARTITIONS:
+            break
     parts.append(latest)
+    parts.extend(recent_parts)
     try:
         st = (data_dir / "low_position" / "baseline.json").stat()
         parts.append(f"{st.st_mtime_ns}|{st.st_size}")
@@ -445,10 +459,18 @@ def build_low_position(repo) -> dict:
         hit = _CACHE.get(str(data_dir))
         if hit is not None and hit[0] == stamp and now - hit[1] < _CACHE_TTL:
             return hit[2]
-    payload = _build(data_dir)
-    with _CACHE_LOCK:
-        _CACHE[str(data_dir)] = (stamp, time.monotonic(), payload)
-    return payload
+    with _BUILD_LOCK:
+        # 等锁期间输入可能已经变了；重算 stamp 并再查一次，避免把旧结果写回。
+        stamp = _stamp(data_dir)
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            hit = _CACHE.get(str(data_dir))
+            if hit is not None and hit[0] == stamp and now - hit[1] < _CACHE_TTL:
+                return hit[2]
+        payload = _build(data_dir)
+        with _CACHE_LOCK:
+            _CACHE[str(data_dir)] = (stamp, time.monotonic(), payload)
+        return payload
 
 
 def _annotate_h2(h2: dict | None, as_of: str) -> dict | None:

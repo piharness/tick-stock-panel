@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -321,6 +322,19 @@ def test_build_low_position_end_to_end(tmp_path, monkeypatch):
     assert lp.build_low_position(repo) is p
     lp.invalidate_cache()
     assert lp.build_low_position(repo) is not p
+
+
+def test_recent_partition_rewrite_invalidates_cache(tmp_path, monkeypatch):
+    days, _ = _build_fixture(tmp_path, monkeypatch)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    first = lp.build_low_position(repo)
+    assert first["state"] == "ok"
+
+    latest = tmp_path / "kline_daily_enriched" / f"date={days[-1].isoformat()}" / "part.parquet"
+    st = latest.stat()
+    os.utime(latest, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    second = lp.build_low_position(repo)
+    assert second is not first
 
 
 def test_build_no_progress_returns_no_data(tmp_path):

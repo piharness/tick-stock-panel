@@ -114,6 +114,7 @@ GENERIC_CONCEPT_PATTERN = (
 _CACHE_TTL = 60.0
 _CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
+_BUILD_LOCK = threading.Lock()
 _TAXONOMY_CACHE: dict[str, tuple[float, dict]] = {}
 
 
@@ -788,10 +789,16 @@ def build_leader_chain(repo, as_of: date | None = None) -> dict:
         hit = _CACHE.get(key)
         if hit is not None and now - hit[0] < _CACHE_TTL:
             return hit[1]
-    payload = _build(repo, data_dir, as_of)
-    with _CACHE_LOCK:
-        _CACHE[key] = (time.monotonic(), payload)
-    return payload
+    with _BUILD_LOCK:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            hit = _CACHE.get(key)
+            if hit is not None and now - hit[0] < _CACHE_TTL:
+                return hit[1]
+        payload = _build(repo, data_dir, as_of)
+        with _CACHE_LOCK:
+            _CACHE[key] = (time.monotonic(), payload)
+        return payload
 
 
 def _method_doc(taxonomy: dict) -> dict:

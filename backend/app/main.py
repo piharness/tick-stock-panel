@@ -655,7 +655,8 @@ async def _application_lifespan(app: FastAPI):
     # 一次指纹校验（约 40ms，20 秒内还有记忆）。延后 5s 起跑，避开首屏静态资源与
     # schema 自检；任何一轮失败只记 warning —— 请求路径自己会退回冷算。
     # 同一个循环也预热页面级缓存：ETF 信号快照、指数日K 冷读约 330 个日分区
-    # （容器内 40s 级）与看板 limit_state 的自适应扩窗（首次 3–4s）；不趁没人时做，
+    # （容器内 40s 级）、看板 limit_state 的自适应扩窗（首次 3–4s）、低位潜伏
+    # （结果约 1–2s）与主线龙头（同时把概念/行业映射缓存焐热）；不趁没人时做，
     # 就会在首屏请求里做。
     warm_task = None
     try:
@@ -690,6 +691,16 @@ async def _application_lifespan(app: FastAPI):
                 await _asyncio.to_thread(etf_signal_snapshot.get_snapshot, store.data_dir)
             except Exception as e:  # noqa: BLE001
                 logger.warning("ETF signal snapshot refresh failed (ignored): %s", e)
+            try:
+                from app.services import low_position
+                await _asyncio.to_thread(low_position.build_low_position, repo)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("low position cache refresh failed (ignored): %s", e)
+            try:
+                from app.services import leader_chain as leader_chain_service
+                await _asyncio.to_thread(leader_chain_service.build_leader_chain, repo)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("leader chain cache refresh failed (ignored): %s", e)
             logger.info("page cache warm cycle finished (%.2fs)", time.perf_counter() - started)
 
         async def _warm_reports() -> None:
