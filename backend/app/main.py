@@ -654,6 +654,8 @@ async def _application_lifespan(app: FastAPI):
     # 之后每 10 分钟在后台校验一次指纹：数据变了就趁没人在看时重建，用户请求永远只付
     # 一次指纹校验（约 40ms，20 秒内还有记忆）。延后 5s 起跑，避开首屏静态资源与
     # schema 自检；任何一轮失败只记 warning —— 请求路径自己会退回冷算。
+    # 同一个循环也预热页面级缓存：指数日K 冷读约 330 个日分区（容器内 40s 级）与看板
+    # limit_state 的自适应扩窗（首次 3–4s）；不趁没人时做，就会在首屏请求里做。
     warm_task = None
     try:
         import asyncio as _asyncio
@@ -669,6 +671,19 @@ async def _application_lifespan(app: FastAPI):
                 _asyncio.to_thread(bj30_service.get_bj30_serialized, store.data_dir, None),
             )
 
+        async def _warm_page_caches() -> None:
+            try:
+                from app.api import indices as indices_api
+                await _asyncio.to_thread(indices_api.prewarm_index_daily, repo)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("index daily cache refresh failed (ignored): %s", e)
+            try:
+                from app.services import limit_state
+                latest = repo.enriched_latest_date() or repo.latest_enriched_date("stock")
+                await _asyncio.to_thread(limit_state.get_limit_state, store.data_dir, latest)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("limit state cache refresh failed (ignored): %s", e)
+
         async def _warm_reports() -> None:
             await _asyncio.sleep(5.0)
             first = True
@@ -680,6 +695,7 @@ async def _application_lifespan(app: FastAPI):
                         first = False
                 except Exception as e:  # noqa: BLE001
                     logger.warning("report cache refresh failed (ignored): %s", e)
+                await _warm_page_caches()
                 await _asyncio.sleep(600.0)
 
         warm_task = _asyncio.create_task(_warm_reports())

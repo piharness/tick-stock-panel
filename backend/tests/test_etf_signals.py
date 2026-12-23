@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import date, timedelta
@@ -302,3 +303,36 @@ def test_data_stamp_requires_partitions(tmp_path: Path):
     d.mkdir(parents=True)
     with pytest.raises(es.SnapshotUnavailableError):
         es.data_stamp(tmp_path)  # 目录已建但 part.parquet 未写完
+
+
+def test_data_stamp_only_stats_partitions_snapshot_reads(etf_data: Path, monkeypatch):
+    """只给最近 LOAD_PARTITIONS 个分区做 stat，历史归档的改动不再付全树成本。"""
+    es.clear_cache()
+    monkeypatch.setattr(es, "LOAD_PARTITIONS", 10)
+    calls = {"n": 0}
+    orig = es._file_stamp
+
+    def _counting(path):
+        calls["n"] += 1
+        return orig(path)
+
+    monkeypatch.setattr(es, "_file_stamp", _counting)
+    stamp1, _ = es.data_stamp(etf_data)
+    # 10 个读取窗口分区 + 基线/维表/复权/份额/指数与 6 个代码文件，远小于 100 个分区
+    assert calls["n"] < 30
+
+    base = etf_data / "kline_etf_enriched"
+    dates = sorted(p.name[5:] for p in base.iterdir() if p.name.startswith("date="))
+    oldest = base / f"date={dates[0]}" / "part.parquet"
+    st = oldest.stat()
+    os.utime(oldest, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    es.clear_cache()
+    stamp2, _ = es.data_stamp(etf_data)
+    assert stamp2 == stamp1, "快照不会读的旧分区不应触发重建"
+
+    newest = base / f"date={dates[-1]}" / "part.parquet"
+    st = newest.stat()
+    os.utime(newest, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    es.clear_cache()
+    stamp3, _ = es.data_stamp(etf_data)
+    assert stamp3 != stamp1, "读取窗口内的分区变更必须让 stamp 失效"

@@ -56,6 +56,7 @@ LOAD_PARTITIONS = 271   # 供 20 日均额、20 日 scale、63 日窗口与 21 �
 AMT20_DAYS = 20
 MIN_HISTORY_DAYS = 21
 NON_ADJ_EXTREME_RET = 0.25
+_DATE_PART_RE = re.compile(r"date=([0-9-]{10})$")
 
 # ---- 证据门槛（唯一权威） ----
 BL_T_MIN = 2.0          # 基线全样本 t（多重检验加严，股票版买点 1.5 / 报告表 D 2.0）
@@ -669,14 +670,19 @@ def build_snapshot(data_dir: str | Path) -> dict:
 
 
 def _partition_dates(enriched: Path) -> list[str]:
-    root = enriched
-    if not root.exists():
+    if not enriched.exists():
         return []
-    out = []
-    for p in root.iterdir():
-        m = re.match(r"date=([0-9-]{10})$", p.name)
-        if m and p.is_dir():
-            out.append(m.group(1))
+    out: list[str] = []
+    try:
+        # scandir + DirEntry.is_dir() 走 readdir 的 d_type，不再为每个分区做一次
+        # Path.is_dir() 的 stat。ETF enriched 有 5,308 个分区，这一差别是秒级的。
+        with os.scandir(enriched) as entries:
+            for entry in entries:
+                match = _DATE_PART_RE.match(entry.name)
+                if match and entry.is_dir():
+                    out.append(match.group(1))
+    except OSError:
+        return []
     return sorted(out)
 
 
@@ -686,6 +692,31 @@ def _file_stamp(p: Path) -> str:
         return f"{st.st_mtime_ns}|{st.st_size}"
     except OSError:
         return "-"
+
+
+def _read_window_part_stamps(dates_all: list[str], enriched: Path) -> list[str]:
+    """只戳快照真正会读的最近 ``LOAD_PARTITIONS`` 个分区。
+
+    ``_load_panel`` 取的是按路径排序后的最后 271 个 ``part.parquet``。更早的分区
+    不进入快照，任何改动（包括手工回填）都不可能改变本载荷，因此不需要用 stat
+    去发现它。倒序凑够 271 个已存在的 part 为止，并保留扫描路径上缺失的日期项
+    （"date:-"）——这样"目录已建、文件后补"也会改变 stamp。
+
+    旧实现逐个 stat 全部分区（5,308 × exists+stat），容器内约 20s；这是
+    /etf-signals 空闲 20s 后首次打开的总耗时来源。
+    """
+    parts: list[str] = []
+    present = 0
+    for day in reversed(dates_all):
+        part = enriched / f"date={day}" / "part.parquet"
+        stamp = _file_stamp(part)
+        parts.append(f"{day}:{stamp}")
+        if stamp != "-":
+            present += 1
+            if present >= LOAD_PARTITIONS:
+                break
+    parts.reverse()
+    return parts
 
 
 def _latest_ready(dates: list[str], enriched: Path) -> str | None:
@@ -721,11 +752,8 @@ def data_stamp(data_dir: str | Path) -> tuple[str, str]:
     parts = [
         key, latest, f"schema:{SCHEMA_VERSION}",
         hashlib.blake2b("\n".join(dates_all).encode(), digest_size=8).hexdigest(),
+        *_read_window_part_stamps(dates_all, enriched),
     ]
-    for d in dates_all:
-        p = enriched / f"date={d}" / "part.parquet"
-        if p.exists():
-            parts.append(f"{d}:{_file_stamp(p)}")
     parts.append(f"baseline:{_file_stamp(BASELINE_PATH)}")
     parts.append(f"instruments_etf:{_file_stamp(root / 'instruments_etf' / 'instruments_etf.parquet')}")
     parts.append(f"adj:{_file_stamp(root / 'etf_lifecycle' / 'daily_adj.parquet')}")

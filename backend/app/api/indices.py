@@ -1,10 +1,12 @@
 """指数 API (核心四只固定清单, 浏览/搜索全量指数已下线; 仅保留详情读数与同步)。"""
 from __future__ import annotations
 
+import calendar
 import logging
 import threading
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 import polars as pl
@@ -12,7 +14,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.indicators.pipeline import compute_enriched
 from app.market_time import cn_today
-from app.services import index_sync, kline_sync, preferences, trading_day  # noqa: F401
+from app.services import data_fingerprint, index_sync, kline_sync, preferences, trading_day  # noqa: F401
+from app.services.ttl_cache import TtlCache
 from app.tickflow.capabilities import Cap
 
 logger = logging.getLogger(__name__)
@@ -25,6 +28,16 @@ _INDEX_MINUTE_CACHE_MAX = 32
 _index_minute_cache: dict[tuple[str, str, str], tuple[float, pl.DataFrame]] = {}
 _index_minute_cache_lock = threading.Lock()
 
+# 指数日 K 结果进程内缓存: 冷读 330 个日分区是秒级，页面只应首次付这笔钱。
+# 键含数据指纹（新增日期/最近分区改写会换键，指纹记忆 20s）；TTL 只是兜底
+# 历史分区回补的陈旧上界。main.py 每 10 分钟预热一次，间隔配 TTL 留出余量。
+_INDEX_DAILY_CACHE_TTL = 900.0
+_index_daily_cache = TtlCache(
+    max_entries=64, ttl_s=_INDEX_DAILY_CACHE_TTL, name="index-daily",
+)
+_INDEX_DAILY_CACHE_SCHEMA = "index-daily-v1"
+_PREWARM_INDEX_SYMBOL = "000001.SH"
+
 
 def _index_info(repo, symbol: str) -> dict:
     df = repo.get_index_instruments()
@@ -34,6 +47,60 @@ def _index_info(repo, symbol: str) -> dict:
     if hit.is_empty():
         return {}
     return hit.to_dicts()[0]
+
+
+def _repo_data_dir(repo) -> Path | None:
+    root = getattr(getattr(repo, "store", None), "data_dir", None)
+    return Path(root) if root is not None else None
+
+
+def _load_index_daily_rows(
+    repo, symbol: str, start: date, end: date, *, refresh: bool = False,
+) -> pl.DataFrame:
+    """缓存完整历史行（不含实时蜡烛注入），供指数页与板块轮动卡片共用。
+
+    `refresh=True` 只给后台预热用：重算并重置缓存 TTL，保证 10 分钟周期的预热
+    不会因“命中旧值但 TTL 没续期”而留下空窗。测试/无 store 的 repo 直接透传。
+    """
+    root = _repo_data_dir(repo)
+    if root is None:
+        return repo.get_index_daily(symbol, start, end)
+    fingerprint = data_fingerprint.compute_cached(
+        root, schema=_INDEX_DAILY_CACHE_SCHEMA, partitioned=("kline_index_enriched",),
+    )
+    key = (str(root), symbol, start.isoformat(), end.isoformat(), fingerprint)
+    if refresh:
+        df = repo.get_index_daily(symbol, start, end)
+        _index_daily_cache.put(key, df)
+        return df
+    return _index_daily_cache.get_or_compute(
+        key, lambda: repo.get_index_daily(symbol, start, end),
+    )
+
+
+def _shift_months(day: date, months: int) -> date:
+    """与前端 chartRange.shiftMonths 同一日历口径（月末钳到当月最后一天）。"""
+    year, month_index = divmod(day.year * 12 + (day.month - 1) + months, 12)
+    month = month_index + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last_day))
+
+
+def prewarm_index_daily(repo) -> None:
+    """预热默认视图：指数页默认 6M 区间 + 板块轮动卡片的 20 日区间。
+
+    只预热上证；同批 parquet 分区包含全部指数，文件缓存被焐热后其他指数首次读
+    只需重算指标（约 1s 级），不必再付冷盘 40s 级成本。
+    """
+    end = cn_today()
+    ranges = (
+        (_shift_months(end, -6), end),
+        (end - timedelta(days=20), end),
+    )
+    for start, end_day in ranges:
+        _load_index_daily_rows(
+            repo, _PREWARM_INDEX_SYMBOL, start, end_day, refresh=True,
+        )
 
 
 
@@ -53,7 +120,7 @@ def get_index_daily(
     start = date.fromisoformat(start_date) if start_date else end - timedelta(days=days)
     info = _index_info(repo, symbol)
 
-    df = repo.get_index_daily(symbol, start, end)
+    df = _load_index_daily_rows(repo, symbol, start, end)
     if not df.is_empty():
         from app.api.kline import _maybe_inject_live_candle
         # 与 /api/kline/daily 同口径: 只有请求区间包含实时蜡烛日期时才注入

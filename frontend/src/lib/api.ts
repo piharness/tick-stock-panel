@@ -42,6 +42,9 @@ export function friendlyStreamError(message: string | undefined | null): string 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 /** 同步计算型接口 (回测/筛选等) 的放宽超时: 合法耗时可能远超轮询类接口。 */
 const COMPUTE_REQUEST_TIMEOUT_MS = 300_000
+/** 指数日K：冷盘读取近 330 个日分区在容器内实测 41–45s；后端已加预热/缓存，
+ *  这里仍给冷启动留余量，别让默认 30s 先把仍在计算的请求 abort 掉。 */
+const INDEX_DAILY_TIMEOUT_MS = 90_000
 /** 扩展数据拉取类长请求: 跟随后端配置的单次超时 (timeoutSeconds, 默认 30s) + 10s 解析/写盘缓冲。
  *  浏览器端 fetch 默认 30s abort 会先于后端超时触发, 大响应接口 (如全量集合竞价
  *  /day, 后端超时 120s) 必须把这层同步放宽。 */
@@ -6821,6 +6824,7 @@ export const api = {
       dateRange
         ? `/api/index/daily?symbol=${encodeURIComponent(symbol)}&start_date=${dateRange.start}&end_date=${dateRange.end}`
         : `/api/index/daily?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+      { timeoutMs: INDEX_DAILY_TIMEOUT_MS },
     ),
   indexMinute: (symbol: string, date?: string) =>
     request<{

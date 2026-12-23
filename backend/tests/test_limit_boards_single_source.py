@@ -394,7 +394,7 @@ def _limit_up_cents(cents: int) -> int:
     return (cents * 110 + 50) // 100
 
 
-def test_long_streak_beyond_default_window_is_not_truncated(tmp_path):
+def test_long_streak_beyond_default_window_is_not_truncated(tmp_path, monkeypatch):
     """14 连板 > WINDOW_DAYS(12)：自适应扩窗必须给真实 14 板，而不是截成 12。"""
     total = 15  # 1 个基准日(10.00) + 14 个涨停
     days = [date(2026, 9, 1) + timedelta(days=i) for i in range(total)]
@@ -409,14 +409,25 @@ def test_long_streak_beyond_default_window_is_not_truncated(tmp_path):
             stored_up=1 if i == total - 1 else 0,
         )
     _write_instruments_for(tmp_path, ["600000.SH"])
+    calls = {"n": 0}
+    orig = limit_state._compute_window
+
+    def _counting(*args, **kwargs):
+        calls["n"] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(limit_state, "_compute_window", _counting)
 
     last, prev = days[-1], days[-2]
     state = limit_state.get_limit_state(tmp_path, last)
     assert state.as_of == last and state.prev_as_of == prev
     assert state.up["600000.SH"] == 14
     assert state.prev_up["600000.SH"] == 13
-    # 缓存命中后第二次调用结果不变
+    first_calls = calls["n"]
+    assert first_calls >= 2, "自适应扩窗应实际重算过短窗口"
+    # 缓存命中后第二次调用结果不变，且不再从 12 日重复重算短窗
     assert limit_state.get_limit_state(tmp_path, last) == state
+    assert calls["n"] == first_calls
 
     win = limit_state.recompute_window(tmp_path, as_of=last)
     row = win.filter(

@@ -48,6 +48,10 @@ _CACHE_MAX = 16
 _CACHE_VERSION = 2
 _CACHE_LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, LimitState]" = OrderedDict()
+#: 自适应扩窗的“上次最终窗长”记忆。没有它时每次调用都从 12 日重新试算：
+#: 12→24→48 三窗全部重算，缓存只命中最后的 48 日键，等于没缓存。
+_WINDOW_HINT_MAX = 64
+_WINDOW_HINTS: OrderedDict[tuple, int] = OrderedDict()
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,15 @@ def clear_cache() -> None:
     """清空进程内缓存（数据清理/测试隔离时调用）。"""
     with _CACHE_LOCK:
         _CACHE.clear()
+        _WINDOW_HINTS.clear()
+
+
+def _remember_window_hint(key: tuple, win_len: int) -> None:
+    with _CACHE_LOCK:
+        _WINDOW_HINTS[key] = win_len
+        _WINDOW_HINTS.move_to_end(key)
+        while len(_WINDOW_HINTS) > _WINDOW_HINT_MAX:
+            _WINDOW_HINTS.popitem(last=False)
 
 
 def enriched_days(data_dir: Path) -> list[date_cls]:
@@ -567,6 +580,19 @@ def get_limit_state(
     if MAX_WINDOW_DAYS and MAX_WINDOW_DAYS > 0:
         limit_len = min(limit_len, int(MAX_WINDOW_DAYS))
     win_len = min(max(1, int(window_days or WINDOW_DAYS)), limit_len)
+    hint_key = (
+        str(data_dir),
+        as_of.isoformat() if as_of is not None else None,
+        latest.isoformat(),
+        int(window_days or WINDOW_DAYS),
+        limit_len,
+    )
+    with _CACHE_LOCK:
+        hinted = _WINDOW_HINTS.get(hint_key)
+    if hinted is not None:
+        # 上一次最终窗长是保守的下界：从它开始可以跳过注定要扩窗的短窗，
+        # 数据变化时仍会照常校验缓存键并继续扩窗，不改变结果。
+        win_len = min(limit_len, max(win_len, hinted))
     inst: pl.DataFrame | None = None
     listing_dates: dict[str, date_cls | None] = {}
     while True:
@@ -576,7 +602,9 @@ def get_limit_state(
             hit = _CACHE.get(key)
             if hit is not None:
                 _CACHE.move_to_end(key)
-                return hit
+        if hit is not None:
+            _remember_window_hint(hint_key, win_len)
+            return hit
         if inst is None:
             inst = load_instruments(data_dir)
             listing_dates = _listing_dates(inst)
@@ -599,4 +627,5 @@ def get_limit_state(
             _CACHE.move_to_end(key)
             while len(_CACHE) > _CACHE_MAX:
                 _CACHE.popitem(last=False)
+        _remember_window_hint(hint_key, win_len)
         return state
