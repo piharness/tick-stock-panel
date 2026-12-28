@@ -4,7 +4,7 @@
 
   条件（T 日收盘可知）
     1. ETF 自身五态 == bottom_forming（Lifecycle，拆分前复权）
-    2. 全市场成交额 20 日均 / 60 日均 <= 0.90
+    2. 全市场成交额 20 日均额连续 5 个交易日下降（2026-12-28 用户改为「持续缩量」）
     3. 距 250 日收盘高点回撤落在 (-50%, -35%]
     4. 20 日已实现波动的 500 日分位 > 66%
     5. T 日涨跌幅在 ±1% 内
@@ -56,7 +56,8 @@ EVENTS_OUT = DATA / ".scratch" / "etf_bottom_quick_trade_events_20261228.parquet
 LOW, DEEP = -0.35, -0.50          # (-50%, -35%]
 VOL_HI = 0.66                     # 20 日波动的 500 日分位
 CHG_LIMIT = 0.01                  # T 日涨跌幅绝对值
-MKT_SHRINK = 0.90                 # 全市场 20 日均 / 60 日均
+MKT_SHRINK = 0.90                 # 旧口径，仅作敏感性对照
+SHRINK_DAYS = 5                   # 20 日均额连续下降的交易日数（新主口径）
 HOLD_DAYS = 3
 TP, SL = 0.02, -0.02
 COST_RT = 0.0015                  # etf_theme_core.COST_RT
@@ -270,14 +271,28 @@ def main() -> None:
         .dropna(subset=["total_amount"])
         .sort_values("date")
     )
-    reg["mkt_ratio"] = (
-        reg["total_amount"].rolling(20, min_periods=20).mean()
-        / reg["total_amount"].rolling(60, min_periods=60).mean()
-    )
+    for n in (5, 10, 20, 60):
+        reg[f"a{n}"] = reg["total_amount"].rolling(n, min_periods=n).mean()
+    reg["mkt_ratio"] = reg["a20"] / reg["a60"]
+    down = (reg["a20"].diff() < 0).fillna(False)
+    streak: list[int] = []
+    run = 0
+    for flag in down:
+        run = run + 1 if flag else 0
+        streak.append(run)
+    reg["a20_down_streak"] = streak
+    reg["mkt_shrink5"] = reg["a20_down_streak"] >= SHRINK_DAYS
+    reg["mkt_shrink10"] = reg["a20_down_streak"] >= 10
+    reg["mkt_ratio90"] = reg["mkt_ratio"] <= MKT_SHRINK
+    reg["mkt_ratio100"] = reg["mkt_ratio"] <= 1.0
+    reg["mkt_term"] = (
+        (reg["a5"] < reg["a10"]) & (reg["a10"] < reg["a20"]) & (reg["a20"] < reg["a60"])
+    ).fillna(False)
     reg = reg[reg["date"] <= asof]
-    mkt_map = dict(zip(reg["date"], reg["mkt_ratio"], strict=True))
-    if asof not in mkt_map:
-        print(f"[warn] 市场数据没有 {asof}，该日缩量门槛按不可算处理")
+    ratio_map = dict(zip(reg["date"], reg["mkt_ratio"], strict=True))
+    shrink5_map = dict(zip(reg["date"], reg["mkt_shrink5"], strict=True))
+    if asof not in ratio_map:
+        print(f"[warn] 市场数据没有 {asof}，该日市场条件按不可算处理")
 
     events: list[pd.DataFrame] = []
     current: list[pd.DataFrame] = []
@@ -308,24 +323,27 @@ def main() -> None:
         s["dd"] = s["close"] / s["hi250"] - 1
         s["vol20"] = s["ret"].rolling(20, min_periods=15).std()
         s["volpct"] = s["vol20"].rolling(500, min_periods=250).rank(pct=True)
-        s["mkt_ratio"] = s["date"].map(mkt_map)
+        s["mkt_ratio"] = s["date"].map(ratio_map)
+        s["mkt_shrink5"] = s["date"].map(shrink5_map).fillna(False)
 
         bar_ok = np.arange(len(s)) >= BAR_MIN - 1
         cond_state = (s["state"] == "bottom_forming").to_numpy()
         cond_dd = ((s["dd"] <= LOW) & (s["dd"] > DEEP)).to_numpy()
         cond_vol = (s["volpct"] > VOL_HI).to_numpy()
         cond_chg = (s["ret"].abs() <= CHG_LIMIT).to_numpy()
-        cond_mkt = (s["mkt_ratio"] <= MKT_SHRINK).to_numpy()
+        cond_mkt = s["mkt_shrink5"].to_numpy(dtype=bool)
+        cond_ratio = (s["mkt_ratio"] <= MKT_SHRINK).to_numpy()
         for name, mask in (
             ("etf_days_total", bar_ok),
             ("state_bottom", bar_ok & cond_state),
             ("plus_dd", bar_ok & cond_state & cond_dd),
             ("plus_vol", bar_ok & cond_state & cond_dd & cond_vol),
             ("plus_chg", bar_ok & cond_state & cond_dd & cond_vol & cond_chg),
-            ("plus_mkt90", bar_ok & cond_state & cond_dd & cond_vol & cond_chg & cond_mkt),
-            ("plus_mkt95", bar_ok & cond_state & cond_dd & cond_vol & cond_chg
+            ("plus_shrink5", bar_ok & cond_state & cond_dd & cond_vol & cond_chg & cond_mkt),
+            ("plus_ratio90", bar_ok & cond_state & cond_dd & cond_vol & cond_chg & cond_ratio),
+            ("plus_ratio95", bar_ok & cond_state & cond_dd & cond_vol & cond_chg
              & (s["mkt_ratio"] <= 0.95).to_numpy()),
-            ("plus_mkt100", bar_ok & cond_state & cond_dd & cond_vol & cond_chg
+            ("plus_ratio100", bar_ok & cond_state & cond_dd & cond_vol & cond_chg
              & (s["mkt_ratio"] <= 1.0).to_numpy()),
         ):
             funnel[name] += int(mask.sum())
@@ -341,7 +359,7 @@ def main() -> None:
         gross_o, why_o, _, exit_px_o = simulate_exits(o, h, l, c, open_next, 2)
         net_o = gross_o - COST_RT
 
-        # 逐笔事件只存“其余四条全过”的，是否过缩量门槛留给后面做敏感性。
+        # 逐笔事件只存“其余四条全过”的，市场条件留给后面做敏感性。
         mask_pre = bar_ok & cond_state & cond_dd & cond_vol & cond_chg
         pos = np.where(mask_pre)[0]
         if len(pos):
@@ -400,6 +418,16 @@ def main() -> None:
     evd = pd.concat(events, ignore_index=True)
     cur = pd.concat(current, ignore_index=True) if current else pd.DataFrame()
     evd["month"] = evd["date"].str[:7]
+    mkt_feats = reg[
+        ["date", "a5", "a10", "a20", "a60", "a20_down_streak",
+         "mkt_shrink10", "mkt_ratio90", "mkt_ratio100", "mkt_term"]
+    ].rename(columns={
+        "a5": "mkt_a5", "a10": "mkt_a10", "a20": "mkt_a20", "a60": "mkt_a60",
+        "a20_down_streak": "mkt_a20_down_streak",
+    })
+    evd = evd.merge(mkt_feats, on="date", how="left")
+    if len(cur):
+        cur = cur.merge(mkt_feats, on="date", how="left")
     latest_p = DATA / "etf_lifecycle" / "latest.json"
     latest_j = None
     latest_symbols: set[str] = set()
@@ -420,6 +448,7 @@ def main() -> None:
         cur["pass_pre_mkt"] = (
             cur["cond_state"] & cur["cond_dd"] & cur["cond_volpct"] & cur["cond_ret"]
         )
+        cur["pass_shrink5"] = cur["pass_pre_mkt"] & cur["mkt_shrink5"].fillna(False).astype(bool)
         cur["pass_mkt90"] = cur["pass_pre_mkt"] & (cur["mkt_ratio"] <= MKT_SHRINK)
         cur["pass_mkt95"] = cur["pass_pre_mkt"] & (cur["mkt_ratio"] <= 0.95)
         cur["pass_mkt100"] = cur["pass_pre_mkt"] & (cur["mkt_ratio"] <= 1.0)
@@ -431,8 +460,8 @@ def main() -> None:
             return []
         return json.loads(df[cols].to_json(orient="records", force_ascii=False))
 
-    def threshold_stats(thr: float | None) -> dict:
-        x = evd if thr is None else evd[evd["mkt_ratio"] <= thr]
+    def sample_stats(mask: pd.Series) -> dict:
+        x = evd[mask]
         completed = x[x["net"].notna()]
         out = _month_stats(completed)
         out["n_signals"] = len(x)
@@ -450,6 +479,31 @@ def main() -> None:
             out["t1open"] = _month_stats(alt, "net_t1open", "date", "gross_t1open")
         return out
 
+    market_asof = None
+    if asof in set(reg["date"]):
+        row = reg.loc[reg["date"] == asof].iloc[-1]
+        market_asof = {
+            "total_amount": float(row["total_amount"]),
+            "a5": float(row["a5"]),
+            "a10": float(row["a10"]),
+            "a20": float(row["a20"]),
+            "a60": float(row["a60"]),
+            "ratio": float(row["mkt_ratio"]) if np.isfinite(row["mkt_ratio"]) else None,
+            "a20_down_streak": int(row["a20_down_streak"]),
+            "shrink5": bool(row["mkt_shrink5"]),
+            "shrink10": bool(row["mkt_shrink10"]),
+            "term": bool(row["mkt_term"]),
+        }
+    market_masks = {
+        "shrink5": evd["mkt_shrink5"].fillna(False).astype(bool),
+        "shrink10": evd["mkt_shrink10"].fillna(False).astype(bool),
+        "term": evd["mkt_term"].fillna(False).astype(bool),
+        "ratio90": (evd["mkt_ratio"] <= 0.90).fillna(False),
+        "ratio95": (evd["mkt_ratio"] <= 0.95).fillna(False),
+        "ratio100": (evd["mkt_ratio"] <= 1.0).fillna(False),
+        "none": pd.Series(True, index=evd.index),
+    }
+
     summary = {
         "asof": asof,
         "rule": {
@@ -458,7 +512,7 @@ def main() -> None:
             "dd": "close / rolling250_max - 1 in (-50%, -35%]",
             "volpct": "20日收益std的 rolling500 rank(pct=True) > 0.66",
             "day_chg": "close/prev_close - 1 绝对值 <= 1%",
-            "market_shrink": "regime_history.total_amount 20日均 / 60日均 <= 0.90",
+            "market_shrink": "regime_history.total_amount 的 20 日均额连续 5 个交易日下降",
             "entry": "T日收盘价（用户选定；含收盘后数据的抢跑，另给T+1开盘对照）",
             "exit": "后续1~3个交易日；+2% / -2%；同日双向按-2%；第3日收盘无条件",
             "gap": "开盘跳过阈值按开盘价成交",
@@ -469,7 +523,7 @@ def main() -> None:
             "etf_rows": int(adj.height),
             "first": str(adj["date"].min()),
             "last": str(adj["date"].max()),
-            "market_ratio_asof": (round(float(mkt_map[asof]), 4) if asof in mkt_map else None),
+            "market_asof": market_asof,
             "market_ratio_full": (
                 {"n": int(reg["mkt_ratio"].notna().sum()),
                  "first": str(reg.loc[reg["mkt_ratio"].notna(), "date"].min()),
@@ -480,13 +534,8 @@ def main() -> None:
             "events_last": str(evd["date"].max()),
         },
         "funnel_etf_days": dict(funnel),
-        "primary_shrink_0.90": threshold_stats(MKT_SHRINK),
-        "shrink_sensitivity": {
-            "0.90": threshold_stats(0.90),
-            "0.95": threshold_stats(0.95),
-            "1.00": threshold_stats(1.00),
-            "none": threshold_stats(None),
-        },
+        "primary_shrink5": sample_stats(market_masks["shrink5"]),
+        "market_sensitivity": {k: sample_stats(v) for k, v in market_masks.items()},
         "baseline": {k: _baseline_stats(v) for k, v in baseline.items()},
         "current": {
             "rows": len(cur),
@@ -499,15 +548,22 @@ def main() -> None:
                 "plus_vol": int((cur["cond_state"] & cur["cond_dd"] & cur["cond_volpct"]).sum()),
                 "plus_chg": int((cur["cond_state"] & cur["cond_dd"] & cur["cond_volpct"]
                                  & cur["cond_ret"]).sum()),
-                "plus_mkt90": int(cur["pass_mkt90"].sum()),
-                "plus_mkt95": int(cur["pass_mkt95"].sum()),
-                "plus_mkt100": int(cur["pass_mkt100"].sum()),
+                "plus_shrink5": int(cur["pass_shrink5"].sum()),
+                "plus_ratio90": int(cur["pass_mkt90"].sum()),
+                "plus_ratio95": int(cur["pass_mkt95"].sum()),
+                "plus_ratio100": int(cur["pass_mkt100"].sum()),
                 "in_lifecycle_page": int(cur["in_lifecycle_page"].sum()),
             } if len(cur) else {}),
             "pass_pre_mkt": records(
                 cur[cur["pass_pre_mkt"]].sort_values("dd") if len(cur) else cur,
                 ["symbol", "name", "theme", "category", "state", "close", "dd", "volpct",
                  "ret", "mkt_ratio", "in_lifecycle_page", "tp_px", "sl_px"],
+            ),
+            "pass_shrink5": records(
+                cur[cur["pass_shrink5"]].sort_values("dd") if len(cur) else cur,
+                ["symbol", "name", "theme", "category", "state", "close", "dd", "volpct",
+                 "ret", "mkt_ratio", "mkt_a20_down_streak", "mkt_term",
+                 "in_lifecycle_page", "tp_px", "sl_px"],
             ),
             "pass_mkt90": records(
                 cur[cur["pass_mkt90"]].sort_values("dd") if len(cur) else cur,
@@ -520,7 +576,7 @@ def main() -> None:
                  "ret", "mkt_ratio", "in_lifecycle_page", "tp_px", "sl_px"],
             ),
             "next_days": _next_market_days(asof, HOLD_DAYS),
-            "market_ratio": (round(float(mkt_map[asof]), 4) if asof in mkt_map else None),
+            "market": market_asof,
         },
         "self_test": "tp / tp_gap / sl_tie / time",
     }
@@ -547,7 +603,9 @@ def main() -> None:
     OUT.write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     keep = [
         c for c in (
-            "symbol", "name", "date", "month", "state", "dd", "volpct", "ret", "mkt_ratio",
+            "symbol", "name", "date", "month", "state", "dd", "volpct", "ret",
+            "mkt_ratio", "mkt_shrink5", "mkt_shrink10", "mkt_term",
+            "mkt_a20", "mkt_a60", "mkt_a20_down_streak",
             "entry_close", "tp_px", "sl_px", "exit_date", "exit_px", "exit_reason", "exit_day",
             "gross", "net", "pending", "entry_next_open", "gross_t1open", "net_t1open",
             "exit_reason_t1open", "pending_t1open",
