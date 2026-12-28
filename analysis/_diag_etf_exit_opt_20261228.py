@@ -294,6 +294,41 @@ def _yearly(net: np.ndarray, events: pd.DataFrame, subset: np.ndarray) -> list[d
     return json.loads(g.reset_index().to_json(orient="records", force_ascii=False))
 
 
+def _gap_stats(events: pd.DataFrame, subset: np.ndarray) -> dict:
+    x = events.loc[subset]
+    gap = (x["entry_next_open"] / x["entry_close"] - 1).replace(
+        [np.inf, -np.inf], np.nan
+    ).dropna()
+    if len(gap) == 0:
+        return {"n": 0}
+    return {
+        "n": len(gap),
+        "mean_bp": round(float(gap.mean() * 1e4), 1),
+        "median_bp": round(float(np.median(gap) * 1e4), 1),
+        "next_open_lower_pct": round(float((gap < 0).mean() * 100), 1),
+        "next_open_higher_pct": round(float((gap > 0).mean() * 100), 1),
+    }
+
+
+def _entry_compare(grid: pd.DataFrame, signal_set: str) -> dict:
+    keys = ["tp", "sl", "time_box", "trend"]
+    a = grid[(grid["signal_set"] == signal_set) & (grid["entry"] == "close")].set_index(keys)
+    b = grid[(grid["signal_set"] == signal_set) & (grid["entry"] == "next_open")].set_index(keys)
+    cols = ["mean_bp", "month_bp", "month_t", "n"]
+    j = a[cols].join(b[cols], lsuffix="_close", rsuffix="_t1", how="inner")
+    j["diff_mean"] = j["mean_bp_t1"] - j["mean_bp_close"]
+    j["diff_month"] = j["month_bp_t1"] - j["month_bp_close"]
+    return {
+        "structures": len(j),
+        "per_trade_t1_better": int((j["diff_mean"] > 0).sum()),
+        "per_trade_close_better": int((j["diff_mean"] < 0).sum()),
+        "per_trade_median_diff_bp": round(float(j["diff_mean"].median()), 1),
+        "monthly_t1_better": int((j["diff_month"] > 0).sum()),
+        "monthly_close_better": int((j["diff_month"] < 0).sum()),
+        "monthly_median_diff_bp": round(float(j["diff_month"].median()), 1),
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--asof", default="2026-12-28")
@@ -425,6 +460,27 @@ def main() -> None:
             "next_open_2pct_3d": _stats(base_t1, events, proposed_mask, month_idx, len(months)),
         },
         "selected": selected,
+        "entry_timing": {
+            "gap": {
+                "proposed": _gap_stats(events, proposed_mask),
+                "candidate": _gap_stats(events, candidate_mask),
+            },
+            "grid": {
+                "proposed": _entry_compare(grid, "proposed"),
+                "candidate": _entry_compare(grid, "candidate"),
+            },
+            "selected": {
+                label: {
+                    "close_mean_bp": selected[label]["close"]["mean_bp"],
+                    "t1_mean_bp": selected[label]["next_open"]["mean_bp"],
+                    "close_month_bp": selected[label]["close"]["month_bp"],
+                    "t1_month_bp": selected[label]["next_open"]["month_bp"],
+                    "close_month_t": selected[label]["close"]["month_t"],
+                    "t1_month_t": selected[label]["next_open"]["month_t"],
+                }
+                for label in selected
+            },
+        },
         "grid": {
             "rows": len(grid),
             "proposed_close_top": top(grid, "close", "proposed"),
