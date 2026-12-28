@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
 import { api, type EtfShortTradeForwardEntry, type EtfShortTradeSnapshot } from '@/lib/api'
-import { fmtBp, fmtPct, fmtPctPoint, fmtPrice } from '@/lib/format'
+import { fmtBigNum, fmtBp, fmtPct, fmtPctPoint, fmtPrice } from '@/lib/format'
 import { QK } from '@/lib/queryKeys'
 import {
   Badge,
@@ -59,7 +59,7 @@ function PoolTable({ snap }: { snap: EtfShortTradeSnapshot }) {
       <Callout tone="neutral" title="今日没有满足全部条件的 ETF">
         {!snap.market.shrink5
           ? `全市场 20 日均额连续下降天数不足（当前 ${snap.market.a20_down_streak} 日），市场门未开。`
-          : '底部形成 → 高波 → 当日跌 1~2% 的漏斗没有留下标的；不硬凑。'}
+          : '底部形成 → 高波 → 当日跌 1~2% → 同主题流动性筛选没有留下标的；不硬凑。'}
       </Callout>
     )
   }
@@ -72,7 +72,7 @@ function PoolTable({ snap }: { snap: EtfShortTradeSnapshot }) {
           <TableHeaderCell align="right">T 日收盘</TableHeaderCell>
           <TableHeaderCell align="right">当日涨跌</TableHeaderCell>
           <TableHeaderCell align="right">20 日波动分位</TableHeaderCell>
-          <TableHeaderCell align="right">回撤（参考）</TableHeaderCell>
+          <TableHeaderCell align="right">20 日均额</TableHeaderCell>
           <TableHeaderCell>计划</TableHeaderCell>
         </tr>
       </thead>
@@ -95,9 +95,7 @@ function PoolTable({ snap }: { snap: EtfShortTradeSnapshot }) {
             <TableCell align="right" numeric>
               {row.volpct == null ? '—' : fmtPctPoint(row.volpct * 100, 1)}
             </TableCell>
-            <TableCell align="right" numeric className={signedTone(row.drawdown)}>
-              {fmtPct(row.drawdown)}
-            </TableCell>
+            <TableCell align="right" numeric>{fmtBigNum(row.amt20)}</TableCell>
             <TableCell muted>
               <div>{row.entry_plan === 'next_open' ? 'T+1 开盘' : row.entry_plan}</div>
               <div className="font-mono text-label tabular-nums">
@@ -145,8 +143,8 @@ export function ShortTradeView() {
       </div>
 
       <Callout tone="warn" title="前向候选，不是已验证规则">
-        这个池来自 5% / -5% / 20 个交易日退出结构的样本内选择（864 种结构，未做 FDR）；
-        月簇 t 只有 0.23。页面记录信号池和前向账本，不构成投资建议。
+        同一主题只取 20 日均额最大的 ETF；5% / -5% / 20 个交易日退出结构来自旧信号集上的
+        864 组网格（未做 FDR，加入筛选后未重新优化退出）。页面记录信号池和前向账本，不构成投资建议。
       </Callout>
 
       <StatStrip
@@ -157,7 +155,7 @@ export function ShortTradeView() {
           {
             label: '下一交易日池',
             value: snap.pool.length,
-            sub: `可判 ${f.fresh} → 底部 ${f.state_bottom} → 高波 ${f.high_vol} → 跌1~2% ${f.day_drop}`,
+            sub: `可判 ${f.fresh} → 底部 ${f.state_bottom} → 高波 ${f.high_vol} → 跌1~2% ${f.day_drop} → 同主题 ${f.after_liquidity} → 池 ${f.final}`,
             tone: snap.pool.length ? 'accent' : 'neutral',
           },
           {
@@ -178,13 +176,14 @@ export function ShortTradeView() {
       <SectionHeading
         no="01"
         title="下一交易日开盘池"
-        lead="T 日盘后冻结；T+1 开盘买入。池内不评分、不排序，满足条件的全部入池。"
+        lead="T 日盘后冻结；T+1 开盘买入。同一主题只取 20 日均额最大的一只，不评分、不跨主题排序。"
         right={`${snap.pool.length} 只`}
       >
         <PoolTable snap={snap} />
         <Footnote className="mt-2">
           结构：状态为 <span className="font-mono">bottom_forming</span>，20 日波动 500 日分位 &gt;66%，
-          当日涨跌 -2%~-1%，全市场 20 日均额连降 ≥5 日；不设回撤过滤。止盈/止损按 T+1 实际开盘价计算。
+          当日涨跌 -2%~-1%，全市场 20 日均额连降 ≥5 日；同主题只取 20 日均额最大；不设回撤过滤。
+          止盈/止损按 T+1 实际开盘价计算。
         </Footnote>
       </SectionHeading>
 
@@ -215,6 +214,10 @@ export function ShortTradeView() {
             </div>
           </div>
         </div>
+        <div className="mt-3">
+          <div className="mb-1 text-label font-medium text-muted">同主题选择</div>
+          <div className="text-meta text-secondary">{snap.rules.selection}</div>
+        </div>
         <Footnote className="mt-3">
           {snap.rules.universe} {snap.rules.ranking} {snap.rules.execution}
         </Footnote>
@@ -224,7 +227,7 @@ export function ShortTradeView() {
       <SectionHeading
         no="03"
         title="历史研究证据（候选）"
-        lead={evidence ? `${evidence.label} · ${evidence.n} 笔完成交易 · ${evidence.grid}` : '证据快照缺失'}
+        lead={evidence ? `${evidence.label} · ${evidence.selected_signals} 条信号 / ${evidence.n} 笔完成 / ${evidence.pending} 笔待成熟` : '证据快照缺失'}
         right={evidence ? `研究日 ${evidence.research_as_of}` : undefined}
       >
         {evidence ? (
@@ -281,6 +284,11 @@ export function ShortTradeView() {
             { label: '损坏行', value: s.corrupt_lines, sub: '跳过，不参与汇总' },
           ]}
         />
+        {s.late > 0 && s.formal === 0 && (
+          <Callout tone="warn" title="规则切换日的迟到记录">
+            本页新口径在规则切换后登记；当前记录按纪律标为迟到，不计入正式汇总。从下一交易日起登记正式样本。
+          </Callout>
+        )}
         {seen.length === 0 ? (
           <div className="mt-3 text-meta text-muted">
             尚无登记。信号日收盘数据落盘后自动登记；不补历史。

@@ -26,6 +26,8 @@ from app.services import etf_adjust
 BJT = timezone(timedelta(hours=8))
 LEDGER_NAME = "etf_short_trade_forward.jsonl"
 STATE_NAME = "etf_short_trade_forward_state.json"
+RULE_VERSION = 2
+SELECTION = "same_theme_max_amt20"
 COST_RT = 0.0015
 TP_PCT = 0.05
 SL_PCT = -0.05
@@ -96,7 +98,11 @@ def _append(path: Path, records: Iterable[dict]) -> int:
 
 
 def _signal_id(as_of: str, symbol: str) -> str:
-    return f"{as_of}|{symbol}"
+    return f"v{RULE_VERSION}|{as_of}|{symbol}"
+
+
+def _is_current(row: dict) -> bool:
+    return int(row.get("rule_version") or 1) == RULE_VERSION
 
 
 def read_ledger(data_dir: str | Path) -> dict[str, Any]:
@@ -134,6 +140,8 @@ def record_signals(
             {
                 "type": "signal",
                 "id": sid,
+                "rule_version": RULE_VERSION,
+                "selection": SELECTION,
                 "as_of": str(as_of),
                 "signal_date": str(as_of),
                 "symbol": symbol,
@@ -143,6 +151,7 @@ def record_signals(
                 "close": row.get("close"),
                 "day_chg": row.get("day_chg"),
                 "volpct": row.get("volpct"),
+                "amt20": row.get("amt20"),
                 "state": row.get("state"),
                 "market_a20": row.get("market_a20"),
                 "market_a60": row.get("market_a60"),
@@ -321,6 +330,8 @@ def _outcome_record(signal: dict, sim: dict, now: datetime) -> dict:
     return {
         "type": "outcome",
         "id": signal.get("id"),
+        "rule_version": RULE_VERSION,
+        "selection": SELECTION,
         "as_of": signal.get("as_of"),
         "symbol": signal.get("symbol"),
         "status": sim.get("status"),
@@ -348,7 +359,7 @@ def settle_signals(
 ) -> int:
     """为已到终态的信号追加 outcome；pending/holding 不提前落账。"""
     ledger = read_ledger(data_dir)
-    signals = ledger["signals"]
+    signals = [r for r in ledger["signals"] if _is_current(r)]
     if not signals:
         return 0
     done = {str(r.get("id")) for r in ledger["outcomes"] if r.get("status") in ("settled", "unavailable")}
@@ -380,7 +391,7 @@ def build_view(
     使用信号日当天登记的记录。
     """
     ledger = read_ledger(data_dir)
-    signals = ledger["signals"]
+    signals = [r for r in ledger["signals"] if _is_current(r)]
     outcomes = {str(r.get("id")): r for r in ledger["outcomes"]}
     if (bars is None or all_dates is None) and signals:
         symbols = sorted({str(s.get("symbol")) for s in signals if s.get("symbol")})
@@ -433,9 +444,11 @@ def build_view(
     }
     truncated = bool(limit is not None and len(entries) > limit)
     return {
+        "rule_version": RULE_VERSION,
+        "selection": SELECTION,
         "cost_rt": COST_RT,
         "summary": summary,
         "entries": entries[:limit] if limit is not None else entries,
         "truncated": truncated,
-        "note": "只统计信号日当天登记的正式记录；T 日盘后登记、T+1 开盘入场；+5%/-5%/20 个交易日；迟到记录不混入正式汇总，不补历史。",
+        "note": "只统计规则 v2（同主题只取 20 日均额最大）且信号日当天登记的正式记录；旧口径 v1 记录保留但不混入；T 日盘后登记、T+1 开盘入场；+5%/-5%/20 个交易日；迟到记录不混入正式汇总，不补历史。",
     }

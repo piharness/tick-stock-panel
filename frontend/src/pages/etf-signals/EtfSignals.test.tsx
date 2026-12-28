@@ -133,21 +133,21 @@ function snapshot(): EtfSignalsSnapshot {
 
 function shortSnapshot(empty = false): EtfShortTradeSnapshot {
   return {
-    version: 1, as_of: '2026-12-28', next_entry: 'T+1 开盘',
+    version: 1, rule_version: 2, as_of: '2026-12-28', next_entry: 'T+1 开盘',
     market: {
       as_of: '2026-12-28', total_amount: 1.13e12, a20: 1.49e12, a60: 1.58e12,
       ratio: 0.947, a20_down_streak: 7, shrink5: !empty,
     },
     funnel: {
       universe: 424, fresh: 423, with_features: 423, state_bottom: 262,
-      high_vol: 49, day_drop: empty ? 0 : 10, market_gate: !empty,
-      final: empty ? 0 : 1,
+      high_vol: 49, day_drop: empty ? 0 : 10, after_liquidity: empty ? 0 : 1,
+      market_gate: !empty, final: empty ? 0 : 1,
     },
     pool: empty ? [] : [{
       symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad',
       state: 'bottom_forming', state_label: '底部形成', stale: false, since: '2026-12-01',
       age_days: 4, close: 4.07, day_chg: -0.015, volpct: 0.77, drawdown: -0.35,
-      ret_60d: -0.2, amount: 2e8, market_a20: 1.49e12, market_a60: 1.58e12,
+      amt20: 2e8, ret_60d: -0.2, amount: 2e8, market_a20: 1.49e12, market_a60: 1.58e12,
       market_ratio: 0.947, market_streak: 7, signal_date: '2026-12-28',
       entry_plan: 'next_open', tp_pct: 0.05, sl_pct: -0.05, max_hold_days: 20,
     }],
@@ -156,21 +156,24 @@ function shortSnapshot(empty = false): EtfShortTradeSnapshot {
       entry: ['ETF 自身五态 = 底部形成', '20 日波动 500 日分位 >66%'],
       timing: 'T 日盘后计算；T+1 开盘买入。',
       exit: '止盈 +5%、止损 -5%、最多 20 个交易日。',
-      cost_bp: 15, ranking: '不排序、不评分。',
+      cost_bp: 15, selection: '同主题只取 20 日均额最大的 ETF。',
+      ranking: '不评分、不跨主题排序。',
       execution: '本页只给信号池和前向账本。',
       evidence_scope: '历史证据来自宽样本。',
     },
     evidence: {
-      status: 'research_candidate', label: '5% / -5% / 20 个交易日（T+1 开盘）',
-      research_as_of: '2026-12-28', n: 1237, mean_bp: 98.6, month_mean_bp: 11.1,
-      month_t: 0.23, win_rate_pct: 52, p1_bp: -610.8, worst_bp: -840.5,
-      train_mean_bp: 65.3, test_mean_bp: 109.3, t_close_mean_bp: 103.8,
-      t_close_month_mean_bp: 39.5, grid_structures: 864,
-      grid: '864 退出结构 × 2 入场时点 × 2 信号集', cost_bp: 15,
-      source_report: 'reports/2026-12-28_ETF退出结构优化.md',
-      caveats: ['864 种退出结构 × 两种入场时点，未做 FDR。'],
+      status: 'research_candidate', label: '5% / -5% / 20 个交易日（T+1 开盘）· 同主题 20 日均额最大',
+      research_as_of: '2026-12-28', selected_signals: 762, n: 744, pending: 18,
+      mean_bp: 48.2, month_mean_bp: 3.7, month_t: 0.08, win_rate_pct: 54.7,
+      p1_bp: -622.1, worst_bp: -840.5, train_mean_bp: 58.1, test_mean_bp: 42.9,
+      t_close_mean_bp: 25, t_close_month_mean_bp: 27.5, grid_structures: 864,
+      grid: '864 退出结构 × 2 入场时点 × 2 信号集（原始信号集）', cost_bp: 15,
+      source_report: 'reports/2026-12-29_ETF短交易_同主题最活跃.md',
+      caveats: ['历史证据已按同主题 20 日均额最大重算。'],
     },
     forward_ledger: {
+      rule_version: 2,
+      selection: 'same_theme_max_amt20',
       cost_rt: 0.0015,
       summary: {
         total: empty ? 0 : 1, formal: empty ? 0 : 1, late: 0, settled: 0,
@@ -178,10 +181,11 @@ function shortSnapshot(empty = false): EtfShortTradeSnapshot {
         win_rate: null, corrupt_lines: 0,
       },
       entries: empty ? [] : [{
-        type: 'signal', id: '2026-12-28|510300.SH', as_of: '2026-12-28',
+        type: 'signal', id: 'v2|2026-12-28|510300.SH', rule_version: 2,
+        selection: 'same_theme_max_amt20', as_of: '2026-12-28',
         signal_date: '2026-12-28', symbol: '510300.SH', name: '沪深300ETF华泰柏瑞',
         theme: '沪深300', category: 'broad', close: 4.07, day_chg: -0.015,
-        volpct: 0.77, state: 'bottom_forming', market_a20: 1.49e12, market_a60: 1.58e12,
+        volpct: 0.77, amt20: 2e8, state: 'bottom_forming', market_a20: 1.49e12, market_a60: 1.58e12,
         market_ratio: 0.947, market_streak: 7, entry_plan: 'next_open',
         tp_pct: 0.05, sl_pct: -0.05, max_hold_days: 20, cost_rt: 0.0015,
         recorded_at: '2026-12-28T23:58:24+08:00', late: false, formal: true,
@@ -308,13 +312,15 @@ it('切到短交易：T 日盘后池、T+1 开盘与候选警示', async () => {
   clickText('短交易')
   await act(async () => { await new Promise(r => setTimeout(r, 20)) })
   expect(api.etfShortTrade).toHaveBeenCalled()
-  expect(host.textContent).toContain('T 日盘后计算，T+1 开盘买入')
+  expect(host.textContent).toContain('T 日盘后计算，同主题只取 20 日均额最大，T+1 开盘买入')
   expect(host.textContent).toContain('前向候选，不是已验证规则')
   expect(host.textContent).toContain('下一交易日开盘池')
   expect(host.textContent).toContain('510300.SH')
   expect(host.textContent).toContain('T+1 开盘')
   expect(host.textContent).toContain('历史研究证据')
-  expect(host.textContent).toContain('月簇 t 只有 0.23')
+  expect(host.textContent).toContain('762 条信号 / 744 笔完成 / 18 笔待成熟')
+  expect(host.textContent).toContain('20 日均额')
+  expect(host.textContent).toContain('864 组网格')
   expect(host.textContent).not.toContain('可执行信号')
 })
 

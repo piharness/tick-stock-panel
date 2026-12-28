@@ -5389,6 +5389,7 @@ export interface EtfShortTradePoolRow {
   close: number | null
   day_chg: number | null
   volpct: number | null
+  amt20: number | null
   drawdown: number | null
   ret_60d: number | null
   amount: number | null
@@ -5409,6 +5410,7 @@ export interface EtfShortTradeRules {
   timing: string
   exit: string
   cost_bp: number
+  selection: string
   ranking: string
   execution: string
   evidence_scope: string
@@ -5418,7 +5420,9 @@ export interface EtfShortTradeEvidence {
   status: string
   label: string
   research_as_of: string
+  selected_signals: number
   n: number
+  pending: number
   mean_bp: number
   month_mean_bp: number
   month_t: number
@@ -5453,6 +5457,8 @@ export type EtfShortTradeForwardStatus = 'pending_entry' | 'holding' | 'settled'
 export interface EtfShortTradeForwardEntry {
   type: string
   id: string
+  rule_version?: number
+  selection?: string
   as_of: string
   signal_date: string
   symbol: string
@@ -5462,6 +5468,7 @@ export interface EtfShortTradeForwardEntry {
   close: number | null
   day_chg: number | null
   volpct: number | null
+  amt20?: number | null
   state: string | null
   market_a20: number | null
   market_a60: number | null
@@ -5491,6 +5498,8 @@ export interface EtfShortTradeForwardEntry {
 }
 
 export interface EtfShortTradeForwardLedger {
+  rule_version: number
+  selection: string
   cost_rt: number
   summary: EtfShortTradeForwardSummary
   entries: EtfShortTradeForwardEntry[]
@@ -5500,6 +5509,7 @@ export interface EtfShortTradeForwardLedger {
 
 export interface EtfShortTradeSnapshot {
   version: number
+  rule_version: number
   as_of: string
   next_entry: string
   market: EtfShortTradeMarket
@@ -5510,6 +5520,7 @@ export interface EtfShortTradeSnapshot {
     state_bottom: number
     high_vol: number
     day_drop: number
+    after_liquidity: number
     market_gate: boolean
     final: number
   }

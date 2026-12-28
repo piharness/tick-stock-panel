@@ -372,7 +372,7 @@ export function EtfSignals() {
     ? `${patternCount} 个 3 根组合 × 近 ${windowDays} 日双门槛 × ${startYear} 年起基线；执行载体：同主题最新日 >${minAmtYi} 亿成员中 ${amt20} 日均额最大者。`
     : '主题合成 K 线 × 小样本超额 × 历史基线'
   const pageSubtitle = shortTab
-    ? 'T 日盘后计算，T+1 开盘买入；+5% / -5% / 20 个交易日；前向候选，不构成投资建议。'
+    ? 'T 日盘后计算，同主题只取 20 日均额最大，T+1 开盘买入；+5% / -5% / 20 个交易日；前向候选，不构成投资建议。'
     : subtitle
   const smallN = snap ? gateArr(snap, 'small_n', [3, 30]) : [3, 30]
   const minDays = snap ? gateNum(snap, 'min_days', 2) : 2

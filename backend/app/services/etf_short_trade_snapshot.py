@@ -158,6 +158,39 @@ def _features(adj: pl.DataFrame, symbols: list[str], as_of: str) -> pl.DataFrame
     )
 
 
+def _amount20(adj: pl.DataFrame, symbols: list[str], as_of: str) -> dict[str, float]:
+    """最近 20 个交易日现货成交额均值（缺失日按 0）；与证据脚本同口径。"""
+    if not symbols:
+        return {}
+    dates = sorted(
+        adj.filter(pl.col("date") <= as_of).select("date").unique().get_column("date").to_list()
+    )[-20:]
+    frame = (
+        adj.filter(pl.col("symbol").is_in(symbols) & pl.col("date").is_in(dates))
+        .filter((pl.col("close") > 0) & (pl.col("volume") > 0))
+        .unique(subset=["symbol", "date"], keep="last")
+        .with_columns((pl.col("close") * pl.col("volume")).alias("amount"))
+        .group_by("symbol")
+        .agg((pl.col("amount").sum() / 20.0).alias("amt20"))
+    )
+    return {str(r["symbol"]): float(r["amt20"]) for r in frame.iter_rows(named=True)}
+
+
+def _select_theme_liquidity(candidates: list[dict], amounts: dict[str, float]) -> list[dict]:
+    """同主题只留 20 日均额最大的一只；缺失主题时按自身 symbol 分组。"""
+    best: dict[str, tuple[tuple[float, str], dict]] = {}
+    for it in candidates:
+        sym = str(it.get("symbol") or "")
+        if not sym:
+            continue
+        theme = str(it.get("theme") or sym)
+        amt = amounts.get(sym)
+        rank = (amt if amt is not None else -1.0, sym)
+        if theme not in best or rank > best[theme][0]:
+            best[theme] = (rank, it)
+    return [v[1] for v in best.values()]
+
+
 def _load_evidence() -> dict | None:
     try:
         return json.loads(EVIDENCE_PATH.read_text(encoding="utf-8"))
@@ -207,6 +240,7 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
 
     symbols = [str(it.get("symbol")) for it in items if it.get("symbol")]
     features = _features(adj, symbols, as_of)
+    amounts = _amount20(adj, symbols, as_of)
     feature_map = {
         str(r["symbol"]): r
         for r in features.iter_rows(named=True)
@@ -228,9 +262,10 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
         if (ret := feature_map[str(it["symbol"])].get("ret")) is not None
         and DAY_RET_MIN < float(ret) < DAY_RET_MAX
     ]
+    selected_day_drop = _select_theme_liquidity(day_drop, amounts)
     pool: list[dict] = []
     if market["shrink5"]:
-        for it in sorted(day_drop, key=lambda r: str(r.get("symbol"))):
+        for it in sorted(selected_day_drop, key=lambda r: str(r.get("symbol"))):
             f = feature_map[str(it["symbol"])]
             pool.append(
                 {
@@ -249,6 +284,7 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
                     "drawdown": it.get("drawdown"),
                     "ret_60d": it.get("ret_60d"),
                     "amount": it.get("amount"),
+                    "amt20": amounts.get(str(it["symbol"])),
                     "market_a20": market["a20"],
                     "market_a60": market["a60"],
                     "market_ratio": market["ratio"],
@@ -275,14 +311,16 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
             "20 日收益波动在最近 500 个交易日中的分位 >66%",
             "全市场成交额 20 日均额连续 5 个交易日下降",
             "当日涨跌 -2% < 涨跌幅 < -1%",
+            "同一主题只取 20 日均额最大的 ETF",
             "不设回撤过滤",
         ],
         "timing": "T 日盘后计算；T+1 开盘买入。T 日收盘只作信号，不作成交价。",
         "exit": "止盈 +5%、止损 -5%、最多持有 20 个交易日；同日双向按止损侧，跳空按开盘价。",
         "cost_bp": 15,
-        "ranking": "不排序、不评分；满足条件的全部入池，等权，不是买入优先级。",
+        "selection": "同主题只取 20 日均额最大的 ETF；20 日均额=最近 20 个交易日成交额之和/20（缺失日按 0）；未额外设最新日成交额门槛。",
+        "ranking": "不评分、不跨主题排序；每个主题只保留 20 日均额最大的一只，等权，不是买入优先级。",
         "execution": "本页只给信号池和前向账本，不显示仓位、股数、限价、委托或账户结算。",
-        "evidence_scope": "历史证据来自未套用 60 日低波过滤的宽样本；当前池使用 /lifecycle 当前快照。",
+        "evidence_scope": "历史证据按同主题 20 日均额筛选重算（744 笔完成）；退出结构沿用旧 864 组网格、未重新优化；历史样本未套用当前 60 日低波过滤。",
     }
     meta = {
         "built_at": ts.isoformat(timespec="seconds"),
@@ -302,6 +340,7 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
             "state_bottom": len(state_bottom),
             "high_vol": len(high_vol),
             "day_drop": len(day_drop),
+            "after_liquidity": len(selected_day_drop),
             "market_gate": bool(market["shrink5"]),
             "final": len(pool),
         },
@@ -320,6 +359,7 @@ def build_snapshot(data_dir: str | Path, *, now: datetime | None = None) -> dict
             "pool_stale": sum(1 for r in pool if r.get("stale")),
         },
         "meta": meta,
+        "rule_version": fwd.RULE_VERSION,
     }
     return snapshot
 

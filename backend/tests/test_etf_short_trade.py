@@ -144,6 +144,7 @@ def test_build_snapshot_and_funnel(short_data: Path) -> None:
         "state_bottom": 3,
         "high_vol": 2,
         "day_drop": 1,
+        "after_liquidity": 1,
         "market_gate": True,
         "final": 1,
     }
@@ -153,12 +154,25 @@ def test_build_snapshot_and_funnel(short_data: Path) -> None:
     assert pool["volpct"] > 0.66
     assert pool["state"] == "bottom_forming"
     assert pool["market_streak"] >= 5
+    assert pool["amt20"] > 0
     s = snap["forward_ledger"]["summary"]
     assert s["total"] == 1 and s["formal"] == 1 and s["pending"] == 1
     entry = snap["forward_ledger"]["entries"][0]
     assert entry["symbol"] == "510300.SH" and entry["status"] == "pending_entry"
     assert snap["evidence"] is not None
     assert len(snap["pool"]) == 1
+
+
+def test_select_theme_liquidity_prefers_highest_amt20() -> None:
+    selected = es._select_theme_liquidity(
+        [
+            {"symbol": "A", "theme": "软件"},
+            {"symbol": "B", "theme": "软件"},
+            {"symbol": "C", "theme": "汽车"},
+        ],
+        {"A": 10.0, "B": 20.0, "C": 5.0},
+    )
+    assert {r["symbol"] for r in selected} == {"B", "C"}
 
 
 def test_build_snapshot_is_idempotent(short_data: Path) -> None:
@@ -337,3 +351,22 @@ def test_late_signal_not_in_formal_summary(tmp_path: Path) -> None:
     assert view["summary"]["formal"] == 2
     assert view["summary"]["late"] == 1
     assert {e["symbol"] for e in view["entries"] if e["late"]} == {"C"}
+
+
+def test_legacy_ledger_signals_are_not_in_v2_view(tmp_path: Path) -> None:
+    path = fwd.ledger_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"type": "signal", "id": "2026-01-01|A", "as_of": "2026-01-01", "symbol": "A"})
+        + "\n",
+        encoding="utf-8",
+    )
+    assert fwd.build_view(tmp_path, bars={}, all_dates=[])["summary"]["total"] == 0
+    fwd.record_signals(
+        tmp_path,
+        "2026-01-01",
+        [{"symbol": "A", "name": "A"}],
+        now=datetime(2026, 1, 1, 15, 0, tzinfo=BJT),
+    )
+    view = fwd.build_view(tmp_path, bars={}, all_dates=[])
+    assert view["summary"]["total"] == 1
