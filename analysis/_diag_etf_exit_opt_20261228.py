@@ -197,6 +197,29 @@ def _simulate(
     return gross - COST, reason, exit_day
 
 
+def _self_test() -> None:
+    """锁住两个边界：T+1 开盘 + 20 日时间盒必须用到第 21 根路径；跳空止盈。"""
+    days = MAX_DAYS
+    flat = np.full((1, days), 100.0)
+    arrs = {
+        "open": flat.copy(), "high": flat.copy(), "low": flat.copy(), "close": flat.copy(),
+        "ma5": flat.copy(), "ma10": flat.copy(), "ma20": flat.copy(),
+    }
+    events = pd.DataFrame({"entry_close": [100.0]})
+    net, reason, exit_day = _simulate(events, arrs, "next_open", None, None, 20, None)
+    assert np.isfinite(net[0]) and reason[0] == "time" and exit_day[0] == 20, (net, reason, exit_day)
+    net, reason, exit_day = _simulate(events, arrs, "close", 0.02, -0.02, 3, None)
+    assert np.isfinite(net[0]) and reason[0] == "time" and exit_day[0] == 2, (net, reason, exit_day)
+    gap = flat.copy()
+    gap[0, 0] = 103.0
+    arrs_gap = dict(arrs)
+    arrs_gap["open"] = gap
+    arrs_gap["high"] = gap
+    net, reason, exit_day = _simulate(events, arrs_gap, "close", 0.02, -0.02, 3, None)
+    assert reason[0] == "tp_gap" and exit_day[0] == 0, (net, reason, exit_day)
+    print("self-test OK: T+1 time box 20 / T close time box 3 / gap TP")
+
+
 def _month_t(net: np.ndarray, month_idx: np.ndarray, n_months: int) -> tuple[float | None, float | None]:
     ok = np.isfinite(net)
     if not ok.any():
@@ -232,6 +255,8 @@ def _stats(
     tr_mt, tr_t = _month_t(x[tr], month_idx[subset][tr], n_months)
     te_mt, te_t = _month_t(x[te], month_idx[subset][te], n_months)
     v = x[comp]
+    if int((tr & comp).sum()) + int((te & comp).sum()) != int(comp.sum()):
+        raise AssertionError("train/test completed counts do not sum to total")
     return {
         "n": int(comp.sum()),
         "pending": int((~comp).sum()),
@@ -274,6 +299,7 @@ def main() -> None:
     ap.add_argument("--asof", default="2026-12-28")
     args = ap.parse_args()
     asof = args.asof
+    _self_test()
     panel = _load_panel(asof)
     events = _events(panel)
     path, arrs = _paths(events, asof)
