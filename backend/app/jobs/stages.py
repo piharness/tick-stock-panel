@@ -83,6 +83,7 @@ STAGES: dict[str, StageSpec] = {
     "etf_lifecycle_groups": StageSpec("ETF 主题分组"),
     "etf_grid_dip": StageSpec("ETF 日内网格"),
     "etf_signals_forward": StageSpec("ETF 信号前向账本"),
+    "etf_short_trade_forward": StageSpec("ETF 短交易前向账本"),
     # 账户执行（目标 → 差额下单 → paper 账本投影）与前向登记：同属 ETF 账本链，
     # 但都不是「扫描/决策」那一步 —— 阶段名直接说出它在账本的哪一端。
     "etf_portfolio_run": StageSpec("账户执行与投影"),

@@ -61,7 +61,7 @@ _CLOCK_JOB_SOURCE = {"etf_5min_fill": "cron_etf_5min"}
 _CARRYABLE_ITEMS = frozenset({
     "limit_up_pool", "market_data", "daily_slate", "five_min_fill",
     "minute_completeness", "etf_watch", "etf_intraday", "etf_watch_settle",
-    "etf_prereg_forward", "etf_signals_forward", "shortline_audit", "dragon_tiger",
+    "etf_prereg_forward", "etf_signals_forward", "etf_short_trade_forward", "shortline_audit", "dragon_tiger",
 })
 
 #: 任务类别 → 中文名。只服务「手动/其他」这一组；时刻表与判据行的名字来自各自的
@@ -86,6 +86,7 @@ KIND_LABEL = {
     "extend": "历史扩展",
     "etf_watch": "ETF 扫描",
     "etf_intraday": "ETF 策略",
+    "etf_short_trade_forward": "ETF 短交易前向账本",
     "clear": "清库",
 }
 

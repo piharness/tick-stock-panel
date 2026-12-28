@@ -4,12 +4,14 @@ import { act } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { EtfSignalsSnapshot } from '@/lib/api'
+import type { EtfShortTradeSnapshot, EtfSignalsSnapshot } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({
   api: {
     etfSignals: vi.fn(),
     refreshEtfSignals: vi.fn(),
+    etfShortTrade: vi.fn(),
+    refreshEtfShortTrade: vi.fn(),
   },
 }))
 
@@ -129,6 +131,79 @@ function snapshot(): EtfSignalsSnapshot {
   } as EtfSignalsSnapshot
 }
 
+function shortSnapshot(empty = false): EtfShortTradeSnapshot {
+  return {
+    version: 1, as_of: '2026-12-28', next_entry: 'T+1 开盘',
+    market: {
+      as_of: '2026-12-28', total_amount: 1.13e12, a20: 1.49e12, a60: 1.58e12,
+      ratio: 0.947, a20_down_streak: 7, shrink5: !empty,
+    },
+    funnel: {
+      universe: 424, fresh: 423, with_features: 423, state_bottom: 262,
+      high_vol: 49, day_drop: empty ? 0 : 10, market_gate: !empty,
+      final: empty ? 0 : 1,
+    },
+    pool: empty ? [] : [{
+      symbol: '510300.SH', name: '沪深300ETF华泰柏瑞', theme: '沪深300', category: 'broad',
+      state: 'bottom_forming', state_label: '底部形成', stale: false, since: '2026-12-01',
+      age_days: 4, close: 4.07, day_chg: -0.015, volpct: 0.77, drawdown: -0.35,
+      ret_60d: -0.2, amount: 2e8, market_a20: 1.49e12, market_a60: 1.58e12,
+      market_ratio: 0.947, market_streak: 7, signal_date: '2026-12-28',
+      entry_plan: 'next_open', tp_pct: 0.05, sl_pct: -0.05, max_hold_days: 20,
+    }],
+    rules: {
+      universe: '股票型 ETF；池与 /lifecycle 当前快照一致。',
+      entry: ['ETF 自身五态 = 底部形成', '20 日波动 500 日分位 >66%'],
+      timing: 'T 日盘后计算；T+1 开盘买入。',
+      exit: '止盈 +5%、止损 -5%、最多 20 个交易日。',
+      cost_bp: 15, ranking: '不排序、不评分。',
+      execution: '本页只给信号池和前向账本。',
+      evidence_scope: '历史证据来自宽样本。',
+    },
+    evidence: {
+      status: 'research_candidate', label: '5% / -5% / 20 个交易日（T+1 开盘）',
+      research_as_of: '2026-12-28', n: 1237, mean_bp: 98.6, month_mean_bp: 11.1,
+      month_t: 0.23, win_rate_pct: 52, p1_bp: -610.8, worst_bp: -840.5,
+      train_mean_bp: 65.3, test_mean_bp: 109.3, t_close_mean_bp: 103.8,
+      t_close_month_mean_bp: 39.5, grid_structures: 864,
+      grid: '864 退出结构 × 2 入场时点 × 2 信号集', cost_bp: 15,
+      source_report: 'reports/2026-12-28_ETF退出结构优化.md',
+      caveats: ['864 种退出结构 × 两种入场时点，未做 FDR。'],
+    },
+    forward_ledger: {
+      cost_rt: 0.0015,
+      summary: {
+        total: empty ? 0 : 1, formal: empty ? 0 : 1, late: 0, settled: 0,
+        pending: empty ? 0 : 1, unavailable: 0, mean_net_bp: null,
+        win_rate: null, corrupt_lines: 0,
+      },
+      entries: empty ? [] : [{
+        type: 'signal', id: '2026-12-28|510300.SH', as_of: '2026-12-28',
+        signal_date: '2026-12-28', symbol: '510300.SH', name: '沪深300ETF华泰柏瑞',
+        theme: '沪深300', category: 'broad', close: 4.07, day_chg: -0.015,
+        volpct: 0.77, state: 'bottom_forming', market_a20: 1.49e12, market_a60: 1.58e12,
+        market_ratio: 0.947, market_streak: 7, entry_plan: 'next_open',
+        tp_pct: 0.05, sl_pct: -0.05, max_hold_days: 20, cost_rt: 0.0015,
+        recorded_at: '2026-12-28T23:58:24+08:00', late: false, formal: true,
+        status: 'pending_entry', reason: null, entry_date: null, entry_px: null,
+        target_px: null, stop_px: null, exit_date: null, exit_px: null,
+        exit_reason: null, exit_day: null, gross_ret: null, net_ret: null,
+        exit_reason_label: null,
+      }],
+      truncated: false,
+      note: '只统计信号日当天登记的正式记录。',
+    },
+    data_quality: {
+      lifecycle_as_of: '2026-12-28', lifecycle_generated_at: '2026-12-28T16:45:04',
+      daily_adj_as_of: '2026-12-28', regime_as_of: '2026-12-28', lifecycle_items: 424,
+      lifecycle_data_stale: 1, lifecycle_structural_stale: 0, pool_stale: 0,
+    },
+    meta: {
+      built_at: '2026-12-28T23:58:24+08:00', elapsed_s: 1.08, stamp: 's', schema_version: 1,
+    },
+  }
+}
+
 let host: HTMLDivElement
 let root: Root
 let qc: QueryClient
@@ -145,6 +220,8 @@ beforeEach(() => {
     const s = snapshot()
     return s
   })
+  vi.mocked(api.etfShortTrade).mockResolvedValue(shortSnapshot())
+  vi.mocked(api.refreshEtfShortTrade).mockResolvedValue(shortSnapshot())
 })
 
 afterEach(async () => {
@@ -224,6 +301,39 @@ it('切到前向账本：只看按时记录汇总，迟到单列', async () => {
   expect(host.textContent).toContain('迟到')
   expect(host.textContent).toContain('主题超额（毛/净）')
   expect(host.textContent).toContain('+1.05%')
+})
+
+it('切到短交易：T 日盘后池、T+1 开盘与候选警示', async () => {
+  await render()
+  clickText('短交易')
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+  expect(api.etfShortTrade).toHaveBeenCalled()
+  expect(host.textContent).toContain('T 日盘后计算，T+1 开盘买入')
+  expect(host.textContent).toContain('前向候选，不是已验证规则')
+  expect(host.textContent).toContain('下一交易日开盘池')
+  expect(host.textContent).toContain('510300.SH')
+  expect(host.textContent).toContain('T+1 开盘')
+  expect(host.textContent).toContain('历史研究证据')
+  expect(host.textContent).toContain('月簇 t 只有 0.23')
+  expect(host.textContent).not.toContain('可执行信号')
+})
+
+it('短交易空池显示市场门/漏斗原因', async () => {
+  vi.mocked(api.etfShortTrade).mockResolvedValue(shortSnapshot(true))
+  await render()
+  clickText('短交易')
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+  expect(host.textContent).toContain('今日没有满足全部条件的 ETF')
+  expect(host.textContent).toContain('市场门未开')
+})
+
+it('短交易加载失败显示错误并可重建', async () => {
+  vi.mocked(api.etfShortTrade).mockRejectedValue(new Error('数据未到'))
+  await render()
+  clickText('短交易')
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+  expect(host.textContent).toContain('短交易快照不可用')
+  expect(host.textContent).toContain('数据未到')
 })
 
 it('信号行显示 p10/净超额与广度/份额观察，详情解释观察不参与分层', async () => {

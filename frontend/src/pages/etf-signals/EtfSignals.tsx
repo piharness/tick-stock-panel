@@ -11,6 +11,7 @@ import { StatStrip } from '@/components/ui/Stats'
 import { Tabs } from '@/components/ui/Tabs'
 
 import { ForwardLedgerView } from './ForwardLedger'
+import { ShortTradeView } from './ShortTradeView'
 import {
   GATE_LABEL,
   RULE_LABEL,
@@ -307,11 +308,13 @@ function SignalTable({
 }
 
 export function EtfSignals() {
+  const [tab, setTab] = useState<'tiers' | 'universe' | 'rules' | 'forward' | 'short'>('tiers')
+  const shortTab = tab === 'short'
   const q = useQuery({
     queryKey: QK.etfSignals,
     queryFn: () => api.etfSignals(),
+    enabled: !shortTab,
   })
-  const [tab, setTab] = useState<'tiers' | 'universe' | 'rules' | 'forward'>('tiers')
   const [category, setCategory] = useState<'all' | 'broad' | 'sector'>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -368,6 +371,9 @@ export function EtfSignals() {
   const subtitle = snap
     ? `${patternCount} 个 3 根组合 × 近 ${windowDays} 日双门槛 × ${startYear} 年起基线；执行载体：同主题最新日 >${minAmtYi} 亿成员中 ${amt20} 日均额最大者。`
     : '主题合成 K 线 × 小样本超额 × 历史基线'
+  const pageSubtitle = shortTab
+    ? 'T 日盘后计算，T+1 开盘买入；+5% / -5% / 20 个交易日；前向候选，不构成投资建议。'
+    : subtitle
   const smallN = snap ? gateArr(snap, 'small_n', [3, 30]) : [3, 30]
   const minDays = snap ? gateNum(snap, 'min_days', 2) : 2
   const tMin = snap ? gateNum(snap, 'bl_t_min', 2).toFixed(1) : '2.0'
@@ -380,7 +386,11 @@ export function EtfSignals() {
   const histNegT = snap ? gateNum(snap, 'hist_neg_t', -2) : -2
   const testedCells = snap?.baseline.tested_cells ?? 0
 
-  const headerMeta = snap && (
+  const headerMeta = shortTab ? (
+    <div className="flex items-center gap-2 font-mono text-meta tabular-nums text-muted">
+      <span>前向候选 · T 日盘后 → T+1 开盘</span>
+    </div>
+  ) : snap && (
     <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums text-muted">
       <span>数据 {snap.as_of}</span>
       <span aria-hidden className="text-border">·</span>
@@ -395,10 +405,10 @@ export function EtfSignals() {
   return (
     <PageFrame
       title="ETF 信号"
-      eyebrow="ETF 信号 · 主题合成 K 线 × 小样本超额 × 历史基线"
-      subtitle={subtitle}
+      eyebrow={shortTab ? 'ETF 信号 · 短交易 · 前向候选' : 'ETF 信号 · 主题合成 K 线 × 小样本超额 × 历史基线'}
+      subtitle={pageSubtitle}
       meta={headerMeta}
-      actions={snap ? <RefreshButton /> : undefined}
+      actions={!shortTab && snap ? <RefreshButton /> : undefined}
       sticky
       tabs={(
         <Tabs
@@ -410,17 +420,19 @@ export function EtfSignals() {
             { key: 'universe', label: `全名单 ${snap ? snap.universe_count : ''}`.trim() },
             { key: 'rules', label: '口径与门槛' },
             { key: 'forward', label: '前向账本' },
+            { key: 'short', label: '短交易' },
           ]}
         />
       )}
     >
-      {q.isLoading && <div className="px-4 py-10 text-[11px] text-muted">计算快照中…</div>}
-      {q.isError && (
+      {shortTab && <ShortTradeView />}
+      {!shortTab && q.isLoading && <div className="px-4 py-10 text-meta text-muted">计算快照中…</div>}
+      {!shortTab && q.isError && (
         <Callout tone="danger" title="ETF 信号不可用">
           {(q.error as Error)?.message ?? '未知错误'}
         </Callout>
       )}
-      {snap && stats && (
+      {!shortTab && snap && stats && (
         <div className="space-y-4 px-4 py-4">
           <StatStrip
             divider

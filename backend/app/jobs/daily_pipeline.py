@@ -3646,6 +3646,96 @@ def _etf_signals_forward_reconciler_item(repo):
     )
 
 
+def _etf_short_trade_forward_reconciler_item(repo):
+    """ETF 短交易前向账本：等 ETF 五态到当日后再登记。
+
+    与主题信号账本不同，本策略的「底部形成」直接读 /lifecycle 的 latest.json，
+    所以 due 先看行情，再看五态是否到预期交易日；五态未到就不跑，避免把旧状态
+    写进当日账本。产物是 user_data/etf_short_trade_forward_state.json。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import maintenance
+
+    data_dir = repo.store.data_dir
+    base = Path(data_dir)
+    state_path = base / "user_data" / "etf_short_trade_forward_state.json"
+
+    def _state() -> dict | None:
+        try:
+            return json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+
+    def _latest() -> dict | None:
+        try:
+            return json.loads((base / "etf_lifecycle" / "latest.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+
+    def _verify() -> bool:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        if exp is None:
+            return False
+        state = _state()
+        latest = _latest()
+        return bool(
+            state
+            and state.get("as_of") == exp
+            and latest
+            and latest.get("as_of") == exp
+        )
+
+    def _due() -> tuple[bool, str]:
+        ready, reason = _etf_due(data_dir, need_upstream=False)
+        if not ready:
+            return ready, reason
+        exp, _phase = _expected_session_and_phase(data_dir)
+        latest = _latest()
+        if not latest or latest.get("as_of") != exp:
+            return False, f"ETF 五态未到 {exp or '预期交易日'}"
+        return True, ""
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            maintenance.run_analysis_script(
+                Path(__file__).resolve().parents[2] / "analysis" / "etf_short_trade_forward.py",
+                args=["--record", "--data-dir", str(data_dir)],
+                progress=progress,
+                stage="etf_short_trade_forward",
+            )
+            if not _verify():
+                raise RuntimeError("ETF 短交易前向账本未对齐预期交易日")
+            state = _state() or {}
+            return {"as_of": state.get("as_of"), "pool_n": state.get("pool_n"), "summary": state.get("summary")}
+
+        return _run_tracked(
+            _job, "etf_short_trade_forward", kind="etf_short_trade_forward",
+            source="etf_short_trade_forward",
+        )
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(data_dir)
+        return {
+            "etf_part": _stat_stamp(
+                base / "kline_etf_enriched" / f"date={exp}" / "part.parquet"
+            ) if exp else None,
+            "daily_adj": _stat_stamp(base / "etf_lifecycle" / "daily_adj.parquet"),
+            "lifecycle_latest": _stat_stamp(base / "etf_lifecycle" / "latest.json"),
+            "regime": _stat_stamp(base / "regime_history" / "part.parquet"),
+        }
+
+    return Item(
+        id="etf_short_trade_forward",
+        label="ETF 短交易前向账本",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        busy=_etf_produce_busy,
+        inputs=_inputs,
+    )
+
+
 #: 个股五态分布的兜底时刻：官方日K 16:2x-16:5x 才发布，18:30 足够稳。
 _STOCK_STATE_BACKSTOP_HM = (18, 30)
 #: 盘前维表同步的兜底时刻（cron 09:10 主跑之后 30 分钟）。
@@ -4353,6 +4443,7 @@ def _register_reconciler(scheduler, repo, capset=None):
             _etf_5min_fill_reconciler_item(repo),
             _etf_grid_dip_reconciler_item(repo),
             _etf_signals_forward_reconciler_item(repo),
+            _etf_short_trade_forward_reconciler_item(repo),
             _stock_state_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day

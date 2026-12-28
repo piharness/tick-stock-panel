@@ -46,7 +46,7 @@ def test_reconciler_registers_all_items_in_dependency_order():
         "instruments", "limit_up_pool", "depth_finalize", "market_data", "lifecycle_board",
         "daily_slate",
         "five_min_fill", "minute_completeness",
-        "etf_5min", "etf_grid_dip", "etf_signals_forward", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
+        "etf_5min", "etf_grid_dip", "etf_signals_forward", "etf_short_trade_forward", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
         "dragon_tiger_seats",
     ]
@@ -71,6 +71,36 @@ def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
     rec = dp._register_reconciler(_sched(), repo, capset=None)
 
     assert rec.state_path == tmp_path / "user_data" / "reconciler_state.json"
+
+
+def test_etf_short_trade_due_waits_for_lifecycle_and_state(monkeypatch, tmp_path):
+    """五态未到当日不跑；状态文件必须与预期交易日对齐才算成品。"""
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(dp, "_etf_due", lambda data_dir, need_upstream: (True, ""))
+    monkeypatch.setattr(dp, "_expected_session_and_phase", lambda _d: ("2026-12-28", "postclose"))
+    item = dp._etf_short_trade_forward_reconciler_item(repo)
+
+    ok, reason = item.due()
+    assert ok is False and "ETF 五态" in reason
+    assert item.verify() is False
+
+    (tmp_path / "etf_lifecycle").mkdir()
+    (tmp_path / "etf_lifecycle" / "latest.json").write_text(
+        json.dumps({"as_of": "2026-12-28", "items": []}), encoding="utf-8",
+    )
+    assert item.due()[0] is True
+    assert item.verify() is False, "latest 到了但没有当日 state 仍不算成品"
+
+    user = tmp_path / "user_data"
+    user.mkdir()
+    (user / "etf_short_trade_forward_state.json").write_text(
+        json.dumps({"as_of": "2026-12-27"}), encoding="utf-8",
+    )
+    assert item.verify() is False
+    (user / "etf_short_trade_forward_state.json").write_text(
+        json.dumps({"as_of": "2026-12-28"}), encoding="utf-8",
+    )
+    assert item.verify() is True
 
 
 def test_etf_watch_verify_recomputes_expected_session_after_close(monkeypatch, tmp_path):

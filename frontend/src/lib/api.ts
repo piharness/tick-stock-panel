@@ -5366,6 +5366,175 @@ export interface EtfSignalsSnapshot {
   }
 }
 
+export interface EtfShortTradeMarket {
+  as_of: string
+  total_amount: number
+  a20: number
+  a60: number
+  ratio: number
+  a20_down_streak: number
+  shrink5: boolean
+}
+
+export interface EtfShortTradePoolRow {
+  symbol: string
+  name: string | null
+  theme: string | null
+  category: string | null
+  state: string | null
+  state_label: string | null
+  stale: boolean
+  since: string | null
+  age_days: number | null
+  close: number | null
+  day_chg: number | null
+  volpct: number | null
+  drawdown: number | null
+  ret_60d: number | null
+  amount: number | null
+  market_a20: number
+  market_a60: number
+  market_ratio: number
+  market_streak: number
+  signal_date: string
+  entry_plan: string
+  tp_pct: number
+  sl_pct: number
+  max_hold_days: number
+}
+
+export interface EtfShortTradeRules {
+  universe: string
+  entry: string[]
+  timing: string
+  exit: string
+  cost_bp: number
+  ranking: string
+  execution: string
+  evidence_scope: string
+}
+
+export interface EtfShortTradeEvidence {
+  status: string
+  label: string
+  research_as_of: string
+  n: number
+  mean_bp: number
+  month_mean_bp: number
+  month_t: number
+  win_rate_pct: number
+  p1_bp: number
+  worst_bp: number
+  train_mean_bp: number
+  test_mean_bp: number
+  t_close_mean_bp: number
+  t_close_month_mean_bp: number
+  grid_structures: number
+  grid: string
+  cost_bp: number
+  source_report: string
+  caveats: string[]
+}
+
+export interface EtfShortTradeForwardSummary {
+  total: number
+  formal: number
+  late: number
+  settled: number
+  pending: number
+  unavailable: number
+  mean_net_bp: number | null
+  win_rate: number | null
+  corrupt_lines: number
+}
+
+export type EtfShortTradeForwardStatus = 'pending_entry' | 'holding' | 'settled' | 'unavailable'
+
+export interface EtfShortTradeForwardEntry {
+  type: string
+  id: string
+  as_of: string
+  signal_date: string
+  symbol: string
+  name: string | null
+  theme: string | null
+  category: string | null
+  close: number | null
+  day_chg: number | null
+  volpct: number | null
+  state: string | null
+  market_a20: number | null
+  market_a60: number | null
+  market_ratio: number | null
+  market_streak: number | null
+  entry_plan: string
+  tp_pct: number
+  sl_pct: number
+  max_hold_days: number
+  cost_rt: number
+  recorded_at: string
+  late: boolean
+  formal: boolean
+  status: EtfShortTradeForwardStatus
+  reason: string | null
+  entry_date: string | null
+  entry_px: number | null
+  target_px: number | null
+  stop_px: number | null
+  exit_date: string | null
+  exit_px: number | null
+  exit_reason: string | null
+  exit_day: number | null
+  gross_ret: number | null
+  net_ret: number | null
+  exit_reason_label: string | null
+}
+
+export interface EtfShortTradeForwardLedger {
+  cost_rt: number
+  summary: EtfShortTradeForwardSummary
+  entries: EtfShortTradeForwardEntry[]
+  truncated: boolean
+  note: string
+}
+
+export interface EtfShortTradeSnapshot {
+  version: number
+  as_of: string
+  next_entry: string
+  market: EtfShortTradeMarket
+  funnel: {
+    universe: number
+    fresh: number
+    with_features: number
+    state_bottom: number
+    high_vol: number
+    day_drop: number
+    market_gate: boolean
+    final: number
+  }
+  pool: EtfShortTradePoolRow[]
+  rules: EtfShortTradeRules
+  evidence: EtfShortTradeEvidence | null
+  forward_ledger: EtfShortTradeForwardLedger
+  data_quality: {
+    lifecycle_as_of: string
+    lifecycle_generated_at: string | null
+    daily_adj_as_of: string
+    regime_as_of: string
+    lifecycle_items: number
+    lifecycle_data_stale: number
+    lifecycle_structural_stale: number
+    pool_stale: number
+  }
+  meta: {
+    built_at: string
+    elapsed_s: number
+    stamp: string
+    schema_version: number
+  }
+}
+
 // ===== 主线龙头图谱 =====
 // 与后端 app/services/leader_chain.py 的 payload 一一对应。
 // 成分=同花顺概念/行业当前快照；角色=节点内 核心龙头/中军/先锋（互斥）；
@@ -7090,6 +7259,12 @@ export const api = {
   /** 手动重建 ETF 信号快照：唯一强制刷新口子；成功后直接返回新快照。 */
   refreshEtfSignals: () =>
     request<EtfSignalsSnapshot>('/api/etf-signals/refresh', { method: 'POST', timeoutMs: 120_000 }),
+  /** ETF 短交易：T 日盘后信号池 + 前向账本；只读快照，页面不重算。 */
+  etfShortTrade: (opts?: { quiet?: boolean }) =>
+    request<EtfShortTradeSnapshot>('/api/etf-short-trade', { quiet: opts?.quiet ?? false }),
+  /** 手动重建短交易快照（同时幂等登记当前池并结算到期记录）。 */
+  refreshEtfShortTrade: () =>
+    request<EtfShortTradeSnapshot>('/api/etf-short-trade/refresh', { method: 'POST', timeoutMs: 120_000 }),
   lifecycle: (opts?: { symbol?: string; peer?: string; threshold?: number; quiet?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.symbol) p.set('symbol', opts.symbol)

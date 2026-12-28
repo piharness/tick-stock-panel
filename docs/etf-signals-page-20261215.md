@@ -1,6 +1,7 @@
 # ETF 信号页（/etf-signals）与按需快照
 
 > 2026-12-15 接入 TSP；2026-12-16 补 p10/净超额、主题广度/份额观察与前向账本。研究口径与分层门槛见 [`etf-small-sample-watch-20261216.md`](etf-small-sample-watch-20261216.md)。
+> 2026-12-29 新增「短交易（前向候选）」tab；见 [`etf-short-trade-20261229.md`](etf-short-trade-20261229.md)。
 > 页面：`frontend/src/pages/etf-signals/`（`EtfSignals.tsx` + `model.ts` + `ForwardLedger.tsx`）；后端：`app/services/etf_theme_core.py`、`app/services/etf_signal_snapshot.py`、`app/services/etf_signal_forward.py`、`app/api/etf_signals.py`。
 
 ## 1 架构：按需快照 + 一个前向登记 reconciler

@@ -1,0 +1,27 @@
+{
+  "status": "research_candidate",
+  "label": "5% / -5% / 20 个交易日（T+1 开盘）",
+  "research_as_of": "2026-12-28",
+  "n": 1237,
+  "mean_bp": 98.6,
+  "month_mean_bp": 11.1,
+  "month_t": 0.23,
+  "win_rate_pct": 52.0,
+  "p1_bp": -610.8,
+  "worst_bp": -840.5,
+  "train_mean_bp": 65.3,
+  "test_mean_bp": 109.3,
+  "t_close_mean_bp": 103.8,
+  "t_close_month_mean_bp": 39.5,
+  "grid_structures": 864,
+  "grid": "864 退出结构 × 2 入场时点 × 2 信号集",
+  "cost_bp": 15,
+  "source_report": "reports/2026-12-28_ETF退出结构优化.md",
+  "caveats": [
+    "864 种退出结构 × 两种入场时点，未做 FDR；5/5/20 是样本内风险调整候选，不是已验证规则。",
+    "20 日为本次扫描上限，30/60 日未测；趋势只测了 ETF 自身 MA；不设止损版本均值更高但尾部更大。",
+    "逐笔均值 +98.6bp，但自然月簇均值 +11.1bp、月簇 t=0.23；T 日收盘 +103.8bp 含收盘后才定稿的数据，不可作为成交价。",
+    "历史研究样本未套用 /lifecycle 当前 60 日低波过滤；ETF 日K为份额拆分前复权、不含分红。",
+    "本页为前向观察，不构成投资建议。"
+  ]
+}

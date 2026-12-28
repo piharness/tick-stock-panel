@@ -24,11 +24,12 @@ from app.api import (
     data,
     decision,
     definitions,
+    etf_grid_dip,
     etf_intraday,
+    etf_lifecycle,
+    etf_short_trade,
     etf_signals,
     etf_watch,
-    etf_grid_dip,
-    etf_lifecycle,
     events,
     ext_data,
     ext_pages,
@@ -935,6 +936,7 @@ app.include_router(auth_api.router)
 app.include_router(kline.router)
 app.include_router(kline_patterns.router)
 app.include_router(etf_signals.router)
+app.include_router(etf_short_trade.router)
 app.include_router(watchlist.router)
 app.include_router(screener.router)
 app.include_router(backtest.router)
