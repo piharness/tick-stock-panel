@@ -163,10 +163,10 @@ function shortSnapshot(empty = false): EtfShortTradeSnapshot {
     },
     evidence: {
       status: 'research_candidate', label: '5% / -5% / 20 个交易日（T+1 开盘）· 同主题 20 日均额最大',
-      research_as_of: '2026-12-28', selected_signals: 762, n: 744, pending: 18,
-      mean_bp: 48.2, month_mean_bp: 3.7, month_t: 0.08, win_rate_pct: 54.7,
-      p1_bp: -622.1, worst_bp: -840.5, train_mean_bp: 58.1, test_mean_bp: 42.9,
-      t_close_mean_bp: 25, t_close_month_mean_bp: 27.5, grid_structures: 864,
+      research_as_of: '2026-12-28', selected_signals: 759, n: 741, pending: 18,
+      mean_bp: 47.8, month_mean_bp: 3.8, month_t: 0.08, win_rate_pct: 54.7,
+      p1_bp: -622.1, worst_bp: -840.5, train_mean_bp: 58.1, test_mean_bp: 42.3,
+      t_close_mean_bp: 25.8, t_close_month_mean_bp: 28, grid_structures: 864,
       grid: '864 退出结构 × 2 入场时点 × 2 信号集（原始信号集）', cost_bp: 15,
       source_report: 'reports/2026-12-29_ETF短交易_同主题最活跃.md',
       caveats: ['历史证据已按同主题 20 日均额最大重算。'],
@@ -318,7 +318,7 @@ it('切到短交易：T 日盘后池、T+1 开盘与候选警示', async () => {
   expect(host.textContent).toContain('510300.SH')
   expect(host.textContent).toContain('T+1 开盘')
   expect(host.textContent).toContain('历史研究证据')
-  expect(host.textContent).toContain('762 条信号 / 744 笔完成 / 18 笔待成熟')
+  expect(host.textContent).toContain('759 条信号 / 741 笔完成 / 18 笔待成熟')
   expect(host.textContent).toContain('20 日均额')
   expect(host.textContent).toContain('864 组网格')
   expect(host.textContent).not.toContain('可执行信号')

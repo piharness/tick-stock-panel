@@ -23,8 +23,8 @@ def _frame(closes: list[float], opens: list[float] | None = None,
         "symbol": [symbol] * n,
         "date": [f"2026-03-{i + 1:02d}" for i in range(n)],
         "open": opens or closes,
-        "high": [max(c, o) for c, o in zip(closes, opens or closes)],
-        "low": [min(c, o) for c, o in zip(closes, opens or closes)],
+        "high": [max(c, o) for c, o in zip(closes, opens or closes, strict=False)],
+        "low": [min(c, o) for c, o in zip(closes, opens or closes, strict=False)],
         "close": closes,
         "volume": [volume] * n,
     })
@@ -47,6 +47,35 @@ def test_detects_one_to_three_split():
     assert row["ex_date"] == "2026-03-03"
     assert row["ratio"] == 3
     assert row["gap"] < SPLIT_GAP
+
+
+def test_detects_half_step_ratios():
+    for ratio in (1.5, 2.5, 3.5, 5.5, 6.0):
+        fr = _frame([ratio, ratio, 1.0, 1.0], opens=[ratio, ratio, 1.0, 1.0])
+        hits = detect_splits(fr)
+        assert hits.height == 1
+        assert hits["ratio"][0] == ratio
+
+
+def test_apply_adjust_fractional_split():
+    fr = _frame([2.5, 2.5, 1.0, 1.0], opens=[2.5, 2.5, 1.0, 1.0], volume=900)
+    splits = detect_splits(fr)
+    assert splits["ratio"][0] == 2.5
+    adj = apply_adjust(fr, splits)
+    assert detect_splits(adj).height == 0
+    assert abs(adj["close"][0] - 1.0) < 1e-9
+    assert adj["volume"][0] == 2250
+    assert abs(adj["adj_factor"][0] - 0.4) < 1e-9
+    assert adj["close"][2] == 1.0
+
+
+def test_half_step_share_confirmation():
+    fr = _frame([2.5, 2.5, 1.0, 1.0], opens=[2.5, 2.5, 1.0, 1.0])
+    table = build_splits_table(fr, _shares([100.0, 100.0, 250.0, 250.0]))
+    assert table.height == 1
+    assert table["ratio"][0] == 2.5
+    assert table["confirmed"][0] is True
+    assert abs(table["share_jump"][0] - 2.5) < 1e-6
 
 
 def test_real_drop_is_not_a_split():

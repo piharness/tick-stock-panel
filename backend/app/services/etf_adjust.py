@@ -6,15 +6,20 @@
 为什么要这一层
 --------------
 `daily.parquet` 是新浪/管道的**不复权**收盘。2026 年 5–8 月有一轮「净值归一分拆」
-（1:2 / 1:3 / 1:4 / 1:5，实测 121 只、126 次），而 `data/adj_factor_etf/all.parquet` 为空，
-没有现成复权因子。五态机、250 日极值、日收益、跟踪偏差都直接读 close，于是把除权裂口
-读成暴跌：不复权下 159527 的回撤是 −77.1%，复权后是 −31.2%；512760 的 pivot 数 15→13。
+（实测 129 次，除整数 1:2/1:3/1:4/1:5 外，还包含 1:1.5/1:2.5/1:3.5/1:5.5/1:6 等半档比率），
+而 `data/adj_factor_etf/all.parquet` 为空，没有现成复权因子。五态机、250 日极值、
+日收益、跟踪偏差都直接读 close，于是把除权裂口读成暴跌：不复权下 159527 的回撤是
+−77.1%，复权后是 −31.2%；512760 的 pivot 数 15→13。
 
 识别口径
 --------
 1. **跳空**：`open / prev_close - 1 < -30%`。ETF 单日跌幅上限是 −20%（跟踪 20% 涨跌幅
    品种），−30% 以下不可能是真实下跌 ⇒ 硬裂口。
-2. **比率**：`round(prev_close / open)`，限 2..5（1:2..1:5）。除权后价格 = 除权前 / 比率。
+2. **比率**：默认按整数 `round(prev_close/open)`；若价格比落在半档（0.5 步长）的
+   5% 以内，则取该半档（1.5..6.0）。除权后价格 = 除权前 / 比率。1:2.5 若按整数
+   会误取为 2 或 3，复权后仍留下 -20%~+26% 的假涨跌；129 次拆分按此口径识别后，
+   复权后的除权日涨跌幅全部落在 ±20% 内。5% 容差避免把“整数拆分 + 除权日正常
+   波动”误判成半档；真实半档若遇到大幅除权日波动仍需公告/份额确认。
 3. **份额佐证**：除权日前后 5 个自然日内，份额是否出现 ≥1.3 倍的台阶（登记日 T、除权日
    T+1，份额在 T 日盘后变更）。份额**只做确认，不参与比率计算**——份额日变化含申赎，
    不是纯除权，用它算比率会偏。
@@ -36,8 +41,11 @@ import polars as pl
 
 #: ETF 单日跌幅上限 20%，−30% 以下只能是除权裂口
 SPLIT_GAP = -0.30
-#: 认得的除权比率（1:2 .. 1:5）
-RATIO_RANGE = (2, 5)
+#: 认得的除权比率（1:1.5 .. 1:6，半档步长）
+RATIO_RANGE = (1.5, 6.0)
+RATIO_STEP = 0.5
+#: 价格比离半档不超过 5% 才采用半档；否则保留整数比率
+HALF_TOLERANCE = 0.05
 #: 份额台阶的最低倍数（低于此只算「弱佐证」，不影响识别）
 SHARE_CONFIRM = 1.30
 #: 份额台阶的搜索窗口（除权日前后，天）
@@ -60,14 +68,21 @@ def detect_splits(daily: pl.DataFrame) -> pl.DataFrame:
     """全表扫一遍硬裂口。返回 `symbol/ex_date/ratio/gap/prev_close`，按 symbol+日期排序。"""
     if daily.height == 0 or "close" not in daily.columns:
         return pl.DataFrame(schema={"symbol": pl.String, "ex_date": pl.String,
-                                    "ratio": pl.Int32, "gap": pl.Float64,
+                                    "ratio": pl.Float64, "gap": pl.Float64,
                                     "prev_close": pl.Float64})
     d = daily.sort(["symbol", "date"])
     w = d.with_columns(pl.col("close").shift(1).over("symbol").alias("prev_close"))
     w = w.filter(pl.col("prev_close").is_not_null() & (pl.col("prev_close") > 0))
+    price_ratio = pl.col("prev_close") / pl.col("open")
+    ratio_int = price_ratio.round(0)
+    ratio_half = (price_ratio / RATIO_STEP).round(0) * RATIO_STEP
     w = w.with_columns(
         (pl.col("open") / pl.col("prev_close") - 1).alias("gap"),
-        (pl.col("prev_close") / pl.col("open")).round(0).cast(pl.Int32).alias("ratio"),
+        pl.when(
+            (ratio_half != ratio_int)
+            & ratio_half.is_between(*RATIO_RANGE)
+            & ((price_ratio - ratio_half).abs() / price_ratio <= HALF_TOLERANCE)
+        ).then(ratio_half).otherwise(ratio_int).alias("ratio"),
     )
     hits = w.filter(
         (pl.col("gap") < SPLIT_GAP)
@@ -157,15 +172,14 @@ def apply_adjust(daily: pl.DataFrame, splits: pl.DataFrame) -> pl.DataFrame:
         sub = sub.with_columns(pl.lit(1.0).alias("adj_factor"))
         for row in splits.filter(pl.col("symbol") == sym).sort("ex_date").iter_rows(named=True):
             ratio = float(row["ratio"])
-            ratio_i = int(row["ratio"])
             ex = row["ex_date"]
             mask = pl.col("date").cast(pl.String).str.slice(0, 10) < ex
             exprs = [pl.when(mask).then(pl.col(c) / ratio).otherwise(pl.col(c)).alias(c)
                      for c in PRICE_COLS if c in sub.columns]
             if "volume" in sub.columns:
-                # 成交量保持 Int64：ratio 是整数，乘除精确
-                exprs.append(pl.when(mask).then(pl.col("volume") * ratio_i)
-                             .otherwise(pl.col("volume")).cast(pl.Int64).alias("volume"))
+                # 半档拆分后成交量可能带 .5 股；四舍五入到整数股，误差 <1 股。
+                exprs.append(pl.when(mask).then((pl.col("volume") * ratio).round(0))
+                             .otherwise(pl.col("volume").cast(pl.Float64)).cast(pl.Int64).alias("volume"))
             exprs.append(pl.when(mask).then(pl.col("adj_factor") / ratio)
                          .otherwise(pl.col("adj_factor")).alias("adj_factor"))
             sub = sub.with_columns(exprs)
