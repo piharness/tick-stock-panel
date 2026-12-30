@@ -3640,11 +3640,13 @@ def _industry_core_reconciler_item(repo):
                     f"五态 {_page_as_of() or '缺失'}）"
                 )
             summary = payload.get("summary") or {}
+            forward = (payload.get("forward") or {}).get("summary") or {}
             return {
                 "as_of": payload.get("as_of"),
                 "cores": summary.get("cores"),
                 "anchorable": summary.get("anchorable"),
                 "conditions_met": summary.get("conditions_met"),
+                "forward_signals": forward.get("signals", 0),
             }
 
         return _run_tracked(

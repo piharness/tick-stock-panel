@@ -33,6 +33,7 @@ import {
   api,
   type IndustryCoreCheck,
   type IndustryCoreData,
+  type IndustryCoreForward,
   type IndustryCorePriceBands,
   type IndustryCoreRow,
   type IndustryCoreZone,
@@ -348,6 +349,114 @@ function marketStateText(state: string | null): string {
   return '环境未知'
 }
 
+function forwardStatusText(status: string): string {
+  if (status === 'pending_entry') return '待入场'
+  if (status === 'tracking') return '跟踪中'
+  if (status === 'matured') return '已到期'
+  return status
+}
+
+function forwardStatusTone(status: string): 'neutral' | 'accent' | 'warn' {
+  if (status === 'matured') return 'accent'
+  if (status === 'tracking') return 'warn'
+  return 'neutral'
+}
+
+function ForwardLedger({ forward }: { forward: IndustryCoreForward }) {
+  const summary = forward.summary
+  const entries = [...forward.entries].sort((a, b) => b.signal_as_of.localeCompare(a.signal_as_of))
+  if (!entries.length) {
+    return (
+      <Callout tone="neutral" title="尚未出现 7/7 信号">
+        账本从 {summary.started_as_of ?? '—'} 开始，每日盘后跟随快照更新；截至
+        {' '}{summary.last_evaluated_as_of ?? '—'} 仍为 0 条信号。
+        「条件满足（研究口径）」才入账，接近或价格带内不入账。
+      </Callout>
+    )
+  }
+  const h20 = summary.horizons['20']
+  const h60 = summary.horizons['60']
+  return (
+    <>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-label text-muted">
+        <span>信号 <span className="font-mono text-foreground">{summary.signals}</span></span>
+        <span>待入场 <span className="font-mono text-foreground">{summary.pending_entry}</span></span>
+        <span>跟踪中 <span className="font-mono text-foreground">{summary.tracking}</span></span>
+        <span>已到期 <span className="font-mono text-foreground">{summary.matured}</span></span>
+        <span>
+          20 日 n=<span className="font-mono text-foreground">{h20.n_done}</span>，净超额中位
+          {' '}<span className="font-mono text-foreground">{fmtPct(h20.net_excess_median, 2)}</span>
+        </span>
+        <span>
+          60 日 n=<span className="font-mono text-foreground">{h60.n_done}</span>，净超额中位
+          {' '}<span className="font-mono text-foreground">{fmtPct(h60.net_excess_median, 2)}</span>
+        </span>
+      </div>
+      <Table>
+        <thead>
+          <tr>
+            <TableHeaderCell>信号</TableHeaderCell>
+            <TableHeaderCell>核心</TableHeaderCell>
+            <TableHeaderCell>入场</TableHeaderCell>
+            <TableHeaderCell align="right">20 日净超额</TableHeaderCell>
+            <TableHeaderCell align="right">60 日净超额</TableHeaderCell>
+            <TableHeaderCell>状态</TableHeaderCell>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map(e => {
+            const h20e = e.horizons['20']
+            const h60e = e.horizons['60']
+            return (
+              <TableRow key={e.id}>
+                <TableCell numeric>
+                  <div>{e.signal_as_of}</div>
+                  <div className="text-label text-muted">收 {fmtPrice(e.signal_price)}</div>
+                </TableCell>
+                <TableCell>
+                  <div className="text-body text-foreground">{e.name ?? e.symbol}</div>
+                  <div className="font-mono text-label text-muted">{e.industry} · {e.symbol}</div>
+                </TableCell>
+                <TableCell numeric>
+                  {e.entry.date ? (
+                    <>
+                      <div>{e.entry.date}</div>
+                      <div className="text-label text-muted">开 {fmtPrice(e.entry.open)}</div>
+                    </>
+                  ) : '待入场'}
+                </TableCell>
+                <TableCell numeric>
+                  {h20e.status === 'done' ? (
+                    <>
+                      <div>{fmtPct(h20e.net_excess_base, 2)}</div>
+                      <div className="text-label text-muted">
+                        {h20e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
+                      </div>
+                    </>
+                  ) : '—'}
+                </TableCell>
+                <TableCell numeric>
+                  {h60e.status === 'done' ? (
+                    <>
+                      <div>{fmtPct(h60e.net_excess_base, 2)}</div>
+                      <div className="text-label text-muted">
+                        {h60e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
+                      </div>
+                    </>
+                  ) : '—'}
+                </TableCell>
+                <TableCell>
+                  <Badge tone={forwardStatusTone(e.status)}>{forwardStatusText(e.status)}</Badge>
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </tbody>
+      </Table>
+    </>
+  )
+}
+
 export function IndustryCore() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<CoreFilter>('all')
@@ -509,6 +618,15 @@ export function IndustryCore() {
             </Callout>
           )}
 
+          {data.forward && (
+            <Footnote>
+              前向纸面账本自 {data.forward.summary.started_as_of ?? '—'} 起记录，当前
+              {' '}<span className="font-mono text-foreground">{data.forward.summary.signals}</span> 条 7/7 信号
+              （待入场 {data.forward.summary.pending_entry} · 跟踪中 {data.forward.summary.tracking}
+              {' '}· 已到期 {data.forward.summary.matured}）；样本远未到判据前只记录事实。
+            </Footnote>
+          )}
+
           <SectionHeading
             title="优先看"
             hint={priority.some(isNear) ? '条件最接近 / 已满足' : '通过项最多（当前没有接近条件的核心）'}
@@ -648,6 +766,21 @@ export function IndustryCore() {
             主锚优先：金融业用正常化 PB；当前盈利高于 10 年均值且长周期营收 CAGR ≥10% 时用 TTM PE，
             其余用正常化 PE。完整口径与阈值见 {data.prereg_doc}。
           </Footnote>
+
+          <SectionHeading
+            title="前向纸面账本"
+            hint={data.forward
+              ? `${data.forward.summary.signals} 条信号`
+              : '尚未生成'}
+            lead="只在 7 项条件全过时登记；t+1 开盘进入、20/60 交易日开盘评估。样本未到判据前只记录事实。"
+          />
+          {data.forward ? (
+            <ForwardLedger forward={data.forward} />
+          ) : (
+            <Callout tone="neutral" title="前向账本尚未生成">
+              盘后行业核心任务下次更新时会写入 `data/industry_core/forward.json`。
+            </Callout>
+          )}
 
           {detail && (
             <div id="core-detail" className="scroll-mt-24">

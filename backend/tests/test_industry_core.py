@@ -146,3 +146,23 @@ def test_api_gzip_etag_and_stale(tmp_path):
     )
     res3 = client.get("/api/industry-core")
     assert res3.status_code == 200 and res3.json()["stale"] is True
+
+
+def test_refresh_snapshot_attaches_forward_ledger(tmp_path, monkeypatch):
+    from app.services import industry_core_forward as forward
+
+    payload = {
+        "version": ic.VERSION, "config_hash": ic.config_hash(), "as_of": "2026-12-30",
+        "summary": {"cores": 1}, "cores": [], "caveat": "x",
+    }
+    forward_block = {
+        "summary": {"signals": 0}, "entries": [], "started_as_of": "2026-12-30",
+        "last_evaluated_as_of": "2026-12-30", "config_hash": ic.config_hash(),
+        "prereg_doc": forward.PREREG_DOC,
+    }
+    monkeypatch.setattr(ic, "build_snapshot", lambda _d: payload)
+    monkeypatch.setattr(forward, "update_ledger", lambda _d, _s: forward_block)
+    out = ic.refresh_snapshot(tmp_path)
+    assert out["forward"] == forward_block
+    written = json.loads((tmp_path / "industry_core" / "latest.json").read_text(encoding="utf-8"))
+    assert written["forward"] == forward_block

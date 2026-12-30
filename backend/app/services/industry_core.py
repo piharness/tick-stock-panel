@@ -866,7 +866,10 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
 
 def refresh_snapshot(data_dir: Path) -> dict[str, Any]:
     """日更：重算行业核心快照并原子落盘（研究产物，不接策略）。"""
+    from app.services import industry_core_forward as forward
+
     payload = build_snapshot(data_dir)
+    payload["forward"] = forward.update_ledger(data_dir, payload)
     folder = data_dir / "industry_core"
     folder.mkdir(parents=True, exist_ok=True)
     atomic_write_text(

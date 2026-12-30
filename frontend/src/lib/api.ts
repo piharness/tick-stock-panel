@@ -6403,6 +6403,67 @@ export interface IndustryCoreRow {
   evidence: { level: string; verified: boolean; prereg_doc: string; note: string }
 }
 
+export interface IndustryCoreForwardHorizon {
+  status: string
+  date: string | null
+  open: number | null
+  gross: number | null
+  net_base: number | null
+  net_stress: number | null
+  benchmark: {
+    market_eq: number | null
+    industry_size: number | null
+    n_market?: number
+    n_industry_size?: number
+  } | null
+  benchmark_used: string | null
+  net_excess_base: number | null
+  net_excess_base_market: number | null
+  net_excess_stress: number | null
+  net_excess_stress_market: number | null
+}
+
+export interface IndustryCoreForwardEntry {
+  id: string
+  signal_as_of: string
+  symbol: string
+  name: string | null
+  industry: string | null
+  signal_price: number | null
+  config_hash: string
+  entry: { date: string | null; open: number | null }
+  horizons: Record<'20' | '60', IndustryCoreForwardHorizon>
+  status: string
+}
+
+export interface IndustryCoreForwardHorizonSummary {
+  n_done: number
+  n_pending: number
+  gross_mean: number | null
+  gross_median: number | null
+  net_excess_mean: number | null
+  net_excess_median: number | null
+  net_excess_win: number | null
+  net_excess_stress_mean: number | null
+}
+
+export interface IndustryCoreForward {
+  summary: {
+    signals: number
+    pending_entry: number
+    tracking: number
+    matured: number
+    horizons: Record<'20' | '60', IndustryCoreForwardHorizonSummary>
+    started_as_of: string | null
+    last_evaluated_as_of: string | null
+  }
+  entries: IndustryCoreForwardEntry[]
+  started_as_of: string | null
+  last_evaluated_as_of: string | null
+  config_hash: string
+  prereg_doc: string
+}
+
 export interface IndustryCoreData {
   available: boolean
   reason: string | null
@@ -6433,6 +6494,8 @@ export interface IndustryCoreData {
     } | null
   } | null
   cores: IndustryCoreRow[]
+  /** 前向纸面账本（7/7 信号、t+1 开盘、20/60 交易日）；旧快照可能没有 */
+  forward?: IndustryCoreForward | null
   caveat: string
   evidence: { level: string; verified: boolean; prereg_doc: string } | null
 }

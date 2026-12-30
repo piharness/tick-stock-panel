@@ -92,6 +92,22 @@ const fixture: IndustryCoreData = {
       verdict: { status: '无法锚定', passed: 1, total: 7, failed: ['价格带可锚定'], condition_met: false },
     }),
   ],
+  forward: {
+    summary: {
+      signals: 0, pending_entry: 0, tracking: 0, matured: 0,
+      horizons: {
+        '20': { n_done: 0, n_pending: 0, gross_mean: null, gross_median: null,
+          net_excess_mean: null, net_excess_median: null, net_excess_win: null,
+          net_excess_stress_mean: null },
+        '60': { n_done: 0, n_pending: 0, gross_mean: null, gross_median: null,
+          net_excess_mean: null, net_excess_median: null, net_excess_win: null,
+          net_excess_stress_mean: null },
+      },
+      started_as_of: '2026-12-30', last_evaluated_as_of: '2026-12-30',
+    },
+    entries: [], started_as_of: '2026-12-30', last_evaluated_as_of: '2026-12-30',
+    config_hash: 'abc123', prereg_doc: 'docs/industry-core-prereg-20261230.md',
+  },
   caveat: '价格带是研究口径，不是目标价。',
   evidence: { level: 'research', verified: false, prereg_doc: 'docs/industry-core-prereg-20261230.md' },
 }
@@ -157,6 +173,8 @@ it('首屏写明研究口径、价格尺、7 项条件与缺口', async () => {
   expect(text).toContain('便宜带')
   expect(text).toContain('核心稳固')
   expect(text).toContain('条件 6/7')
+  expect(text).toContain('前向纸面账本')
+  expect(text).toContain('尚未出现 7/7 信号')
 })
 
 it('接近/满足筛选与明细展开可用', async () => {
