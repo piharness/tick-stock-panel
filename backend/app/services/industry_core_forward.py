@@ -90,6 +90,18 @@ def _archive_old(data_dir: Path, old: dict[str, Any]) -> None:
         raise RuntimeError("旧口径行业核心前向账本无法归档，拒绝覆盖") from exc
 
 
+def _archive_unreadable(data_dir: Path) -> None:
+    src = _ledger_path(data_dir)
+    if not src.exists():
+        return
+    dst = src.parent / f"forward.invalid.{time.time_ns()}.json"
+    try:
+        src.replace(dst)
+        logger.warning("industry_core: 无法识别的前向账本已归档 %s", dst.name)
+    except OSError as exc:
+        raise RuntimeError("前向账本不可读且无法归档，拒绝覆盖") from exc
+
+
 def _market_dates(data_dir: Path) -> list[date]:
     p = data_dir / "stock_state_history.parquet"
     try:
@@ -184,9 +196,9 @@ def _benchmark_context(
     shares = _shares_asof(data_dir, entry_day, cache)
     ind = _industry_map(data_dir, cache)
     mcaps: dict[str, float] = {}
-    for sym in rets:
+    for sym, bar in eb.items():
         sh = shares.get(sym)
-        close = eb[sym]["raw_close"]
+        close = bar["raw_close"]
         if sh and sh > 0 and close > 0:
             mcaps[sym] = close * sh
     vals = sorted(mcaps.values())
@@ -378,6 +390,8 @@ def update_ledger(data_dir: Path, snapshot: dict[str, Any]) -> dict[str, Any]:
     if ledger is not None and ledger.get("config_hash") != config_hash:
         _archive_old(data_dir, ledger)
         ledger = None
+    if ledger is None:
+        _archive_unreadable(data_dir)
     if ledger is None:
         ledger = _empty_ledger(config_hash)
     ledger["prereg_doc"] = PREREG_DOC

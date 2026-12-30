@@ -14,7 +14,7 @@
   `data/industry_core/latest.json`。不依赖 `backend/scripts`，容器内可直接运行。
 - `verify`：产物 `version/config_hash` 与当前代码一致、`as_of` 等于页面五态日。
   页面还带 stale 保护；没有固定 18:30 时刻门限，错过当晚会在下一轮巡检补上。
-- 口径/预注册：`docs/industry-core-prereg-20261230.md`。页面每张卡固定
+- 口径/预注册：`docs/industry-core-prereg-20261230.md`。页面与明细固定
   `evidence.level = research / verified = false`。
 - 前向纸面账本：`backend/app/services/industry_core_forward.py` →
   `data/industry_core/forward.json`；7/7 首次出现登记信号，t+1 开盘进入按 20/60

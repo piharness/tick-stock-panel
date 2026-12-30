@@ -27,7 +27,7 @@ from app.services import low_position_value as lpv
 from app.services import market_context
 from app.services.fs_utils import atomic_write_text
 
-VERSION = "industry-core-v1-20261230"
+VERSION = "industry-core-v1.1-20261230"
 PREREG_DOC = "docs/industry-core-prereg-20261230.md"
 
 #: 核心资格：至少 5 个年报、行业市值前 3、行业营收前 5、10 年均值为正。
@@ -666,6 +666,11 @@ def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[
     norm_roe, ocf_ni, debt = row.get("norm_roe"), row.get("ocf_ni"), row.get("debt")
     cycle_pos = row.get("cycle_pos")
     pos_years = row.get("pos_year_ratio")
+    ttm_growth = (
+        bands is not None and bands.get("primary") == "ttm_pe"
+        and _finite(row.get("norm_rev_cagr")) and float(row["norm_rev_cagr"]) >= 0.10
+    )
+    cycle_ok = ttm_growth or (_finite(cycle_pos) and float(cycle_pos) <= MAX_CYCLE_POS)
     quality_ok = (
         _finite(row.get("ttm_ni")) and float(row["ttm_ni"]) > 0
         and _finite(norm_roe) and float(norm_roe) >= MIN_NORM_ROE
@@ -684,8 +689,9 @@ def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[
         + ("（金融业不套用 OCF/负债阈值）" if is_fin else ""),
     )
     add(
-        "cycle", "周期位置不高", _finite(cycle_pos) and float(cycle_pos) <= MAX_CYCLE_POS,
-        f"TTM 净利 / 10 年均值 = {_num_text(cycle_pos)}×（上限 {MAX_CYCLE_POS}×）",
+        "cycle", "周期位置不高", cycle_ok,
+        ("TTM PE 主锚（长周期成长），不套用周期位置阈值" if ttm_growth
+         else f"TTM 净利 / 10 年均值 = {_num_text(cycle_pos)}×（上限 {MAX_CYCLE_POS}×）"),
     )
     ret20_pct = stress.get("ret20_pct")
     add(
@@ -833,7 +839,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
             "verdict": verdict,
             "evidence": {
                 "level": "research", "verified": False, "prereg_doc": PREREG_DOC,
-                "note": "研究口径；尚未通过预注册与前向验证，不构成买入判定",
+                "note": "研究口径；规则已预注册，尚未完成前向验证，不构成买入判定",
             },
         })
     summary = {

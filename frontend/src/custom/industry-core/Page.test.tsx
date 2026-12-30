@@ -67,7 +67,7 @@ function row(over: Partial<IndustryCoreRow> = {}): IndustryCoreRow {
     },
     evidence: {
       level: 'research', verified: false, prereg_doc: 'docs/industry-core-prereg-20261230.md',
-      note: '研究口径；未通过预注册与前向验证，不构成买入判定',
+      note: '研究口径；规则已预注册，尚未完成前向验证，不构成买入判定',
     },
     ...over,
   }

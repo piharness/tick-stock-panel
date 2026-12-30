@@ -67,6 +67,7 @@ def _row(**over: object) -> dict:
         "q_rev_yoy": 0.05, "q_ni_yoy": 0.08, "gm_delta": 0.01,
         "ttm_ni": 2.0e8, "norm_roe": 0.15, "ocf_ni": 1.1, "debt": 0.40,
         "norm_mean_ni": 1.5e8, "cycle_pos": 1.1, "pos_year_ratio": 0.9,
+        "norm_rev_cagr": 0.12,
     }
     row.update(over)
     return row
@@ -110,6 +111,19 @@ def test_config_hash_stable_and_threshold_sensitive(monkeypatch):
     assert h == ic.config_hash() and len(h) == 12
     monkeypatch.setattr(ic, "MIN_NORM_ROE", 0.12)
     assert ic.config_hash() != h
+
+
+def test_growth_ttm_anchor_exempts_cycle_gate():
+    stress = {"ret20": -0.20, "ret20_pct": 0.10, "dd250": -0.30}
+    growth = _row(cycle_pos=2.0, norm_rev_cagr=0.15)
+    _checks, verdict = ic._conditions(
+        growth, {**_bands(), "primary": "ttm_pe"}, stress, is_fin=False,
+    )
+    assert verdict["condition_met"] is True
+    _checks, verdict = ic._conditions(
+        growth, {**_bands(), "primary": "norm_pe"}, stress, is_fin=False,
+    )
+    assert "周期位置不高" in verdict["failed"]
 
 
 def test_api_gzip_etag_and_stale(tmp_path):

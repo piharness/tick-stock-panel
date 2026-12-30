@@ -344,7 +344,7 @@ function DetailCard({ row }: { row: IndustryCoreRow }) {
 }
 
 function marketStateText(state: string | null): string {
-  if (state === 'risk_off') return '风险释放（20 日广度 < 50%）'
+  if (state === 'risk_off') return '风险规避（20 日广度 < 50%）'
   if (state === 'risk_on') return '风险偏好正常（20 日广度 ≥ 50%）'
   return '环境未知'
 }
@@ -430,7 +430,8 @@ function ForwardLedger({ forward }: { forward: IndustryCoreForward }) {
                     <>
                       <div>{fmtPct(h20e.net_excess_base, 2)}</div>
                       <div className="text-label text-muted">
-                        {h20e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
+                        {h20e.net_excess_base == null ? '无基准'
+                          : h20e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
                       </div>
                     </>
                   ) : '—'}
@@ -440,7 +441,8 @@ function ForwardLedger({ forward }: { forward: IndustryCoreForward }) {
                     <>
                       <div>{fmtPct(h60e.net_excess_base, 2)}</div>
                       <div className="text-label text-muted">
-                        {h60e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
+                        {h60e.net_excess_base == null ? '无基准'
+                          : h60e.benchmark_used === 'industry_size' ? '行业×市值' : '全市场'}
                       </div>
                     </>
                   ) : '—'}
@@ -570,8 +572,7 @@ export function IndustryCore() {
       ) : (
         <div className="space-y-6">
           <Callout tone="warn" title="研究口径 · 不是买入建议">
-            {data.caveat} 价格带是历史估值分布，不是目标价或收益预测；
-            条件满足不等于建议买入。预注册口径见 <span className="font-mono">{data.prereg_doc}</span>。
+            {data.caveat} 预注册口径见 <span className="font-mono">{data.prereg_doc}</span>。
           </Callout>
 
           {data.stale && (
@@ -763,8 +764,9 @@ export function IndustryCore() {
           <Footnote>
             价格尺：深色段 = 极端带，浅色段 = 便宜带，灰段 = 合理带，黑色竖线 = 现价；
             颜色与长度只表达价格相对自身历史估值的位置，不表达涨跌，也不是买卖信号。
-            主锚优先：金融业用正常化 PB；当前盈利高于 10 年均值且长周期营收 CAGR ≥10% 时用 TTM PE，
-            其余用正常化 PE。完整口径与阈值见 {data.prereg_doc}。
+            主锚优先：金融业用正常化 PB；当前盈利高于 10 年均值 1.5 倍且长周期营收 CAGR ≥10%
+            时用 TTM PE，其余用正常化 PE；PB/FCF 按可用性回退。完整口径与阈值见 {data.prereg_doc}。
+            TTM PE 主锚的长周期成长核心不套用「周期位置 ≤1.5」条件。
           </Footnote>
 
           <SectionHeading
