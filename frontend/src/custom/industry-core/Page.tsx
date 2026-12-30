@@ -55,12 +55,12 @@ const ZONE_RANK: Record<IndustryCoreZone, number> = {
   extreme: 0, cheap: 1, fair: 2, expensive: 3, unavailable: 4,
 }
 const METHOD_LABEL: Record<string, string> = {
-  norm_pe: '正常化 PE', norm_pb: '正常化 PB', ttm_pe: 'TTM PE',
-  norm_fcf_yield: 'FCF 收益率',
+  norm_pe: '正常化 PE', ttm_pe: 'TTM PE', norm_fcf_yield: 'FCF 收益率',
 }
 const STATUS_RANK: Record<string, number> = {
   '条件满足（研究口径）': 0, '接近（研究口径）': 1, '观察': 2, '无法锚定': 3,
 }
+const FIN_INDUSTRIES = new Set(['银行', '保险', '证券', '多元金融'])
 
 type CoreFilter = 'all' | 'cheap' | 'near' | 'unavailable'
 type CoreSort = 'chance' | 'industry'
@@ -202,6 +202,9 @@ function PriorityCard({ row }: { row: IndustryCoreRow }) {
             {row.state && (
               <Badge tone="neutral" variant="dot">{STATE_CN[row.state] ?? row.state}</Badge>
             )}
+            {row.trap_flags.length > 0 && (
+              <Badge tone="warn" variant="dot">陷阱提示 {row.trap_flags.length}</Badge>
+            )}
           </div>
           <div className="mt-1 truncate text-title font-medium text-foreground">
             {row.name ?? row.symbol}
@@ -243,10 +246,13 @@ function PriorityCard({ row }: { row: IndustryCoreRow }) {
   )
 }
 
-function DetailCard({ row }: { row: IndustryCoreRow }) {
+function DetailCard({
+  row, trapGaps, trapNote,
+}: { row: IndustryCoreRow; trapGaps: string[]; trapNote: string }) {
   const bands = row.price_bands
   const f = row.fundamentals
   const stress = row.stress
+  const isFin = FIN_INDUSTRIES.has(row.industry)
   return (
     <Card tone={row.verdict.condition_met ? 'accent' : undefined} className="p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -257,6 +263,9 @@ function DetailCard({ row }: { row: IndustryCoreRow }) {
               {row.core.stable ? '核心稳固' : '核心待确认'}
             </Badge>
             <Badge tone="warn" variant="dot">研究口径 · 未验证</Badge>
+            {row.trap_flags.length > 0 && (
+              <Badge tone="warn" variant="dot">陷阱提示 {row.trap_flags.length}</Badge>
+            )}
           </div>
           <div className="mt-1 text-heading font-medium text-foreground">
             {row.name ?? row.symbol}
@@ -283,7 +292,7 @@ function DetailCard({ row }: { row: IndustryCoreRow }) {
       ) : (
         <div className="mt-4">
           <Callout tone="warn" title="价格带无法锚定">
-            盈利/净资产/FCF 历史样本不足，或者现价/股本缺失。页面不补零、不给假价格。
+            {row.anchor_reason ?? '盈利/FCF 历史样本不足，或者现价/股本缺失。页面不补零、不给假价格。'}
           </Callout>
         </div>
       )}
@@ -296,8 +305,10 @@ function DetailCard({ row }: { row: IndustryCoreRow }) {
         <Metric label="正常化 ROE"
           value={f.norm_roe == null ? '—' : fmtPctPoint(f.norm_roe * 100, 1)}
           tone={f.norm_roe != null && f.norm_roe >= 0.10 ? 'accent' : 'warn'} />
-        <Metric label="OCF / NI" value={f.ocf_ni == null ? '—' : f.ocf_ni.toFixed(2)} />
-        <Metric label="负债率" value={f.debt == null ? '—' : fmtPctPoint(f.debt * 100, 1)} />
+        <Metric label="OCF / NI" value={isFin || f.ocf_ni == null ? '—' : f.ocf_ni.toFixed(2)}
+          title={isFin ? '金融业不套用 OCF/NI 阈值' : undefined} />
+        <Metric label="负债率" value={isFin || f.debt == null ? '—' : fmtPctPoint(f.debt * 100, 1)}
+          title={isFin ? '金融业负债率与其他行业不可比，本页不用于判定' : undefined} />
         <Metric label="周期位置" value={f.cycle_pos == null ? '—' : `${fmtPrice(f.cycle_pos)}×`}
           tone={f.cycle_pos != null && f.cycle_pos <= 1.5 ? 'accent' : 'warn'} />
         <Metric label="TTM 营收同比" value={fmtPct(f.rev_yoy)} />
@@ -330,6 +341,26 @@ function DetailCard({ row }: { row: IndustryCoreRow }) {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="mt-3 border-t border-border/60 pt-2">
+        <SubHeading right={`${row.trap_flags.length} 项`}>陷阱雷达（数据可用项）</SubHeading>
+        {row.trap_flags.length > 0 ? (
+          <ul className="mt-1.5 space-y-1">
+            {row.trap_flags.map(f => (
+              <li key={f.key} className="text-label leading-[1.6] text-warning">
+                · {f.label}
+                <span className="block font-mono text-label text-muted">{f.detail}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Footnote>本地可用数据没有触发陷阱提示。</Footnote>
+        )}
+        <Footnote className="mt-1.5">
+          {trapNote}
+          {trapGaps.length > 0 && ` 尚未接入：${trapGaps.join('、')}。`}
+        </Footnote>
       </div>
 
       <div className="mt-3 border-t border-border/60 pt-2">
@@ -528,7 +559,7 @@ export function IndustryCore() {
       wrapSubtitle
       title="行业核心"
       eyebrow="行业核心 · 价格纪律 · 研究口径"
-      subtitle="每个同花顺行业（分类首段）一个绝对核心：用自身 10 年正常化估值给出合理/便宜/极端三档价格带，再用 7 项条件检查「为什么是它、为什么现在、还缺什么」。这是研究口径，不是买入判定。"
+      subtitle="每个同花顺行业（分类首段）一个绝对核心：用自身 10 年 PE/FCF 估值给出合理/便宜/极端三档价格带（PB 不作价格参考），再用 7 项条件检查「为什么是它、为什么现在、还缺什么」，并单列陷阱雷达。这是研究口径，不是买入判定。"
       meta={(
         <>
           <span className="font-mono tabular-nums">数据日 {data?.as_of ?? '—'}</span>
@@ -603,6 +634,11 @@ export function IndustryCore() {
               },
             ]}
           />
+
+          <Footnote>
+            陷阱雷达：{data.summary.trap_flagged} 个核心有本地可复核提示；
+            {data.trap_gaps.join('、')}尚未接入，不能据此判定「不是陷阱」。
+          </Footnote>
 
           {data.market && (
             <Callout tone="neutral" title="市场环境（只作背景，不参与条件判定）">
@@ -748,6 +784,11 @@ export function IndustryCore() {
                       </TableCell>
                       <TableCell>
                         <Badge tone={verdictTone(row)}>{row.verdict.status}</Badge>
+                        {row.trap_flags.length > 0 && (
+                          <div className="mt-1">
+                            <Badge tone="warn" variant="dot">陷阱提示 {row.trap_flags.length}</Badge>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Button size="sm" onClick={() => setSelected(row.symbol)}>
@@ -764,8 +805,9 @@ export function IndustryCore() {
           <Footnote>
             价格尺：深色段 = 极端带，浅色段 = 便宜带，灰段 = 合理带，黑色竖线 = 现价；
             颜色与长度只表达价格相对自身历史估值的位置，不表达涨跌，也不是买卖信号。
-            主锚优先：金融业用正常化 PB；当前盈利高于 10 年均值 1.5 倍且长周期营收 CAGR ≥10%
-            时用 TTM PE，其余用正常化 PE；PB/FCF 按可用性回退。完整口径与阈值见 {data.prereg_doc}。
+            主锚优先：非金融盈利公司中，当前盈利高于 10 年均值 1.5 倍且长周期营收 CAGR ≥10%
+            时用 TTM PE，其余用正常化 PE；再以 FCF 收益率回退。本版不使用 PB；
+            金融业缺少行业专用模型时不提供价格带。完整口径与阈值见 {data.prereg_doc}。
             TTM PE 主锚的长周期成长核心不套用「周期位置 ≤1.5」条件。
           </Footnote>
 
@@ -791,7 +833,7 @@ export function IndustryCore() {
                 hint="7 项条件 / 估值锚交叉 / 口径"
                 lead="这只是同一份研究口径的展开，不是买入判定。"
               />
-              <DetailCard row={detail} />
+              <DetailCard row={detail} trapGaps={data.trap_gaps} trapNote={data.trap_note} />
             </div>
           )}
         </div>

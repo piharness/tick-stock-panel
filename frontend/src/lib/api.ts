@@ -6346,6 +6346,13 @@ export interface IndustryCoreCheck {
   detail: string
 }
 
+export interface IndustryCoreTrapFlag {
+  key: string
+  label: string
+  severity: string
+  detail: string
+}
+
 export interface IndustryCoreRow {
   industry: string
   symbol: string
@@ -6369,6 +6376,10 @@ export interface IndustryCoreRow {
     components: Record<string, number | null>
   }
   price_bands: IndustryCorePriceBands | null
+  /** 无法锚定的原因（金融业无通用模型 / 没有可用 PE/FCF 样本等） */
+  anchor_reason: string | null
+  /** 陷阱雷达：本地可复核的辅助警告，不参与 7 项条件 */
+  trap_flags: IndustryCoreTrapFlag[]
   fundamentals: {
     ttm_rev: number | null
     ttm_ni: number | null
@@ -6483,6 +6494,7 @@ export interface IndustryCoreData {
     near: number
     missing_industries: string[]
     zones: Record<string, number>
+    trap_flagged: number
   }
   market: {
     state: string | null
@@ -6496,6 +6508,8 @@ export interface IndustryCoreData {
   cores: IndustryCoreRow[]
   /** 前向纸面账本（7/7 信号、t+1 开盘、20/60 交易日）；旧快照可能没有 */
   forward?: IndustryCoreForward | null
+  trap_gaps: string[]
+  trap_note: string
   caveat: string
   evidence: { level: string; verified: boolean; prereg_doc: string } | null
 }

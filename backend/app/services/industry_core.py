@@ -1,13 +1,14 @@
-"""行业核心 · 价格纪律（`/industry-core` 研究口径，v1）。
+"""行业核心 · 价格纪律（`/industry-core` 研究口径，v1.2）。
 
 回答三件事：
 1. 每个同花顺行业（分类首段）里，按可复核口径谁是「绝对核心」；
-2. 这只核心现在的价格，落在自身历史估值带的哪一档（合理 / 便宜 / 极端）；
+2. 这只核心现在的价格，落在自身历史 PE/FCF 估值带的哪一档（合理 / 便宜 / 极端）；
 3. 若要在恐慌下跌里买，缺哪几个条件；哪些条件已经满足。
 
 这不是买入判定，也没有通过预注册或前向验证。页面只把它当作观察与执行纪律的
 研究工具：一个单一「建议买入价」会隐藏估值锚与前提，这里改用三档价格带 +
-条件清单 + 失效语义。口径见 `docs/industry-core-prereg-20261230.md`。
+条件清单 + 陷阱雷达。v1.2 起 PB 不再作为价格参考；金融业缺少行业专用模型时
+不提供价格带。口径见 `docs/industry-core-prereg-20261230.md`。
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import hashlib
 import json
 import math
 import os
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from app.services import low_position_value as lpv
 from app.services import market_context
 from app.services.fs_utils import atomic_write_text
 
-VERSION = "industry-core-v1.1-20261230"
+VERSION = "industry-core-v1.2-20261230"
 PREREG_DOC = "docs/industry-core-prereg-20261230.md"
 
 #: 核心资格：至少 5 个年报、行业市值前 3、行业营收前 5、10 年均值为正。
@@ -60,10 +61,25 @@ MIN_OCF_NI = 0.70
 MAX_DEBT = 0.65
 MAX_CYCLE_POS = 1.5
 MIN_POS_YEAR_RATIO = 0.70
+#: 陷阱雷达（研究提示，阈值未经过前向验证；不改变 7 项条件）。
+TRAP_HOLDER_YOY_WARN = 0.30
+TRAP_UNLOCK_180D_WARN = 0.05
+TRAP_DILUTION_YOY_WARN = 0.05
+TRAP_CAPEX_OCF_WARN = 1.0
+TRAP_ACCRUAL_ASSETS_WARN = 0.08
+TRAP_GAPS = [
+    "审计意见", "监管问询/处罚", "股权质押", "大股东增减持", "分析师预期修正",
+]
+TRAP_NOTE = (
+    "陷阱雷达只使用本地可复核数据，阈值是研究提示而非已证实的否决规则；"
+    "审计意见、监管问询/处罚、股权质押、大股东增减持、分析师预期修正尚未接入，"
+    "因此「没有提示」不能推断为不是陷阱。"
+)
 
 _CAVEAT = (
-    "价格带来自自身历史估值分布，是研究口径而不是目标价或收益预测；"
-    "「条件满足」也不等于建议买入。尚未完成预注册的样本外检验，"
+    "价格带来自自身历史 PE/FCF 估值分布，是研究口径而不是目标价或收益预测；"
+    "本版不使用市净率作为价格参考，金融业缺少行业专用模型时不提供价格带。"
+    "「条件满足」也不等于建议买入；尚未完成预注册的样本外检验，"
     "规则与阈值会先进入前向验证，未经确认不接入任何策略/监控。"
 )
 
@@ -90,11 +106,20 @@ def config_hash() -> str:
                 "min_samples": HISTORY_MIN_SAMPLES, "percentiles": BAND_PERCENTILES,
                 "yield_percentiles": YIELD_PERCENTILES,
                 "financial": sorted(FINANCIAL_INDUSTRIES),
+                "methods": ["norm_pe", "ttm_pe", "norm_fcf_yield"],
+                "financial_anchor": "unavailable",
             },
             "conditions": {
                 "stress_ret20_pct": STRESS_RET20_PCT, "min_norm_roe": MIN_NORM_ROE,
                 "min_ocf_ni": MIN_OCF_NI, "max_debt": MAX_DEBT,
                 "max_cycle_pos": MAX_CYCLE_POS, "min_pos_year_ratio": MIN_POS_YEAR_RATIO,
+            },
+            "traps": {
+                "holder_yoy_warn": TRAP_HOLDER_YOY_WARN,
+                "unlock_180d_warn": TRAP_UNLOCK_180D_WARN,
+                "dilution_yoy_warn": TRAP_DILUTION_YOY_WARN,
+                "capex_ocf_warn": TRAP_CAPEX_OCF_WARN,
+                "accrual_assets_warn": TRAP_ACCRUAL_ASSETS_WARN,
             },
         },
         sort_keys=True, ensure_ascii=False,
@@ -414,8 +439,6 @@ def _valuation_samples(
     ).with_columns([
         pl.when(pl.col("norm_mean_ni") > 0)
         .then(pl.col("mcap") / pl.col("norm_mean_ni")).otherwise(None).alias("norm_pe"),
-        pl.when(pl.col("norm_mean_eq") > 0)
-        .then(pl.col("mcap") / pl.col("norm_mean_eq")).otherwise(None).alias("norm_pb"),
         pl.when(pl.col("norm_mean_ocf").is_not_null())
         .then(
             (pl.col("norm_mean_ocf") - pl.coalesce([pl.col("norm_mean_capex"), pl.lit(0.0)]))
@@ -509,17 +532,23 @@ def _bands(
     price = row.get("raw_close")
     shares = row.get("total_shares")
     if not _finite(price) or not _finite(shares) or shares <= 0:
-        return None, {"methods": {}, "warnings": ["缺少现价或股本"]}, ["缺少现价或股本"]
+        reason = "缺少现价或股本"
+        return None, {"methods": {}, "warnings": [reason], "reason": reason}, [reason]
+    is_fin = str(row.get("industry") or "") in FINANCIAL_INDUSTRIES
+    if is_fin:
+        reason = (
+            "金融业缺少行业专用模型（资产质量/PPOP/EV 等）；"
+            "本版不提供 PB 或通用 PE/FCF 价格带"
+        )
+        return None, {"methods": {}, "warnings": [reason], "reason": reason}, [reason]
     price = float(price)
     shares = float(shares)
-    ni, eq = row.get("norm_mean_ni"), row.get("norm_mean_eq")
+    ni = row.get("norm_mean_ni")
     ocf, capex = row.get("norm_mean_ocf"), row.get("norm_mean_capex")
     mcap = row.get("mcap")
     cur = {}
     if _finite(ni) and ni > 0 and _finite(mcap):
         cur["norm_pe"] = float(mcap) / float(ni)
-    if _finite(eq) and eq > 0 and _finite(mcap):
-        cur["norm_pb"] = float(mcap) / float(eq)
     if _finite(ocf) and _finite(mcap) and mcap > 0:
         cur["norm_fcf_yield"] = (float(ocf) - (float(capex) if _finite(capex) else 0.0)) / float(mcap)
     ttm_ni = row.get("ttm_ni")
@@ -527,26 +556,22 @@ def _bands(
         cur["ttm_pe"] = float(mcap) / float(ttm_ni)
     per_share = {
         "norm_pe": (float(ni) / shares) if _finite(ni) and ni > 0 else None,
-        "norm_pb": (float(eq) / shares) if _finite(eq) and eq > 0 else None,
         "norm_fcf_yield": (
             (float(ocf) - (float(capex) if _finite(capex) else 0.0)) / shares
             if _finite(ocf) else None
         ),
         "ttm_pe": (float(ttm_ni) / shares) if _finite(ttm_ni) and ttm_ni > 0 else None,
     }
-    is_fin = str(row.get("industry") or "") in FINANCIAL_INDUSTRIES
     cycle_pos = row.get("cycle_pos")
     rev_cagr = row.get("norm_rev_cagr")
     growth = (
         _finite(cycle_pos) and float(cycle_pos) > MAX_CYCLE_POS
         and _finite(rev_cagr) and float(rev_cagr) >= 0.10
     )
-    if is_fin:
-        order = ["norm_pb", "norm_pe", "ttm_pe"]
-    elif growth:
-        order = ["ttm_pe", "norm_pe", "norm_pb", "norm_fcf_yield"]
+    if growth:
+        order = ["ttm_pe", "norm_pe", "norm_fcf_yield"]
     else:
-        order = ["norm_pe", "ttm_pe", "norm_pb", "norm_fcf_yield"]
+        order = ["norm_pe", "ttm_pe", "norm_fcf_yield"]
     methods: dict[str, Any] = {}
     for key in order:
         m = _method_bands(key, hist, price, per_share.get(key), cur.get(key))
@@ -555,9 +580,8 @@ def _bands(
     primary = next((methods[k] for k in order if k in methods), None)
     warnings: list[str] = []
     if primary is None:
-        return None, {"methods": {}, "warnings": ["历史估值样本不足，无法锚定"]}, [
-            "历史估值样本不足，无法锚定"
-        ]
+        reason = "无可用 PE/FCF 估值锚（历史样本不足、持续亏损或缺少现价/股本）"
+        return None, {"methods": {}, "warnings": [reason], "reason": reason}, [reason]
     for k, m in methods.items():
         if k != primary["key"] and m["zone"] not in ("unavailable", primary["zone"]):
             warnings.append(f"估值口径分歧：{k} 落在 {m['zone']}，主锚在 {primary['zone']}")
@@ -581,7 +605,7 @@ def _bands(
             if primary["bands"]["cheap"][1] > 0 else None
         ),
         "method": (
-            "主锚 = 自身近 10 年正常化估值分位（月度采样）；"
+            "主锚 = 自身近 10 年 PE/FCF 估值分位（月度采样）；"
             "合理带 40–60 / 便宜带 10–30 / 极端带 ≤5。"
             + ("FCF 收益率反向：越高越便宜。" if primary["key"] == "norm_fcf_yield" else "")
         ),
@@ -619,7 +643,11 @@ def _merge_current_fields(
         gi["fund"].filter(pl.col("known_date") <= as_of)
         .sort(["symbol", "known_date"]).group_by("symbol").last()
         .select(["symbol", pl.col("ni_yoy").alias("ni_yoy"), pl.col("gm_delta").alias("gm_delta"),
-                 pl.col("rev_yoy").alias("rev_yoy_fund")])
+                 pl.col("rev_yoy").alias("rev_yoy_fund"),
+                 pl.col("ttm_ni").alias("_fund_ni"),
+                 pl.col("ttm_ocf").alias("_fund_ocf"),
+                 pl.col("ttm_capex").alias("_fund_capex"),
+                 pl.col("total_assets").alias("_fund_assets")])
     )
     q = (
         gi["quarterly"].filter(pl.col("known_date") <= as_of)
@@ -630,6 +658,102 @@ def _merge_current_fields(
         ])
     )
     return cores.join(fund, on="symbol", how="left").join(q, on="symbol", how="left")
+
+
+def _holder_yoy_map(data_dir: Path, as_of: date) -> dict[str, float]:
+    try:
+        holder = gn.holder_table(data_dir)
+    except (OSError, KeyError, pl.exceptions.PolarsError):
+        return {}
+    if holder.is_empty():
+        return {}
+    latest = (
+        holder.filter(pl.col("known_date") <= as_of)
+        .sort(["symbol", "known_date"]).group_by("symbol").last()
+    )
+    return {
+        str(r["symbol"]): float(r["holder_yoy"])
+        for r in latest.iter_rows(named=True)
+        if _finite(r.get("holder_yoy"))
+    }
+
+
+def _upcoming_unlock_map(data_dir: Path, as_of: date) -> dict[str, float]:
+    try:
+        lift = pl.read_parquet(
+            data_dir / "shareholder" / "lift" / "part.parquet",
+            columns=["code", "free_date", "free_ratio"],
+        )
+        lift = lift.with_columns([
+            pl.col("code").cast(pl.Utf8).str.to_uppercase(),
+            pl.col("free_date").cast(pl.Utf8).str.to_date(strict=False),
+        ]).filter(
+            pl.col("free_date").is_not_null()
+            & (pl.col("free_date") > as_of)
+            & (pl.col("free_date") <= as_of + timedelta(days=180))
+            & (pl.col("free_ratio") > 0)
+        )
+    except (OSError, KeyError, pl.exceptions.PolarsError):
+        return {}
+    grouped = lift.group_by("code").agg(pl.col("free_ratio").sum().alias("ratio"))
+    return {str(r["code"]): float(r["ratio"]) for r in grouped.iter_rows(named=True)}
+
+
+def _share_dilution_map(shares: pl.DataFrame, as_of: date) -> dict[str, float]:
+    if shares.is_empty():
+        return {}
+    latest = (
+        shares.filter(pl.col("known_date") <= as_of)
+        .sort(["symbol", "known_date"]).group_by("symbol").last()
+        .select(["symbol", pl.col("total_shares").alias("now")])
+    )
+    old = (
+        shares.filter(pl.col("known_date") <= as_of - timedelta(days=365))
+        .sort(["symbol", "known_date"]).group_by("symbol").last()
+        .select(["symbol", pl.col("total_shares").alias("old")])
+    )
+    out: dict[str, float] = {}
+    for r in latest.join(old, on="symbol", how="inner").iter_rows(named=True):
+        if _finite(r.get("now")) and _finite(r.get("old")) and r["old"] > 0:
+            out[str(r["symbol"])] = float(r["now"]) / float(r["old"]) - 1.0
+    return out
+
+
+def _trap_flags(
+    row: dict[str, Any], is_fin: bool, holder_yoy: float | None,
+    unlock_ratio: float | None, dilution: float | None,
+) -> list[dict[str, Any]]:
+    """陷阱雷达：只报告本地可复核的辅助警告，不参与 7 项条件。"""
+    flags: list[dict[str, Any]] = []
+
+    def add(key: str, label: str, detail: str) -> None:
+        flags.append({"key": key, "label": label, "severity": "warn", "detail": detail})
+
+    if _finite(holder_yoy) and float(holder_yoy) > TRAP_HOLDER_YOY_WARN:
+        add("holder_yoy", f"股东户数同比 {_pct_text(holder_yoy)}",
+            "户数上升，筹码可能更分散；这是辅助警告，不是卖出信号。")
+    if _finite(unlock_ratio) and float(unlock_ratio) > TRAP_UNLOCK_180D_WARN:
+        add("unlock", f"未来 180 天解禁占流通股 {_pct_text(unlock_ratio, signed=False)}",
+            "限售股解禁可能形成供给压力；需要结合股东减持公告人工核验。")
+    if _finite(dilution) and float(dilution) > TRAP_DILUTION_YOY_WARN:
+        add("dilution", f"总股本同比 {_pct_text(dilution)}",
+            "股本扩张可能摊薄每股收益；需核验是并购、股权激励还是融资。")
+    if not is_fin:
+        ocf = row.get("_fund_ocf")
+        capex = row.get("_fund_capex")
+        ni = row.get("_fund_ni")
+        assets = row.get("_fund_assets")
+        if _finite(ocf) and float(ocf) > 0 and _finite(capex) \
+                and float(capex) / float(ocf) > TRAP_CAPEX_OCF_WARN:
+            add("capex", "资本开支高于经营现金流",
+                f"TTM 资本开支 {_money_text(capex)} / 经营现金流 {_money_text(ocf)}。")
+        if _finite(ni) and float(ni) > 0 and _finite(ocf) and _finite(assets) \
+                and float(assets) > 0:
+            accrual = (float(ni) - float(ocf)) / float(assets)
+            if accrual > TRAP_ACCRUAL_ASSETS_WARN:
+                add("accrual", f"应计利润占资产 {_pct_text(accrual, signed=False)}",
+                    "净利高于经营现金流且差额相对资产偏高；需检查应收、存货与收入确认。")
+    return flags
 
 
 def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[str, Any],
@@ -681,12 +805,19 @@ def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[
             quality_ok and _finite(ocf_ni) and float(ocf_ni) >= MIN_OCF_NI
             and _finite(debt) and float(debt) <= MAX_DEBT
         )
+    quality_detail = (
+        f"TTM 净利 {_money_text(row.get('ttm_ni'))}；正常化 ROE "
+        f"{_pct_text(norm_roe, signed=False)}；盈利年占比 "
+        f"{_pct_text(pos_years, signed=False, digits=0)}"
+        if is_fin else
+        f"TTM 净利 {_money_text(row.get('ttm_ni'))}；正常化 ROE "
+        f"{_pct_text(norm_roe, signed=False)}；OCF/NI {_num_text(ocf_ni)}；"
+        f"负债 {_pct_text(debt, signed=False)}；盈利年占比 "
+        f"{_pct_text(pos_years, signed=False, digits=0)}"
+    )
     add(
         "quality", "质量与现金流未坏", quality_ok,
-        f"TTM 净利 {_money_text(row.get('ttm_ni'))}；正常化 ROE {_pct_text(norm_roe, signed=False)}；"
-        f"OCF/NI {_num_text(ocf_ni)}；负债 {_pct_text(debt, signed=False)}；"
-        f"盈利年占比 {_pct_text(pos_years, signed=False, digits=0)}"
-        + ("（金融业不套用 OCF/负债阈值）" if is_fin else ""),
+        quality_detail + ("（金融业不套用 OCF/负债阈值）" if is_fin else ""),
     )
     add(
         "cycle", "周期位置不高", cycle_ok,
@@ -701,7 +832,11 @@ def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[
     )
     add(
         "data", "价格带可锚定", bands is not None,
-        (bands or {}).get("method", "历史估值样本不足"),
+        (bands or {}).get(
+            "method",
+            "金融业缺少行业专用模型；本版不提供 PB/通用 PE/FCF 价格带"
+            if is_fin else "无可用 PE/FCF 估值锚（历史样本不足、持续亏损或缺少现价/股本）",
+        ),
     )
     passed = sum(1 for c in checks if c["ok"])
     total = len(checks)
@@ -732,11 +867,13 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
         return {
             "version": VERSION, "config_hash": config_hash(), "prereg_doc": PREREG_DOC,
             "as_of": progress_as_of, "generated_at": date.today().isoformat(),
-            "summary": {"industries": len(meta.get("industries") or []), "cores": 0,
-                        "anchorable": 0, "cheap_or_extreme": 0, "conditions_met": 0,
-                        "near": 0, "missing_industries": meta.get("missing") or [],
-                        "zones": {}},
+                "summary": {"industries": len(meta.get("industries") or []), "cores": 0,
+                            "anchorable": 0, "cheap_or_extreme": 0, "conditions_met": 0,
+                            "near": 0, "trap_flagged": 0,
+                            "missing_industries": meta.get("missing") or [],
+                            "zones": {}},
             "market": _market(data_dir, as_of), "cores": [], "caveat": _CAVEAT,
+            "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
             "evidence": {"level": "research", "verified": False, "prereg_doc": PREREG_DOC},
         }
     gi = g.load_growth_inputs(data_dir)
@@ -745,6 +882,9 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
     prices = _price_history(data_dir, symbols, as_of)
     metrics = _price_metrics(prices)
     shares = _shares_history(data_dir, symbols)
+    holder_yoy = _holder_yoy_map(data_dir, as_of)
+    unlocks = _upcoming_unlock_map(data_dir, as_of)
+    dilution = _share_dilution_map(shares, as_of)
     rs = gn.rolling_stats(gn.load_annuals(data_dir))
     samples = _valuation_samples(prices, shares, rs, gi["fund"])
     hist_by_symbol: dict[str, pl.DataFrame] = {}
@@ -781,12 +921,19 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
         else:
             hist = samples.head(0).with_columns(pl.col("date").dt.year().alias("_year"))
         bands, _meta, _warnings = _bands(r, hist)
+        anchor_reason = None if bands is not None else (_meta.get("reason") or (
+            _meta.get("warnings") or [None]
+        )[0])
         stress = {
             "ret5": r.get("price_ret5"), "ret20": r.get("price_ret20"),
             "ret20_pct": r.get("price_ret20_pct"), "dd250": r.get("price_dd250"),
             "price_date": r.get("price_date"),
         }
         is_fin = str(r.get("industry") or "") in FINANCIAL_INDUSTRIES
+        trap_flags = _trap_flags(
+            r, is_fin, holder_yoy.get(sym), unlocks.get(sym.split(".")[0]),
+            dilution.get(sym),
+        )
         checks, verdict = _conditions(r, bands, stress, is_fin)
         core_stable = _bool(r.get("core_stable"))
         rows.append({
@@ -814,6 +961,8 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
                 },
             },
             "price_bands": bands,
+            "anchor_reason": anchor_reason,
+            "trap_flags": trap_flags,
             "fundamentals": {
                 "ttm_rev": _round(r.get("ttm_rev"), 0),
                 "ttm_ni": _round(r.get("ttm_ni"), 0),
@@ -855,6 +1004,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
             1 for x in rows
             if x["verdict"]["status"] == "接近（研究口径）"
         ),
+        "trap_flagged": sum(1 for x in rows if x["trap_flags"]),
         "missing_industries": meta.get("missing") or [],
         "zones": {
             z: sum(1 for x in rows if (x["price_bands"] or {}).get("zone", "unavailable") == z)
@@ -866,6 +1016,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
         "as_of": progress_as_of, "generated_at": date.today().isoformat(),
         "summary": summary, "market": _market(data_dir, as_of),
         "cores": rows, "caveat": _CAVEAT,
+        "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
         "evidence": {"level": "research", "verified": False, "prereg_doc": PREREG_DOC},
     }
 
@@ -892,8 +1043,10 @@ def empty_snapshot(reason: str, page_as_of: str | None = None) -> dict[str, Any]
         "config_hash": config_hash(), "prereg_doc": PREREG_DOC,
         "summary": {"industries": 0, "cores": 0, "anchorable": 0,
                     "cheap_or_extreme": 0, "conditions_met": 0, "near": 0,
+                    "trap_flagged": 0,
                     "missing_industries": [], "zones": {}},
         "market": None, "cores": [], "caveat": "", "evidence": None,
+        "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
     }
 
 

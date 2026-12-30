@@ -1,8 +1,9 @@
 """行业核心 · 价格纪律（industry_core）测试。
 
 覆盖：
-* 价格带分位方向（PE/PB 越低越便宜；FCF 收益率越高越便宜）；
+* 价格带分位方向（PE 越低越便宜；FCF 收益率越高越便宜）；PB 不再作为价格锚；
 * 条件清单的边界（行业核心稳定、周期、恐慌、金融业不套用 OCF/负债）；
+* 陷阱雷达：只报告本地可复核的警告，不混入 7 项条件；
 * 配置指纹稳定且对阈值敏感。
 """
 from __future__ import annotations
@@ -124,6 +125,67 @@ def test_growth_ttm_anchor_exempts_cycle_gate():
         growth, {**_bands(), "primary": "norm_pe"}, stress, is_fin=False,
     )
     assert "周期位置不高" in verdict["failed"]
+
+
+def _bands_hist() -> pl.DataFrame:
+    return pl.DataFrame({
+        "norm_pe": [10.0 + i for i in range(20)],
+        "ttm_pe": [8.0 + i * 0.5 for i in range(20)],
+        "norm_fcf_yield": [0.02 + i * 0.005 for i in range(20)],
+        "norm_pb": [1.0 + i * 0.1 for i in range(20)],
+        "_year": [2020 + i % 10 for i in range(20)],
+    })
+
+
+def _bands_row(**over: object) -> dict:
+    row = {
+        "industry": "机械设备", "raw_close": 10.0, "total_shares": 1e9,
+        "mcap": 1e10, "norm_mean_ni": 1e9, "ttm_ni": 1.5e9,
+        "norm_mean_ocf": 1.2e9, "norm_mean_capex": 0.2e9,
+        "cycle_pos": 1.1, "norm_rev_cagr": 0.12, "n_years": 10,
+    }
+    row.update(over)
+    return row
+
+
+def test_pb_is_not_a_price_anchor_and_financials_are_unanchored():
+    bands, _meta, _warnings = ic._bands(_bands_row(), _bands_hist())
+    assert bands is not None
+    assert bands["primary"] in ("norm_pe", "ttm_pe", "norm_fcf_yield")
+    assert "norm_pb" not in bands["methods"]
+    assert "norm_pb" not in _meta["methods"]
+
+    bands, meta, _warnings = ic._bands(
+        _bands_row(industry="银行"), _bands_hist(),
+    )
+    assert bands is None
+    assert meta["methods"] == {}
+    assert "金融业缺少行业专用模型" in meta["reason"]
+
+
+def test_trap_flags_report_only_available_warnings():
+    row = {
+        "_fund_ocf": 1.0e9, "_fund_capex": 1.2e9,
+        "_fund_ni": 1.5e9, "_fund_assets": 4.0e9,
+    }
+    flags = ic._trap_flags(
+        row, False, holder_yoy=0.31, unlock_ratio=0.051, dilution=0.051,
+    )
+    assert {f["key"] for f in flags} == {
+        "holder_yoy", "unlock", "dilution", "capex", "accrual",
+    }
+    assert all(f["severity"] == "warn" for f in flags)
+    assert ic._trap_flags(
+        row, False, holder_yoy=0.30, unlock_ratio=0.05, dilution=0.05,
+    ) == [{"key": "capex", "label": "资本开支高于经营现金流", "severity": "warn",
+           "detail": "TTM 资本开支 12.0亿 / 经营现金流 10.0亿。"},
+          {"key": "accrual", "label": "应计利润占资产 12.5%", "severity": "warn",
+           "detail": "净利高于经营现金流且差额相对资产偏高；需检查应收、存货与收入确认。"}]
+    # 金融业不套用资本开支/应计（CF 口径不适用），但股东户数类警告仍保留
+    fin_flags = ic._trap_flags(
+        row, True, holder_yoy=0.31, unlock_ratio=0.051, dilution=0.051,
+    )
+    assert {f["key"] for f in fin_flags} == {"holder_yoy", "unlock", "dilution"}
 
 
 def test_api_gzip_etag_and_stale(tmp_path):
