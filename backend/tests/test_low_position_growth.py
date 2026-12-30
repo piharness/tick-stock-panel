@@ -271,3 +271,46 @@ def test_load_growth_missing_mismatch_stale_and_tracking(tmp_path):
     assert out["available"] is True and out["stale"] is True
     assert out["tracking"]["entries"] == [{"id": "x"}]
     assert g.load_growth(tmp_path, "2026-12-16")["stale"] is False
+
+
+def test_freeze_prereg_requires_same_version_and_config_hash():
+    prev = {"version": g.VERSION, "config_hash": g.config_hash(), "prereg": {"passed": False}}
+    snap = {"version": g.VERSION, "config_hash": g.config_hash(), "as_of": "2026-12-30"}
+    assert g.freeze_prereg(prev, snap)["prereg"] == {"passed": False}
+    assert g.freeze_prereg({**prev, "config_hash": "other"}, snap)["prereg"] is None
+    assert g.freeze_prereg({**prev, "version": "old"}, snap)["prereg"] is None
+    assert g.freeze_prereg(None, snap)["prereg"] is None
+
+
+def test_refresh_snapshot_writes_snapshot_and_track_without_replay(tmp_path, monkeypatch):
+    folder = tmp_path / "low_position"
+    folder.mkdir()
+    (folder / "growth.json").write_text(
+        json.dumps({
+            "version": g.VERSION, "config_hash": g.config_hash(),
+            "as_of": "2026-12-29", "prereg": {"passed": False},
+        }),
+        encoding="utf-8",
+    )
+    snap = {
+        "version": g.VERSION, "config_hash": g.config_hash(), "as_of": "2026-12-30",
+        "screened_count": 1, "screened": [], "watchlist": [],
+    }
+    monkeypatch.setattr(g, "build_snapshot", lambda _d: (snap, pl.DataFrame()))
+    monkeypatch.setattr(g, "load_adj_prices", lambda _d, start="2020-01": pl.DataFrame())
+    monkeypatch.setattr(
+        g, "update_track",
+        lambda _d, snapshot, df, prices, track: {
+            "version": 1, "config_hash": snapshot["config_hash"],
+            "review_horizon": 60, "entries": [{"id": "2026-12-30:000001.SZ"}],
+        },
+    )
+    out = g.refresh_snapshot(tmp_path)
+    assert out["prereg"] == {"passed": False}
+    assert out["tracking"]["entries"] == [{"id": "2026-12-30:000001.SZ"}]
+    written = json.loads((folder / "growth.json").read_text(encoding="utf-8"))
+    assert written["as_of"] == "2026-12-30"
+    assert written["prereg"] == {"passed": False}
+    assert written["caveat"] == g.SNAPSHOT_CAVEAT
+    track = json.loads((folder / "growth_track.json").read_text(encoding="utf-8"))
+    assert track["entries"] == [{"id": "2026-12-30:000001.SZ"}]

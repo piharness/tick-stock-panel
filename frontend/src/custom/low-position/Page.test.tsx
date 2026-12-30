@@ -535,14 +535,14 @@ it('成长清单缺失时给出生成命令，不补零', async () => {
   expect(text).toContain('临界股份')
 })
 
-it('成长清单落后于五态日时提示重跑，不跨日展示', async () => {
+it('成长清单落后于五态日时提示盘后任务自动更新，不跨日展示', async () => {
   vi.spyOn(api, 'lowPosition').mockResolvedValue({
     ...fixture,
     growth: { ...growth, stale: true, as_of: '2026-12-15' },
   })
   const el = await render()
   expect(el.textContent).toContain('成长清单落后于五态日')
-  expect(el.textContent).toContain('重跑')
+  expect(el.textContent).toContain('盘后清单任务')
 })
 
 it('切到早段后，默认排除今日涨停与回撤<10% 的票；取消勾选可看涨停票', async () => {

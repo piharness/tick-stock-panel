@@ -3,7 +3,9 @@
 
 问的是页面核心问题：**在低位池里，怎样找到一只类似比亚迪那种成长型、且价格没有透支的股票？**
 
-一次运行做三件事（幂等，可每天盘后重跑）：
+一次运行做三件事（幂等）。日常日更由盘后 reconciler 调服务层
+`app.services.low_position_growth.refresh_snapshot`（只更新截面 + 跟踪，预注册保持冻结）；
+本脚本用于手动全量重跑（含预注册回放）或版本/口径切换：
 1. **当前截面**：`app.services.low_position_growth.build_snapshot` →
    `data/low_position/growth.json`（漏斗、闸门内名单、观察清单前三、比亚迪模板）；
 2. **预注册检验**：闸门与排序冻结（`VERSION`/`config_hash`），按
@@ -21,7 +23,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
 from pathlib import Path
@@ -316,54 +317,28 @@ def run_replay(data_dir: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="低位潜伏 · 成长质量 × 估值 × 位置 × 状态 流水线")
     parser.add_argument("--data-dir", type=Path, default=_REPO_ROOT / "data")
-    parser.add_argument("--skip-replay", action="store_true", help="只更新当前清单与跟踪（调试用）")
+    parser.add_argument(
+        "--skip-replay", action="store_true",
+        help="只更新当前清单与跟踪（盘后日更路径；预注册结论保持冻结）",
+    )
     args = parser.parse_args()
     data_dir = args.data_dir
 
     t0 = time.time()
-    snapshot, df = g.build_snapshot(data_dir)
     if args.skip_replay:
-        # 调试开关：沿用旧产物里的预注册结果，不能用 None 冲掉已冻结的检验结论
-        try:
-            prev = json.loads((data_dir / "low_position" / "growth.json").read_text(encoding="utf-8"))
-            snapshot["prereg"] = prev.get("prereg") if prev.get("version") == snapshot.get("version") else None
-        except (OSError, ValueError):
-            snapshot["prereg"] = None
+        snapshot = g.refresh_snapshot(data_dir)
     else:
+        snapshot, df = g.build_snapshot(data_dir)
         snapshot["prereg"] = run_replay(data_dir)
-    track = g.load_track(data_dir)
-    # 跟踪收益要用建仓价与现价：从最早一条记录的年份开始载入复权价
-    years = [str(snapshot["as_of"])[:4]] + [
-        str(e.get("added_as_of"))[:4] for e in track.get("entries") or [] if e.get("added_as_of")
-    ]
-    prices = g.load_adj_prices(data_dir, start=f"{min(years)}-01")
-    track = g.update_track(data_dir, snapshot, df, prices, track)
-    snapshot["tracking"] = {
-        "entries": track["entries"],
-        "review_horizon": track["review_horizon"],
-        "config_hash": track.get("config_hash"),
-    }
-    snapshot["caveat"] = (
-        "观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的；它是可失效、可预注册检验的观察名单，"
-        "不是买入判定。预注册检验未通过前，页面只展示跟踪与失效条件，不接策略/监控。"
-    )
-    folder = data_dir / "low_position"
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / "growth.json"
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    tmp.replace(target)
-    ttarget = folder / "growth_track.json"
-    ttmp = ttarget.with_suffix(".json.tmp")
-    ttmp.write_text(json.dumps(track, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    ttmp.replace(ttarget)
+        snapshot = g.persist_snapshot(data_dir, snapshot, df)
 
     pr = snapshot.get("prereg") or {}
+    target = data_dir / "low_position" / "growth.json"
     print(
         f"写入 {target}  as_of={snapshot['as_of']} 闸门内={snapshot['screened_count']} "
         f"观察={[w['name'] for w in snapshot['watchlist']]} "
         f"检验={'通过' if pr.get('passed') else '未通过' if pr else '跳过'} "
-        f"跟踪记录={len(track['entries'])} 用时={round(time.time() - t0, 1)}s"
+        f"跟踪记录={len(snapshot['tracking']['entries'])} 用时={round(time.time() - t0, 1)}s"
     )
 
 

@@ -1412,7 +1412,9 @@ function GrowthHero({
             label: '清单数据日',
             value: growth.as_of ?? '—',
             tone: growth.stale ? 'warn' : 'neutral',
-            sub: growth.stale ? '落后于五态日 · 重跑流水线' : `生成 ${growth.generated_at ?? '—'}`,
+            sub: growth.stale
+              ? '落后于五态日 · 盘后清单任务将自动更新'
+              : `生成 ${growth.generated_at ?? '—'}`,
           },
         ].map(it => (
           <Stat
@@ -1427,8 +1429,8 @@ function GrowthHero({
 
       {growth.stale && (
         <Callout tone="warn" title="成长清单落后于五态日">
-          清单数据日 {growth.as_of ?? '—'} ≠ 页面五态日。重跑
-          <span className="font-mono"> backend/scripts/low_position_growth.py </span>后再看；不要跨日混用。
+          清单数据日 {growth.as_of ?? '—'} ≠ 页面五态日。盘后清单任务会在个股五态更新后自动重算当前截面与跟踪
+          （预注册结论保持冻结）；若持续落后，请查看盘后任务记录中的「低位潜伏清单」。不要跨日混用。
         </Callout>
       )}
 
@@ -1601,7 +1603,7 @@ function TrackingLog({
       <SectionHeading
         title="跟踪记录"
         hint={`只增不删 · ${entries.length} 条 · 满 ${growth.tracking.review_horizon} 个交易日到期复核`}
-        lead="每次盘后重跑脚本，把当日观察清单追加为一条记录（同 as_of 幂等），并按最新截面重算失效线与持有收益；命中失效线即标「已失效」且不恢复。"
+        lead="每次盘后清单任务自动重算，把当日观察清单追加为一条记录（同 as_of 幂等），并按最新截面重算失效线与持有收益；命中失效线即标「已失效」且不恢复。"
       />
       {entries.length === 0 ? (
         <Callout tone="warn" title="尚无跟踪记录">
@@ -1800,8 +1802,8 @@ function NormalizedWatch({
       />
       {normalized.stale && (
         <Callout tone="warn" title="正常化清单落后于五态日">
-          清单数据日 {normalized.as_of ?? '—'} ≠ 页面五态日。重跑
-          <span className="font-mono"> backend/scripts/low_position_normalized.py </span>后再看。
+          清单数据日 {normalized.as_of ?? '—'} ≠ 页面五态日。盘后清单任务会在个股五态更新后自动重算；
+          若持续落后，请查看盘后任务记录中的「低位潜伏清单」。
         </Callout>
       )}
       <div className="grid grid-cols-2 gap-x-5 gap-y-3 lg:grid-cols-4">

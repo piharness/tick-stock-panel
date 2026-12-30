@@ -20,9 +20,10 @@
 - 位置只用当日及以前数据；页面的 `dd250` 来自 `snapshot_panel(with_dd250=True)`；
 - 本模块只产出观察清单与可失效条件，**不输出买入判定**；预注册检验结果由脚本写入产物。
 
-产物（`data/low_position/growth.json` 由 `backend/scripts/low_position_growth.py` 生成）：
-`funnel`（漏斗）、`screened`（闸门内全部）、`watchlist`（前 3 个行业互不重复的标的）、`template`（比亚迪对照）、
-`prereg`（预注册检验）、`tracking`（观察记录，来自 `growth_track.json`）。
+产物（`data/low_position/growth.json`）：盘后 reconciler 调 `refresh_snapshot()` 日更当前截面 +
+跟踪（预注册保持冻结）；`backend/scripts/low_position_growth.py` 用于手动全量重跑（含预注册回放）
+或版本/口径切换。文件含 `funnel`（漏斗）、`screened`（闸门内全部）、`watchlist`（前 3 个行业互不重复的标的）、
+`template`（比亚迪对照）、`prereg`（预注册检验）、`tracking`（观察记录，来自 `growth_track.json`）。
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from typing import Any
 import polars as pl
 
 from app.services import low_position_value as lpv
+from app.services.fs_utils import atomic_write_text
 
 STAGES: tuple[str, ...] = lpv.STAGES  # dt_ready / bf_early / bf_ready
 VERSION = "growth-low-v1-20261218"
@@ -88,6 +90,11 @@ GATES_META: tuple[dict[str, str], ...] = (
 )
 
 _EMPTY_TRACK: dict[str, Any] = {"version": 1, "config_hash": "", "entries": []}
+
+SNAPSHOT_CAVEAT = (
+    "观察清单 = 闸门内按 composite 降序取前 3 个行业互不重复的标的；它是可失效、可预注册检验的观察名单，"
+    "不是买入判定。预注册检验未通过前，页面只展示跟踪与失效条件，不接策略/监控。"
+)
 
 # 页面下发字段（screened / watchlist 共用）
 _SCREEN_FIELDS: tuple[str, ...] = (
@@ -916,6 +923,72 @@ def update_track(
         "review_horizon": REVIEW_HORIZON,
         "entries": entries,
     }
+
+
+# ------------------------------------------------------------------ 日更落盘
+
+
+def read_artifact(data_dir: Path) -> dict | None:
+    """读取上一版 growth.json（缺失/不可读/非对象 → None）。"""
+    p = data_dir / "low_position" / "growth.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def freeze_prereg(prev: dict | None, snapshot: dict) -> dict:
+    """同一版本且同一口径指纹才沿用上一版冻结的 prereg；否则清空等人工回放。
+
+    日常日更只重算「当前截面 + 跟踪」。预注册回放的窗口会随日期滚动，不能每天
+    自动重跑 —— 换版本/改口径后由研究流程跑完整脚本回填。
+    """
+    out = dict(snapshot)
+    same = (
+        isinstance(prev, dict)
+        and prev.get("version") == snapshot.get("version")
+        and prev.get("config_hash") == snapshot.get("config_hash")
+    )
+    out["prereg"] = prev.get("prereg") if same else None
+    return out
+
+
+def persist_snapshot(data_dir: Path, snapshot: dict, df: pl.DataFrame) -> dict:
+    """把当前截面与跟踪账本原子落盘；返回带 tracking/caveat 的 snapshot。"""
+    track = load_track(data_dir)
+    years = [str(snapshot["as_of"])[:4]] + [
+        str(e.get("added_as_of"))[:4] for e in track.get("entries") or [] if e.get("added_as_of")
+    ]
+    prices = load_adj_prices(data_dir, start=f"{min(years)}-01")
+    track = update_track(data_dir, snapshot, df, prices, track)
+    out = {
+        **snapshot,
+        "tracking": {
+            "entries": track["entries"],
+            "review_horizon": track["review_horizon"],
+            "config_hash": track.get("config_hash"),
+        },
+        "caveat": SNAPSHOT_CAVEAT,
+    }
+    folder = data_dir / "low_position"
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        folder / "growth.json",
+        json.dumps(out, ensure_ascii=False, indent=1, default=str),
+    )
+    atomic_write_text(
+        folder / "growth_track.json",
+        json.dumps(track, ensure_ascii=False, indent=1, default=str),
+    )
+    return out
+
+
+def refresh_snapshot(data_dir: Path) -> dict:
+    """盘后自动日更：重算成长清单截面与跟踪，预注册结论保持冻结。"""
+    snapshot, df = build_snapshot(data_dir)
+    snapshot = freeze_prereg(read_artifact(data_dir), snapshot)
+    return persist_snapshot(data_dir, snapshot, df)
 
 
 # ------------------------------------------------------------------ 产物读取（服务层）

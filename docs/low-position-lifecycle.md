@@ -25,7 +25,10 @@
 - **成长质量 × 估值 × 位置 × 状态 观察流水线（页面首屏，2026-12-18）**：
   口径 `backend/app/services/low_position_growth.py`；脚本 `backend/scripts/low_position_growth.py` →
   `data/low_position/growth.json` + `data/low_position/growth_track.json`；预注册见
-  `docs/low-position-growth-prereg-20261218.md`
+  `docs/low-position-growth-prereg-20261218.md`。**日更归属（2026-12-30）**：两份清单由盘后
+  reconciler 的 `low_position` item 在个股五态进度更新后调用服务层 `refresh_snapshot()`
+  自动重算「当前截面 + 跟踪」；预注册结论保持冻结，仅版本/口径切换时人工跑完整脚本回填。
+  页面「落后于五态日」是异常告警，正常操作不需要用户重跑脚本。
 - 测试：`backend/tests/test_low_position.py`、`backend/tests/test_low_position_growth.py`、
   `frontend/src/custom/low-position/Page.test.tsx`
 - 五态机口径来源：`analysis/build_stock_state_history.py`（个股）、`app/services/market_lifecycle.py`（指数）、
@@ -44,7 +47,7 @@
    净利 -17.5%、下行 gap 5.77pp、不在清单 ——「要买的是 2020–2023 年的它，不是现在的它」）。
 3. **周期正常化清单（v2.2）**：10 年正常化盈利 + 盈利方向第五维 + 滞回榜单 + 纸面跟踪（见下文 v2.2 小节；当前口径 `norm-low-v2.2-20261223`）。
 4. **预注册检验与跟踪**：两折（2025/2026）可执行回放判据与结果；未通过 → 仅观察、不接策略/监控；
-   跟踪每天写入 `growth_track.json`，命中失效线即移出。
+   跟踪随盘后任务每天写入 `growth_track.json`，命中失效线即移出。
 5. **参考（默认折叠）**：全量潜伏候选池与行业分布（原页面主体）、市场五态时钟、历史基线、
    旧条件基线与旧预注册检验、口径。参考区保留原交互与「缺失不补零」的降级文案。
 

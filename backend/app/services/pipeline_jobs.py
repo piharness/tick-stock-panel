@@ -77,6 +77,8 @@ LIFECYCLE_BOARD_DOMAIN = "lifecycle_board"
 STOCK_STATE_DOMAIN = "stock_state"
 #: 外部披露缓存（龙虎榜 / 席位），只写 `data/dragon_tiger*`，与行情写集不相交。
 EXTERNAL_DOMAIN = "external"
+#: 低位潜伏页两份清单的盘后日更（只写 data/low_position/ 的快照与跟踪账本）。
+LOW_POSITION_DOMAIN = "low_position"
 
 _WRITE_DOMAINS: dict[str, str] = {
     "pipeline": MARKET_DOMAIN,
@@ -103,6 +105,7 @@ _WRITE_DOMAINS: dict[str, str] = {
     "limit_up_pool": LIMIT_UP_POOL_DOMAIN,
     "lifecycle_board": LIFECYCLE_BOARD_DOMAIN,
     "stock_state": STOCK_STATE_DOMAIN,
+    "low_position": LOW_POSITION_DOMAIN,
     "dragon_tiger": EXTERNAL_DOMAIN,
     "dragon_tiger_seats": EXTERNAL_DOMAIN,
 }

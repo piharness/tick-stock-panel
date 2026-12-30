@@ -46,7 +46,8 @@ def test_reconciler_registers_all_items_in_dependency_order():
         "instruments", "limit_up_pool", "depth_finalize", "market_data", "lifecycle_board",
         "daily_slate",
         "five_min_fill", "minute_completeness",
-        "etf_5min", "etf_grid_dip", "etf_signals_forward", "etf_short_trade_forward", "stock_state", "etf_watch", "etf_intraday", "etf_watch_settle",
+        "etf_5min", "etf_grid_dip", "etf_signals_forward", "etf_short_trade_forward",
+        "stock_state", "low_position", "etf_watch", "etf_intraday", "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
         "dragon_tiger_seats",
     ]
@@ -63,6 +64,103 @@ def test_reconciler_registers_all_items_in_dependency_order():
     # 反过来排就是每天先失败一次（2026-12-09/12-10 各一条「账户未投影到当日」）。
     ids = [item.id for item in rec.items]
     assert ids.index("etf_intraday") < ids.index("etf_watch_settle")
+
+
+def _write_low_position_progress(tmp_path, as_of: str) -> None:
+    pl.DataFrame({"as_of": [as_of]}).write_parquet(tmp_path / "stock_state_progress.parquet")
+
+
+def _write_low_position_artifacts(tmp_path, as_of: str) -> None:
+    from app.services import low_position_growth as lg
+    from app.services import low_position_normalized as ln
+
+    folder = tmp_path / "low_position"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, version, cfg in (
+        ("growth.json", lg.VERSION, lg.config_hash()),
+        ("normalized.json", ln.VERSION, ln.config_hash()),
+    ):
+        (folder / name).write_text(
+            json.dumps({"version": version, "config_hash": cfg, "as_of": as_of}),
+            encoding="utf-8",
+        )
+
+
+def test_low_position_item_verifies_both_lists_against_the_five_state_day(tmp_path):
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    _write_low_position_artifacts(tmp_path, "2026-12-30")
+    item = dp._low_position_reconciler_item(
+        SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    )
+    assert item.verify() is True
+
+    _write_low_position_artifacts(tmp_path, "2026-12-29")
+    assert item.verify() is False, "清单日期必须等于页面五态日，不能落后一天还当成品"
+
+    _write_low_position_artifacts(tmp_path, "2026-12-30")
+    path = tmp_path / "low_position" / "normalized.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["version"] = "old"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert item.verify() is False, "旧口径产物不算成品"
+
+
+def test_low_position_item_due_waits_for_market_and_five_state(monkeypatch, tmp_path):
+    item = dp._low_position_reconciler_item(
+        SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    )
+    monkeypatch.setattr(
+        dp, "_expected_session_and_phase", lambda _d: ("2026-12-30", "postclose"),
+    )
+    monkeypatch.setattr(dp, "_market_ready", lambda _d: (False, "行情未就绪"))
+    assert item.due() == (False, "行情未就绪")
+
+    monkeypatch.setattr(dp, "_market_ready", lambda _d: (True, ""))
+    ok, why = item.due()
+    assert ok is False and "五态进度" in why
+    _write_low_position_progress(tmp_path, "2026-12-29")
+    ok, why = item.due()
+    assert ok is False and "2026-12-30" in why
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    assert item.due() == (True, "")
+
+
+def test_low_position_item_produce_refreshes_both_and_uses_its_own_domain(
+    monkeypatch, tmp_path,
+):
+    from app.services import low_position_growth as lg
+    from app.services import low_position_normalized as ln
+
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    item = dp._low_position_reconciler_item(
+        SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    )
+    calls: list[str] = []
+
+    def _fake_growth(data_dir):
+        calls.append("growth")
+        _write_low_position_artifacts(tmp_path, "2026-12-30")
+        return {"as_of": "2026-12-30", "screened_count": 1, "watchlist": [{}]}
+
+    def _fake_normalized(data_dir):
+        calls.append("normalized")
+        _write_low_position_artifacts(tmp_path, "2026-12-30")
+        return {"as_of": "2026-12-30", "screened_count": 2, "watchlist": []}
+
+    monkeypatch.setattr(lg, "refresh_snapshot", _fake_growth)
+    monkeypatch.setattr(ln, "refresh_snapshot", _fake_normalized)
+
+    seen: dict = {}
+
+    def _fake_run_tracked(fn, label, **kwargs):
+        seen.update(kind=kwargs.get("kind"), source=kwargs.get("source"))
+        fn(on_progress=lambda *a, **k: None)
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake_run_tracked)
+    assert item.produce() is True
+    assert calls == ["growth", "normalized"]
+    assert seen == {"kind": "low_position", "source": "low_position"}
 
 
 def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):

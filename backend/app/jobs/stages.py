@@ -79,6 +79,7 @@ STAGES: dict[str, StageSpec] = {
     # lifecycle 域的产出物（2026-12-13/14 起进了 reconciler 注册表）。
     # 都是判定/读数计算, 不写行情表 → 不归属任何数据卡。
     "stock_state": StageSpec("个股五态分布"),
+    "low_position": StageSpec("低位潜伏清单"),
     "etf_lifecycle": StageSpec("ETF 五态判定"),
     "etf_lifecycle_groups": StageSpec("ETF 主题分组"),
     "etf_grid_dip": StageSpec("ETF 日内网格"),

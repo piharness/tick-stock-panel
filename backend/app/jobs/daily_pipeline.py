@@ -3444,6 +3444,139 @@ def _stock_state_reconciler_item(repo):
     )
 
 
+def _low_position_reconciler_item(repo):
+    """低位潜伏页首屏两份清单（成长 v1 / 周期正常化 v2.2）的盘后日更。
+
+    清单是日更派生数据，不是研究脚本的一次性手工产物：五态进度与行情到
+    `expected_session` 后，由本 item 调服务层 `refresh_snapshot()` 重算当前截面
+    与跟踪账本，写 `data/low_position/{growth,normalized}{,_track}.json`。
+    **不重放预注册**：回放窗口会随日期滚动，换版本/改口径时人工跑完整脚本
+    回填 `prereg`；`verify` 只要求 version/config_hash 与当前代码一致。
+
+    `verify` 的日期契约与页面的 stale 判定一致：产物 as_of 必须等于页面五态日。
+    没有固定时刻门限 —— `exp` 加上「五态进度 == exp」就是就绪判据；错过当晚
+    （或周五晚上停机）也能在下一轮巡检补上。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import low_position_growth as lg
+    from app.services import low_position_normalized as ln
+
+    data_dir = Path(repo.store.data_dir)
+    base = data_dir
+    folder = base / "low_position"
+
+    def _page_as_of() -> str:
+        try:
+            df = pl.read_parquet(
+                base / "stock_state_progress.parquet", columns=["as_of"],
+            )
+        except (OSError, KeyError, pl.exceptions.PolarsError):
+            return ""
+        return str(df["as_of"][0]) if df.height else ""
+
+    def _artifact_ok(path: Path, version: str, cfg_hash: str, as_of: str) -> bool:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (
+            isinstance(doc, dict)
+            and doc.get("version") == version
+            and doc.get("config_hash") == cfg_hash
+            and str(doc.get("as_of") or "") == as_of
+        )
+
+    def _verify() -> bool:
+        as_of = _page_as_of()
+        if not as_of:
+            return False
+        return (
+            _artifact_ok(folder / "growth.json", lg.VERSION, lg.config_hash(), as_of)
+            and _artifact_ok(
+                folder / "normalized.json", ln.VERSION, ln.config_hash(), as_of,
+            )
+        )
+
+    def _due() -> tuple[bool, str]:
+        exp, _phase = _expected_session_and_phase(base)
+        if exp is None:
+            return False, "交易日历不可用"
+        ready, why = _market_ready(base)
+        if not ready:
+            return False, why
+        got = _page_as_of()
+        if got != exp:
+            return False, f"个股五态进度未到 {exp}（当前 {got or '缺失'}）"
+        return True, ""
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            progress("low_position", 5, "重算成长清单（当前截面 + 跟踪）…")
+            growth = lg.refresh_snapshot(base)
+            progress("low_position", 55, "重算周期正常化清单（当前截面 + 纸面跟踪）…")
+            normalized = ln.refresh_snapshot(base)
+            progress("low_position", 95, "校验清单与五态进度日对齐…")
+            if not _verify():
+                raise RuntimeError(
+                    "低位潜伏清单未与五态进度日对齐（清单 "
+                    f"{growth.get('as_of')}/{normalized.get('as_of')}，"
+                    f"五态 {_page_as_of() or '缺失'}）"
+                )
+            return {
+                "as_of": _page_as_of(),
+                "growth": {
+                    "screened": growth.get("screened_count"),
+                    "watchlist": len(growth.get("watchlist") or []),
+                },
+                "normalized": {
+                    "screened": normalized.get("screened_count"),
+                    "watchlist": len(normalized.get("watchlist") or []),
+                },
+            }
+
+        return _run_tracked(
+            _job, "低位潜伏清单", kind="low_position", source="low_position",
+        )
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(base)
+        return {
+            "progress": _stat_stamp(base / "stock_state_progress.parquet"),
+            "state_history": _stat_stamp(base / "stock_state_history.parquet"),
+            "kline_daily": (
+                _stat_stamp(base / "kline_daily" / f"date={exp}") if exp else None
+            ),
+            "kline_enriched": (
+                _stat_stamp(base / "kline_daily_enriched" / f"date={exp}" / "part.parquet")
+                if exp else None
+            ),
+            "adj_factor": _stat_stamp(base / "adj_factor" / "all.parquet"),
+            "income": _stat_stamp(base / "financials" / "income" / "part.parquet"),
+            "balance_sheet": _stat_stamp(
+                base / "financials" / "balance_sheet" / "part.parquet"
+            ),
+            "cash_flow": _stat_stamp(base / "financials" / "cash_flow" / "part.parquet"),
+            "shares": _stat_stamp(base / "financials" / "shares" / "part.parquet"),
+            "instruments": _stat_stamp(base / "instruments" / "instruments.parquet"),
+            "industry_ths": _stat_stamp(base / "ext_data" / "ext_hy_ths" / "part.parquet"),
+            "industry_gn": _stat_stamp(base / "ext_data" / "ext_gn_ths" / "part.parquet"),
+            "st_days": _stat_stamp(base / "_st_hist" / "st_days.parquet"),
+            "holder_num": _stat_stamp(
+                base / "shareholder" / "holder_num" / "part.parquet"
+            ),
+        }
+
+    return Item(
+        id="low_position",
+        label="低位潜伏清单",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        inputs=_inputs,
+    )
+
+
 def _etf_grid_dip_reconciler_item(repo):
     """ETF 日内网格读数（`/etf-lifecycle` 的「日内网格」视图）。
 
@@ -4445,6 +4578,8 @@ def _register_reconciler(scheduler, repo, capset=None):
             _etf_signals_forward_reconciler_item(repo),
             _etf_short_trade_forward_reconciler_item(repo),
             _stock_state_reconciler_item(repo),
+            # 低位潜伏清单依赖个股五态进度；`_due` 显式等进度到 exp，不是任何人的上游。
+            _low_position_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」

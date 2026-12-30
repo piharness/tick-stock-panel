@@ -255,3 +255,40 @@ def test_load_normalized_missing_version_stale(tmp_path):
     ok = gn.load_normalized(tmp_path, "2026-12-18")
     assert ok["available"] is True and ok["stale"] is True
     assert ok["prereg"] == {"passed": False}
+
+
+def test_refresh_snapshot_keeps_watch_state_and_frozen_prereg(tmp_path, monkeypatch):
+    folder = tmp_path / "low_position"
+    folder.mkdir()
+    prev = {
+        "version": gn.VERSION, "config_hash": gn.config_hash(), "as_of": "2026-12-29",
+        "prereg": {"passed": False},
+        "watch_state": {"members": [{"symbol": "600000.SH"}]},
+    }
+    (folder / "normalized.json").write_text(json.dumps(prev), encoding="utf-8")
+    seen: dict = {}
+
+    def _fake_build(data_dir, state=None):
+        seen["state"] = state
+        snap = {
+            "version": gn.VERSION, "config_hash": gn.config_hash(), "as_of": "2026-12-30",
+            "screened_count": 1, "screened": [], "watchlist": [],
+        }
+        return snap, pl.DataFrame(), pl.DataFrame()
+
+    monkeypatch.setattr(gn, "build_snapshot_full", _fake_build)
+    monkeypatch.setattr(gn.g, "load_adj_prices", lambda _d, start="2020-01": pl.DataFrame())
+    monkeypatch.setattr(
+        gn, "update_track",
+        lambda _d, snapshot, frame, prices, track: {
+            "version": 1, "config_hash": snapshot["config_hash"],
+            "review_horizon": 60, "entries": [],
+        },
+    )
+    out = gn.refresh_snapshot(tmp_path)
+    assert seen["state"] == prev["watch_state"]
+    assert out["prereg"] == {"passed": False}
+    written = json.loads((folder / "normalized.json").read_text(encoding="utf-8"))
+    assert written["prereg"] == {"passed": False}
+    assert written["tracking"]["entries"] == []
+    assert (folder / "normalized_track.json").is_file()

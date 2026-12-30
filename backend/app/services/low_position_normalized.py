@@ -18,8 +18,10 @@ v2.2 再加 **盈利方向**（单季毛利率同比、连续改善季数、净�
   排名 >6；筹码 >+30% 仅警告；满 60 交易日到期复核；失效不恢复。
 
 口径与 `docs/low-position-normalized-prereg-v2.2-20261223.md` 一致（v2/v2.1 文档为历史）；
-页面只读 `data/low_position/normalized.json` + `normalized_track.json`
-（脚本 `backend/scripts/low_position_normalized.py` 产出）。本模块只产出观察清单与检验摘要，不输出买入判定。
+页面只读 `data/low_position/normalized.json` + `normalized_track.json`。盘后 reconciler 调
+`refresh_snapshot()` 日更截面 + 纸面跟踪（预注册保持冻结）；脚本
+`backend/scripts/low_position_normalized.py` 用于手动全量重跑或版本/口径切换。
+本模块只产出观察清单与检验摘要，不输出买入判定。
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ from typing import Any
 import polars as pl
 
 from app.services import low_position_growth as g
+from app.services.fs_utils import atomic_write_text
 
 VERSION = "norm-low-v2.2-20261223"
 PREREG_DOC = "docs/low-position-normalized-prereg-v2.2-20261223.md"
@@ -685,6 +688,61 @@ def update_track(
         "review_horizon": REVIEW_HORIZON,
         "entries": entries,
     }
+
+
+# ------------------------------------------------------------------ 日更落盘
+
+
+def read_artifact(data_dir: Path) -> dict | None:
+    """读取上一版 normalized.json（缺失/不可读/非对象 → None）。"""
+    p = data_dir / "low_position" / "normalized.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def persist_snapshot(data_dir: Path, snapshot: dict, frame: pl.DataFrame) -> dict:
+    """把当前截面与纸面跟踪账本原子落盘；返回带 tracking 的 snapshot。"""
+    track = load_track(data_dir)
+    years = [str(snapshot["as_of"])[:4]] + [
+        str(e.get("added_as_of"))[:4] for e in track.get("entries") or [] if e.get("added_as_of")
+    ]
+    prices = g.load_adj_prices(data_dir, start=f"{min(years)}-01")
+    track = update_track(data_dir, snapshot, frame, prices, track)
+    out = {
+        **snapshot,
+        "tracking": {
+            "entries": track["entries"],
+            "review_horizon": track["review_horizon"],
+            "config_hash": track.get("config_hash"),
+        },
+    }
+    folder = data_dir / "low_position"
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        folder / "normalized.json",
+        json.dumps(out, ensure_ascii=False, indent=1, default=str),
+    )
+    atomic_write_text(
+        folder / "normalized_track.json",
+        json.dumps(track, ensure_ascii=False, indent=1, default=str),
+    )
+    return out
+
+
+def refresh_snapshot(data_dir: Path) -> dict:
+    """盘后自动日更：重算正常化清单截面与纸面跟踪，预注册结论保持冻结。"""
+    prev = read_artifact(data_dir)
+    state = (
+        prev.get("watch_state")
+        if isinstance(prev, dict) and prev.get("version") == VERSION
+        else None
+    )
+    snapshot, frame, _gated = build_snapshot_full(data_dir, state)
+    snapshot = g.freeze_prereg(prev, snapshot)
+    return persist_snapshot(data_dir, snapshot, frame)
 
 
 # ------------------------------------------------------------------ 产物读取

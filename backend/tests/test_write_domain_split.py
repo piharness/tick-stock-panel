@@ -33,6 +33,7 @@ from app.services.pipeline_jobs import (
     EXTERNAL_DOMAIN,
     GLOBAL_DOMAIN,
     LIMIT_UP_POOL_DOMAIN,
+    LOW_POSITION_DOMAIN,
     MARKET_DOMAIN,
     STOCK_STATE_DOMAIN,
     JobStore,
@@ -98,9 +99,10 @@ def test_light_derived_and_external_jobs_do_not_block_market():
     """
     assert domain_of_kind("etf_grid_dip") == ETF_DOMAIN
     assert domain_of_kind("stock_state") == STOCK_STATE_DOMAIN != MARKET_DOMAIN
+    assert domain_of_kind("low_position") == LOW_POSITION_DOMAIN != MARKET_DOMAIN
     assert domain_of_kind("dragon_tiger") == EXTERNAL_DOMAIN != MARKET_DOMAIN
     assert domain_of_kind("dragon_tiger_seats") == EXTERNAL_DOMAIN
-    for dom in (ETF_DOMAIN, STOCK_STATE_DOMAIN, EXTERNAL_DOMAIN):
+    for dom in (ETF_DOMAIN, STOCK_STATE_DOMAIN, LOW_POSITION_DOMAIN, EXTERNAL_DOMAIN):
         assert dom not in pipeline_jobs._HEAVY_DOMAINS
         assert dom not in pipeline_jobs.DATA_DOMAINS
 
