@@ -194,6 +194,8 @@ export const QK = {
   leaderChain:          (asOf?: string) => ['leader-chain', asOf ?? 'latest'] as const,
   // 低位潜伏（个股五态进度 + 历史基线；盘后产出，不进 SSE 失效表）
   lowPosition:          ['low-position'] as const,
+  // 行业核心 · 价格纪律（只读盘后快照；研究口径，不进 SSE 失效表）
+  industryCore:         ['industry-core'] as const,
   playbook:             (asOf?: string) => ['playbook', asOf ?? 'latest'] as const,
   bj30:                 (asOf?: string) => ['bj30', asOf ?? 'latest'] as const,
 

@@ -6304,6 +6304,139 @@ export interface LowPositionData {
   caveats: string[]
 }
 
+// ===== 行业核心 · 价格纪律（研究口径） =====
+// 与后端 app/services/industry_core.py 的 payload 一一对应。
+// 价格带来自自身历史估值分布；条件满足 ≠ 建议买入，尚未通过预注册/前向验证。
+
+export type IndustryCoreZone = 'extreme' | 'cheap' | 'fair' | 'expensive' | 'unavailable'
+
+export interface IndustryCoreMethod {
+  key: string
+  current: number | null
+  percentile: number | null
+  bands: {
+    fair: [number, number]
+    cheap: [number, number]
+    extreme: number
+  } | null
+  samples: number
+  history_years: number
+  zone: IndustryCoreZone
+  cheap_side: 'low' | 'high'
+}
+
+export interface IndustryCorePriceBands {
+  primary: string
+  zone: IndustryCoreZone
+  fair: [number, number]
+  cheap: [number, number]
+  extreme: number
+  current_percentile: number | null
+  history: { samples: number; years: number; window_years: number; min_years: number }
+  methods: Record<string, IndustryCoreMethod>
+  warnings: string[]
+  distance_to_cheap_pct: number | null
+  method: string
+}
+
+export interface IndustryCoreCheck {
+  key: string
+  label: string
+  ok: boolean
+  detail: string
+}
+
+export interface IndustryCoreRow {
+  industry: string
+  symbol: string
+  name: string | null
+  state: string | null
+  gap_pp: number | null
+  mcap: number | null
+  price: number | null
+  core: {
+    score: number | null
+    mcap_rank: number
+    rev_rank: number
+    ni_top3_years: number
+    rev_top3_years: number
+    years: number
+    n_years: number
+    stable: boolean
+    norm_roe: number | null
+    norm_ocf_ni: number | null
+    last_rev: number | null
+    components: Record<string, number | null>
+  }
+  price_bands: IndustryCorePriceBands | null
+  fundamentals: {
+    ttm_rev: number | null
+    ttm_ni: number | null
+    rev_yoy: number | null
+    ni_yoy: number | null
+    q_rev_yoy: number | null
+    q_ni_yoy: number | null
+    gm_delta: number | null
+    roe: number | null
+    ocf_ni: number | null
+    debt: number | null
+    norm_roe: number | null
+    cycle_pos: number | null
+    pos_year_ratio: number | null
+    n_years: number
+  }
+  stress: {
+    ret5: number | null
+    ret20: number | null
+    ret20_pct: number | null
+    dd250: number | null
+    price_date: string | null
+  }
+  conditions: IndustryCoreCheck[]
+  verdict: {
+    status: string
+    passed: number
+    total: number
+    failed: string[]
+    condition_met: boolean
+  }
+  evidence: { level: string; verified: boolean; prereg_doc: string; note: string }
+}
+
+export interface IndustryCoreData {
+  available: boolean
+  reason: string | null
+  stale: boolean
+  page_as_of: string | null
+  as_of: string | null
+  generated_at: string | null
+  version: string
+  config_hash: string
+  prereg_doc: string
+  summary: {
+    industries: number
+    cores: number
+    anchorable: number
+    cheap_or_extreme: number
+    conditions_met: number
+    near: number
+    missing_industries: string[]
+    zones: Record<string, number>
+  }
+  market: {
+    state: string | null
+    breadth_20d: number | null
+    eq_ma20_bp: number | null
+    note: string | null
+    index?: {
+      symbol: string; as_of: string; ret20: number | null; dd250: number | null
+    } | null
+  } | null
+  cores: IndustryCoreRow[]
+  caveat: string
+  evidence: { level: string; verified: boolean; prereg_doc: string } | null
+}
+
 export const api = {
   // ===== 决策账本 =====
   decisionOverview: (asOf?: string) =>
@@ -8293,6 +8426,8 @@ export const api = {
 
   // 低位潜伏：个股五态机低位分段 + 历史基线（页面唯一数据源）
   lowPosition: () => request<LowPositionData>('/api/low-position'),
+  // 行业核心 · 价格纪律（只读盘后快照；研究口径）
+  industryCore: () => request<IndustryCoreData>('/api/industry-core'),
 
   // 套路裁决：三个当前流行套路的每日滚动读数（页面唯一数据源）
   playbook: (asOf?: string) =>

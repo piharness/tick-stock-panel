@@ -3577,6 +3577,111 @@ def _low_position_reconciler_item(repo):
     )
 
 
+def _industry_core_reconciler_item(repo):
+    """行业核心 · 价格纪律（`/industry-core`，研究口径）的盘后日更。
+
+    与 `low_position` 同一套就绪判据：行情已齐 + 个股五态进度到 exp。
+    产物只写 `data/industry_core/latest.json`；`verify` 要求 version/config_hash
+    与当前代码一致、as_of 等于页面五态日。价格带与条件都是研究口径，
+    没有通过预注册，不接任何策略/监控。
+    """
+    from app.jobs.reconciler import Item
+    from app.services import industry_core as ic
+
+    data_dir = Path(repo.store.data_dir)
+    base = data_dir
+    latest = base / "industry_core" / "latest.json"
+
+    def _page_as_of() -> str:
+        try:
+            df = pl.read_parquet(
+                base / "stock_state_progress.parquet", columns=["as_of"],
+            )
+        except (OSError, KeyError, pl.exceptions.PolarsError):
+            return ""
+        return str(df["as_of"][0]) if df.height else ""
+
+    def _verify() -> bool:
+        as_of = _page_as_of()
+        if not as_of:
+            return False
+        try:
+            doc = json.loads(latest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (
+            isinstance(doc, dict)
+            and doc.get("version") == ic.VERSION
+            and doc.get("config_hash") == ic.config_hash()
+            and str(doc.get("as_of") or "") == as_of
+        )
+
+    def _due() -> tuple[bool, str]:
+        exp, _phase = _expected_session_and_phase(base)
+        if exp is None:
+            return False, "交易日历不可用"
+        ready, why = _market_ready(base)
+        if not ready:
+            return False, why
+        got = _page_as_of()
+        if got != exp:
+            return False, f"个股五态进度未到 {exp}（当前 {got or '缺失'}）"
+        return True, ""
+
+    def _produce() -> bool:
+        def _job(on_progress=None):
+            progress = on_progress or (lambda *a, **k: None)
+            progress("industry_core", 10, "识别各行业核心与价格带…")
+            payload = ic.refresh_snapshot(base)
+            progress("industry_core", 90, "校验行业核心清单与五态日…")
+            if not _verify():
+                raise RuntimeError(
+                    f"行业核心清单未与五态日对齐（清单 {payload.get('as_of')}，"
+                    f"五态 {_page_as_of() or '缺失'}）"
+                )
+            summary = payload.get("summary") or {}
+            return {
+                "as_of": payload.get("as_of"),
+                "cores": summary.get("cores"),
+                "anchorable": summary.get("anchorable"),
+                "conditions_met": summary.get("conditions_met"),
+            }
+
+        return _run_tracked(
+            _job, "行业核心清单", kind="industry_core", source="industry_core",
+        )
+
+    def _inputs() -> dict:
+        exp, _phase = _expected_session_and_phase(base)
+        return {
+            "progress": _stat_stamp(base / "stock_state_progress.parquet"),
+            "state_history": _stat_stamp(base / "stock_state_history.parquet"),
+            "kline_enriched": (
+                _stat_stamp(base / "kline_daily_enriched" / f"date={exp}" / "part.parquet")
+                if exp else None
+            ),
+            "income": _stat_stamp(base / "financials" / "income" / "part.parquet"),
+            "balance_sheet": _stat_stamp(
+                base / "financials" / "balance_sheet" / "part.parquet"
+            ),
+            "cash_flow": _stat_stamp(base / "financials" / "cash_flow" / "part.parquet"),
+            "shares": _stat_stamp(base / "financials" / "shares" / "part.parquet"),
+            "instruments": _stat_stamp(base / "instruments" / "instruments.parquet"),
+            "industry_ths": _stat_stamp(base / "ext_data" / "ext_hy_ths" / "part.parquet"),
+            "st_days": _stat_stamp(base / "_st_hist" / "st_days.parquet"),
+            "index_history": _stat_stamp(base / "index_history" / "000001.SH.parquet"),
+        }
+
+    return Item(
+        id="industry_core",
+        label="行业核心清单",
+        due=_due,
+        verify=_verify,
+        produce=_produce,
+        inputs=_inputs,
+    )
+
+
 def _etf_grid_dip_reconciler_item(repo):
     """ETF 日内网格读数（`/etf-lifecycle` 的「日内网格」视图）。
 
@@ -4580,6 +4685,8 @@ def _register_reconciler(scheduler, repo, capset=None):
             _stock_state_reconciler_item(repo),
             # 低位潜伏清单依赖个股五态进度；`_due` 显式等进度到 exp，不是任何人的上游。
             _low_position_reconciler_item(repo),
+            # 行业核心清单与低位清单同一上游；只写自身 latest.json。
+            _industry_core_reconciler_item(repo),
             _etf_watch_reconciler_item(repo),
             # 2026-12-09 移除 `etf_settle_fills`：挂单判成交改由 paper 的 settle_day
             # 统一处理（主管道 Step 2.8 对全部账户跑），不再有第二份「已下单未成交」

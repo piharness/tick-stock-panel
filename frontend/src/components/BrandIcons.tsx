@@ -122,6 +122,15 @@ export const IconIndustry = make(
   </>,
 )
 
+/** 行业核心 — 方框内的靶心与中心点（核心资产，不是行情热度） */
+export const IconCore = make(
+  <>
+    <rect x="4" y="4" width="16" height="16" />
+    <circle cx="12" cy="12" r="4.2" />
+    <rect x="10.8" y="10.8" width="2.4" height="2.4" fill="currentColor" stroke="none" />
+  </>,
+)
+
 /** 财务分析 — 报表文档 + 内页走势 */
 export const IconFinancials = make(
   <>

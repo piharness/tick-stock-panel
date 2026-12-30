@@ -47,7 +47,8 @@ def test_reconciler_registers_all_items_in_dependency_order():
         "daily_slate",
         "five_min_fill", "minute_completeness",
         "etf_5min", "etf_grid_dip", "etf_signals_forward", "etf_short_trade_forward",
-        "stock_state", "low_position", "etf_watch", "etf_intraday", "etf_watch_settle",
+        "stock_state", "low_position", "industry_core", "etf_watch", "etf_intraday",
+        "etf_watch_settle",
         "etf_prereg_forward", "shortline_audit", "lab", "dragon_tiger",
         "dragon_tiger_seats",
     ]
@@ -161,6 +162,67 @@ def test_low_position_item_produce_refreshes_both_and_uses_its_own_domain(
     assert item.produce() is True
     assert calls == ["growth", "normalized"]
     assert seen == {"kind": "low_position", "source": "low_position"}
+
+
+def _write_industry_core_artifact(tmp_path, as_of: str) -> None:
+    from app.services import industry_core as ic
+
+    folder = tmp_path / "industry_core"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "latest.json").write_text(
+        json.dumps({"version": ic.VERSION, "config_hash": ic.config_hash(), "as_of": as_of}),
+        encoding="utf-8",
+    )
+
+
+def test_industry_core_item_verifies_artifact_and_waits_for_five_state(monkeypatch, tmp_path):
+    item = dp._industry_core_reconciler_item(
+        SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    )
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    assert item.verify() is False
+    _write_industry_core_artifact(tmp_path, "2026-12-30")
+    assert item.verify() is True
+    _write_industry_core_artifact(tmp_path, "2026-12-29")
+    assert item.verify() is False
+
+    monkeypatch.setattr(
+        dp, "_expected_session_and_phase", lambda _d: ("2026-12-30", "postclose"),
+    )
+    monkeypatch.setattr(dp, "_market_ready", lambda _d: (False, "行情未就绪"))
+    assert item.due() == (False, "行情未就绪")
+    monkeypatch.setattr(dp, "_market_ready", lambda _d: (True, ""))
+    _write_low_position_progress(tmp_path, "2026-12-29")
+    ok, why = item.due()
+    assert ok is False and "五态进度" in why
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    assert item.due() == (True, "")
+
+
+def test_industry_core_item_produce_uses_service_snapshot(monkeypatch, tmp_path):
+    from app.services import industry_core as ic
+
+    _write_low_position_progress(tmp_path, "2026-12-30")
+    item = dp._industry_core_reconciler_item(
+        SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    )
+
+    def _fake_refresh(data_dir):
+        _write_industry_core_artifact(tmp_path, "2026-12-30")
+        return {
+            "as_of": "2026-12-30",
+            "summary": {"cores": 2, "anchorable": 1, "conditions_met": 0},
+        }
+
+    monkeypatch.setattr(ic, "refresh_snapshot", _fake_refresh)
+
+    def _fake_run_tracked(fn, label, **kwargs):
+        assert kwargs.get("kind") == "industry_core"
+        fn(on_progress=lambda *a, **k: None)
+        return True
+
+    monkeypatch.setattr(dp, "_run_tracked", _fake_run_tracked)
+    assert item.produce() is True
 
 
 def test_reconciler_state_lives_under_the_repo_data_dir(tmp_path):
