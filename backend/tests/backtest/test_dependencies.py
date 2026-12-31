@@ -246,3 +246,93 @@ def test_basic_filter_dependencies_declare_raw_close():
     deps = _basic_filter_dependencies({"enabled": True, "market_cap_min": 1.0})
     assert {"raw_close", "total_shares"} <= deps
     assert _basic_filter_dependencies({"enabled": False}) == set()
+
+
+def _install_gap_signal(monkeypatch, signal_id: str = "gap_up") -> str:
+    """注入一个引用虚拟因子 gap_return 的自定义信号, 返回其输出列名。"""
+    from app.indicators import pipeline
+    from app.strategy import custom_signals
+
+    sig = {
+        "id": signal_id, "name": "高开", "kind": "entry", "enabled": True,
+        "timeframe": "daily",
+        "conditions": [
+            {"left": "gap_return", "op": ">=", "right": "0", "leftDays": 0, "rightDays": 0},
+            {"left": "gap_return", "op": "<=", "right": "0.03", "leftDays": 0, "rightDays": 0},
+        ],
+    }
+    custom_signals.validate(sig)
+    exprs = {
+        **pipeline._get_custom_signal_exprs(),
+        **custom_signals.build_expressions([sig]),
+    }
+    monkeypatch.setattr(pipeline, "_custom_signal_exprs", exprs)
+    return custom_signals.resolve_column(sig)
+
+
+def test_resolver_expands_registry_factor_dependencies_for_custom_signals(monkeypatch):
+    """回归: 自定义信号条件引用虚拟因子时, 必须展开到其叶依赖列。
+
+    旧 bug: 解析器只把 gap_return 原样放进 required_features, 不算 prev_close,
+    compute_signals 物化不了 gap_return → 回测报
+    "回测字段依赖未生成: ['csg_start_space_3p']"。
+    """
+    column = _install_gap_signal(monkeypatch)
+    plan = StrategyDependencyResolver().resolve(
+        _strategy(),
+        params={"rsi_max": 30},
+        basic_filter={"enabled": False},
+        entry_signals=[column],
+        exit_signals=[],
+    )
+
+    assert column in plan.signal_columns
+    assert "prev_close" in plan.indicator_columns
+    assert "gap_return" not in plan.base_columns
+
+
+def test_load_panel_for_backtest_materializes_virtual_factor_in_custom_signal(monkeypatch, tmp_path):
+    """回归 (端到端): 自定义信号引用 gap_return 时特征准备必须产出信号列。"""
+    from app.backtest.engine import BacktestEngine
+
+    column = _install_gap_signal(monkeypatch)
+    n_days = 40
+    start = date(2024, 1, 1)
+    dates = [start + timedelta(days=i) for i in range(n_days)]
+    closes = [10.0 + 0.01 * i for i in range(n_days)]
+    opens = [closes[0], *[closes[i - 1] * 1.01 for i in range(1, n_days)]]
+    panel_lf = pl.LazyFrame({
+        "symbol": ["600001.SH"] * n_days,
+        "date": dates,
+        "open": opens, "high": closes, "low": closes, "close": closes,
+        "volume": [100_000.0] * n_days,
+        "amount": [1_000_000.0] * n_days,
+        "raw_close": closes, "raw_high": closes, "raw_low": closes,
+    })
+    monkeypatch.setattr("app.backtest.engine.pl.scan_parquet", lambda path, *a, **k: panel_lf)
+
+    instruments = pl.DataFrame({
+        "symbol": ["600001.SH"], "name": ["普通股"],
+        "limit_up": [11.0], "limit_down": [9.0],
+    })
+    repo = types.SimpleNamespace(
+        store=types.SimpleNamespace(data_dir=tmp_path),
+        get_enriched_range=lambda *a, **k: None,
+        get_instruments_asset=lambda at: instruments,
+        get_historical_shares=lambda: pl.DataFrame(),
+    )
+    plan = StrategyDependencyResolver().resolve(
+        _strategy(),
+        params={"rsi_max": 30},
+        basic_filter={"enabled": False},
+        entry_signals=[column],
+        exit_signals=[],
+    )
+
+    df = BacktestEngine(repo).load_panel_for_backtest(
+        ["600001.SH"], start, dates[-1], plan, asset_type="stock",
+    )
+
+    assert "prev_close" in df.columns
+    assert column in df.columns
+    assert df[column].drop_nulls().any()

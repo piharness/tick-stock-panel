@@ -49,6 +49,7 @@ from app.backtest.minute_trigger import (
     unsupported_minute_exit_signals,
 )
 from app.config import settings
+from app.factors.registry import factor_dependencies
 from app.indicators.pipeline import (
     ENRICHED_STORAGE_COLS,
     INDICATOR_COLUMNS,
@@ -259,7 +260,12 @@ class StrategyDependencyResolver:
         if unknown_signals:
             raise ValueError(f"策略引用了不存在的信号: {sorted(unknown_signals)}")
         for signal in required_signals:
-            required_features.update(signal_dependencies.get(signal, ()))
+            # 自定义信号条件可引用注册表因子 (虚拟/自定义/复合); 其值由
+            # compute_signals 物化, 这里必须展开叶依赖 (如 gap_return 的
+            # prev_close) 才能真正加载/计算出来。
+            required_features.update(
+                factor_dependencies(signal_dependencies.get(signal, ()))
+            )
 
         indicator_columns = frozenset(required_features & set(INDICATOR_COLUMNS))
         base_columns = _resolve_base_columns(required_features | set(_EXECUTION_COLUMNS))
