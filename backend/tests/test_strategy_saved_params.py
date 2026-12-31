@@ -129,3 +129,44 @@ def test_save_config_rejects_invalid_scoring_direction(tmp_path):
             strategy_id="saved_params",
             overrides={"scoring_directions": {"rsi_14": "sideways"}},
         ), request)
+
+
+def test_save_config_rejects_missing_trigger_signal(tmp_path):
+    """已删除/停用的自定义信号留在触发器里时, 保存时就明确拒绝。"""
+    engine, _ = _make_engine()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        strategy_engine=engine,
+        repo=SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)),
+    )))
+
+    with pytest.raises(HTTPException, match="csg_missing"):
+        strategy_api.save_config(strategy_api.SaveConfigRequest(
+            strategy_id="saved_params",
+            overrides={"entry_signals": ["csg_missing"]},
+        ), request)
+    assert not (tmp_path / "user_data" / "strategy_overrides" / "saved_params.json").exists()
+
+
+def test_save_config_accepts_defined_trigger_signal(tmp_path):
+    from app.strategy import custom_signals
+
+    custom_signals.save_one(tmp_path, {
+        "id": "gap_up", "name": "高开", "kind": "entry", "enabled": True,
+        "timeframe": "daily",
+        "conditions": [
+            {"left": "close", "op": ">", "right": "0", "leftDays": 0, "rightDays": 0},
+        ],
+    })
+    engine, _ = _make_engine()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        strategy_engine=engine,
+        repo=SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path)),
+    )))
+
+    strategy_api.save_config(strategy_api.SaveConfigRequest(
+        strategy_id="saved_params",
+        overrides={"entry_signals": ["csg_gap_up"]},
+    ), request)
+
+    saved = strategy_config.load_override(tmp_path, "saved_params")
+    assert saved["entry_signals"] == ["csg_gap_up"]

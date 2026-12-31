@@ -100,6 +100,48 @@ def _missing_custom_signals(data_dir: Path, required_features) -> list[str]:
     ]
 
 
+def _missing_override_signals(data_dir: Path, overrides: dict) -> list[str]:
+    """override 的入场/出场触发器里已不可用的信号引用。"""
+    from app.indicators.pipeline import LIMIT_SIGNAL_OUTPUTS
+    from app.strategy import custom_signals
+
+    # 与回测解析器同源: 编译定义后取可用列。停用/删除的信号不在其中,
+    # 编译失败的信号 build_expressions 也会跳过。
+    available = set(custom_signals.expression_dependencies(
+        custom_signals.build_expressions(custom_signals.load_all(data_dir))
+    )) | set(LIMIT_SIGNAL_OUTPUTS)
+    missing: set[str] = set()
+    for key in ("entry_signals", "exit_signals"):
+        refs = overrides.get(key)
+        if not isinstance(refs, list):
+            continue
+        for ref in refs:
+            name = str(ref)
+            if not name:
+                continue
+            normalized = name if name.startswith(("signal_", "csg_")) else f"signal_{name}"
+            if normalized not in available:
+                missing.add(name)
+    return sorted(missing)
+
+
+def _validate_trigger_signals(strategy, overrides: dict, data_dir: Path) -> None:
+    """面板路径策略的触发器必须引用现存信号; 矩阵标签不属于信号库, 跳过。"""
+    from app.backtest.strategy import _panel_backend
+
+    if not _panel_backend(strategy.execution_backend):
+        return
+    missing = _missing_override_signals(data_dir, overrides)
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "策略触发器引用了不存在的信号: " + ", ".join(missing)
+                + " — 信号可能已删除或停用, 请先在触发器选择器中移除后再保存"
+            ),
+        )
+
+
 def _cleanup_deleted_strategy(request: Request, strategy_id: str) -> list[str]:
     """尽力清理删除后的派生状态, 清理失败不应把已成功的源文件删除变成 500。"""
     from app.services import preferences
@@ -483,6 +525,7 @@ def save_config(req: SaveConfigRequest, request: Request):
     _validate_overlay_filter(strategy, req.overrides)
     # 剥离与策略默认值相同的字段，只保存用户真正修改过的值
     overrides = _strip_defaults(req.strategy_id, req.overrides, engine)
+    _validate_trigger_signals(strategy, overrides, data_dir)
 
     old = strategy_config.load_override(data_dir, req.strategy_id) or {}
     strategy_config.save_override(data_dir, req.strategy_id, overrides)
@@ -503,6 +546,7 @@ def patch_config(req: SaveConfigRequest, request: Request):
     overrides.update(req.overrides)
     _validate_scoring_config(overrides)
     _validate_overlay_filter(strategy, overrides)
+    _validate_trigger_signals(strategy, overrides, data_dir)
     strategy_config.save_override(
         data_dir,
         req.strategy_id,

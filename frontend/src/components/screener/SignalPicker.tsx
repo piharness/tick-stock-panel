@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { PenLine } from 'lucide-react'
+import { PenLine, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 
@@ -43,19 +43,32 @@ export function SignalPicker({ signals, onChange, kind, options }: Props) {
   const customSignalsQuery = useQuery({ queryKey: QK.customSignals, queryFn: api.customSignalsList })
 
   const customOptions = useMemo(() => {
-    const list = (customSignalsQuery.data?.signals ?? [])
+    const all = customSignalsQuery.data?.signals ?? []
+    const list = all
       .filter(s => s.enabled && s.timeframe !== 'intraday')
       .filter(s => !filterCustomByKind || s.kind === kind || s.kind === 'both')
     // 列名 = 显式 column (迁移定义沿用 signal_*) 或默认 csg_{id}
     const names: Record<string, string> = {}
     for (const cs of list) names[cs.column ?? `csg_${cs.id}`] = cs.name
-    return { list, names }
+    const byColumn = new Map(all.map(cs => [cs.column ?? `csg_${cs.id}`, cs]))
+    return { list, names, byColumn }
   }, [customSignalsQuery.data, kind, filterCustomByKind])
 
   const toggle = (sig: string) => {
     const next = signals.includes(sig) ? signals.filter(x => x !== sig) : [...signals, sig]
     onChange(next)
   }
+
+  // 选中项可能在信号库中被删除、停用或改成不适用当前触发器。若不单独渲染，
+  // 它会从选择器消失却仍留在策略 override 里，回测时直接报「策略引用了不存在的信号」。
+  const availableIds = new Set([
+    ...builtinSignals.map(option => option.key),
+    ...customOptions.list.map(cs => cs.column ?? `csg_${cs.id}`),
+  ])
+  // 查询尚未回填时不要把所有选中项误标成失效。
+  const unavailableSelected = customSignalsQuery.data
+    ? signals.filter(sig => !availableIds.has(sig))
+    : []
 
   // 配色: entry 蓝色 (accent), exit 橙色 (warning/amber)
   const isEntry = kind === 'entry'
@@ -67,8 +80,8 @@ export function SignalPicker({ signals, onChange, kind, options }: Props) {
     : 'border-border bg-base text-muted hover:border-accent/40'
 
   const btnCls = variant === 'dialog'
-    ? 'rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors cursor-pointer'
-    : 'rounded-btn border px-2.5 py-1.5 text-[11px] transition-colors cursor-pointer'
+    ? 'rounded-chip px-1.5 py-0.5 text-label font-medium border transition-colors cursor-pointer'
+    : 'rounded-btn border px-2.5 py-1.5 text-meta transition-colors cursor-pointer'
 
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -101,6 +114,28 @@ export function SignalPicker({ signals, onChange, kind, options }: Props) {
             <span className="pointer-events-none absolute -top-1 -right-1 rounded-full border border-border bg-base p-px">
               <PenLine className="h-2 w-2 text-muted" />
             </span>
+          </button>
+        )
+      })}
+      {unavailableSelected.map(sig => {
+        const def = customOptions.byColumn.get(sig)
+        const reason = def
+          ? !def.enabled
+            ? '已停用'
+            : def.timeframe === 'intraday'
+              ? '盘中信号不适用于当前触发器'
+              : '信号类型与当前触发器不匹配'
+          : '信号已删除'
+        return (
+          <button
+            key={sig}
+            type="button"
+            onClick={() => toggle(sig)}
+            title={`${reason}（${sig}），点击移除`}
+            className={`${btnCls} inline-flex items-center gap-1 border-danger/40 bg-danger/10 text-danger hover:bg-danger/15`}
+          >
+            {def?.name ?? sig}
+            <X className="h-3 w-3" />
           </button>
         )
       })}
