@@ -188,6 +188,25 @@ def test_trap_flags_report_only_available_warnings():
     assert {f["key"] for f in fin_flags} == {"holder_yoy", "unlock", "dilution"}
 
 
+def test_expectation_perpetuity_scenarios():
+    row = {
+        "mcap": 1e10, "norm_mean_ocf": 1.2e9, "norm_mean_capex": 0.2e9,
+        "norm_rev_cagr": 0.10,
+    }
+    exp = ic._expectations(row, is_fin=False)
+    assert exp is not None
+    assert exp["fcf_yield"] == 0.1
+    assert exp["scenarios"] == [
+        {"required_return": 0.08, "epv_ratio": 1.25, "implied_growth": -0.02},
+        {"required_return": 0.10, "epv_ratio": 1.0, "implied_growth": 0.0},
+        {"required_return": 0.12, "epv_ratio": 0.8333, "implied_growth": 0.02},
+    ]
+    assert ic._expectations(row, is_fin=True) is None
+    assert ic._expectations(
+        {**row, "norm_mean_capex": 1.5e9}, is_fin=False,
+    ) is None
+
+
 def test_api_gzip_etag_and_stale(tmp_path):
     folder = tmp_path / "industry_core"
     folder.mkdir()

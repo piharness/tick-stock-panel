@@ -6353,6 +6353,18 @@ export interface IndustryCoreTrapFlag {
   detail: string
 }
 
+export interface IndustryCoreExpectationScenario {
+  required_return: number
+  epv_ratio: number | null
+  implied_growth: number | null
+}
+
+export interface IndustryCoreExpectations {
+  fcf_yield: number | null
+  historical_revenue_cagr: number | null
+  scenarios: IndustryCoreExpectationScenario[]
+}
+
 export interface IndustryCoreRow {
   industry: string
   symbol: string
@@ -6380,6 +6392,8 @@ export interface IndustryCoreRow {
   anchor_reason: string | null
   /** 陷阱雷达：本地可复核的辅助警告，不参与 7 项条件 */
   trap_flags: IndustryCoreTrapFlag[]
+  /** 简化预期诊断（永续 EPV / 隐含增速）；不参与 7 项条件 */
+  expectations: IndustryCoreExpectations | null
   fundamentals: {
     ttm_rev: number | null
     ttm_ni: number | null
@@ -6510,6 +6524,7 @@ export interface IndustryCoreData {
   forward?: IndustryCoreForward | null
   trap_gaps: string[]
   trap_note: string
+  expectation_note: string
   caveat: string
   evidence: { level: string; verified: boolean; prereg_doc: string } | null
 }

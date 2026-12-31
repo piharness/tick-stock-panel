@@ -59,6 +59,14 @@ function row(over: Partial<IndustryCoreRow> = {}): IndustryCoreRow {
       { key: 'holder_yoy', label: '股东户数同比 +31.0%', severity: 'warn',
         detail: '户数上升，筹码可能更分散；这是辅助警告，不是卖出信号。' },
     ],
+    expectations: {
+      fcf_yield: 0.04, historical_revenue_cagr: 0.12,
+      scenarios: [
+        { required_return: 0.08, epv_ratio: 0.5, implied_growth: 0.04 },
+        { required_return: 0.10, epv_ratio: 0.4, implied_growth: 0.06 },
+        { required_return: 0.12, epv_ratio: 0.3333, implied_growth: 0.08 },
+      ],
+    },
     fundamentals: {
       ttm_rev: 8.4e11, ttm_ni: 3.6e11, rev_yoy: 0.02, ni_yoy: 0.03,
       q_rev_yoy: 0.01, q_ni_yoy: 0.02, gm_delta: null, roe: 0.1, ocf_ni: null,
@@ -80,7 +88,7 @@ function row(over: Partial<IndustryCoreRow> = {}): IndustryCoreRow {
 
 const fixture: IndustryCoreData = {
   available: true, reason: null, stale: false, page_as_of: '2026-12-30',
-  as_of: '2026-12-30', generated_at: '2026-12-30', version: 'industry-core-v1.2-20261230',
+  as_of: '2026-12-30', generated_at: '2026-12-30', version: 'industry-core-v1.3-20261230',
   config_hash: 'abc123', prereg_doc: 'docs/industry-core-prereg-20261230.md',
   summary: {
     industries: 2, cores: 2, anchorable: 1, cheap_or_extreme: 1,
@@ -97,6 +105,7 @@ const fixture: IndustryCoreData = {
       industry: '银行', symbol: '601398.SH', name: '样本银行', price_bands: null,
       anchor_reason: '金融业缺少行业专用模型（资产质量/PPOP/EV 等）；本版不提供 PB 或通用 PE/FCF 价格带',
       trap_flags: [],
+      expectations: null,
       verdict: { status: '无法锚定', passed: 1, total: 7, failed: ['价格带可锚定'], condition_met: false },
     }),
   ],
@@ -118,6 +127,7 @@ const fixture: IndustryCoreData = {
   },
   trap_gaps: ['审计意见', '监管问询/处罚', '股权质押', '大股东增减持', '分析师预期修正'],
   trap_note: '陷阱雷达只使用本地可复核数据。',
+  expectation_note: '以正常化 FCF 为基数，未扣净负债，仅作预期诊断。',
   caveat: '价格带是研究口径，不是目标价。',
   evidence: { level: 'research', verified: false, prereg_doc: 'docs/industry-core-prereg-20261230.md' },
 }
@@ -185,6 +195,7 @@ it('首屏写明研究口径、价格尺、7 项条件与缺口', async () => {
   expect(text).toContain('核心稳固')
   expect(text).toContain('条件 6/7')
   expect(text).toContain('陷阱雷达')
+  expect(text).toContain('预期差')
   expect(text).toContain('前向纸面账本')
   expect(text).toContain('尚未出现 7/7 信号')
 })

@@ -1,4 +1,4 @@
-"""行业核心 · 价格纪律（`/industry-core` 研究口径，v1.2）。
+"""行业核心 · 价格纪律（`/industry-core` 研究口径，v1.3）。
 
 回答三件事：
 1. 每个同花顺行业（分类首段）里，按可复核口径谁是「绝对核心」；
@@ -7,8 +7,8 @@
 
 这不是买入判定，也没有通过预注册或前向验证。页面只把它当作观察与执行纪律的
 研究工具：一个单一「建议买入价」会隐藏估值锚与前提，这里改用三档价格带 +
-条件清单 + 陷阱雷达。v1.2 起 PB 不再作为价格参考；金融业缺少行业专用模型时
-不提供价格带。口径见 `docs/industry-core-prereg-20261230.md`。
+条件清单 + 陷阱雷达 + 预期差。v1.2 起 PB 不再作为价格参考；金融业缺少行业专用
+模型时不提供价格带。口径见 `docs/industry-core-prereg-20261230.md`。
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from app.services import low_position_value as lpv
 from app.services import market_context
 from app.services.fs_utils import atomic_write_text
 
-VERSION = "industry-core-v1.2-20261230"
+VERSION = "industry-core-v1.3-20261230"
 PREREG_DOC = "docs/industry-core-prereg-20261230.md"
 
 #: 核心资格：至少 5 个年报、行业市值前 3、行业营收前 5、10 年均值为正。
@@ -75,6 +75,13 @@ TRAP_NOTE = (
     "审计意见、监管问询/处罚、股权质押、大股东增减持、分析师预期修正尚未接入，"
     "因此「没有提示」不能推断为不是陷阱。"
 )
+EXPECT_REQUIRED_RETURNS: tuple[float, ...] = (0.08, 0.10, 0.12)
+EXPECT_NOTE = (
+    "以近 10 年正常化 FCF（OCF − Capex）为基数，永续零增长价值 = FCF / 要求回报，"
+    "隐含永续增速 = 要求回报 − 正常化 FCF 收益率；要求回报是 8%/10%/12% 情景假设，"
+    "未扣净现金/有息负债，也不是完整 DCF。隐含 FCF 增速与历史营收 CAGR 不是同一口径，"
+    "只作参照；只作预期诊断，不参与 7 项条件。"
+)
 
 _CAVEAT = (
     "价格带来自自身历史 PE/FCF 估值分布，是研究口径而不是目标价或收益预测；"
@@ -120,6 +127,11 @@ def config_hash() -> str:
                 "dilution_yoy_warn": TRAP_DILUTION_YOY_WARN,
                 "capex_ocf_warn": TRAP_CAPEX_OCF_WARN,
                 "accrual_assets_warn": TRAP_ACCRUAL_ASSETS_WARN,
+            },
+            "expectations": {
+                "required_returns": list(EXPECT_REQUIRED_RETURNS),
+                "base": "10y_normalized_fcf",
+                "net_debt_adjusted": False,
             },
         },
         sort_keys=True, ensure_ascii=False,
@@ -756,6 +768,32 @@ def _trap_flags(
     return flags
 
 
+def _expectations(row: dict[str, Any], is_fin: bool) -> dict[str, Any] | None:
+    """简化预期诊断：永续零增长 EPV 与隐含永续 FCF 增速（不是完整 DCF）。"""
+    if is_fin:
+        return None
+    mcap, ocf, capex = row.get("mcap"), row.get("norm_mean_ocf"), row.get("norm_mean_capex")
+    if not _finite(mcap) or float(mcap) <= 0 or not _finite(ocf):
+        return None
+    fcf = float(ocf) - (float(capex) if _finite(capex) else 0.0)
+    if fcf <= 0:
+        return None
+    fcf_yield = fcf / float(mcap)
+    scenarios = [
+        {
+            "required_return": r,
+            "epv_ratio": _round(fcf_yield / r),
+            "implied_growth": _round(r - fcf_yield),
+        }
+        for r in EXPECT_REQUIRED_RETURNS
+    ]
+    return {
+        "fcf_yield": _round(fcf_yield),
+        "historical_revenue_cagr": _round(row.get("norm_rev_cagr")),
+        "scenarios": scenarios,
+    }
+
+
 def _conditions(row: dict[str, Any], bands: dict[str, Any] | None, stress: dict[str, Any],
                 is_fin: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     zone = (bands or {}).get("zone", "unavailable")
@@ -874,6 +912,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
                             "zones": {}},
             "market": _market(data_dir, as_of), "cores": [], "caveat": _CAVEAT,
             "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
+            "expectation_note": EXPECT_NOTE,
             "evidence": {"level": "research", "verified": False, "prereg_doc": PREREG_DOC},
         }
     gi = g.load_growth_inputs(data_dir)
@@ -934,6 +973,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
             r, is_fin, holder_yoy.get(sym), unlocks.get(sym.split(".")[0]),
             dilution.get(sym),
         )
+        expectations = _expectations(r, is_fin)
         checks, verdict = _conditions(r, bands, stress, is_fin)
         core_stable = _bool(r.get("core_stable"))
         rows.append({
@@ -963,6 +1003,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
             "price_bands": bands,
             "anchor_reason": anchor_reason,
             "trap_flags": trap_flags,
+            "expectations": expectations,
             "fundamentals": {
                 "ttm_rev": _round(r.get("ttm_rev"), 0),
                 "ttm_ni": _round(r.get("ttm_ni"), 0),
@@ -1017,6 +1058,7 @@ def build_snapshot(data_dir: Path) -> dict[str, Any]:
         "summary": summary, "market": _market(data_dir, as_of),
         "cores": rows, "caveat": _CAVEAT,
         "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
+        "expectation_note": EXPECT_NOTE,
         "evidence": {"level": "research", "verified": False, "prereg_doc": PREREG_DOC},
     }
 
@@ -1047,6 +1089,7 @@ def empty_snapshot(reason: str, page_as_of: str | None = None) -> dict[str, Any]
                     "missing_industries": [], "zones": {}},
         "market": None, "cores": [], "caveat": "", "evidence": None,
         "trap_gaps": list(TRAP_GAPS), "trap_note": TRAP_NOTE,
+        "expectation_note": EXPECT_NOTE,
     }
 
 

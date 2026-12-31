@@ -247,12 +247,18 @@ function PriorityCard({ row }: { row: IndustryCoreRow }) {
 }
 
 function DetailCard({
-  row, trapGaps, trapNote,
-}: { row: IndustryCoreRow; trapGaps: string[]; trapNote: string }) {
+  row, trapGaps, trapNote, expectationNote,
+}: {
+  row: IndustryCoreRow
+  trapGaps: string[]
+  trapNote: string
+  expectationNote: string
+}) {
   const bands = row.price_bands
   const f = row.fundamentals
   const stress = row.stress
   const isFin = FIN_INDUSTRIES.has(row.industry)
+  const cycleCheck = row.conditions.find(c => c.key === 'cycle')
   return (
     <Card tone={row.verdict.condition_met ? 'accent' : undefined} className="p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -310,7 +316,9 @@ function DetailCard({
         <Metric label="负债率" value={isFin || f.debt == null ? '—' : fmtPctPoint(f.debt * 100, 1)}
           title={isFin ? '金融业负债率与其他行业不可比，本页不用于判定' : undefined} />
         <Metric label="周期位置" value={f.cycle_pos == null ? '—' : `${fmtPrice(f.cycle_pos)}×`}
-          tone={f.cycle_pos != null && f.cycle_pos <= 1.5 ? 'accent' : 'warn'} />
+          tone={cycleCheck?.ok ? 'accent' : (f.cycle_pos == null ? 'muted' : 'warn')}
+          title={cycleCheck?.ok && f.cycle_pos != null && f.cycle_pos > 1.5
+            ? 'TTM PE 主锚（长周期成长），不套用周期位置阈值' : undefined} />
         <Metric label="TTM 营收同比" value={fmtPct(f.rev_yoy)} />
         <Metric label="TTM 净利同比" value={fmtPct(f.ni_yoy)} />
         <Metric label="最新单季净利同比" value={fmtPct(f.q_ni_yoy)} />
@@ -341,6 +349,33 @@ function DetailCard({
             </div>
           )}
         </div>
+      </div>
+
+      <div className="mt-3 border-t border-border/60 pt-2">
+        <SubHeading right="研究诊断">预期差（简化反向 DCF）</SubHeading>
+        {row.expectations ? (
+          <>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label text-muted">
+              <span>正常化 FCF 收益率 <span className="font-mono text-foreground">{fmtPct(row.expectations.fcf_yield, 1)}</span></span>
+              <span>历史 10 年营收 CAGR <span className="font-mono text-foreground">{fmtPct(row.expectations.historical_revenue_cagr, 1)}</span></span>
+            </div>
+            <div className="mt-1.5 space-y-1">
+              {row.expectations.scenarios.map(s => (
+                <div key={s.required_return}
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-border/50 py-1 text-label last:border-b-0">
+                  <span className="text-muted">{fmtPctPoint(s.required_return * 100, 0)} 要求回报</span>
+                  <span className="font-mono tabular-nums text-secondary">
+                    简化 EPV/市值 {s.epv_ratio == null ? '—' : s.epv_ratio.toFixed(2)}
+                    {' '}· 隐含永续增速 {fmtPct(s.implied_growth, 1)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <Footnote className="mt-1.5">{expectationNote}</Footnote>
+          </>
+        ) : (
+          <Footnote className="mt-1.5">无正正常化 FCF，或金融业未建模，未做预期诊断。</Footnote>
+        )}
       </div>
 
       <div className="mt-3 border-t border-border/60 pt-2">
@@ -833,7 +868,12 @@ export function IndustryCore() {
                 hint="7 项条件 / 估值锚交叉 / 口径"
                 lead="这只是同一份研究口径的展开，不是买入判定。"
               />
-              <DetailCard row={detail} trapGaps={data.trap_gaps} trapNote={data.trap_note} />
+              <DetailCard
+                row={detail}
+                trapGaps={data.trap_gaps}
+                trapNote={data.trap_note}
+                expectationNote={data.expectation_note}
+              />
             </div>
           )}
         </div>
